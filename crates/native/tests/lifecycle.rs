@@ -17,9 +17,9 @@ fn desktop_window_exits_after_a_normal_close() -> Result<(), Box<dyn std::error:
     };
     command.arg(executable);
     let mut first = command.spawn()?;
-    // Linux CI runs tests and coverage concurrently on the same desktop session bus.
+    // The private X11 session must also work when the caller prefers Wayland.
     #[cfg(target_os = "linux")]
-    let second = command.status()?;
+    let second = command.env("GDK_BACKEND", "wayland").status()?;
     assert!(first.wait()?.success());
     #[cfg(target_os = "linux")]
     assert!(second.success());
