@@ -1,9 +1,18 @@
 # Bootstrap verification
 
 Use the Rust toolchain in the root manifest and Node 22 or newer on Linux
-x86_64 with Clang available for the Wasm profiling runtime. Install npm
-dependencies with `npm --prefix browser/glue ci`.
-Run `./gates tools`, `./gates` and `./browser-gates.sh` at the root.
+x86_64 with Clang available for the Wasm profiling runtime. The browser glue
+gates build the decoder with stable Rust and generate its JavaScript bindings
+with `wasm-bindgen`. Install the browser prerequisites from the repository
+root.
+
+```sh
+rustup target add --toolchain 1.98.0 wasm32-unknown-unknown
+cargo +1.98.0 install --locked --version 0.2.129 wasm-bindgen-cli
+npm --prefix browser/glue ci
+```
+
+Run `./browser-gates.sh` at the root.
 Run the native fixture suite with `cargo test --locked --test bootstrap`.
 
 The root Wasm target declaration adds the same fixture suite to the measured
@@ -14,8 +23,9 @@ rustup toolchain install nightly-2026-06-01 --profile minimal \
   --target wasm32-unknown-unknown --component llvm-tools-preview
 ```
 
-The gate builds the coverage runner from the pinned wasm-bindgen-cli crate.
-Run `./gates wasm-coverage` for that gate alone. To run inside headless
+Full Lint builds its coverage runner from the pinned wasm-bindgen-cli
+crate. Run `./gates tools` and `./gates` at the root, or run
+`./gates wasm-coverage` for that gate alone. To run inside headless
 Chrome, set `WASM_BINDGEN_USE_BROWSER=1` and point `CHROMEDRIVER` at the
 driver matching the installed browser.
 
