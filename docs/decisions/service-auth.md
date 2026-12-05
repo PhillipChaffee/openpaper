@@ -1,0 +1,46 @@
+# Service identity and ownership
+
+Offline libraries work without a service or an account. To start the service,
+set `OPENPAPER_DATABASE` to a database path in a private directory. The
+listener binds IPv4 loopback on port 8742. Set `OPENPAPER_PORT` to override.
+Complete single-user registration locally before exposing a TLS reverse proxy.
+The first registered account closes registration until that account is deleted.
+Set `OPENPAPER_MODE=multi` to permit additional registrations.
+
+The service uses the operating system for randomness, RustCrypto Argon2id with
+19 MiB of memory, two iterations and per-account salts, and SHA-256 token digests. It returns a
+256-bit recovery code once at registration. Store that code offline.
+Recovery requires the existing code, changes the password, replaces the code
+and revokes sessions, personal tokens, pending authorizations and devices.
+There is no email dependency. Loss of the password and recovery code requires
+restoring a protected backup or creating a new account.
+
+Web sessions last one hour. The session cookie uses the host prefix, Secure,
+HttpOnly, SameSite Strict and a root path. Send the returned CSRF token on
+cookie-authenticated writes. Request bodies use JSON. Set
+`OPENPAPER_REDIRECT_URI` to the exact registered public-client redirect
+before authorizing devices. The client generates and checks state, retains its
+PKCE verifier and sends the S256 challenge. A web session approves a code for
+two minutes. Authorization codes bind the redirect, challenge, state and
+approving device. Approval requires explicit read or write scopes. Both access and refresh grants
+retain the approved scopes. Access tokens last ten minutes. Refresh tokens last 30 days
+and rotate once. Reusing a spent refresh token revokes the device family.
+Personal tokens last 30 days and require explicit read or write scopes.
+
+Every operation uses the authenticated owner. Revocation and protected writes
+acquire the same SQLite immediate transaction lock. The server emits no request
+or credential logs. Configure proxy logs to omit cookies, authorization headers
+and bodies. Rate limits use the direct socket peer and a fixed one-minute
+window of 120 requests, including up to 15 login, registration and recovery
+requests. Expired grants and pending codes are removed on admission. Proxied callers consequently share a budget. The server checks the
+budget before reading bodies, limits metadata to 256 KiB, verifies uploads up
+to 16 MiB and caps serialized objects at 64 MiB per account.
+
+Download the account export before requesting deletion. A later write makes
+a new export necessary. Account deletion removes active database references to
+content, devices, grants and recovery records in one transaction. SQLite pages,
+WAL files and operator-managed backups may retain bytes until overwritten or
+expired. Set and disclose backup retention in the host's deployment policy.
+
+Regenerate the HTTP contract with
+`cargo run -p openpaper-server --example openapi > docs/api/openapi.json`.

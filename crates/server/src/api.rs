@@ -1,0 +1,254 @@
+//! Versioned routing.
+use crate::{Failure, Reply, Request, Result, auth, ok, uploads};
+use rusqlite::{Connection, OptionalExtension as _, params};
+use serde_json::{Value, json};
+
+pub(crate) enum Prepared {
+    Register((String, String)),
+    Login((String, String)),
+    Recovery((String, String)),
+    Upload(String),
+    Ready,
+}
+impl Prepared {
+    pub(crate) fn new(db: &Connection, req: &Request<'_>, now: i64) -> Result<Self> {
+        match (req.method, req.path) {
+            ("POST", "/v1/register") => Ok(Self::Register(auth::password(&req.body)?)),
+            ("POST", "/v1/login") => Ok(Self::Login(auth::verify(db, req)?)),
+            ("POST", "/v1/recovery") => {
+                auth::recovery_owner(db, req)?;
+                Ok(Self::Recovery(auth::password(&req.body)?))
+            }
+            ("PUT", path) if path.starts_with("/v1/blobs/") => {
+                auth::authenticate(db, req, now)?.require("write")?;
+                Ok(Self::Upload(uploads::stage(&req.body)?.to_string()))
+            }
+            _ => Ok(Self::Ready),
+        }
+    }
+}
+pub(crate) fn route(
+    db: &Connection,
+    req: &Request<'_>,
+    single: bool,
+    redirect: &str,
+    now: i64,
+    prepared: Prepared,
+) -> Result<Reply> {
+    match prepared {
+        Prepared::Register(credentials) => return auth::register(db, req, single, credentials),
+        Prepared::Login(identity) => return auth::login(db, identity, now),
+        Prepared::Recovery(credentials) => return auth::recover(db, req, credentials),
+        Prepared::Upload(value) => {
+            let p = auth::authenticate(db, req, now)?;
+            p.require("write")?;
+            let (kind, id) = resource_id(req.path)?;
+            store(db, &p.owner, kind, id, &value)?;
+            return changed(db, &p.owner, id);
+        }
+        Prepared::Ready => {}
+    }
+    match (req.method, req.path) {
+        ("POST", "/v1/token") => return auth::exchange(db, req, now),
+        ("POST", "/v1/refresh") => return auth::refresh(db, req, now),
+        _ => {}
+    }
+    let p = auth::authenticate(db, req, now)?;
+    match (req.method, req.path) {
+        ("GET", "/v1/capabilities") => capabilities(db, &p.owner),
+        ("GET", "/v1/devices") => {
+            p.require("all")?;
+            let mut stmt = db.prepare("SELECT id FROM devices WHERE owner=?1 ORDER BY id")?;
+            let ids = stmt
+                .query_map([&p.owner], |r| r.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(ok(json!({"devices":ids})))
+        }
+        ("POST", "/v1/devices/authorize") => auth::authorize(db, req, &p, redirect, now),
+        ("POST", "/v1/personal-tokens") => auth::personal(db, req, &p, now),
+        ("POST", "/v1/logout") => {
+            revoke(db, &p.owner, &p.device)?;
+            let mut reply = ok(json!({}));
+            if req.cookie {
+                reply.cookie = Some(String::new());
+            }
+            Ok(reply)
+        }
+        ("GET", "/v1/account/export") => {
+            p.require("all")?;
+            let mut statement =
+                db.prepare("SELECT kind,id,body FROM objects WHERE owner=?1 ORDER BY kind,id")?;
+            let mut rows = statement.query([&p.owner])?;
+            let mut result = Vec::new();
+            while let Some(row) = rows.next()? {
+                let body = decode(&row.get::<_, String>(2)?)?;
+                result.push(json!({"kind":row.get::<_,String>(0)?,"id":row.get::<_,String>(1)?,"body":body}));
+            }
+            db.execute("UPDATE accounts SET exported=1 WHERE id=?1", [&p.owner])?;
+            Ok(ok(json!({"owner":p.owner,"objects":result})))
+        }
+        ("DELETE", "/v1/account") => {
+            p.require("all")?;
+            if db.execute("DELETE FROM accounts WHERE id=?1 AND exported=1", [p.owner])? == 0 {
+                return Err(Failure(409));
+            }
+            Ok(ok(json!({})))
+        }
+        _ => resource(db, req, &p),
+    }
+}
+fn revoke(db: &Connection, owner: &str, device: &str) -> Result<()> {
+    if db.execute(
+        "DELETE FROM devices WHERE owner=?1 AND id=?2",
+        params![owner, device],
+    )? == 0
+    {
+        return Err(Failure(404));
+    }
+    Ok(())
+}
+fn decode(data: &str) -> Result<Value> {
+    serde_json::from_str(data).map_err(|_| Failure(500))
+}
+fn resource(db: &Connection, req: &Request<'_>, p: &auth::Principal) -> Result<Reply> {
+    let (kind, id) = resource_id(req.path)?;
+    if kind == "devices" && req.method == "DELETE" {
+        p.require("all")?;
+        revoke(db, &p.owner, id)?;
+        return Ok(ok(json!({})));
+    }
+    if !matches!(
+        kind,
+        "libraries" | "items" | "annotations" | "blobs" | "jobs" | "cursors"
+    ) {
+        return Err(Failure(404));
+    }
+    let key = params![p.owner, kind, id];
+    match req.method {
+        "GET" => {
+            p.require("read")?;
+            let data: String = db
+                .query_row(
+                    "SELECT body FROM objects WHERE owner=?1 AND kind=?2 AND id=?3",
+                    key,
+                    |r| r.get(0),
+                )
+                .optional()?
+                .ok_or(Failure(404))?;
+            Ok(ok(decode(&data)?))
+        }
+        "PUT" | "DELETE" if !matches!(kind, "jobs" | "cursors") => {
+            p.require("write")?;
+            change(db, req, &p.owner, kind, id)?;
+            changed(db, &p.owner, id)
+        }
+        _ => Err(Failure(405)),
+    }
+}
+
+fn change(db: &Connection, req: &Request<'_>, owner: &str, kind: &str, id: &str) -> Result<()> {
+    if req.method == "DELETE" {
+        if db.execute(
+            "DELETE FROM objects WHERE owner=?1 AND kind=?2 AND id=?3",
+            params![owner, kind, id],
+        )? == 0
+        {
+            return Err(Failure(404));
+        }
+    } else {
+        if !req.body.is_object() || req.body.get("owner").is_some() {
+            return Err(Failure(400));
+        }
+        store(db, owner, kind, id, &req.body.to_string())?;
+    }
+    Ok(())
+}
+fn store(db: &Connection, owner: &str, kind: &str, id: &str, serialized: &str) -> Result<()> {
+    let other_bytes:i64=db.query_row("SELECT COALESCE(SUM(length(CAST(body AS BLOB))),0) FROM objects WHERE owner=?1 AND (kind!=?2 OR id!=?3)",params![owner,kind,id],|r|r.get(0))?;
+    if other_bytes.saturating_add(i64::try_from(serialized.len()).map_err(|_| Failure(413))?)
+        > 64 * 1024 * 1024
+    {
+        return Err(Failure(413));
+    }
+    let changed=db.execute(
+        "INSERT INTO objects VALUES (?1,?2,?3,?4) ON CONFLICT(owner,kind,id)
+         DO UPDATE SET body=excluded.body WHERE excluded.kind!='blobs' OR excluded.body=objects.body",
+        params![owner,kind,id,serialized],
+    )?;
+    if changed == 0 {
+        return Err(Failure(409));
+    }
+    Ok(())
+}
+fn capabilities(db: &Connection, owner: &str) -> Result<Reply> {
+    let (server, epoch, library): (String, String, String) = db.query_row(
+        "SELECT s.id,s.epoch,a.library FROM service s,accounts a WHERE s.singleton=1 AND a.id=?1",
+        [owner],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    let value = json!({"version":"v1","server":server,"epoch":epoch,"library":library,"protocol":[1,1],"schema":[1,1],"features":["staged_blobs"],"max_bytes":uploads::MAX_BYTES,"retention_floor":0});
+    let caps: openpaper_core::wire::CapabilitiesV1 =
+        serde_json::from_value(value).map_err(|_| Failure(500))?;
+    Ok(ok(json!(caps)))
+}
+
+fn resource_id(path: &str) -> Result<(&str, &str)> {
+    let (kind, id) = path
+        .strip_prefix("/v1/")
+        .and_then(|path| path.split_once('/'))
+        .ok_or(Failure(404))?;
+    if id.is_empty()
+        || id.len() > 128
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_:-".contains(&b))
+    {
+        return Err(Failure(404));
+    }
+    Ok((kind, id))
+}
+fn changed(db: &Connection, owner: &str, id: &str) -> Result<Reply> {
+    db.execute("UPDATE accounts SET exported=0 WHERE id=?1", [owner])?;
+    Ok(ok(json!({"id":id})))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    use sha2::{Digest as _, Sha256};
+
+    #[test]
+    fn revocation_after_validated_stage_prevents_commit() -> rusqlite::Result<()> {
+        let mut db = Connection::open_in_memory()?;
+        crate::initialize(&db)?;
+        db.execute_batch("INSERT INTO accounts(id,library,username,salt,verifier,recovery) VALUES ('owner','library','owner','s','v','r'); INSERT INTO devices VALUES ('owner','device');")?;
+        let hash = URL_SAFE_NO_PAD.encode(Sha256::digest(b"synthetic-token"));
+        db.execute("INSERT INTO grants(hash,owner,device,kind,scope,expiry) VALUES (?1,'owner','device','personal','write',100)",[hash])?;
+        let req = Request {
+            method: "PUT",
+            path: "/v1/blobs/ready",
+            credential: "synthetic-token",
+            cookie: false,
+            csrf: "",
+            peer: "local",
+            version: "1",
+            schema: "1",
+            body: json!({"data":"","sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}),
+        };
+        let Ok(prepared) = Prepared::new(&db, &req, 1) else {
+            return Err(rusqlite::Error::InvalidQuery);
+        };
+        db.execute("DELETE FROM devices WHERE owner='owner'", [])?;
+        let tx = db.transaction()?;
+        assert!(matches!(
+            route(&tx, &req, true, "", 1, prepared),
+            Err(Failure(401))
+        ));
+        assert_eq!(
+            tx.query_row("SELECT count(*) FROM objects", [], |r| r.get::<_, i64>(0))?,
+            0
+        );
+        Ok(())
+    }
+}
