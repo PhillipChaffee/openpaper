@@ -876,3 +876,93 @@ fn pending_authorization_keeps_its_approving_device_until_expiry() -> rusqlite::
     assert!(!listed(&mut db));
     Ok(())
 }
+
+#[test]
+fn personal_tokens_cannot_run_web_account_or_device_operations() -> rusqlite::Result<()> {
+    let mut db = setup()?;
+    let (owner, registration) = account(&mut db, "synthetic-privileges");
+    let grant = owner.send(
+        &mut db,
+        "POST",
+        "/v1/personal-tokens",
+        json!({"scope":"read"}),
+    );
+    let token = Client::bearer(grant.body["token"].as_str().unwrap_or_default());
+    let receipt = owner.send(&mut db, "POST", "/v1/account/export", Value::Null);
+    let library = format!(
+        "/v1/libraries/{}",
+        registration["library"].as_str().unwrap_or_default()
+    );
+    for (method, path, body) in [
+        ("GET", "/v1/devices", Value::Null),
+        ("DELETE", "/v1/devices/missing", Value::Null),
+        ("GET", "/v1/account/export", Value::Null),
+        ("POST", "/v1/account/export", Value::Null),
+        (
+            "DELETE",
+            "/v1/account",
+            json!({"receipt":receipt.body["receipt"]}),
+        ),
+        ("POST", "/v1/devices/authorize", json!({})),
+        ("POST", "/v1/personal-tokens", json!({"scope":"write"})),
+        ("DELETE", &library, Value::Null),
+        ("PUT", "/v1/blobs/other", json!({})),
+    ] {
+        let reply = token.send(&mut db, method, path, body);
+        assert_eq!(reply.status, 403);
+        assert_eq!(reply.body["error"], "access_denied");
+    }
+    let ended = token.send(&mut db, "POST", "/v1/logout", Value::Null);
+    assert_eq!(ended.status, 200);
+    assert!(ended.cookie.is_none());
+    assert_eq!(
+        owner
+            .send(&mut db, "GET", "/v1/capabilities", Value::Null)
+            .status,
+        200
+    );
+    Ok(())
+}
+
+#[test]
+fn export_and_deletion_storage_faults_leave_the_snapshot_recoverable() -> rusqlite::Result<()> {
+    let mut db = setup()?;
+    let (client, _) = account(&mut db, "synthetic-export-fault");
+    db.execute_batch("CREATE TRIGGER fail_export BEFORE INSERT ON export_receipts BEGIN SELECT RAISE(ABORT,'synthetic receipt fault'); END;")?;
+    assert_eq!(
+        client
+            .send(&mut db, "POST", "/v1/account/export", Value::Null)
+            .status,
+        500
+    );
+    assert_eq!(
+        client
+            .send(&mut db, "DELETE", "/v1/account", json!({}))
+            .status,
+        409
+    );
+    db.execute_batch("DROP TRIGGER fail_export")?;
+    let issued = client.send(&mut db, "POST", "/v1/account/export", Value::Null);
+    let deletion = json!({"receipt":issued.body["receipt"]});
+    db.execute_batch("CREATE TRIGGER fail_delete BEFORE DELETE ON accounts BEGIN SELECT RAISE(ABORT,'synthetic deletion fault'); END;")?;
+    assert_eq!(
+        client
+            .send(&mut db, "DELETE", "/v1/account", deletion.clone())
+            .status,
+        500
+    );
+    assert_eq!(
+        client
+            .send(&mut db, "GET", "/v1/account/export", Value::Null)
+            .body["objects"],
+        issued.body["objects"]
+    );
+    db.execute_batch("DROP TRIGGER fail_delete")?;
+    assert_eq!(
+        client
+            .send(&mut db, "DELETE", "/v1/account", deletion)
+            .status,
+        200
+    );
+    Ok(())
+}
