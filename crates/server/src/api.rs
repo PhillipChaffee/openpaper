@@ -105,23 +105,6 @@ fn resource(db: &Connection, req: &Request<'_>, p: &auth::Principal) -> Result<R
     ) {
         return Err(Failure(404));
     }
-    if kind == "libraries" {
-        let primary: String = db.query_row(
-            "SELECT library FROM accounts WHERE id=?1",
-            [&p.owner],
-            |r| r.get(0),
-        )?;
-        if primary != id {
-            return Err(Failure(404));
-        }
-        if req.method == "DELETE" {
-            p.require("write")?;
-            return Err(Failure(409));
-        }
-        if req.method == "PUT" && req.body.get("id").and_then(Value::as_str) != Some(id) {
-            return Err(Failure(400));
-        }
-    }
     let key = params![p.owner, kind, id];
     match req.method {
         "GET" => {
@@ -138,10 +121,28 @@ fn resource(db: &Connection, req: &Request<'_>, p: &auth::Principal) -> Result<R
         }
         "PUT" | "DELETE" if !matches!(kind, "jobs" | "cursors") => {
             p.require("write")?;
+            if kind == "libraries" {
+                validate_library_write(db, req, &p.owner, id)?;
+            }
             change(db, req, &p.owner, kind, id)?;
             Ok(ok(json!({"id":id})))
         }
         _ => Err(Failure(405)),
+    }
+}
+
+fn validate_library_write(db: &Connection, req: &Request<'_>, owner: &str, id: &str) -> Result<()> {
+    let primary: String =
+        db.query_row("SELECT library FROM accounts WHERE id=?1", [owner], |row| {
+            row.get(0)
+        })?;
+    match (req.method, primary == id) {
+        ("DELETE", true) => Err(Failure(409)),
+        ("PUT", false) => Err(Failure(404)),
+        ("PUT", true) if req.body.get("id").and_then(Value::as_str) != Some(id) => {
+            Err(Failure(400))
+        }
+        _ => Ok(()),
     }
 }
 

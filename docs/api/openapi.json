@@ -1205,6 +1205,38 @@
       ]
     },
     "/v1/libraries/{id}": {
+      "delete": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          },
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Delete an existing legacy secondary library",
+        "x-required-scope": "write"
+      },
       "get": {
         "parameters": [
           {
@@ -1292,7 +1324,7 @@
             "$ref": "#/components/responses/Error"
           }
         },
-        "summary": "Store an owned resource",
+        "summary": "Update the authenticated account's primary library",
         "x-required-scope": "write"
       }
     },

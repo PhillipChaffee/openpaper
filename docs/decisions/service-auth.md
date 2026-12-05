@@ -43,7 +43,14 @@ work runs on blocking workers and obtains exclusive access per operation.
 Admission discards devices whose access and refresh grants, web sessions,
 personal tokens and pending authorization codes have expired or been revoked.
 The primary library ID belongs to the authenticated account and is stable.
-A library update must retain that ID. Deleting the account removes its library.
+A primary library update must retain that ID. A library created by an earlier
+service at an additional ID remains readable and exportable by its owner.
+Its owner can explicitly delete it to reclaim quota. PUT accepts only the
+primary library ID. Deleting the account removes all its libraries.
+
+A connection deadline bounds socket reads and response delivery. A database
+write already in progress may commit after its client disconnects. Read the
+current resource state before deciding whether to retry.
 
 GET `/v1/account/export` previews the current snapshot. To delete an account,
 explicitly POST to that same route with the web session and CSRF header.

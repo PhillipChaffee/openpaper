@@ -269,9 +269,14 @@ fn resources(paths: &mut Value) {
             op["responses"]["413"] = json!({"$ref":"#/components/responses/Quota"});
             op["responses"]["409"] = json!({"$ref":"#/components/responses/Conflict"});
             paths[&path]["put"] = op;
-            if kind != "libraries" {
-                paths[&path]["delete"] = operation("Delete an owned resource", "delete", "write");
+            let mut deletion = operation("Delete an owned resource", "delete", "write");
+            if kind == "libraries" {
+                deletion["summary"] = json!("Delete an existing legacy secondary library");
+                deletion["responses"]["409"] = json!({"$ref":"#/components/responses/Conflict"});
+                paths[&path]["put"]["summary"] =
+                    json!("Update the authenticated account's primary library");
             }
+            paths[&path]["delete"] = deletion;
         }
     }
 }

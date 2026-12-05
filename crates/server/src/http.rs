@@ -130,9 +130,11 @@ fn response(reply: Reply) -> Response<Full<Bytes>> {
         .unwrap_or_default()
 }
 /// Serves up to sixteen concurrent HTTP/1 connections with a thirty-second absolute
-/// deadline covering headers, body, processing and delivery.
+/// deadline for reading requests and delivering responses.
 ///
 /// SQLite work runs on blocking workers with one transaction owner at a time.
+/// A write already executing at disconnect or timeout can still commit.
+/// Clients must check the resulting state before retrying a mutation.
 ///
 /// # Errors
 /// Returns listener errors. Individual disconnected or timed-out requests release
