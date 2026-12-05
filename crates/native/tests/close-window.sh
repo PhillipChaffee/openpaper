@@ -49,6 +49,9 @@ report_linux_state() {
 }
 
 platform=$(uname -s)
+reader=''
+manager=''
+manager_log=''
 trap '
 	if [[ -n ${reader:-} ]]; then kill "$reader" 2>/dev/null || true; fi
 	if [[ -n ${manager:-} ]]; then kill "$manager" 2>/dev/null || true; fi
