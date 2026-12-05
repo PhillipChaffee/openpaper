@@ -7,6 +7,8 @@ license = "MIT"
 publish = false
 
 [dependencies]
+serde = { version = "=1.0.229", features = ["derive"] }
+uuid = "=1.29.3"
 openpaper-core = { path = "../.." }
 rusqlite = { version = "=0.42.0", features = ["bundled"] }
 sha2 = "=0.10.9"

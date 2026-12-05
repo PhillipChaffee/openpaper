@@ -3,7 +3,8 @@ mod blobs;
 mod sqlite;
 pub use blobs::VerifiedBlob;
 pub use sqlite::{
-    CaptureMetadata, CapturePages, CaptureRecord, ConfirmedCheckpoint, OriginalAvailability, Store,
+    CaptureMetadata, CapturePages, CaptureRecord, ConfirmedCheckpoint, LocalOperationId,
+    LocalReceipt, OriginalAvailability, ReceiptCapacity, Store,
 };
 
 /// Failures prevent the store from acknowledging an intake.
@@ -24,6 +25,21 @@ pub enum StoreError {
     /// Stored bytes could not be restored as their original typed record.
     #[error("inconsistent persisted record")]
     Corrupt,
+    /// Malformed local V1 frame or invalid revision representation.
+    #[error("invalid local V1 frame")]
+    InvalidLocalFrame,
+    /// Local V1 frame exceeds the supported size.
+    #[error("local V1 frame exceeds size limit")]
+    FrameSize,
+    /// A committed operation owns different frozen bytes.
+    #[error("local operation identity reused")]
+    ReusedIdentity,
+    /// Local-only edits require an unbound library.
+    #[error("library is bound")]
+    Bound,
+    /// The historical receipt ledger cannot admit the requested frame.
+    #[error("local receipt capacity exhausted")]
+    ReceiptCapacity,
     /// A concurrent writer advanced the library before the proposed commit.
     #[error("concurrent writer advanced library; retry the intent")]
     Concurrent,

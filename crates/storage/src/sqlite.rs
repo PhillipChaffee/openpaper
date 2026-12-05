@@ -1,7 +1,9 @@
 //! Bounded database worker.
 use crate::StoreError;
 mod capture_pages;
+mod local_cas;
 pub use capture_pages::{CaptureMetadata, CapturePages, OriginalAvailability};
+pub use local_cas::{LocalOperationId, LocalReceipt, ReceiptCapacity};
 #[path = "migrations.rs"]
 mod migrations;
 use rusqlite::Connection;
@@ -228,11 +230,22 @@ impl Prepared {
             None
         };
         read.commit()?;
+        Self::from_inputs(library, command, identity, image, owner.as_ref(), previous)
+    }
+
+    fn from_inputs(
+        library: LibraryId,
+        command: &LibraryCommand,
+        identity: Option<MutationIdentity>,
+        image: Option<Image>,
+        owner: Option<&ReplicaBinding>,
+        previous: Option<LedgerRow>,
+    ) -> Result<Self, StoreError> {
         let prior = previous
             .map(|row| restore_ledger_row(library, row).map(|(receipt, _)| receipt))
             .transpose()?;
         let base = image.as_ref().map_or(0, |saved| saved.revision);
-        let mut state = restore(library, image, owner.as_ref())?;
+        let mut state = restore(library, image, owner)?;
         let receipt = state.apply_with_prior(command, identity, prior.as_ref())?;
         let receipt_image = receipt.snapshot()?;
         let snapshot = state.snapshot()?;

@@ -345,3 +345,5 @@ fn stale_prepared_edit_cannot_overwrite_another_native_host() -> Result<(), Box<
 }
 
 mod capture_pages;
+
+mod local_cas;
