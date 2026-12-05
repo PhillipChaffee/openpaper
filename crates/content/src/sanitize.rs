@@ -6,6 +6,7 @@ use dom_query::NodeRef;
 fn role(tag: &str) -> Option<Role> {
     Some(match tag {
         "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => Role::Heading(tag.as_bytes()[1] - b'0'),
+        "div" | "section" => Role::Block,
         "p" => Role::Paragraph,
         "ul" | "ol" => Role::List(tag == "ol"),
         "li" => Role::Item,
@@ -101,14 +102,10 @@ impl Node {
                 |url| Self::Image(url, alt.clone(), Origin::ParsedAlt(path.clone())),
             )];
         }
-        if tag == "video" {
-            flags.push(Quality::RemoteVideo);
-            return target("src").map(Self::Video).into_iter().collect();
-        }
         if tag == "br" {
             return vec![Self::Text("\n".into(), Origin::Separator)];
         }
-        let children = node
+        let children: Vec<_> = node
             .children_it(false)
             .enumerate()
             .flat_map(|(index, child)| {
@@ -118,6 +115,20 @@ impl Node {
                 children
             })
             .collect();
+        if tag == "video" {
+            flags.push(Quality::RemoteVideo);
+            let identifier = target("src").or_else(|| {
+                node.children_it(false)
+                    .filter(|child| child.node_name().as_deref() == Some("source"))
+                    .filter_map(|child| child.attr("src"))
+                    .find_map(|raw| NetworkRef::resolve(&raw, base))
+            });
+            return identifier
+                .map(Self::Video)
+                .into_iter()
+                .chain(children)
+                .collect();
+        }
         if tag == "a"
             && let Some(url) = target("href")
         {

@@ -12,13 +12,13 @@ fn extracts_article_without_active_content() {
     let source = Source::new("text/html", original.to_vec(), "fixture");
     let prepared = prepare(source, Policy::default());
     assert_eq!(
-        prepared.reader.text(),
+        prepared.reader().text(),
         "Bee garden\nThe lavender attracts workers before midday.\nCount visits along the sheltered border."
     );
-    assert_eq!(prepared.original.bytes, original);
+    assert_eq!(prepared.original().bytes, original);
     assert_eq!(
-        prepared.reader.identity().to_string(),
-        "6daea763f215d9e70ac9440b1689a7c8930f2b7faf3af84668a7bb71d47c0747"
+        prepared.reader().identity().to_string(),
+        "791da8c3f568f93bbcbd0db796c18b9082eeca24d58e32baa27447c9acc0d6aa"
     );
 }
 
@@ -31,7 +31,7 @@ fn preserves_structure_metadata_and_inert_references() {
         Source::new("text/html", html.as_bytes().to_vec(), "fixture"),
         Policy::default(),
     );
-    let meta = &output.metadata;
+    let meta = output.metadata();
     assert_eq!(
         (
             &*meta.title,
@@ -44,13 +44,16 @@ fn preserves_structure_metadata_and_inert_references() {
         ("T", "A", "S", "D", "ar", "rtl")
     );
     assert!(matches!(
-        output.nodes.first(),
+        output.nodes().first(),
         Some(Node::Group(Role::Heading(3), _))
     ));
-    assert!(output.nodes.iter().any(|node| matches!(node, Node::Image(url, alt, _) if url.as_str()=="https://example.org/i" && alt=="image")));
-    assert_eq!(output.flags, [Quality::PartialThread, Quality::RemoteVideo]);
-    assert!(output.reader.text().contains("literalfallback"));
-    assert!(!output.reader.text().contains("hidden"));
+    assert!(output.nodes().iter().any(|node| matches!(node, Node::Image(url, alt, _) if url.as_str()=="https://example.org/i" && alt=="image")));
+    assert_eq!(
+        output.flags(),
+        [Quality::PartialThread, Quality::RemoteVideo]
+    );
+    assert!(output.reader().text().contains("literalfallback"));
+    assert!(!output.reader().text().contains("hidden"));
 }
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
@@ -65,9 +68,9 @@ fn preserves_original_on_degradation_and_revision_on_correction() {
     ] {
         let source = Source::new(mime, bytes, "fixture");
         let output = prepare(source.clone(), Policy { byte_limit: limit });
-        assert_eq!(output.original, source);
-        assert_eq!(output.flags, [flag]);
-        assert!(output.source_map.is_empty());
+        assert_eq!(output.original(), &source);
+        assert_eq!(output.flags(), [flag]);
+        assert!(output.source_map().is_empty());
     }
     let original = Source::new(
         "TEXT/PLAIN; charset=UTF-8",
@@ -76,15 +79,15 @@ fn preserves_original_on_degradation_and_revision_on_correction() {
     );
     let output = prepare(original.clone(), Policy::default());
     let corrected = output.corrected("edited".into());
-    assert_eq!(output.reader.text(), "🙂e\u{301}\r\n");
-    assert_eq!(corrected.reader.text(), "edited");
-    assert_eq!(corrected.original, original);
-    assert_ne!(corrected.reader.identity(), output.reader.identity());
-    assert!(corrected.source_map.is_empty());
+    assert_eq!(output.reader().text(), "🙂e\u{301}\r\n");
+    assert_eq!(corrected.reader().text(), "edited");
+    assert_eq!(corrected.original(), &original);
+    assert_ne!(corrected.reader().identity(), output.reader().identity());
+    assert!(corrected.source_map().is_empty());
     assert!(
         output
-            .reader
-            .contains(output.source_map[0].canonical_scalars[0])
+            .reader()
+            .contains(output.source_map()[0].canonical_scalars[0])
     );
 }
 
@@ -96,9 +99,9 @@ fn markdown_runs_through_the_same_projection() {
         Source::new("text/markdown", markdown.as_bytes().to_vec(), "fixture"),
         Policy::default(),
     );
-    assert!(output.reader.text().contains("Heading"));
-    assert!(output.reader.text().contains("footnote"));
-    assert!(!output.reader.text().contains("discard"));
+    assert!(output.reader().text().contains("Heading"));
+    assert!(output.reader().text().contains("footnote"));
+    assert!(!output.reader().text().contains("discard"));
 }
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
@@ -114,7 +117,7 @@ fn limits_nested_subtrees() {
         Source::new("text/html", deep.into_bytes(), "fixture"),
         Policy::default(),
     );
-    assert_eq!(output.flags, [Quality::DepthLimit]);
+    assert_eq!(output.flags(), [Quality::DepthLimit]);
 }
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
@@ -132,9 +135,9 @@ fn remote_capture_retains_authorized_text_without_claiming_completeness() -> Res
         let mut source = article.clone();
         source.reference = Some(reference);
         let result = prepare(source, Policy::default());
-        assert_eq!(result.reader.text(), "authorized transcript");
-        assert_ne!(result.reader.identity(), baseline.reader.identity());
-        assert_eq!(result.flags, [flag]);
+        assert_eq!(result.reader().text(), "authorized transcript");
+        assert_ne!(result.reader().identity(), baseline.reader().identity());
+        assert_eq!(result.flags(), [flag]);
         assert!(result.asset_requests().is_empty());
     }
     for url in [
@@ -157,13 +160,16 @@ fn decodes_entities_and_maps_original_bytes_and_parsed_scalars_separately() {
         Source::new("text/html", html.as_bytes().to_vec(), "fixture"),
         Policy::default(),
     );
-    assert_eq!(out.reader.text(), "🙂&A\nb");
+    assert_eq!(out.reader().text(), "🙂&A\nb");
     assert_eq!(out.asset_requests().len(), 1);
-    assert_eq!(out.source_map[0].origins, [Origin::ParsedText(vec![0, 0])]);
-    assert_eq!(out.source_map[1].origins, [Origin::ParsedAlt(vec![0, 1])]);
-    assert_eq!(out.source_map[2].origins, [Origin::Separator]);
+    assert_eq!(
+        out.source_map()[0].origins,
+        [Origin::ParsedText(vec![0, 0])]
+    );
+    assert_eq!(out.source_map()[1].origins, [Origin::ParsedAlt(vec![0, 1])]);
+    assert_eq!(out.source_map()[2].origins, [Origin::Separator]);
     let mut end = 0;
-    for mapping in &out.source_map {
+    for mapping in out.source_map() {
         let bytes = mapping.canonical_scalars[0].encode();
         let mut start_bytes = [0; 8];
         start_bytes.copy_from_slice(&bytes[..8]);
@@ -187,12 +193,12 @@ fn resolves_relative_assets_and_ignores_excluded_article_ancestors() -> Result<(
     );
     src.observed_url = Some(NetworkRef::parse("https://example.org/dir/page").ok_or("base")?);
     let output = prepare(src, Policy::default());
-    assert_eq!(output.reader.text(), "ABC");
+    assert_eq!(output.reader().text(), "ABC");
     assert_eq!(output.asset_requests()[0].as_str(), "https://example.org/a");
     let frames = prepare(
         Source::new("text/html", b"<frameset></frameset>".to_vec(), "browser"),
         Policy::default(),
     );
-    assert!(frames.nodes.is_empty());
+    assert!(frames.nodes().is_empty());
     Ok(())
 }

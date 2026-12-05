@@ -4,49 +4,23 @@ mod document;
 mod html;
 mod mapping;
 mod markdown;
+mod plain;
+mod prepared;
 mod sanitize;
 pub use mapping::{Mapping, Origin};
+pub use prepared::{PreparedRevision, prepare};
 
 pub use document::*;
-use openpaper_core::{document::ReaderRevision, ids::RevisionId};
+use openpaper_core::ids::RevisionId;
 
 #[cfg(all(test, target_arch = "wasm32"))]
 use wasm_bindgen_test as _;
-
-/// Prepares an inert reader view while retaining unsupported or oversized originals.
-#[must_use]
-pub fn prepare(source: Source, policy: Policy) -> PreparedRevision {
-    let mut flags = Vec::new();
-    let (mut nodes, metadata) = extract(&source, policy, &mut flags);
-    if let Some(reference) = &source.reference {
-        match reference {
-            Reference::Video(url) => {
-                flags.push(Quality::RemoteVideo);
-                nodes.push(Node::Video(url.clone()));
-            }
-            Reference::Thread(url) => {
-                flags.push(Quality::PartialThread);
-                nodes = vec![Node::Thread(url.clone(), nodes)];
-            }
-        }
-    }
-    let (text, source_map) = Mapping::canonicalize(&nodes);
-    let reader = ReaderRevision::new(input_identity(&source, policy), text);
-    PreparedRevision {
-        original: source,
-        reader,
-        nodes,
-        metadata,
-        flags,
-        source_map,
-    }
-}
 
 fn input_identity(source: &Source, policy: Policy) -> RevisionId {
     let policy_bytes = policy.byte_limit.to_string();
     let mut digest = Vec::new();
     for part in [
-        b"openpaper-content/1".as_slice(),
+        b"openpaper-content/2".as_slice(),
         source.mime.as_bytes(),
         source.provenance.as_bytes(),
         policy_bytes.as_bytes(),
@@ -73,43 +47,38 @@ fn input_identity(source: &Source, policy: Policy) -> RevisionId {
 }
 
 fn extract(source: &Source, policy: Policy, flags: &mut Vec<Quality>) -> (Vec<Node>, Metadata) {
-    let mut nodes = Vec::new();
-    let mut metadata = Metadata::default();
-    if source.bytes.len() > policy.byte_limit {
-        flags.push(Quality::SizeLimit);
-    } else if let Ok(decoded) = std::str::from_utf8(&source.bytes) {
-        let (mime, parameters) = source.mime.split_once(';').unwrap_or((&source.mime, ""));
-        if parameters
+    let (mime, parameters) = source.mime.split_once(';').unwrap_or((&source.mime, ""));
+    let mime = mime.trim().to_ascii_lowercase();
+    let limitation = if source.bytes.len() > policy.byte_limit {
+        Some(Quality::SizeLimit)
+    } else if !matches!(mime.as_str(), "text/html" | "text/plain" | "text/markdown") {
+        Some(Quality::Unsupported)
+    } else {
+        None
+    };
+    if let Some(reason) = limitation {
+        flags.push(reason);
+        return (Vec::new(), Metadata::default());
+    }
+    let invalid_charset =
+        parameters
             .split(';')
-            .filter_map(|p| p.trim().split_once('='))
+            .filter_map(|p| p.split_once('='))
             .any(|(key, value)| {
                 key.trim().eq_ignore_ascii_case("charset")
                     && !value.trim().trim_matches('"').eq_ignore_ascii_case("utf-8")
-            })
-        {
-            flags.push(Quality::Encoding);
-        } else {
-            match mime.trim().to_ascii_lowercase().as_str() {
-                "text/plain" => nodes.push(Node::Text(
-                    decoded.to_owned(),
-                    Origin::OriginalBytes(0..source.bytes.len()),
-                )),
-                "text/html" => {
-                    (nodes, metadata) =
-                        Metadata::extract(decoded, flags, source.observed_url.as_ref());
-                }
-                "text/markdown" => {
-                    (nodes, metadata) = Metadata::extract(
-                        &Source::markdown_markup(decoded),
-                        flags,
-                        source.observed_url.as_ref(),
-                    );
-                }
-                _ => flags.push(Quality::Unsupported),
-            }
+            });
+    if let Ok(text) = std::str::from_utf8(&source.bytes)
+        && !invalid_charset
+    {
+        let base = source.observed_url.as_ref();
+        match mime.as_str() {
+            "text/html" => Metadata::extract(text, flags, base),
+            "text/markdown" => Metadata::extract(&Source::markdown_markup(text), flags, base),
+            _ => (vec![Node::plain(text)], Metadata::default()),
         }
     } else {
         flags.push(Quality::Encoding);
+        (Vec::new(), Metadata::default())
     }
-    (nodes, metadata)
 }

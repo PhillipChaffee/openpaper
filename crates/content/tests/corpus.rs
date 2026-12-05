@@ -35,7 +35,7 @@ fn supported_corpus_matches_labelled_tokens() -> Result<(), Box<dyn Error>> {
         );
         assert_eq!(
             prepared
-                .reader
+                .reader()
                 .text()
                 .split_whitespace()
                 .collect::<Vec<_>>(),
@@ -44,7 +44,7 @@ fn supported_corpus_matches_labelled_tokens() -> Result<(), Box<dyn Error>> {
         );
         if mime != "text/plain" {
             let mut actual = Vec::new();
-            roles(&prepared.nodes, &mut actual);
+            roles(prepared.nodes(), &mut actual);
             let expected: Vec<_> = entry[4]
                 .as_array()
                 .ok_or("missing labels")?
