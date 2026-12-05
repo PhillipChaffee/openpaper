@@ -4,7 +4,7 @@ set -euo pipefail
 platform=$(uname -s)
 if [[ "$platform" == Linux ]]; then
 	if [[ "$1" != --private-display ]]; then
-		exec xvfb-run -a bash "$0" --private-display "$1"
+		exec xvfb-run -a dbus-run-session -- bash "$0" --private-display "$1"
 	fi
 	shift
 	openbox >/dev/null 2>&1 &
@@ -30,6 +30,7 @@ function run(args) {
 }
 JXA
 else
+	id=''
 	for _ in {1..100}; do
 		windows=$(wmctrl -lp 2>/dev/null || true)
 		id=$(awk -v reader="$reader" '$3 == reader { print $1; exit }' <<<"$windows")
@@ -39,6 +40,12 @@ else
 		fi
 		sleep 0.1
 	done
+	if [[ -z "$id" ]]; then
+		echo "No reader window for PID $reader on display $DISPLAY" >&2
+		wmctrl -m >&2 || true
+		wmctrl -lp >&2 || true
+		exit 1
+	fi
 fi
 for _ in {1..100}; do
 	if ! kill -0 "$reader" 2>/dev/null; then
@@ -47,4 +54,5 @@ for _ in {1..100}; do
 	fi
 	sleep 0.1
 done
+echo "Reader PID $reader did not exit after its normal close request" >&2
 exit 1

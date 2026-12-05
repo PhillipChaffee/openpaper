@@ -15,6 +15,13 @@ fn desktop_window_exits_after_a_normal_close() -> Result<(), Box<dyn std::error:
         command.arg(tests.join("close-window.sh"));
         command
     };
-    assert!(command.arg(executable).status()?.success());
+    command.arg(executable);
+    let mut first = command.spawn()?;
+    // Linux CI runs tests and coverage concurrently on the same desktop session bus.
+    #[cfg(target_os = "linux")]
+    let second = command.status()?;
+    assert!(first.wait()?.success());
+    #[cfg(target_os = "linux")]
+    assert!(second.success());
     Ok(())
 }
