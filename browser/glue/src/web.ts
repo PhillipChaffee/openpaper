@@ -1,0 +1,313 @@
+/// <reference lib="dom" />
+
+import { commitRows, openStore, readCheckpoint } from "./storage";
+import initializeStore, {
+  CapturePlan,
+  prepare_edit,
+  prepare_page,
+} from "../../../target/browser-store/openpaper_browser";
+import type { Wire } from "./generated/wire";
+
+export { initializeStore };
+
+type Mutation = Wire["MutationEnvelopeV1"];
+type Binding = {
+  local: string;
+  remote: Mutation["identity"]["destination"];
+  epoch: string;
+  device: string;
+  incarnation: string;
+  last_sequence: number;
+};
+const initialRevision = 0n;
+type Image = { revision: bigint; bytes: Uint8Array };
+
+/**
+ * Apply a command against the caller-selected library and replica binding.
+ * @param db - Open authoritative database.
+ * @param request - Inputs for the proposed transition.
+ * @param request.library - Local library selected by the caller.
+ * @param request.binding - Replica configuration at the selected checkpoint.
+ * @param request.command - Validated library operation.
+ * @param request.identity - Connected operation identity when bound.
+ * @returns Persisted revision and retry status.
+ */
+export async function applyEdit(
+  db: IDBDatabase,
+  request: {
+    library: string;
+    binding: Binding | null;
+    command: Mutation["command"];
+    identity: Mutation["identity"] | null;
+  },
+) {
+  const { library, binding, command, identity } = request;
+  const scope = ["library", library];
+  const receiptKey = "receipt/" + (identity?.operation ?? "");
+  const { generation, values } = await readCheckpoint(db, scope, [
+    "state",
+    receiptKey,
+  ]);
+  const state = values[0] as Image | undefined;
+  const prior = values[1] as Image | undefined;
+  const edit = prepare_edit(
+    JSON.stringify([library, binding, command, identity]),
+    state?.revision ?? initialRevision,
+    state?.bytes ?? new Uint8Array(),
+    prior?.revision ?? initialRevision,
+    prior?.bytes ?? new Uint8Array(),
+  );
+  try {
+    if (edit.replay) return { revision: edit.revision, replay: true };
+    const rows: [string, unknown][] = [
+      ["state", { revision: edit.revision, bytes: edit.state }],
+      ["binding", edit.binding],
+      [
+        identity ? receiptKey : "local-receipt/" + String(edit.revision),
+        { revision: edit.revision, bytes: edit.receipt },
+      ],
+    ];
+    if (identity) {
+      rows.push([
+        "outbox/" + identity.operation,
+        {
+          destination: identity.destination,
+          hash: edit.hash,
+          bytes: edit.request,
+        },
+      ]);
+    }
+    const committed = await commitRows(db, scope, {
+      expected: generation,
+      rows,
+    });
+    return {
+      revision: edit.revision,
+      replay: false,
+      durability: committed.durability,
+    };
+  } finally {
+    edit.free();
+  }
+}
+
+/**
+ * Request persistent storage and describe local-only data retention.
+ * @param manager - Browser storage capability interface.
+ * @returns Retention message and persistence grant.
+ */
+export async function storageCapability(
+  manager: Partial<Pick<StorageManager, "persist">>,
+) {
+  const persistent = (await manager.persist?.()) ?? false;
+  return {
+    persistent,
+    message: persistent
+      ? "Persistent storage granted. Removing browser data deletes local-only work."
+      : "Browser eviction or data removal can delete local-only work.",
+  };
+}
+
+/**
+ * Advance the cursor and confirmed projection together for the chosen replica.
+ * @param db - Open authoritative database.
+ * @param request - Inputs for the proposed transition.
+ * @param request.binding - Replica configuration at the selected checkpoint.
+ * @param request.expectedCursor - Opaque continuation supplied with the read.
+ * @param request.frame - Original server response bytes.
+ * @returns Committed checkpoint generation.
+ */
+export async function applyPage(
+  db: IDBDatabase,
+  request: {
+    binding: Binding;
+    expectedCursor: string | null;
+    frame: Uint8Array;
+  },
+) {
+  const { binding, expectedCursor, frame } = request;
+  const scope = [
+    "confirmed",
+    binding.local,
+    binding.remote.server,
+    binding.remote.account,
+    binding.remote.library,
+    binding.epoch,
+    binding.device,
+    binding.incarnation,
+  ];
+  const { generation, values } = await readCheckpoint(db, scope, [
+    "state",
+    "cursor",
+  ]);
+  if ((values[1] ?? null) !== expectedCursor) throw new Error("Cursor changed");
+  const state = values[0] as (Image & { position: number }) | undefined;
+  const page = prepare_page(
+    JSON.stringify(binding),
+    state?.revision ?? initialRevision,
+    state?.position ?? 0,
+    state?.bytes ?? new Uint8Array(),
+    frame,
+  );
+  try {
+    return await commitRows(db, scope, {
+      expected: generation,
+      rows: [
+        ["cursor", page.cursor],
+        [
+          "state",
+          {
+            revision: page.revision,
+            position: page.position,
+            bytes: page.state,
+          },
+        ],
+      ],
+    });
+  } finally {
+    page.free();
+  }
+}
+
+type Destination = Wire["CaptureEnvelopeV1"]["destination"];
+/**
+ * Choose the storage namespace from the requested capture destination.
+ * @param destination - Named local or connected library.
+ * @returns Components of its database key.
+ */
+function captureScope(destination: Destination) {
+  return "Local" in destination
+    ? ["library", destination.Local]
+    : [
+        "capture",
+        destination.Connected.server,
+        destination.Connected.account,
+        destination.Connected.library,
+      ];
+}
+
+type Intake = {
+  begin: Uint8Array;
+  hash: string;
+  receipt?: Uint8Array;
+  status: "queued" | "local-intake";
+};
+
+/**
+ * Prepare the inbox edit and receipt that accompany local capture publication.
+ * @param library - Local destination library.
+ * @param item - Inbox item to introduce.
+ * @param state - Previously committed local snapshot.
+ * @returns Inbox projection and receipt records.
+ */
+function localIntakeRows(
+  library: string,
+  item: string,
+  state: Image | undefined,
+) {
+  const edit = prepare_edit(
+    JSON.stringify([library, null, { command: "Add", item }, null]),
+    state?.revision ?? initialRevision,
+    state?.bytes ?? new Uint8Array(),
+    initialRevision,
+    new Uint8Array(),
+  );
+  try {
+    return [
+      ["state", { revision: edit.revision, bytes: edit.state }],
+      [
+        "local-receipt/" + String(edit.revision),
+        { revision: edit.revision, bytes: edit.receipt },
+      ],
+    ] as [string, unknown][];
+  } finally {
+    edit.free();
+  }
+}
+
+/**
+ * Commit verified source blobs and the local intake or connected queue record together.
+ * @param db - Open authoritative database.
+ * @param request - Inputs for the proposed transition.
+ * @param request.destination - Destination selected at capture time.
+ * @param request.begin - Original encoded capture manifest.
+ * @param request.item - Item identity for local intake.
+ * @param request.blobs - Immutable source materials.
+ * @returns Durable intake record for this capture.
+ */
+export async function capture(
+  db: IDBDatabase,
+  request: {
+    destination: Destination;
+    begin: Uint8Array;
+    item: string;
+    blobs: readonly Blob[];
+  },
+) {
+  const { destination, begin, item, blobs } = request;
+  const frozen = begin.slice();
+  const plan = new CapturePlan(frozen, JSON.stringify(destination));
+  try {
+    const scope = captureScope(destination);
+    const captureKey = "capture/" + plan.capture();
+    const { generation, values } = await readCheckpoint(db, scope, [
+      captureKey,
+      "state",
+    ]);
+    const prior = values[0] as Intake | undefined;
+    if (prior) {
+      if (
+        prior.hash !== plan.hash() ||
+        prior.begin.length !== frozen.length ||
+        !prior.begin.every((byte, index) => byte === frozen[index])
+      ) {
+        throw new Error("Capture ID already has a different request");
+      }
+      return prior;
+    }
+    const rows: [string, unknown][] = [];
+    for (const blob of blobs) {
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      const key = plan.verify(bytes);
+      rows.push(["blob/" + key, blob]);
+    }
+    const receipt = plan.finish(item);
+    const intake: Intake = receipt
+      ? { status: "local-intake", receipt, hash: plan.hash(), begin: frozen }
+      : { status: "queued", hash: plan.hash(), begin: frozen };
+    rows.push([captureKey, intake]);
+    if ("Local" in destination) {
+      rows.push(
+        ...localIntakeRows(
+          destination.Local,
+          item,
+          values[1] as Image | undefined,
+        ),
+      );
+    }
+    await commitRows(db, scope, {
+      expected: generation,
+      rows,
+      claim: captureKey,
+    });
+    return intake;
+  } finally {
+    plan.free();
+  }
+}
+
+/** Boot the packaged adapter and expose storage grant and transport availability. */
+export async function bootOffline() {
+  const status = document.querySelector<HTMLOutputElement>("#storage-status");
+  const button = document.querySelector<HTMLButtonElement>("#keep-storage");
+  if (!status || !button) throw new Error("Missing storage controls");
+  await initializeStore();
+  await openStore("openpaper", () => {
+    status.value = "Close the older reader to finish upgrading storage.";
+  });
+  button.onclick = async () => {
+    const capability = await storageCapability(navigator.storage);
+    status.value = capability.message;
+  };
+  await navigator.serviceWorker.register("./sw.js", { type: "module" });
+}
