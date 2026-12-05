@@ -8,7 +8,7 @@ pub mod native;
 mod query;
 pub mod tokenize;
 pub use query::{Cursor, Query};
-use tokenize::{Token, tokens};
+use tokenize::tokens;
 
 /// The searchable fields of one immutable reader revision.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -87,14 +87,13 @@ impl std::fmt::Display for SearchError {
 }
 impl std::error::Error for SearchError {}
 
-/// Tokenized fields for one item.
+/// Size-validated searchable fields of one item.
 #[derive(Debug)]
 pub struct Indexed<'a> {
     document: &'a Document,
-    fields: Vec<(Field, Option<AnnotationId>, Vec<Token>)>,
 }
 
-/// Tokenizes the supplied revision, retaining its scalar coordinates.
+/// Validates the supplied revision for streaming tokenization.
 ///
 /// # Errors
 /// Rejects revisions above the index resource budget.
@@ -111,35 +110,34 @@ pub fn compile(document: &Document) -> Result<Indexed<'_>, SearchError> {
     {
         return Err(SearchError("revision exceeds index budget"));
     }
-    let sources = [
-        (Field::Title, None, &document.title),
-        (Field::Body, None, &document.body),
-    ];
-    let mut fields = Vec::new();
-    let mut remaining = 65_536;
-    for (field, annotation, text) in sources.into_iter().chain(
-        document
-            .notes
-            .iter()
-            .map(|note| (Field::Note, Some(note.annotation), &note.text)),
-    ) {
-        let words: Vec<_> = tokens(text).take(remaining + 1).collect();
-        remaining = remaining
-            .checked_sub(words.len())
-            .ok_or(SearchError("revision exceeds token budget"))?;
-        fields.push((field, annotation, words));
-    }
-    Ok(Indexed { document, fields })
+    Ok(Indexed { document })
 }
 
 impl Indexed<'_> {
-    /// Distinct normalized keys for candidate lookup.
+    fn fields(&self) -> impl Iterator<Item = (Field, Option<AnnotationId>, &str)> {
+        let doc = self.document;
+        [
+            (Field::Title, None, doc.title.as_str()),
+            (Field::Body, None, doc.body.as_str()),
+        ]
+        .into_iter()
+        .chain(
+            doc.notes
+                .iter()
+                .map(|note| (Field::Note, Some(note.annotation), note.text.as_str())),
+        )
+    }
+
+    /// Distinct normalized keys for candidate lookup. Repeated words occupy one entry.
     #[must_use]
-    pub fn terms(&self) -> std::collections::BTreeSet<&str> {
-        self.fields
-            .iter()
-            .flat_map(|(_, _, words)| words.iter().map(|word| word.term.as_str()))
-            .collect()
+    pub fn terms(&self) -> std::collections::BTreeSet<String> {
+        let mut keys = std::collections::BTreeSet::new();
+        for (_, _, text) in self.fields() {
+            for word in tokens(text) {
+                keys.insert(word.term);
+            }
+        }
+        keys
     }
 
     fn occurrences<'a>(
@@ -148,24 +146,26 @@ impl Indexed<'_> {
         phrase: &'a [String],
     ) -> impl Iterator<Item = Occurrence> + 'a {
         use openpaper_core::ids::ScalarOffset;
-        self.fields
-            .iter()
+        self.fields()
             .filter(move |(field, _, _)| scope == Field::Any || *field == scope)
-            .flat_map(move |(field, annotation, words)| {
-                words
-                    .windows(phrase.len())
-                    .filter(move |window| window.iter().map(|word| &word.term).eq(phrase))
-                    .filter_map(move |window| {
-                        let range = ScalarRange::new(
-                            ScalarOffset::new(window.first()?.start),
-                            ScalarOffset::new(window.last()?.end),
-                        )?;
-                        Some(Occurrence {
-                            field: *field,
-                            annotation: *annotation,
-                            range,
-                        })
+            .flat_map(move |(field, annotation, text)| {
+                let mut window = std::collections::VecDeque::with_capacity(phrase.len());
+                tokens(text).filter_map(move |word| {
+                    if window.len() == phrase.len() {
+                        window.pop_front();
+                    }
+                    let end = word.end;
+                    window.push_back(word);
+                    if !window.iter().map(|word| &word.term).eq(phrase) {
+                        return None;
+                    }
+                    let start = window.front()?.start;
+                    Some(Occurrence {
+                        field,
+                        annotation,
+                        range: ScalarRange::new(ScalarOffset::new(start), ScalarOffset::new(end))?,
                     })
+                })
             })
     }
 }

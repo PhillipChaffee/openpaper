@@ -58,7 +58,7 @@ try {
   }));
   await context.setOffline(true);
   const resources = {};
-  for (const phase of ["atomic","dense","fullscan","race"]) {
+  for (const phase of ["legacy","atomic","dense","fullscan","race"]) {
     resources[phase] = await measure(()=>page.evaluate((key)=>globalThis.runSearchProof(key), phase));
   }
   console.log(JSON.stringify(resources));

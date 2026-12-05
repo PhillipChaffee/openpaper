@@ -322,8 +322,65 @@ fn recreated_sqlite_index_rejects_old_writer_and_cursor() -> Result<(), Box<dyn 
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
-fn densely_tokenized_revision_is_bounded() -> Result<(), Box<dyn Error>> {
+fn densely_tokenized_revision_streams_bounded_matches() -> Result<(), Box<dyn Error>> {
     let doc = document(1, "", &"a ".repeat(65537), false)?;
-    assert!(compile(&doc).is_err());
+    let indexed = compile(&doc)?;
+    assert_eq!(indexed.terms().len(), 3);
+    let hit =
+        matches(&indexed, &Query::parse("a", Field::Body, None)?).ok_or("missing dense hit")?;
+    assert_eq!(hit.ranges.len(), 64);
+    assert!(hit.truncated);
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn legacy_large_revision_and_ordinary_match_survive_upgrade_and_rebuild()
+-> Result<(), Box<dyn Error>> {
+    use openpaper_core::ids::PayloadHash;
+    use openpaper_search::native::NativeIndex;
+    let path = std::env::temp_dir().join(format!("openpaper-legacy-{}.db", std::process::id()));
+    let library = "library:11111111-1111-4111-8111-111111111111";
+    let docs = [
+        document(1, "", &("coffee ".repeat(65537) + "after boundary"), false)?,
+        document(2, "", "coffee", false)?,
+    ];
+    let db = rusqlite::Connection::open(&path)?;
+    db.execute_batch("CREATE TABLE generations(library TEXT PRIMARY KEY, version INTEGER NOT NULL);CREATE TABLE docs(library TEXT NOT NULL,item TEXT NOT NULL,data TEXT NOT NULL, UNIQUE(library,item));CREATE VIRTUAL TABLE postings USING fts5(terms, tokenize='ascii');")?;
+    db.execute("INSERT INTO generations VALUES (?1,17)", [library])?;
+    for doc in &docs {
+        db.execute(
+            "INSERT INTO docs VALUES(?1,?2,?3)",
+            rusqlite::params![library, doc.item.to_string(), serde_json::to_string(doc)?],
+        )?;
+        let keys = ["coffee", "after", "boundary"]
+            .map(|term| PayloadHash::of(term.as_bytes()).to_string())
+            .join(" ");
+        db.execute(
+            "INSERT INTO postings(rowid,terms) VALUES(?1,?2)",
+            rusqlite::params![db.last_insert_rowid(), keys],
+        )?;
+    }
+    drop(db);
+    let mut index = NativeIndex::open(&path, library.parse()?)?;
+    let query = Query::parse("coffee", Field::Body, None)?;
+    for rebuild in [false, true] {
+        if rebuild {
+            index.index_revision(&index.generation()?, true, &docs, &[])?;
+        }
+        let page = index.query(&query, None, 1)?;
+        assert_eq!(page.hits[0].item, docs[0].item);
+        assert!(page.hits[0].truncated);
+        let next = index.query(&query, Some(&page.next.ok_or("missing continuation")?), 1)?;
+        assert_eq!(next.hits[0].item, docs[1].item);
+        let tail = index.query(
+            &Query::parse("\"after boundary\"", Field::Body, None)?,
+            None,
+            1,
+        )?;
+        assert_eq!(tail.hits[0].item, docs[0].item);
+    }
+    drop(index);
+    std::fs::remove_file(path)?;
     Ok(())
 }

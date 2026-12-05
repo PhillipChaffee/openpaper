@@ -67,7 +67,7 @@ impl NativeIndex {
         let mut records = Vec::with_capacity(documents.len());
         for doc in documents {
             let compiled = compile(doc)?;
-            let keys: Vec<_> = compiled.terms().into_iter().map(key).collect();
+            let keys: Vec<_> = compiled.terms().iter().map(|term| key(term)).collect();
             records.push((doc.item, serde_json::to_string(doc)?, keys.join(" ")));
         }
         let tx = self

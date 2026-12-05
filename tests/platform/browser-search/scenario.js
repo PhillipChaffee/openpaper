@@ -100,9 +100,40 @@ async function resources(phase) {
   } finally {index.close();}
 }
 
+async function legacyUpgrade() {
+  const {module,doc} = globalThis.searchProof;
+  const scoped = "library:aaaaaaaa-1111-4111-8111-111111111111";
+  const documents=[doc(1,"coffee ".repeat(65537)+"after boundary"),doc(2,"coffee")];
+  await new Promise((resolve,reject)=>{
+    const request=indexedDB.open("openpaper-search-v1/"+scoped,1);
+    request.onupgradeneeded=()=>{
+      const docs=request.result.createObjectStore("docs",{keyPath:"item"});
+      docs.createIndex("terms","terms",{multiEntry:true});
+      for (const source of documents) docs.put({item:JSON.parse(source).item,source,terms:["coffee","after","boundary"]});
+      request.result.createObjectStore("meta").put(17,"generation");
+    };
+    request.onsuccess=()=>{request.result.close();resolve();};
+    request.onerror=()=>reject(request.error);
+  });
+  const index=await module.openSearch(scoped);
+  try {
+    for (const rebuild of [false,true]) {
+      if (rebuild) await index.indexRevision({expected:await index.generation(),rebuild,documents,deleted:[]});
+      const search={text:"coffee",field:"body",limit:1};
+      const first=await index.query(search);
+      const second=await index.query({...search,cursor:first.next});
+      const tail=await index.query({...search,text:'"after boundary"'});
+      if (!JSON.parse(first.hits[0]).truncated ||
+          JSON.parse(second.hits[0]).item !== JSON.parse(documents[1]).item ||
+          JSON.parse(tail.hits[0]).item !== JSON.parse(documents[0]).item) throw Error("Legacy index lost hits");
+    }
+    return {upgraded:true,rebuilt:true};
+  } finally {index.close();}
+}
+
 self.onmessage = async ({ data }) => {
   try {
-    const result = data === "seed" ? await seed() : data === "offline" ? await offline() : await resources(data);
+    const result = data === "seed" ? await seed() : data === "legacy" ? await legacyUpgrade() : data === "offline" ? await offline() : await resources(data);
     self.postMessage({result});
   } catch (error) {
     self.postMessage({error:String(error)});
