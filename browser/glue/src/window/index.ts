@@ -9,3 +9,4 @@ export function sendRange(
 ): void {
   port.postMessage(bytes);
 }
+export { captureSelection } from "../selection";

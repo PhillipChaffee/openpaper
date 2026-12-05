@@ -1,0 +1,61 @@
+// Run with the same Playwright installation as the reader proof.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+
+const root = new URL("../../../", import.meta.url);
+const bindings = new URL("target/selection-browser/", root);
+const ts = createRequire(new URL("browser/glue/package.json", root))("typescript");
+execFileSync("cargo", ["build", "--locked", "-p", "openpaper-content", "--lib", "--release", "--target", "wasm32-unknown-unknown"], {cwd: root, stdio: "inherit"});
+execFileSync("wasm-bindgen", ["--target", "web", "--out-dir", fileURLToPath(bindings), "target/wasm32-unknown-unknown/release/openpaper_content.wasm"], {cwd: root, stdio: "inherit"});
+const html = "<article><!-- origin --><p>é🙂&amp;</p><p>漢字</p><p>漢字</p></article><article><p>漢字</p></article>";
+const files = new Map([
+  ["/", ["text/html; charset=utf-8", html]],
+  ["/selection.js", ["text/javascript", ts.transpileModule(readFileSync(new URL("browser/glue/src/selection.ts", root), "utf8"), {compilerOptions: {target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext}}).outputText]],
+  ["/openpaper_content.js", ["text/javascript", readFileSync(new URL("openpaper_content.js", bindings))]],
+  ["/openpaper_content_bg.wasm", ["application/wasm", readFileSync(new URL("openpaper_content_bg.wasm", bindings))]],
+]);
+const browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH});
+try {
+  const page = await browser.newPage();
+  await page.route("**/*", async (route) => {
+    const url = new URL(route.request().url());
+    const asset = url.origin === "https://reader.test" && files.get(url.pathname);
+    if (!asset) return await route.abort();
+    await route.fulfill({contentType: asset[0], body: asset[1]});
+  });
+  await page.goto("https://reader.test/");
+  const result = await page.evaluate(async (snapshot) => {
+    const {captureSelection} = await import("/selection.js");
+    const wasm = await import("/openpaper_content.js");
+    await wasm.default();
+    const root = document.querySelector("article");
+    const paragraphs = root.querySelectorAll("p");
+    const range = document.createRange();
+    range.setStart(paragraphs[0].firstChild, 2);
+    range.setEnd(paragraphs[1].firstChild, 1);
+    const selection = getSelection();
+    selection.addRange(range);
+    const bytes = new TextEncoder().encode(snapshot);
+    const capture = (points) => wasm.capture_dom_selection(bytes, "proof", points);
+    const first = JSON.parse(captureSelection(root, selection.getRangeAt(0), capture));
+    range.setStart(paragraphs[2], 0);
+    range.setEnd(paragraphs[2], 1);
+    const repeated = JSON.parse(captureSelection(root, range, capture));
+    range.setStart(paragraphs[0].firstChild, 3);
+    let splitRejected = false;
+    try { captureSelection(root, range, capture); } catch { splitRejected = true; }
+    const other = document.querySelectorAll("article")[1];
+    range.selectNodeContents(other.firstChild);
+    let otherRejected = false;
+    try { captureSelection(other, range, capture); } catch { otherRejected = true; }
+    return [otherRejected, first.quote, first.range, repeated.quote, repeated.range, splitRejected];
+  }, html);
+  assert.deepEqual(result, [true, "🙂&\n漢", ["2","6"], "漢字", ["8","10"], true]);
+  console.log(JSON.stringify({engine:browser.version(), cases:result}));
+} finally {
+  await browser.close();
+}

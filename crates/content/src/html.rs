@@ -8,6 +8,7 @@ impl Metadata {
         raw: &str,
         flags: &mut Vec<Quality>,
         base: Option<&NetworkRef>,
+        root_path: &mut Option<Vec<usize>>,
     ) -> (Vec<Node>, Self) {
         let document = Document::from(raw);
         let attr = |sel, name| {
@@ -32,6 +33,21 @@ impl Metadata {
                 .iter()
                 .find(|root| !root.ancestors_it(None).any(Node::excluded))
             {
+                let mut path = Vec::new();
+                let mut elem = *root;
+                while elem.node_name().as_deref() != Some("html") {
+                    let Some(parent) = elem.parent() else {
+                        break;
+                    };
+                    let siblings = std::iter::successors(
+                        elem.prev_sibling(),
+                        dom_query::NodeRef::prev_sibling,
+                    );
+                    path.push(siblings.count());
+                    elem = parent;
+                }
+                path.reverse();
+                *root_path = Some(path);
                 return (Node::project(*root, flags, &mut Vec::new(), base), meta);
             }
         }

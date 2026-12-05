@@ -2731,8 +2731,10 @@ dependencies = [
  "dom_query",
  "openpaper-core",
  "pulldown-cmark",
+ "serde",
  "serde_json",
  "url",
+ "wasm-bindgen",
  "wasm-bindgen-test",
 ]
 
