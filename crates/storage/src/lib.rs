@@ -1,12 +1,24 @@
 //! Native single-host durable intake.
 mod blobs;
+mod manifest;
 mod sqlite;
+
+#[derive(Clone)]
+struct Manifest {
+    envelope: openpaper_core::wire::CaptureEnvelopeV1,
+    names:
+        Result<Vec<Option<openpaper_content::NetworkRef>>, openpaper_core::policy::ContractError>,
+}
+
 pub use blobs::VerifiedBlob;
 pub use sqlite::{CaptureRecord, ConfirmedCheckpoint, Store};
 
 /// Failures prevent the store from acknowledging an intake.
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
+    /// The remote origin requires authorized browser acquisition.
+    #[error("origin requires authorized browser capture")]
+    LoginRequired,
     /// The filesystem could not complete an operation.
     #[error(transparent)]
     File(#[from] std::io::Error),
@@ -62,3 +74,11 @@ impl CaptureState {
         }
     }
 }
+
+mod publication;
+pub use publication::{
+    AcquisitionStatus, Asset, Extraction, OfflineReader, PreservedResource, PublicationFiles,
+    ReaderProjection,
+};
+
+mod acquisition;

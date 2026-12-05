@@ -47,7 +47,7 @@ impl Default for Policy {
 }
 
 /// An extraction limitation that affects the returned view.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Quality {
     /// Capture exceeds the configured limit.
     SizeLimit,
@@ -64,7 +64,7 @@ pub enum Quality {
 }
 
 /// Inert document metadata.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Default, Clone, PartialEq, Eq)]
 pub struct Metadata {
     /// Document title.
     pub title: String,
@@ -81,8 +81,16 @@ pub struct Metadata {
 }
 
 /// Independently validated HTTP or HTTPS network reference.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "String")]
 pub struct NetworkRef(String);
+
+impl TryFrom<String> for NetworkRef {
+    type Error = &'static str;
+    fn try_from(raw: String) -> Result<Self, Self::Error> {
+        Self::parse(&raw).ok_or("invalid network reference")
+    }
+}
 
 impl NetworkRef {
     /// Validates an absolute network reference and excludes embedded credentials.
@@ -121,7 +129,7 @@ pub enum Reference {
 }
 
 /// Semantic structure surviving extraction.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
     /// Generic block containing flow content.
     Block,
@@ -152,7 +160,7 @@ pub enum Role {
 }
 
 /// Safe reader content. Text is always literal.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
 pub enum Node {
     /// Literal Unicode content.
     Text(String, Origin),
