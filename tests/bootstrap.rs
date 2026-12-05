@@ -1,5 +1,9 @@
 //! Scalar range fixtures shared with browser transport tests.
 
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "bootstrap/fixture_audit.rs"]
+mod fixture_audit;
+
 use openpaper_core::ScalarRange;
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]

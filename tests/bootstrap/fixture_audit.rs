@@ -1,5 +1,4 @@
 //! Reference register and extraction fixture contracts.
-#![cfg(not(target_arch = "wasm32"))]
 
 use csv::StringRecord;
 use serde_json::Value;
@@ -47,6 +46,25 @@ fn anchor(record: &Value) -> Option<bool> {
     )
 }
 
+fn valid_fixture(root: &Path, path: &Path, category: &str, record: &Value) -> Result<bool> {
+    let expected_language = if path
+        .to_str()
+        .is_some_and(|key| key.ends_with("-mixed.html"))
+    {
+        "en-ar"
+    } else {
+        "en"
+    };
+    if path.parent() != Some(Path::new(category))
+        || !matches!(category, "html" | "markdown" | "plain" | "pdf" | "scan")
+        || record["language"].as_str() != Some(expected_language)
+        || anchor(record) != Some(true)
+    {
+        return Ok(false);
+    }
+    Ok(format!("{:x}", Sha256::digest(fs::read(root.join(path))?)) == record["sha256"])
+}
+
 fn corpus(records: &[Value], rights: &[StringRecord]) -> Result<bool> {
     let root = Path::new("tests/fixtures");
     let mut inventory = BTreeSet::new();
@@ -56,20 +74,7 @@ fn corpus(records: &[Value], rights: &[StringRecord]) -> Result<bool> {
         let key = record["path"].as_str().ok_or("missing path")?;
         let category = record["category"].as_str().ok_or("missing category")?;
         let path = Path::new(key);
-        let expected_language = if key.ends_with("-mixed.html") {
-            "en-ar"
-        } else {
-            "en"
-        };
-        if path.parent() != Some(Path::new(category))
-            || !inventory.insert(key)
-            || !matches!(category, "html" | "markdown" | "plain" | "pdf" | "scan")
-            || record["language"].as_str() != Some(expected_language)
-            || anchor(record) != Some(true)
-        {
-            return Ok(false);
-        }
-        if format!("{:x}", Sha256::digest(fs::read(root.join(path))?)) != record["sha256"] {
+        if !inventory.insert(key) || !valid_fixture(root, path, category, record)? {
             return Ok(false);
         }
         *classes.entry(category).or_insert(0) += 1;
