@@ -2,7 +2,9 @@
 mod blobs;
 mod sqlite;
 pub use blobs::VerifiedBlob;
-pub use sqlite::{CaptureRecord, ConfirmedCheckpoint, Store};
+pub use sqlite::{
+    CaptureMetadata, CapturePages, CaptureRecord, ConfirmedCheckpoint, OriginalAvailability, Store,
+};
 
 /// Failures prevent the store from acknowledging an intake.
 #[derive(Debug, thiserror::Error)]
@@ -31,6 +33,12 @@ pub enum StoreError {
     /// The worker stopped before returning a result.
     #[error("database worker unavailable")]
     Worker,
+    /// A capture traversal expired. Start a fresh traversal to observe current data.
+    #[error("capture snapshot expired")]
+    SnapshotExpired,
+    /// All native capture snapshot slots are in use.
+    #[error("capture snapshot limit reached")]
+    SnapshotLimit,
     /// Database release or schema cannot provide the required guarantees.
     #[error("unsupported SQLite version or database schema")]
     Unsupported,
@@ -52,6 +60,17 @@ pub enum CaptureState {
 }
 
 impl CaptureState {
+    fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "queued" => Some(Self::Queued),
+            "processing" => Some(Self::Processing),
+            "partial" => Some(Self::Partial),
+            "ready" => Some(Self::Ready),
+            "error" => Some(Self::Error),
+            _ => None,
+        }
+    }
+
     const fn name(self) -> &'static str {
         match self {
             Self::Queued => "queued",

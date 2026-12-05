@@ -343,3 +343,5 @@ fn stale_prepared_edit_cannot_overwrite_another_native_host() -> Result<(), Box<
     assert_eq!(first.library_state(local)?.order(), &[winner]);
     Ok(())
 }
+
+mod capture_pages;
