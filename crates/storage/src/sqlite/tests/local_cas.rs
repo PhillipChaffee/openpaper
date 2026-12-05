@@ -132,3 +132,27 @@ fn failed_database_authorization_never_acknowledges_or_spends_an_identity() -> R
     }
     Ok(())
 }
+
+#[test]
+fn corrupt_scope_blocks_all_history_including_absent_keys_and_capacity() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let store = Store::open(dir.path())?;
+    let lib = LIBRARY.parse()?;
+    let history = store.commit_local_v1(lib, FRAME)?;
+    store.query(|db| {
+        db.execute("INSERT INTO bindings VALUES(?1,x'00',0)", [LIBRARY])?;
+        Ok(())
+    })?;
+    assert!(store.lookup_local_v1(lib, history.operation).is_err());
+    assert!(
+        store
+            .lookup_local_v1(
+                lib,
+                "local-operation:44444444-4444-4444-8444-444444444444".parse()?
+            )
+            .is_err()
+    );
+    assert!(store.local_v1_capacity(lib).is_err());
+    assert!(store.commit_local_v1(lib, FRAME).is_err());
+    Ok(())
+}

@@ -170,6 +170,11 @@ fn history_cross_checks_ordinary_command_and_validates_extension() -> Result<()>
         "UPDATE local_v1_receipts SET after=after+1",
         "UPDATE local_v1_receipts SET before=3",
         "UPDATE local_v1_receipts SET frame=x'00'",
+        "UPDATE local_v1_receipts SET frame=zeroblob(262145)",
+        "UPDATE local_v1_receipts SET digest=x''",
+        "UPDATE commands SET receipt=zeroblob(3145729)",
+        "UPDATE commands SET command=zeroblob(262145)",
+        "UPDATE commands SET command=CAST(replace(CAST(command AS TEXT),'33333333-','33333334-') AS BLOB)",
         "UPDATE commands SET command=x'00'",
         "UPDATE commands SET receipt=x'00'",
         "UPDATE commands SET pending=1",
@@ -273,11 +278,47 @@ fn revision_exhaustion_and_inconsistent_image_reject_atomically() -> Result<()> 
             openpaper_core::policy::ContractError::Exhausted
         ))
     ));
+    db.execute(
+        "UPDATE optimistic SET revision=1,image=zeroblob(67108865)",
+        [],
+    )?;
+    assert!(matches!(
+        store.commit_local_v1(lib, &next_frame()?),
+        Err(StoreError::Contract(
+            openpaper_core::policy::ContractError::TooLarge
+        ))
+    ));
     db.execute("UPDATE optimistic SET revision=1,image=x'00'", [])?;
     assert!(matches!(
         store.commit_local_v1(lib, &next_frame()?),
         Err(StoreError::Contract(_))
     ));
     assert_eq!(store.local_v1_capacity(lib)?.slots, 16_383);
+    Ok(())
+}
+
+#[test]
+fn ordinary_inverse_replays_after_an_intervening_edit() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let store = Store::open(dir.path())?;
+    let lib = LIB.parse()?;
+    store.commit_local_v1(lib, FRAME)?;
+    let mut change: serde_json::Value = serde_json::from_slice(&next_frame()?)?;
+    change["command"] = serde_json::json!({"command":"SetLifecycle","items":["item:33333333-3333-4333-8333-333333333333"],"lifecycle":"Archived"});
+    store.commit_local_v1(lib, &serde_json::to_vec(&change)?)?;
+    change["operation"] = serde_json::json!("local-operation:44444444-4444-4444-8444-444444444444");
+    change["expected"] = serde_json::json!("2");
+    change["command"]["lifecycle"] = serde_json::json!("Inbox");
+    let inverse = serde_json::to_vec(&change)?;
+    let receipt = store.commit_local_v1(lib, &inverse)?;
+    let item = "item:55555555-5555-4555-8555-555555555555".parse()?;
+    let later = store.commit_intent(
+        lib,
+        openpaper_core::library::LibraryCommand::Add { item },
+        None,
+    )?;
+    assert_eq!(later.revision, 4);
+    assert_eq!(store.commit_local_v1(lib, &inverse)?, receipt);
+    assert_eq!(receipt.after, 3);
     Ok(())
 }

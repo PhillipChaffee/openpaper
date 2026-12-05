@@ -141,12 +141,19 @@ struct Image {
 fn read_image(db: &Connection, library: LibraryId) -> Result<Option<Image>, StoreError> {
     let saved = db
         .query_row(
-            "SELECT revision,image FROM optimistic WHERE library=?1",
+            "SELECT revision,CASE WHEN length(image)<=67108864 THEN image END FROM optimistic WHERE library=?1",
             [library.to_string()],
-            |row| <(i64, Vec<u8>)>::try_from(row),
+            |row| <(i64, Option<Vec<u8>>)>::try_from(row),
         )
         .optional()?;
-    Ok(saved.map(|(revision, bytes)| Image { revision, bytes }))
+    saved
+        .map(|(revision, bytes)| {
+            Ok(Image {
+                revision,
+                bytes: bytes.ok_or(ContractError::TooLarge)?,
+            })
+        })
+        .transpose()
 }
 
 fn restore(

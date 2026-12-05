@@ -171,6 +171,69 @@ fn history(
     )))
 }
 
+fn commit(
+    tx: &rusqlite::Transaction<'_>,
+    library: LibraryId,
+    bytes: &[u8],
+) -> Result<LocalReceipt, StoreError> {
+    let (frame, operation, before) = Frame::decode(bytes)?;
+    if library != frame.library {
+        return Err(ContractError::ForeignLibrary.into());
+    }
+    let owner = binding(tx, library)?;
+    if !schema(tx)? {
+        tx.execute_batch(TABLE)?;
+    }
+    if let Some((prior, receipt)) = history(tx, library, operation)? {
+        if prior != bytes {
+            return Err(StoreError::ReusedIdentity);
+        }
+        return Ok(receipt);
+    }
+    if owner.is_some() {
+        return Err(StoreError::Bound);
+    }
+    if revision(tx, library)? != before {
+        return Err(StoreError::Concurrent);
+    }
+    let after = before.checked_add(1).ok_or(ContractError::Exhausted)?;
+    let capacity = remaining(tx, library)?;
+    if capacity.slots == 0
+        || i64::try_from(bytes.len()).map_err(|_| StoreError::FrameSize)? > capacity.bytes
+    {
+        return Err(StoreError::ReceiptCapacity);
+    }
+    let edit = Prepared::from_inputs(
+        library,
+        &frame.command,
+        None,
+        read_image(tx, library)?,
+        None,
+        None,
+    )?;
+    if i64::try_from(edit.receipt.revision).ok() != Some(after) {
+        return Err(StoreError::Corrupt);
+    }
+    edit.save(tx)?;
+    tx.execute(
+        "INSERT INTO main.local_v1_receipts VALUES(?1,?2,?3,?4,?5,?6)",
+        params![
+            library.to_string(),
+            operation.to_string(),
+            bytes,
+            &Sha256::digest(bytes)[..],
+            before,
+            after
+        ],
+    )?;
+    Ok(LocalReceipt {
+        library,
+        operation,
+        before,
+        after,
+    })
+}
+
 impl Store {
     /// Commits one exact local V1 frame for a library independently authorized by the native caller.
     /// The caller must maintain that authority throughout this call.
@@ -189,64 +252,9 @@ impl Store {
         let bytes = frame.to_owned();
         self.query(move |db| {
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let (frame, operation, before) = Frame::decode(&bytes)?;
-            if library != frame.library {
-                return Err(ContractError::ForeignLibrary.into());
-            }
-            let owner = binding(&tx, library)?;
-            if !schema(&tx)? {
-                tx.execute_batch(TABLE)?;
-            }
-            if let Some((prior, receipt)) = history(&tx, library, operation)? {
-                if prior != bytes {
-                    return Err(StoreError::ReusedIdentity);
-                }
-                tx.commit()?;
-                return Ok(receipt);
-            }
-            if owner.is_some() {
-                return Err(StoreError::Bound);
-            }
-            if revision(&tx, library)? != before {
-                return Err(StoreError::Concurrent);
-            }
-            let after = before.checked_add(1).ok_or(ContractError::Exhausted)?;
-            let capacity = remaining(&tx, library)?;
-            if capacity.slots == 0
-                || i64::try_from(bytes.len()).map_err(|_| StoreError::FrameSize)? > capacity.bytes
-            {
-                return Err(StoreError::ReceiptCapacity);
-            }
-            let edit = Prepared::from_inputs(
-                library,
-                &frame.command,
-                None,
-                read_image(&tx, library)?,
-                None,
-                None,
-            )?;
-            if i64::try_from(edit.receipt.revision).ok() != Some(after) {
-                return Err(StoreError::Corrupt);
-            }
-            edit.save(&tx)?;
-            tx.execute(
-                "INSERT INTO main.local_v1_receipts VALUES(?1,?2,?3,?4,?5,?6)",
-                params![
-                    library.to_string(),
-                    operation.to_string(),
-                    bytes,
-                    &Sha256::digest(&bytes)[..],
-                    before,
-                    after
-                ],
-            )?;
+            let receipt = commit(&tx, library, &bytes)?;
             tx.commit()?;
-            Ok(LocalReceipt {
-                library,
-                operation,
-                before,
-                after,
-            })
+            Ok(receipt)
         })
     }
 
