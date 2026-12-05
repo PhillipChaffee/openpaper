@@ -5,15 +5,16 @@
   "type": "module",
   "scripts": {
     "format:check": "prettier --check .",
-    "preknip": "node ../../tests/contracts/build-wire.mjs",
+    "preknip": "node ../../tests/contracts/build-wire.mjs && node ../../tests/contracts/build-wire.mjs search",
     "knip": "knip",
-    "prelint": "node ../../tests/contracts/build-wire.mjs",
+    "prelint": "node ../../tests/contracts/build-wire.mjs && node ../../tests/contracts/build-wire.mjs search",
     "lint": "eslint .",
     "lint:graph": "depcruise --validate .dependency-cruiser.cjs src",
     "lint:lockfile": "lockfile-lint -p package-lock.json -t npm -a registry.npmjs.org -o \"https:\" -n -i -e false",
-    "pretest": "node ../../tests/contracts/build-wire.mjs",
+    "pretest": "node ../../tests/contracts/build-wire.mjs && node ../../tests/contracts/build-wire.mjs search",
     "test": "vitest run --coverage",
-    "pretypecheck": "node ../../tests/contracts/build-wire.mjs && node ../../tests/contracts/generate-wire.mjs --check",
+    "test:browser-search": "node ../../tests/contracts/build-wire.mjs search && node ../../tests/platform/browser-search/proof.mjs",
+    "pretypecheck": "node ../../tests/contracts/build-wire.mjs && node ../../tests/contracts/build-wire.mjs search && node ../../tests/contracts/generate-wire.mjs --check",
     "typecheck": "tsc --noEmit -p . && tsc --noEmit -p src/window && tsc --noEmit -p src/worker"
   },
   "engines": {
@@ -27,6 +28,7 @@
     "eslint": "10.10.0",
     "eslint-plugin-jsdoc": "64.3.8",
     "eslint-plugin-sonarjs": "4.2.1",
+    "fake-indexeddb": "6.2.9",
     "knip": "6.35.1",
     "lockfile-lint": "5.0.1",
     "prettier": "3.9.6",
