@@ -1,5 +1,11 @@
 //! Account-free local library transitions.
 
+mod confirmed;
+mod image;
+mod receipt;
+mod snapshot;
+pub use confirmed::ConfirmedProjection;
+
 use crate::{
     ids::{FolderId, ItemId, LibraryId, MembershipId, TagId},
     policy::{ContractError, SchemaVersion},
@@ -90,6 +96,7 @@ fn decode_targets<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<Vec<It
 /// Durable store receipt after the proposed local edit is committed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandReceipt {
+    library: LibraryId,
     /// Store revision to commit with the edit.
     pub revision: u64,
     /// Outbox record when the library is connected.
@@ -135,6 +142,8 @@ pub struct LibraryState {
     revision: u64,
     spent_memberships: HashSet<MembershipId>,
     operations: HashMap<crate::ids::OperationId, CommandReceipt>,
+    external_receipts: bool,
+    versions: HashMap<(crate::wire::FieldTarget, crate::wire::Field), u32>,
     items: HashMap<ItemId, Item>,
     folders: HashSet<FolderId>,
     tags: HashSet<TagId>,
@@ -151,6 +160,8 @@ impl LibraryState {
             revision: 0,
             spent_memberships: HashSet::new(),
             operations: HashMap::new(),
+            external_receipts: false,
+            versions: HashMap::new(),
             items: HashMap::new(),
             folders: HashSet::new(),
             tags: HashSet::new(),
@@ -171,6 +182,34 @@ impl LibraryState {
         }
         self.binding = Some(binding);
         Ok(())
+    }
+
+    /// Current materialized local revision, used for transaction compare-and-set.
+    #[must_use]
+    pub const fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Complete reconciled binding and last allocated local outbox sequence.
+    #[must_use]
+    pub const fn binding(&self) -> Option<&crate::wire::ReplicaBinding> {
+        self.binding.as_ref()
+    }
+
+    /// Identity of the local library that owns this projection.
+    #[must_use]
+    pub const fn library_id(&self) -> LibraryId {
+        self.library
+    }
+
+    /// Last confirmed revision for an entity field.
+    #[must_use]
+    pub fn field_revision(
+        &self,
+        target: &crate::wire::FieldTarget,
+        field: &crate::wire::Field,
+    ) -> Option<u32> {
+        self.versions.get(&(target.clone(), field.clone())).copied()
     }
 
     /// Reads the lifecycle of an existing item.
@@ -208,10 +247,30 @@ impl LibraryState {
         command: &LibraryCommand,
         remote: Option<MutationIdentity>,
     ) -> Result<CommandReceipt, ContractError> {
-        let revision = self
-            .revision
-            .checked_add(1)
-            .ok_or(ContractError::Exhausted)?;
+        if self.external_receipts && remote.is_some() {
+            return Err(ContractError::ReceiptLookupRequired);
+        }
+        self.apply_with_prior(command, remote, None)
+    }
+
+    /// Applies an edit after the store looked up its scoped operation ID in the same transaction.
+    ///
+    /// # Errors
+    /// Rejects stale, foreign, or changed prior receipts before editing the projection.
+    pub fn apply_with_prior(
+        &mut self,
+        command: &LibraryCommand,
+        remote: Option<MutationIdentity>,
+        prior: Option<&CommandReceipt>,
+    ) -> Result<CommandReceipt, ContractError> {
+        if prior.is_some_and(|receipt| {
+            receipt.library != self.library || receipt.revision > self.revision
+        }) {
+            return Err(ContractError::InvalidState);
+        }
+        if remote.is_none() && prior.is_some() {
+            return Err(ContractError::InvalidState);
+        }
         let outbox = match (&self.binding, remote) {
             (None, None) => None,
             (Some(binding), Some(identity)) => {
@@ -223,7 +282,15 @@ impl LibraryState {
                     payload: WirePayload::Mutation(envelope.clone()),
                 };
                 let request = frame.encode()?;
-                if let Some(prior) = self.operations.get(&envelope.identity.operation) {
+                if let Some(prior) =
+                    prior.or_else(|| self.operations.get(&envelope.identity.operation))
+                {
+                    if prior
+                        .mutation()
+                        .is_some_and(|old| old.identity.sequence > binding.last_sequence)
+                    {
+                        return Err(ContractError::InvalidState);
+                    }
                     prior
                         .encoded_request()
                         .ok_or(ContractError::InvalidState)?
@@ -237,12 +304,22 @@ impl LibraryState {
             }
             _ => return Err(ContractError::InvalidState),
         };
+        let revision = self
+            .revision
+            .checked_add(1)
+            .ok_or(ContractError::Exhausted)?;
         self.edit(command)?;
-        let receipt = CommandReceipt { revision, outbox };
+        let receipt = CommandReceipt {
+            library: self.library,
+            revision,
+            outbox,
+        };
         if let (Some(binding), Some(envelope)) = (&mut self.binding, receipt.mutation()) {
             binding.last_sequence = envelope.identity.sequence;
-            self.operations
-                .insert(envelope.identity.operation, receipt.clone());
+            if !self.external_receipts {
+                self.operations
+                    .insert(envelope.identity.operation, receipt.clone());
+            }
         }
         self.revision = revision;
         Ok(receipt)

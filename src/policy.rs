@@ -117,6 +117,8 @@ pub enum ContractError {
     InvalidState,
     /// The operation does not belong to the active library.
     ForeignLibrary,
+    /// A restored connected projection requires the durable operation-ID lookup.
+    ReceiptLookupRequired,
     /// A monotonically allocated revision or sequence is exhausted.
     Exhausted,
 }

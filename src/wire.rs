@@ -78,7 +78,7 @@ pub fn decode_frame_json(bytes: &[u8]) -> Option<String> {
 }
 
 /// Independently versioned library field.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub enum Field {
     /// Inbox, archive, or trash.
@@ -200,7 +200,7 @@ pub enum CaptureMessageV1 {
 }
 
 /// Entity whose field revision is the basis of a command.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 pub enum FieldTarget {
     /// Field on an individual item.
     Item(ItemId),
@@ -225,7 +225,8 @@ pub struct FieldRevision {
 }
 
 /// Accepted mapping after local/connected library reconciliation.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ReplicaBinding {
     /// Local library whose content was reconciled.
     pub local: LibraryId,
@@ -365,7 +366,7 @@ pub struct CaptureReceiptV1 {
     pub version: SchemaVersion,
     /// Capture identity.
     pub capture: CaptureId,
-    /// Original payload digest.
+    /// SHA-256 of the entire original encoded Begin frame, including destination and manifest.
     pub payload_hash: PayloadHash,
     /// Committed inbox item.
     pub item: ItemId,
