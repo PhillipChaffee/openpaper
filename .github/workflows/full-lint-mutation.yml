@@ -9,6 +9,6 @@ on:
 
 jobs:
   full-lint:
-    uses: PhillipChaffee/full-lint/.github/workflows/rust-mutation.yml@99fd5562da923b3550b652f5c64c7888bf100c0b
+    uses: PhillipChaffee/full-lint/.github/workflows/rust-mutation.yml@86d4cbc73b139ffe6922c021d3c390236895f56b
     with:
       apt-packages: libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth wmctrl openbox dbus-daemon xdotool x11-utils libglib2.0-bin
