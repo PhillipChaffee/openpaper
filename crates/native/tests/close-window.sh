@@ -1,12 +1,26 @@
 #!/usr/bin/env bash
 # Start the real desktop executable, then close only its process or X11 window.
 set -euo pipefail
+report_linux_state() {
+	echo "Private X11 display $DISPLAY after ${SECONDS}s; reader PID $reader, Openbox PID $manager" >&2
+	ps -o pid,ppid,stat,etime,time,wchan:24,comm -p "$reader,$manager" --ppid "$reader" >&2 || true
+	echo "Desktop portal session-bus ownership:" >&2
+	gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
+		--method org.freedesktop.DBus.NameHasOwner org.freedesktop.portal.Desktop >&2 || true
+	wmctrl -m | awk '/^Name:/ { print "Window manager:", $2 }' >&2 || true
+	wmctrl -lp | awk '{ print "Managed window:", $1, "PID:", $3 }' >&2 || true
+	# Search the private display for reader-owned windows, including unmapped ones.
+	xdotool search --pid "$reader" | awk '{ print "Reader X window:", $1 }' >&2 || true
+}
+
 platform=$(uname -s)
 if [[ "$platform" == Linux ]]; then
 	if [[ "$1" != --private-display ]]; then
+		export GDK_BACKEND=x11
 		exec xvfb-run -a dbus-run-session -- bash "$0" --private-display "$1"
 	fi
 	shift
+	xdotool getdisplaygeometry >/dev/null
 	openbox >/dev/null 2>&1 &
 	manager=$!
 fi
@@ -32,6 +46,13 @@ JXA
 else
 	id=''
 	for _ in {1..100}; do
+		if ! kill -0 "$reader" 2>/dev/null; then
+			status=0
+			wait "$reader" || status=$?
+			echo "Reader PID $reader exited with status $status before mapping a window" >&2
+			report_linux_state
+			exit 1
+		fi
 		windows=$(wmctrl -lp 2>/dev/null || true)
 		id=$(awk -v reader="$reader" '$3 == reader { print $1; exit }' <<<"$windows")
 		if [[ -n "$id" ]]; then
@@ -42,8 +63,7 @@ else
 	done
 	if [[ -z "$id" ]]; then
 		echo "No reader window for PID $reader on display $DISPLAY" >&2
-		wmctrl -m >&2 || true
-		wmctrl -lp >&2 || true
+		report_linux_state
 		exit 1
 	fi
 fi
@@ -54,5 +74,6 @@ for _ in {1..100}; do
 	fi
 	sleep 0.1
 done
+if [[ "$platform" == Linux ]]; then report_linux_state; fi
 echo "Reader PID $reader did not exit after its normal close request" >&2
 exit 1
