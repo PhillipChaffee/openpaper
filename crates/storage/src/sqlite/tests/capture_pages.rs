@@ -176,7 +176,7 @@ fn malformed_v1_rows_are_reported_independently() -> Result<(), Box<dyn Error>> 
             UPDATE captures SET state='bad' WHERE rowid=8;
             UPDATE captures SET state='long bad state' WHERE rowid=9;
             UPDATE captures SET receipt=CAST(json_set(CAST(receipt AS TEXT),'$.capture',(SELECT capture FROM captures WHERE rowid=1)) AS BLOB) WHERE rowid=10;")?;
-        for (index, bytes) in [(11,b"unparseable".as_slice()), (12,include_str!("../../../../../tests/fixtures/wire/valid.ndjson")
+        for (index, bytes) in [(11,b"invalid JSON".as_slice()), (12,include_str!("../../../../../tests/fixtures/wire/valid.ndjson")
             .lines().find(|line| line.contains("\"Capabilities\":")).ok_or(StoreError::Corrupt)?.as_bytes())] {
             let raw = EncodedRequest::new(bytes.to_vec());
             db.execute("UPDATE captures SET manifest=?1,digest=?2 WHERE rowid=?3", params![raw.bytes(),raw.hash().to_string(),index])?;
