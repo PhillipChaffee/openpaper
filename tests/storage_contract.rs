@@ -20,7 +20,7 @@ fn local_snapshot_and_receipt_reopen_without_a_journal() -> Result {
     let bytes = state.snapshot()?;
     assert_eq!(
         openpaper_core::ids::PayloadHash::of(&bytes).to_string(),
-        "e41bf8e32d08e8480a78eb2eeb0cce1bc50b8da274aeee553241b778210e1d5b"
+        "a46a5b1f165393ca7ab5852467bb1e70d4d262873367553e434e4dd7a911b303"
     );
     let restored = LibraryState::restore_at(library, 1, None, &bytes)?;
     assert_eq!(restored.order(), &[item]);
@@ -34,7 +34,7 @@ fn local_snapshot_and_receipt_reopen_without_a_journal() -> Result {
     let saved = receipt.snapshot()?;
     assert_eq!(
         openpaper_core::ids::PayloadHash::of(&saved).to_string(),
-        "5bed5ccad64c0ce5a1741d49a9cf42b40a9040113b3da0949e4ba680961c081b"
+        "a720fa1e56302e5a7d07f522fb64bf666ed7a56e6d510b5246161c82aa452327"
     );
     assert_eq!(CommandReceipt::restore(library, &saved)?, receipt);
     assert!(CommandReceipt::restore(foreign, &saved).is_err());

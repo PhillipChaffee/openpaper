@@ -127,3 +127,37 @@ fn invalid_page_rolls_back_all_earlier_effects_and_versions() -> TestResult {
     assert_eq!(projection.snapshot()?, initial);
     Ok(())
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn relabeling_an_empty_bound_image_fails_integrity() -> TestResult {
+    let binding = binding(&mutation()?)?;
+    let mut local = LibraryState::new(binding.local);
+    local.bind(binding.clone())?;
+    let mut image = local.snapshot()?;
+    image[..4].copy_from_slice(b"OPC1");
+    assert_eq!(
+        ConfirmedProjection::restore_at(binding.local, 0, &binding, 0, &image).err(),
+        Some(openpaper_core::policy::ContractError::ChangedPayload)
+    );
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn rejects_unreachable_checkpoints_even_when_transaction_headers_match() -> TestResult {
+    let binding = binding(&mutation()?)?;
+    let image = ConfirmedProjection::new(binding.local, binding.clone())?.snapshot()?;
+    for (revision, position) in [(1, 0), (0, 1), (3, 2), (u64::MAX, u32::MAX)] {
+        let changed = rewrite(&image, |v| {
+            v["revision"] = json!(revision);
+            v["position"] = json!(position);
+        })?;
+        assert_eq!(
+            ConfirmedProjection::restore_at(binding.local, revision, &binding, position, &changed)
+                .err(),
+            Some(openpaper_core::policy::ContractError::InvalidState)
+        );
+    }
+    Ok(())
+}

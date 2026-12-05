@@ -106,6 +106,9 @@ impl ConfirmedProjection {
         bytes: &[u8],
     ) -> Result<Self, ContractError> {
         let (state, saved) = LibraryState::decode_state(library, bytes, CONFIRMED)?;
+        if state.revision > u64::from(saved) || (state.revision == 0 && saved != 0) {
+            return Err(ContractError::InvalidState);
+        }
         if state.revision != revision || state.binding() != Some(binding) || saved != position {
             return Err(ContractError::InvalidState);
         }

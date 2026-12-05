@@ -3,7 +3,8 @@ use std::io::{self, Write};
 
 use serde::{Serialize, de::DeserializeOwned};
 
-use crate::{ids::PayloadHash, policy::ContractError};
+use crate::policy::ContractError;
+use sha2::{Digest, Sha256};
 
 const HEADER: usize = 68;
 pub(super) const LIBRARY: [u8; 4] = *b"OPL1";
@@ -30,6 +31,14 @@ impl Write for LimitedBytes {
     }
 }
 
+fn checksum(kind: [u8; 4], body: &[u8]) -> String {
+    let digest = Sha256::new()
+        .chain_update(kind)
+        .chain_update(body)
+        .finalize();
+    format!("{digest:x}")
+}
+
 pub(super) fn encode<T: Serialize>(
     kind: [u8; 4],
     value: &T,
@@ -40,7 +49,7 @@ pub(super) fn encode<T: Serialize>(
         limit,
     };
     serde_json::to_writer(&mut out, value).map_err(|_| ContractError::TooLarge)?;
-    let digest = PayloadHash::of(&out.bytes[HEADER..]).to_string();
+    let digest = checksum(kind, &out.bytes[HEADER..]);
     out.bytes[..4].copy_from_slice(&kind);
     out.bytes[4..HEADER].copy_from_slice(digest.as_bytes());
     Ok(out.bytes)
@@ -60,7 +69,7 @@ pub(super) fn decode<T: DeserializeOwned>(
     if header[..4] != kind {
         return Err(ContractError::InvalidPayload);
     }
-    if header[4..] != *PayloadHash::of(payload).to_string().as_bytes() {
+    if header[4..] != *checksum(kind, payload).as_bytes() {
         return Err(ContractError::ChangedPayload);
     }
     serde_json::from_slice(payload).map_err(|_| ContractError::InvalidPayload)

@@ -50,7 +50,11 @@ pub(super) fn rewrite(image: &[u8], edit: impl FnOnce(&mut Value)) -> TestResult
     edit(&mut value);
     let payload = serde_json::to_vec(&value)?;
     let mut output = image[..4].to_vec();
-    output.extend_from_slice(PayloadHash::of(&payload).to_string().as_bytes());
+    output.extend_from_slice(
+        PayloadHash::of(&[&image[..4], &payload].concat())
+            .to_string()
+            .as_bytes(),
+    );
     output.extend(payload);
     Ok(output)
 }
