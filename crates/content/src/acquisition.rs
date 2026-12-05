@@ -116,3 +116,15 @@ impl AcquisitionBudget {
             && measured.redirects <= self.redirects
     }
 }
+
+impl Default for AcquisitionBudget {
+    fn default() -> Self {
+        Self {
+            wire_bytes: 8 * 1024 * 1024,
+            decoded_bytes: 16 * 1024 * 1024,
+            pixels: 4_000_000,
+            milliseconds: 15_000,
+            redirects: 4,
+        }
+    }
+}

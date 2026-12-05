@@ -732,6 +732,7 @@ impl Store {
                 .ok_or(ContractError::UnknownEntity)?)
         })?;
         VerifiedBlob {
+            acquired_from: None,
             root: self.root.clone(),
             owner: library,
             blob,

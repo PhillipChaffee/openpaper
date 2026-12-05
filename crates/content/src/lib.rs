@@ -10,7 +10,7 @@ mod plain;
 mod prepared;
 mod sanitize;
 pub use mapping::{Mapping, Origin};
-pub use prepared::{PreparedRevision, Publication, prepare, publish};
+pub use prepared::{PreparedRevision, Publication, image_requests, prepare, publish};
 
 pub use document::*;
 use openpaper_core::ids::RevisionId;

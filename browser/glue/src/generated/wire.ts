@@ -13,6 +13,7 @@ const AttachmentDescriptor = z.strictObject({
   chunk_size: z.int().min(1).max(maxUint32),
   length: z.int().min(0).max(maxUint32),
   mime: values.Text255,
+  source_url: z.union([values.Text8192, z.null()]).optional(),
   status: values.AttachmentStatus,
 });
 const ListAttachmentDescriptorMax256 = z

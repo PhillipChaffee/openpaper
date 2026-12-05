@@ -7,6 +7,9 @@ pub use sqlite::{CaptureRecord, ConfirmedCheckpoint, Store};
 /// Failures prevent the store from acknowledging an intake.
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
+    /// The remote origin requires authorized browser acquisition.
+    #[error("origin requires authorized browser capture")]
+    LoginRequired,
     /// The filesystem could not complete an operation.
     #[error(transparent)]
     File(#[from] std::io::Error),
@@ -68,3 +71,5 @@ pub use publication::{
     AcquisitionStatus, Asset, Extraction, OfflineReader, PreservedResource, PublicationFiles,
     ReaderProjection,
 };
+
+mod acquisition;

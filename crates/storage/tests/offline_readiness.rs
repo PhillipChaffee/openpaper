@@ -14,6 +14,15 @@ fn capture(
     kind: &str,
     body: &[u8],
 ) -> Result<(LibraryId, CaptureId, AttachmentDescriptor)> {
+    capture_assets(store, kind, body, &[])
+}
+
+fn capture_assets(
+    store: &Store,
+    kind: &str,
+    body: &[u8],
+    assets: &[(Option<&str>, &[u8], &str)],
+) -> Result<(LibraryId, CaptureId, AttachmentDescriptor)> {
     let input = include_str!("../../../tests/fixtures/wire/valid.ndjson")
         .lines()
         .next()
@@ -26,6 +35,11 @@ fn capture(
     frame["payload"]["mime"] = "text/html".into();
     frame["payload"]["length"] = body.len().into();
     frame["payload"]["blob"] = BlobId::of(body).to_string().into();
+    frame["attachments"]=serde_json::Value::Array(assets.iter().map(|(url,data,status)|{
+        let mut entry=serde_json::json!({"blob":BlobId::of(data).to_string(),"mime":"image/png","length":data.len(),"chunk_size":1,"status":status});
+        if let Some(url)=url {entry["source_url"]=(*url).into();}
+        entry
+    }).collect());
     let raw = EncodedRequest::new(serde_json::to_vec(&value)?);
     let WirePayload::Capture(CaptureMessageV1::Begin(manifest)) =
         WireMessage::decode(raw.bytes())?.payload
@@ -33,11 +47,16 @@ fn capture(
         return Err("expected begin".into());
     };
     let owner = "library:550e8400-e29b-41d4-a716-446655440000".parse()?;
-    let staged = store.stage_blob(owner, &manifest.payload, body)?;
+    let mut staged = vec![store.stage_blob(owner, &manifest.payload, body)?];
+    for (entry, (_, data, status)) in manifest.attachments.as_ref().iter().zip(assets) {
+        if *status != "Missing" {
+            staged.push(store.stage_blob(owner, entry, *data)?);
+        }
+    }
     store.commit_capture(
         owner,
         raw,
-        &[staged],
+        &staged,
         "item:550e8400-e29b-41d4-a716-446655440000".parse()?,
         None,
     )?;
@@ -72,12 +91,10 @@ fn reject_invalid_resource_bindings(
     let invalid = [
         Asset {
             url: "https://unrelated.example/",
-            required: false,
             file: None,
         },
         Asset {
             url: "unused",
-            required: false,
             file: None,
         },
     ];
@@ -94,6 +111,28 @@ fn reject_invalid_resource_bindings(
     assert!(publish(prepared, files).is_err());
 }
 
+fn reject_wrong_attachment(prepared: &PreparedRevision, files: &PublicationFiles<'_>) {
+    let mut altered = files
+        .resources
+        .iter()
+        .map(|asset| Asset {
+            url: asset.url,
+            file: asset.file,
+        })
+        .collect::<Vec<_>>();
+    altered[0].file = Some(files.source);
+    assert!(
+        publish(
+            prepared,
+            PublicationFiles {
+                resources: &altered,
+                ..*files
+            }
+        )
+        .is_err()
+    );
+}
+
 fn reject_snapshot_substitution(files: PublicationFiles<'_>) {
     let replacement = prepare(
         Source::new("text/html", b"img".to_vec(), "anonymous fetch"),
@@ -107,7 +146,15 @@ fn offline_readiness() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let store = Store::open(dir.path())?;
     let body=br#"<article><h1>Saved words</h1><img src="https://assets.example/figure" alt="diagram"><img src="https://assets.example/movie" alt="clip"></article>"#;
-    let (owner, capture, mut descriptor) = capture(&store, "BrowserSnapshot", body)?;
+    let (owner, capture, mut descriptor) = capture_assets(
+        &store,
+        "BrowserSnapshot",
+        body,
+        &[
+            (Some("https://assets.example/figure"), b"img", "Required"),
+            (Some("https://assets.example/movie"), b"clip", "Missing"),
+        ],
+    )?;
     assert_eq!(
         store.acquisition_status(owner, capture)?,
         AcquisitionStatus::Retained
@@ -125,26 +172,22 @@ fn offline_readiness() -> Result<()> {
     let mut assets = [
         Asset {
             url: "https://assets.example/figure",
-            required: true,
             file: Some(&foreign_image),
         },
         Asset {
             url: "https://assets.example/movie",
-            required: false,
             file: None,
         },
     ];
-    reject_invalid_resource_bindings(
-        &prepared,
-        PublicationFiles {
-            store: &store,
-            owner,
-            capture,
-            source: &source,
-            resources: &assets,
-        },
-        &image,
-    );
+    let files = PublicationFiles {
+        store: &store,
+        owner,
+        capture,
+        source: &source,
+        resources: &assets,
+    };
+    reject_wrong_attachment(&prepared, &files);
+    reject_invalid_resource_bindings(&prepared, files, &image);
     assets[0].file = Some(&image);
     let files = PublicationFiles {
         store: &store,
@@ -329,7 +372,7 @@ fn incomplete_extractions_and_damaged_records() -> Result<()> {
         assert!(!saved.ready());
         assert_eq!(saved.projection.mime, mime);
         db.execute(
-            "UPDATE reader_revisions SET extraction='error' WHERE revision=?1",
+            "UPDATE reader_revisions SET extraction='ready' WHERE revision=?1",
             [revision.to_string()],
         )?;
         assert!(store.reopen_reader(owner, capture, revision).is_err());
@@ -409,5 +452,294 @@ fn publication_rolls_back_and_rejects_damaged_owner_records() -> Result<()> {
         "PRAGMA ignore_check_constraints=ON; UPDATE acquisition_status SET outcome='bad'",
     )?;
     assert!(store.acquisition_status(owner, capture).is_err());
+    Ok(())
+}
+
+#[test]
+fn unmatched_required_attachment_survives_publication() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let store = Store::open(directory.path())?;
+    let body = b"<p>offline</p>";
+    let (owner, capture, descriptor) = capture_assets(
+        &store,
+        "BrowserSnapshot",
+        body,
+        &[(None, b"asset", "Required")],
+    )?;
+    let source = store.stage_blob(owner, &descriptor, body.as_slice())?;
+    let prepared = prepare(
+        Source::new("text/html", body.to_vec(), "snapshot"),
+        Policy::default(),
+    );
+    let revision = publish(
+        &prepared,
+        PublicationFiles {
+            store: &store,
+            owner,
+            capture,
+            source: &source,
+            resources: &[],
+        },
+    )?;
+    std::fs::remove_file(directory.path().join(BlobId::of(b"asset").to_string()))?;
+    assert!(
+        !store
+            .reopen_reader(owner, capture, revision.identity())?
+            .ready()
+    );
+    Ok(())
+}
+
+#[test]
+fn native_command_uses_retained_snapshot_and_captured_asset() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let store = Store::open(directory.path())?;
+    let body = br#"<p>Authenticated article</p><img src="https://assets.example/figure">"#;
+    let (owner, capture, _) = capture_assets(
+        &store,
+        "BrowserSnapshot",
+        body,
+        &[(
+            Some("https://assets.example/figure"),
+            b"retained image",
+            "Required",
+        )],
+    )?;
+    let result = std::process::Command::new(env!("CARGO_BIN_EXE_openpaper-acquire"))
+        .arg(directory.path())
+        .arg(owner.to_string())
+        .arg(capture.to_string())
+        .output()?;
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let revision = std::str::from_utf8(&result.stdout)?.trim().parse()?;
+    let view = store.reopen_reader(owner, capture, revision)?;
+    assert!(view.ready());
+    assert_eq!(view.reader.text().trim_end(), "Authenticated article");
+    assert_eq!(view.resources.len(), 1);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a network namespace containing only the synthetic HTTPS fixture"]
+fn native_curl_fetches_then_reopens_after_source_shutdown() -> Result<()> {
+    let marker =
+        std::env::var_os("OPENPAPER_TEST_ORIGIN_DIRECTORY").ok_or("fixture not configured")?;
+    let marker = std::path::Path::new(&marker);
+    let directory = tempfile::tempdir()?;
+    let store = Store::open(directory.path())?;
+    let (owner, capture, _) = capture_assets(
+        &store,
+        "UrlRequest",
+        b"https://paper-origin.test:18443/article",
+        &[],
+    )?;
+    let result = std::process::Command::new(env!("CARGO_BIN_EXE_openpaper-acquire"))
+        .arg(directory.path())
+        .arg(owner.to_string())
+        .arg(capture.to_string())
+        .output()?;
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let revision = std::str::from_utf8(&result.stdout)?.trim().parse()?;
+    drop(store);
+    std::fs::write(marker.join("stop"), b"stop")?;
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while !marker.join("stopped").is_file() {
+        if std::time::Instant::now() > end {
+            return Err("fixture still running".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let store = Store::open(directory.path())?;
+    let mut view = store.reopen_reader(owner, capture, revision)?;
+    assert!(view.ready());
+    assert_eq!(view.reader.text(), "Offline article\nDiagram");
+    let mut bytes = Vec::new();
+    view.resources[0]
+        .file
+        .as_mut()
+        .ok_or("missing image")?
+        .read_to_end(&mut bytes)?;
+    assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+    assert!(view.resources[1].file.is_none());
+    assert!(!view.resources[1].required);
+    Ok(())
+}
+
+#[test]
+fn legacy_revision_rechecks_manifest_while_retaining_notes() -> Result<()> {
+    use openpaper_core::{document::ReaderRevision, ids::RevisionId};
+    let directory = tempfile::tempdir()?;
+    let store = Store::open(directory.path())?;
+    let body=br#"<p>Saved</p><img src="https://assets.example/a"><video src="https://assets.example/v"></video>"#;
+    let (owner, capture, _) = capture_assets(
+        &store,
+        "BrowserSnapshot",
+        body,
+        &[
+            (Some("https://assets.example/a"), b"image", "Required"),
+            (None, b"extra", "Required"),
+            (
+                Some("https://assets.example/unmatched"),
+                b"optional",
+                "Optional",
+            ),
+        ],
+    )?;
+    let incoming = store.acquire_local(
+        owner,
+        capture,
+        openpaper_content::AcquisitionBudget {
+            milliseconds: 0,
+            ..openpaper_content::AcquisitionBudget::default()
+        },
+    )?;
+    let db = rusqlite::Connection::open(directory.path().join("openpaper.sqlite"))?;
+    let (base, src, projection): (String, String, Vec<u8>) = db.query_row(
+        "SELECT inputs,source,projection FROM reader_revisions",
+        [],
+        |row| row.try_into(),
+    )?;
+    let old = serde_json::to_vec(&serde_json::json!([
+        [
+            "https://assets.example/a",
+            false,
+            [BlobId::of(b"unrelated"), 9]
+        ],
+        ["https://assets.example/v", true, null]
+    ]))?;
+    let inputs = RevisionId::of(
+        format!(
+            "openpaper-publication/1{base}{src}{}{}",
+            BlobId::of(&old),
+            BlobId::of(&projection)
+        )
+        .as_bytes(),
+    );
+    let legacy = ReaderRevision::new(inputs, incoming.text().to_owned()).identity();
+    db.execute(
+        "UPDATE reader_revisions SET revision=?1, resources=?2",
+        rusqlite::params![legacy.to_string(), old],
+    )?;
+    let note = "annotation:550e8400-e29b-41d4-a716-446655440000".parse()?;
+    let range = ScalarRange::new(ScalarOffset::new(0), ScalarOffset::new(1)).ok_or("range")?;
+    store.save_reader_note(
+        owner,
+        capture,
+        legacy,
+        note,
+        range,
+        "original annotation".into(),
+    )?;
+    let view = store.reopen_reader(owner, capture, legacy)?;
+    assert!(view.ready());
+    assert_eq!(view.notes[0].2, "original annotation");
+    assert_eq!(view.resources.len(), 4);
+    assert!(!view.resources[1].required);
+    std::fs::remove_file(directory.path().join(BlobId::of(b"extra").to_string()))?;
+    assert!(!store.reopen_reader(owner, capture, legacy)?.ready());
+    Ok(())
+}
+
+#[test]
+fn native_acquisition_rejects_invalid_commands_sources_and_scope() -> Result<()> {
+    use openpaper_content::AcquisitionBudget;
+    let dir = tempfile::tempdir()?;
+    let binary = env!("CARGO_BIN_EXE_openpaper-acquire");
+    assert!(
+        !std::process::Command::new(binary)
+            .output()?
+            .status
+            .success()
+    );
+    let host = "library:550e8400-e29b-41d4-a716-446655440000";
+    let cap = "capture:550e8400-e29b-41d4-a716-446655440000";
+    for (path, owner, capture) in [
+        (dir.path().to_owned(), "invalid", cap),
+        (dir.path().to_owned(), host, "invalid"),
+        (dir.path().join("absent"), host, cap),
+        (dir.path().to_owned(), host, cap),
+    ] {
+        assert!(
+            !std::process::Command::new(binary)
+                .arg(path)
+                .args([owner, capture])
+                .output()?
+                .status
+                .success()
+        );
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let invalid = std::ffi::OsStr::from_bytes(&[0xff]);
+        for args in [[invalid, cap.as_ref()], [host.as_ref(), invalid]] {
+            assert!(
+                !std::process::Command::new(binary)
+                    .arg(dir.path())
+                    .args(args)
+                    .output()?
+                    .status
+                    .success()
+            );
+        }
+    }
+    for body in [b"file:///input".as_slice(), &[255], &[97; 8193]] {
+        let root = tempfile::tempdir()?;
+        let store = Store::open(root.path())?;
+        let (owner, id, descriptor) = capture_assets(&store, "UrlRequest", body, &[])?;
+        assert!(
+            store
+                .acquire_local(owner, id, AcquisitionBudget::default())
+                .is_err()
+        );
+        std::fs::remove_file(root.path().join(descriptor.blob.to_string()))?;
+        assert!(
+            store
+                .acquire_local(owner, id, AcquisitionBudget::default())
+                .is_err()
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn conflicting_capture_asset_bindings_cannot_publish() -> Result<()> {
+    let url = "https://assets.example/picture";
+    for references in [[Some(url), Some(url)], [Some("file:///unusable"), None]] {
+        let dir = tempfile::tempdir()?;
+        let store = Store::open(dir.path())?;
+        let (owner, capture, _) = capture_assets(
+            &store,
+            "BrowserSnapshot",
+            b"source",
+            &[
+                (references[0], b"first", "Required"),
+                (references[1], b"second", "Optional"),
+            ],
+        )?;
+        assert!(
+            store
+                .acquire_local(
+                    owner,
+                    capture,
+                    openpaper_content::AcquisitionBudget::default()
+                )
+                .is_err()
+        );
+        let db = rusqlite::Connection::open(dir.path().join("openpaper.sqlite"))?;
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM reader_revisions", [], |row| row
+                .get::<_, u32>(0))?,
+            0
+        );
+    }
     Ok(())
 }

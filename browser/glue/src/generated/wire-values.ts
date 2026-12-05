@@ -3,6 +3,7 @@ import { z } from "zod";
 const maxDecimalDigits = 20;
 const BlobId = z.string().regex(new RegExp("^[0-9a-f]{64}(?![\\s\\S])", "su"));
 const Text255 = z.string().regex(new RegExp("^.{0,255}(?![\\s\\S])", "su"));
+const Text8192 = z.string().regex(new RegExp("^.{0,8192}(?![\\s\\S])", "su"));
 const AttachmentStatus = z.enum(["Required", "Optional", "Missing"]);
 const CaptureId = z
   .string()
@@ -12,7 +13,6 @@ const CaptureId = z
       "su",
     ),
   );
-const Text8192 = z.string().regex(new RegExp("^.{0,8192}(?![\\s\\S])", "su"));
 const LibraryId = z
   .string()
   .regex(
@@ -119,9 +119,9 @@ const Text128 = z.string().regex(new RegExp("^.{0,128}(?![\\s\\S])", "su"));
 export const values = {
   BlobId,
   Text255,
+  Text8192,
   AttachmentStatus,
   CaptureId,
-  Text8192,
   LibraryId,
   AccountId,
   ServerId,

@@ -7,7 +7,7 @@ use openpaper_core::{
     document::ReaderRevision,
     ids::{AnnotationId, BlobId, CaptureId, LibraryId, RevisionId, ScalarRange},
     policy::ContractError,
-    wire::AcquisitionKind,
+    wire::{AcquisitionKind, AttachmentDescriptor, AttachmentStatus},
 };
 use rusqlite::{OptionalExtension, params};
 
@@ -16,8 +16,6 @@ use rusqlite::{OptionalExtension, params};
 pub struct Asset<'a> {
     /// Absolute resource reference from the prepared document.
     pub url: &'a str,
-    /// Whether losing this resource prevents complete offline reading.
-    pub required: bool,
     /// Absent for an explicitly unavailable resource.
     pub file: Option<&'a VerifiedBlob>,
 }
@@ -144,7 +142,13 @@ impl Publication for PublicationFiles<'_> {
         {
             return Err(StoreError::InvalidBlob);
         }
-        let resources = verified_resources(prepared, resources, store, owner)?;
+        let resources = verified_resources(
+            prepared,
+            resources,
+            store,
+            owner,
+            manifest.attachments.as_ref(),
+        )?;
         let base = prepared.reader().identity();
         let projection = serde_json::to_vec(&(
             prepared.nodes(),
@@ -161,13 +165,7 @@ impl Publication for PublicationFiles<'_> {
         let body = reader.text().to_owned();
         let blob = source.blob;
         let length = source.length;
-        let extraction = if prepared.flags().contains(&Quality::Unsupported) {
-            "unsupported"
-        } else if prepared.flags().iter().any(|f| *f != Quality::RemoteVideo) {
-            "partial"
-        } else {
-            "ready"
-        };
+        let extraction = extraction_state(prepared.flags()).name();
         store.query(move |db| {
             let tx = db.transaction()?;
             tx.execute(
@@ -188,33 +186,146 @@ impl Publication for PublicationFiles<'_> {
     }
 }
 
+impl Extraction {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Ready => "ready",
+            Self::Partial => "partial",
+            Self::Unsupported => "unsupported",
+        }
+    }
+}
+
+fn extraction_state(flags: &[Quality]) -> Extraction {
+    if flags.contains(&Quality::Unsupported) {
+        Extraction::Unsupported
+    } else if flags.iter().any(|f| *f != Quality::RemoteVideo) {
+        Extraction::Partial
+    } else {
+        Extraction::Ready
+    }
+}
+
+fn captured_resource(url: String, entry: &AttachmentDescriptor) -> ResourceRecord {
+    (
+        url,
+        entry.status == AttachmentStatus::Required,
+        (entry.status != AttachmentStatus::Missing).then_some((entry.blob, entry.length)),
+    )
+}
+
 fn verified_resources(
     prepared: &PreparedRevision,
     resources: &[Asset<'_>],
     store: &Store,
     owner: LibraryId,
+    attachments: &[AttachmentDescriptor],
 ) -> Result<Vec<u8>, StoreError> {
+    use std::collections::{BTreeMap, BTreeSet};
     let requests = prepared.preservation_requests();
     if requests.len() != resources.len() {
         return Err(ContractError::InvalidPayload.into());
     }
+    let mut captured = BTreeMap::new();
     let mut entries = Vec::new();
-    for (url, asset) in requests.into_iter().zip(resources) {
-        if url.as_str() != asset.url {
+    for entry in attachments {
+        if let Some(raw) = entry.source_url.as_deref() {
+            let url = NetworkRef::parse(raw.as_ref()).ok_or(ContractError::InvalidPayload)?;
+            if captured.insert(url.as_str().to_owned(), entry).is_some() {
+                return Err(ContractError::InvalidPayload.into());
+            }
+        } else {
+            entries.push(captured_resource(
+                format!("urn:sha256:{}", entry.blob),
+                entry,
+            ));
+        }
+    }
+    let images = prepared.asset_requests();
+    let mut used = BTreeSet::new();
+    for (reference, asset) in requests.into_iter().zip(resources) {
+        if reference.as_str() != asset.url {
             return Err(ContractError::InvalidPayload.into());
         }
-        let file = if let Some(proof) = asset.file {
-            if proof.owner != owner {
-                return Err(StoreError::InvalidBlob);
-            }
-            proof.verify(&store.root)?;
-            Some((proof.blob, proof.length))
-        } else {
-            None
-        };
-        entries.push((asset.url.to_owned(), asset.required, file));
+        let descriptor = captured.get(asset.url).copied();
+        let file = verify_asset(asset, descriptor, owner, store)?;
+        entries.push(descriptor.map_or_else(
+            || (asset.url.to_owned(), images.contains(&reference), file),
+            |entry| captured_resource(asset.url.to_owned(), entry),
+        ));
+        used.insert(asset.url);
     }
-    Ok(serde_json::to_vec(&entries)?)
+    entries.extend(
+        captured
+            .into_iter()
+            .filter(|(url, _)| !used.contains(url.as_str()))
+            .map(|(url, entry)| captured_resource(url, entry)),
+    );
+    Ok(serde_json::to_vec(&(2u8, entries))?)
+}
+
+fn verify_asset(
+    asset: &Asset<'_>,
+    descriptor: Option<&AttachmentDescriptor>,
+    owner: LibraryId,
+    store: &Store,
+) -> Result<Option<(BlobId, u32)>, StoreError> {
+    let Some(proof) = asset.file else {
+        return Ok(None);
+    };
+    let bound = descriptor.map_or_else(
+        || {
+            proof
+                .acquired_from
+                .as_ref()
+                .is_some_and(|url| url.as_str() == asset.url)
+        },
+        |entry| {
+            entry.status != AttachmentStatus::Missing
+                && (entry.blob, entry.length) == (proof.blob, proof.length)
+        },
+    );
+    if !bound || proof.owner != owner {
+        return Err(StoreError::InvalidBlob);
+    }
+    proof.verify(&store.root)?;
+    Ok(Some((proof.blob, proof.length)))
+}
+
+// Earlier publication rows did not authenticate a caller's URL-to-file association.
+fn legacy_resources(
+    bytes: &[u8],
+    nodes: &[Node],
+    attachments: &[AttachmentDescriptor],
+) -> Result<Vec<ResourceRecord>, StoreError> {
+    let mut records = serde_json::from_slice::<Vec<ResourceRecord>>(bytes)?;
+    let images = openpaper_content::image_requests(nodes);
+    for (name, required, file) in &mut records {
+        *required = images.iter().any(|url| url.as_str() == name);
+        *file = None;
+    }
+    for descriptor in attachments {
+        let url = descriptor
+            .source_url
+            .as_deref()
+            .and_then(|url| NetworkRef::parse(url.as_ref()));
+        let name = url.as_ref().map_or_else(
+            || format!("urn:sha256:{}", descriptor.blob),
+            |url| url.as_str().to_owned(),
+        );
+        let matched = records
+            .iter_mut()
+            .filter(|(reference, _, _)| *reference == name)
+            .collect::<Vec<_>>();
+        if matched.is_empty() {
+            records.push(captured_resource(name, descriptor));
+        } else {
+            for record in matched {
+                *record = captured_resource(name.clone(), descriptor);
+            }
+        }
+    }
+    Ok(records)
 }
 
 fn published_inputs(
@@ -272,14 +383,9 @@ impl Store {
         if reader.identity() != revision {
             return Err(StoreError::Corrupt);
         }
-        let extraction = match state.as_str() {
-            "ready" => Extraction::Ready,
-            "partial" => Extraction::Partial,
-            "unsupported" => Extraction::Unsupported,
-            _ => return Err(StoreError::Corrupt),
-        };
         let file = |blob, length| {
             VerifiedBlob {
+                acquired_from: None,
                 root: self.root.clone(),
                 owner,
                 blob,
@@ -288,7 +394,31 @@ impl Store {
             .open(&self.root)
         };
         let source = file(source, length)?;
-        let resources = serde_json::from_slice::<Vec<ResourceRecord>>(&resources)?
+        let (semantic_tree, metadata, flags, source_map, mime, provenance, observed_url) =
+            serde_json::from_slice::<(
+                Vec<Node>,
+                Metadata,
+                Vec<Quality>,
+                Vec<Mapping>,
+                String,
+                String,
+                Option<NetworkRef>,
+            )>(&projection)?;
+        let extraction = extraction_state(&flags);
+        if extraction.name() != state {
+            return Err(StoreError::Corrupt);
+        }
+        let resource_records = if let Ok((2, records)) =
+            serde_json::from_slice::<(u8, Vec<ResourceRecord>)>(&resources)
+        {
+            records
+        } else {
+            let (_, manifest) = self
+                .capture_record(owner, capture)?
+                .ok_or(ContractError::UnknownEntity)?;
+            legacy_resources(&resources, &semantic_tree, manifest.attachments.as_ref())?
+        };
+        let resources = resource_records
             .into_iter()
             .map(|(url, required, content)| PreservedResource {
                 url,
@@ -305,8 +435,6 @@ impl Store {
                 Ok((id.parse().map_err(|_| StoreError::Corrupt)?, range, body))
             })
             .collect::<Result<_, StoreError>>()?;
-        let (semantic_tree, metadata, flags, source_map, mime, provenance, observed_url) =
-            serde_json::from_slice(&projection)?;
         Ok(OfflineReader {
             reader,
             extraction,

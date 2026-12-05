@@ -98,32 +98,13 @@ impl PreparedRevision {
     /// Returns image references requested by the tree in document order.
     #[must_use]
     pub fn asset_requests(&self) -> Vec<&NetworkRef> {
-        self.resources(false)
+        image_requests(&self.nodes)
     }
 
     /// Returns preservable images and optional media in document order.
     #[must_use]
     pub fn preservation_requests(&self) -> Vec<&NetworkRef> {
-        self.resources(true)
-    }
-
-    fn resources(&self, media: bool) -> Vec<&NetworkRef> {
-        let mut requests = Vec::new();
-        let mut pending: Vec<_> = self.nodes.iter().rev().collect();
-        while let Some(node) = pending.pop() {
-            match node {
-                Node::Image(url, _, _) => requests.push(url),
-                Node::Language(_, _, children)
-                | Node::Link(_, children)
-                | Node::Group(_, children)
-                | Node::Thread(_, children) => {
-                    pending.extend(children.iter().rev());
-                }
-                Node::Video(url) if media => requests.push(url),
-                Node::Text(_, _) | Node::Video(_) => {}
-            }
-        }
-        requests
+        resources(&self.nodes, true)
     }
 
     /// Creates a literal-text correction linked to this reader, retaining original acquisition.
@@ -165,4 +146,29 @@ pub fn publish<P: Publication>(
     verified_assets: P,
 ) -> Result<ReaderRevision, P::Error> {
     verified_assets.commit(prepared)
+}
+
+/// Returns image references in the supplied immutable semantic tree.
+#[must_use]
+pub fn image_requests(nodes: &[Node]) -> Vec<&NetworkRef> {
+    resources(nodes, false)
+}
+
+fn resources(nodes: &[Node], media: bool) -> Vec<&NetworkRef> {
+    let mut requests = Vec::new();
+    let mut pending: Vec<_> = nodes.iter().rev().collect();
+    while let Some(node) = pending.pop() {
+        match node {
+            Node::Image(url, _, _) => requests.push(url),
+            Node::Language(_, _, children)
+            | Node::Link(_, children)
+            | Node::Group(_, children)
+            | Node::Thread(_, children) => {
+                pending.extend(children.iter().rev());
+            }
+            Node::Video(url) if media => requests.push(url),
+            Node::Text(_, _) | Node::Video(_) => {}
+        }
+    }
+    requests
 }
