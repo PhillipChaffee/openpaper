@@ -1,5 +1,5 @@
 //! Bounded database worker.
-use crate::StoreError;
+use crate::{Manifest, StoreError};
 mod capture_pages;
 mod local_cas;
 pub use capture_pages::{CaptureMetadata, CapturePages, OriginalAvailability};
@@ -94,8 +94,8 @@ use openpaper_core::{
     library::{CommandReceipt, ConfirmedProjection, LibraryCommand, LibraryState},
     policy::ContractError,
     wire::{
-        AttachmentStatus, CaptureEnvelopeV1, CaptureMessageV1, CaptureReceiptV1, Destination,
-        EncodedRequest, MutationIdentity, ReplicaBinding, WireMessage, WirePayload,
+        AttachmentStatus, CaptureEnvelopeV1, CaptureReceiptV1, Destination, EncodedRequest,
+        MutationIdentity, ReplicaBinding, WireMessage,
     },
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
@@ -362,24 +362,36 @@ fn decode_receipt(
     Ok(receipt)
 }
 
+fn capture_destination(library: LibraryId, identity: Option<&MutationIdentity>) -> Destination {
+    identity.map_or(Destination::Local(library), |id| {
+        Destination::Connected(id.destination.clone())
+    })
+}
+
 fn previous_capture(
     db: &Connection,
     envelope: &CaptureEnvelopeV1,
     library: LibraryId,
     raw: &EncodedRequest,
+    expected: Option<&[u8]>,
 ) -> Result<Option<CaptureReceiptV1>, StoreError> {
     db.query_row(
-        "SELECT library,manifest,digest,receipt FROM captures WHERE capture=?1",
+        "SELECT library,manifest,digest,receipt,local_bindings FROM captures WHERE capture=?1",
         [envelope.capture.to_string()],
-        |row| <(String, Vec<u8>, String, Vec<u8>)>::try_from(row),
+        |row| <(String, Vec<u8>, String, Vec<u8>, Option<Vec<u8>>)>::try_from(row),
     )
     .optional()?
-    .map(|(owner, bytes, hash, saved)| {
+    .map(|(owner, bytes, hash, saved, local)| {
         if owner != library.to_string() {
             return Err(ContractError::ForeignLibrary.into());
         }
-        EncodedRequest::restore(bytes, hash.parse().map_err(|_| StoreError::Corrupt)?)?
-            .check_retry(raw.bytes())?;
+        let original =
+            EncodedRequest::restore(bytes, hash.parse().map_err(|_| StoreError::Corrupt)?)?;
+        original.check_retry(raw.bytes())?;
+        Manifest::restore(&original, local.as_deref())?;
+        if expected.is_some_and(|names| names != local.as_deref().unwrap_or_default()) {
+            return Err(ContractError::ChangedPayload.into());
+        }
         decode_receipt(envelope, raw, &saved)
     })
     .transpose()
@@ -399,14 +411,33 @@ impl Store {
         item: ItemId,
         identity: Option<MutationIdentity>,
     ) -> Result<CaptureReceiptV1, StoreError> {
-        let WirePayload::Capture(CaptureMessageV1::Begin(envelope)) =
-            WireMessage::decode(raw.bytes())?.payload
-        else {
-            return Err(ContractError::InvalidPayload.into());
+        self.commit_bound_capture(library, (raw, &[]), staged, item, identity)
+    }
+
+    /// Atomically commits a strict V1 Begin and native-only attachment source URLs.
+    /// URLs, when supplied, correspond to attachment positions in the original frame.
+    /// A plain V1 retry uses its original bytes and leaves the local bindings intact.
+    ///
+    /// # Errors
+    /// Rejects invalid, conflicting or changed bindings and ordinary intake errors.
+    pub fn commit_bound_capture(
+        &self,
+        library: LibraryId,
+        input: (EncodedRequest, &[Option<&str>]),
+        staged: &[VerifiedBlob],
+        item: ItemId,
+        identity: Option<MutationIdentity>,
+    ) -> Result<CaptureReceiptV1, StoreError> {
+        let (raw, names) = input;
+        let (manifest, historical) = Manifest::proposed(&raw, names)?;
+        let explicit = !names.is_empty();
+        let local = if historical {
+            None
+        } else {
+            manifest.encoded(&raw)?
         };
-        let destination = identity.as_ref().map_or(Destination::Local(library), |id| {
-            Destination::Connected(id.destination.clone())
-        });
+        let envelope = manifest.envelope;
+        let destination = capture_destination(library, identity.as_ref());
         if envelope.payload.status == AttachmentStatus::Missing {
             return Err(StoreError::InvalidBlob);
         }
@@ -417,6 +448,7 @@ impl Store {
             let envelope = envelope.clone();
             let raw = raw.clone();
             let incoming = identity.clone();
+            let local = local.clone();
             move |db| {
                 if let Some(id) = incoming {
                     let owner = ReplicaBinding {
@@ -429,9 +461,18 @@ impl Store {
                     };
                     require_owner(db, &owner)?;
                 }
-                previous_capture(db, &envelope, library, &raw)
+                previous_capture(
+                    db,
+                    &envelope,
+                    library,
+                    &raw,
+                    explicit.then_some(local.as_deref().unwrap_or_default()),
+                )
             }
         })?;
+        if historical && existing.is_none() {
+            return Err(ContractError::InvalidPayload.into());
+        }
         let proofs = existing.is_none().then_some(staged);
         let objects = self.verify_manifest(library, &envelope, proofs)?;
         if let Some(saved) = existing {
@@ -448,14 +489,14 @@ impl Store {
         self.query(move |db| {
             let edit = Prepared::new(db, library, &LibraryCommand::Add { item }, identity);
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let seen: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM captures WHERE capture=?1)",
-                [envelope.capture.to_string()],
-                |row| row.get(0),
-            )?;
-            if seen {
-                drop(tx);
-                return previous_capture(db, &envelope, library, &raw)?.ok_or(StoreError::Corrupt);
+            if let Some(saved) = previous_capture(
+                &tx,
+                &envelope,
+                library,
+                &raw,
+                explicit.then_some(local.as_deref().unwrap_or_default()),
+            )? {
+                return Ok(saved);
             }
             let edit = edit?;
             if i64::try_from(edit.receipt.revision).is_ok_and(|revision| revision <= edit.base) {
@@ -463,14 +504,15 @@ impl Store {
             }
             edit.save(&tx)?;
             tx.execute(
-                "INSERT INTO captures(capture,library,manifest,digest,receipt,state)
-                 VALUES(?1,?2,?3,?4,?5,'queued')",
+                "INSERT INTO captures(capture,library,manifest,digest,receipt,state,local_bindings)
+                 VALUES(?1,?2,?3,?4,?5,'queued',?6)",
                 params![
                     envelope.capture.to_string(),
                     library.to_string(),
                     raw.bytes(),
                     raw.hash().to_string(),
-                    receipt_json
+                    receipt_json,
+                    local
                 ],
             )?;
             for (blob, length) in objects {
@@ -755,6 +797,7 @@ impl Store {
                 .ok_or(ContractError::UnknownEntity)?)
         })?;
         VerifiedBlob {
+            acquired_from: None,
             root: self.root.clone(),
             owner: library,
             blob,
@@ -813,33 +856,44 @@ impl Store {
         library: LibraryId,
         capture: CaptureId,
     ) -> Result<Option<CaptureRecord>, StoreError> {
+        self.capture_record(library, capture)?
+            .map(|(record, manifest)| {
+                self.verify_manifest(library, &manifest, None)?;
+                Ok(record)
+            })
+            .transpose()
+    }
+
+    pub(crate) fn capture_record(
+        &self,
+        library: LibraryId,
+        capture: CaptureId,
+    ) -> Result<Option<(CaptureRecord, Manifest)>, StoreError> {
         let saved = self.query(move |db| {
             Ok(db.query_row(
-                "SELECT manifest,digest,receipt,state FROM captures WHERE library=?1 AND capture=?2",
+                "SELECT manifest,digest,receipt,state,local_bindings FROM captures WHERE library=?1 AND capture=?2",
                 params![library.to_string(),capture.to_string()],
-                |row| <(Vec<u8>,String,Vec<u8>,String)>::try_from(row)
+                |row| <(Vec<u8>,String,Vec<u8>,String,Option<Vec<u8>>)>::try_from(row)
             ).optional()?)
         })?;
         saved
-            .map(|(bytes, hash, record, status)| {
+            .map(|(bytes, hash, record, status, local)| {
                 let state = CaptureState::from_name(&status).ok_or(StoreError::Corrupt)?;
                 let original =
                     EncodedRequest::restore(bytes, hash.parse().map_err(|_| StoreError::Corrupt)?)?;
-                let WirePayload::Capture(CaptureMessageV1::Begin(manifest)) =
-                    WireMessage::decode(original.bytes())?.payload
-                else {
-                    return Err(StoreError::Corrupt);
-                };
+                let manifest = Manifest::restore(&original, local.as_deref())?;
                 if manifest.capture != capture {
                     return Err(StoreError::Corrupt);
                 }
                 let receipt = decode_receipt(&manifest, &original, &record)?;
-                self.verify_manifest(library, &manifest, None)?;
-                Ok(CaptureRecord {
-                    original,
-                    receipt,
-                    state,
-                })
+                Ok((
+                    CaptureRecord {
+                        original,
+                        receipt,
+                        state,
+                    },
+                    manifest,
+                ))
             })
             .transpose()
     }

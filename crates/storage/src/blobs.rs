@@ -16,6 +16,7 @@ use tempfile::NamedTempFile;
 #[derive(Clone, Debug)]
 pub struct VerifiedBlob {
     pub(crate) root: PathBuf,
+    pub(crate) acquired_from: Option<openpaper_content::NetworkRef>,
     pub(crate) owner: LibraryId,
     pub(crate) blob: BlobId,
     pub(crate) length: u32,
@@ -103,6 +104,7 @@ impl Store {
                 continue;
             }
             let original = VerifiedBlob {
+                acquired_from: None,
                 root: self.root.clone(),
                 owner,
                 blob: asset.blob,
@@ -141,6 +143,7 @@ impl Store {
         mut checkpoint: impl FnMut(Stage) -> io::Result<()>,
     ) -> Result<VerifiedBlob, StoreError> {
         let proof = VerifiedBlob {
+            acquired_from: None,
             root: self.root.clone(),
             owner,
             blob: descriptor.blob,

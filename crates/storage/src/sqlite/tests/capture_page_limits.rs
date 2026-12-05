@@ -29,7 +29,8 @@ fn page_statement_seeks_without_sorting() -> Result<(), Box<dyn Error>> {
     store.query(|db| {
         db.execute_batch(
             "WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n<10000)
-            INSERT INTO captures SELECT n,'owner',x'', '', x'','queued' FROM ids",
+            INSERT INTO captures (capture,library,manifest,digest,receipt,state)
+                SELECT n,'owner',x'', '', x'','queued' FROM ids",
         )?;
         let mut stmt = db.prepare(SELECT_PAGE)?;
         let mut rows = stmt.query(params![

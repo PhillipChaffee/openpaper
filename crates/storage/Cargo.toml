@@ -10,6 +10,10 @@ publish = false
 serde = { version = "=1.0.229", features = ["derive"] }
 uuid = "=1.29.3"
 openpaper-core = { path = "../.." }
+openpaper-content = { path = "../content" }
+url = "=2.5.9"
+flate2 = "=1.1.11"
+png = "=0.18.1"
 rusqlite = { version = "=0.42.0", features = ["bundled"] }
 sha2 = "=0.10.9"
 tempfile = "=3.27.0"
