@@ -37,6 +37,14 @@ fn process_exit_at_commit_boundary_preserves_zero_or_one_pair() -> Result<()> {
         assert_eq!(child.status()?.code(), Some(if before { 91 } else { 92 }));
         let recovered = Store::open(dir.path())?;
         let lib: LibraryId = LIBRARY.parse()?;
+        let image = recovered.library_state(lib)?;
+        let item = "item:33333333-3333-4333-8333-333333333333".parse()?;
+        assert_eq!(image.revision(), u64::from(!before));
+        if before {
+            assert!(image.order().is_empty());
+        } else {
+            assert_eq!(image.order(), &[item]);
+        }
         let op = "local-operation:22222222-2222-4222-8222-222222222222".parse()?;
         assert_eq!(recovered.lookup_local_v1(lib, op)?.is_none(), before);
         assert_eq!(recovered.commit_local_v1(lib, FRAME)?.after, 1);
