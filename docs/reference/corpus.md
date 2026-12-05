@@ -27,3 +27,22 @@ Each files row contains path, SHA-256, format class, source-language class,
 ordered block IDs and anchor ID. IDs index shared zero-based tables. Block rows
 contain role and exact text. Anchor rows contain block ordinal, start, end and
 exact quote. Shared tables preserve identical expectations across paired formats.
+
+## Rebuild the scan PDFs
+
+The 20 scan PDFs contain one 8-bit `/DeviceGray` image each. The transformation
+preserves the encoded image and page drawing streams and the original
+`MuPDF 1.27.2` producer entry. It removes the embedded ICC profile and its
+color-space object and rebuilds the cross-reference table.
+
+Run the [scan transformer](../../tests/fixtures/rebuild-devicegray.py) from the
+repository root with CPython 3.12.14 and Git 2.56.1, the generator versions used
+for this corpus. The checkout needs source commit
+`87b95720cd84cd9ff7ebd100d9ec3f5cff32beb4`. The script checks the original and
+generated files against their respective manifests before writing to a new
+output directory.
+
+```sh
+python3 tests/fixtures/rebuild-devicegray.py rebuilt-scans
+diff -r tests/fixtures/scan rebuilt-scans
+```
