@@ -1,13 +1,18 @@
 import { expect, it } from "vitest";
+import { loadWireBinary } from "../../../../tests/contracts/wasm-wire.mjs";
 import { readFixture } from "../../../../tests/contracts/read-fixture.mjs";
-import { maxFrameBytes } from "../generated/wire";
-import { decodeFrame } from "./index";
+import { maxFrameBytes, type Wire } from "../generated/wire";
+import { decodeFrame, initializeWire } from "./index";
+
+await initializeWire({ module_or_path: loadWireBinary() });
 
 it.each(["valid", "invalid"] as const)("checks shared %s frames", (kind) => {
   const fixture = readFixture(`../fixtures/wire/${kind}.ndjson`);
   const frames = new TextDecoder().decode(fixture).trimEnd().split("\n");
   for (const frame of frames) {
-    const decoded = decodeFrame(new TextEncoder().encode(frame));
+    const decoded: Wire["WireMessage"] | undefined = decodeFrame(
+      new TextEncoder().encode(frame),
+    );
     const expected: unknown = kind === "valid" ? JSON.parse(frame) : undefined;
     expect(decoded).toEqual(expected);
   }

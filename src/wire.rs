@@ -10,6 +10,9 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
+mod invariants;
+pub use invariants::{Checked, WireInvariant};
+
 /// Top-level V1 boundary messages.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -64,6 +67,14 @@ impl WireMessage {
         }
         serde_json::from_slice(bytes).map_err(|_| ContractError::InvalidPayload)
     }
+}
+
+/// Parses original frame bytes and returns canonical JSON for browser consumers.
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
+#[must_use]
+pub fn decode_frame_json(bytes: &[u8]) -> Option<String> {
+    let frame = WireMessage::decode(bytes).ok()?;
+    serde_json::to_string(&frame).ok()
 }
 
 /// Independently versioned library field.
@@ -219,7 +230,7 @@ pub struct ReplicaBinding {
     /// Local library whose content was reconciled.
     pub local: LibraryId,
     /// Remote library selected by the user.
-    pub remote: LibraryId,
+    pub remote: ConnectedDestination,
     /// Confirmed remote epoch.
     pub epoch: IncarnationId,
     /// Authorized device.
@@ -232,18 +243,15 @@ pub struct ReplicaBinding {
 
 impl ReplicaBinding {
     pub(crate) fn check(&self, identity: &MutationIdentity) -> Result<(), ContractError> {
-        if (self.remote, self.epoch, self.device, self.incarnation)
+        if (&self.remote, self.epoch, self.device, self.incarnation)
             != (
-                identity.library,
+                &identity.destination,
                 identity.epoch,
                 identity.device,
                 identity.incarnation,
             )
         {
             return Err(ContractError::ForeignLibrary);
-        }
-        if self.last_sequence.checked_add(1) != Some(identity.sequence) {
-            return Err(ContractError::InvalidState);
         }
         Ok(())
     }
@@ -253,8 +261,8 @@ impl ReplicaBinding {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MutationIdentity {
-    /// Library chosen during reconciliation.
-    pub library: LibraryId,
+    /// Complete address chosen during reconciliation.
+    pub destination: ConnectedDestination,
     /// Server epoch.
     pub epoch: IncarnationId,
     /// Device identifier.
@@ -276,14 +284,18 @@ fn positive_sequence<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<u32
 }
 
 /// Connected-library edit and its original command digest.
+pub type MutationEnvelopeV1 = Checked<MutationData>;
+
+/// Fields checked when building or decoding the V1 record.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct MutationEnvelopeV1 {
+#[schemars(rename = "MutationEnvelopeV1")]
+pub struct MutationData {
     /// Protocol version.
     pub version: SchemaVersion,
     /// Replica and authoring context.
     pub identity: MutationIdentity,
-    /// Original encoded command digest.
+    /// SHA-256 of the canonical Serde JSON command bytes, independent of the frame digest.
     pub payload_hash: PayloadHash,
     /// Entity and requested operation.
     pub command: LibraryCommand,
@@ -306,9 +318,13 @@ pub struct AttachmentDescriptor {
 }
 
 /// Versioned immutable capture manifest.
+pub type CaptureEnvelopeV1 = Checked<CaptureManifest>;
+
+/// Fields checked when building or decoding the V1 record.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct CaptureEnvelopeV1 {
+#[schemars(rename = "CaptureEnvelopeV1")]
+pub struct CaptureManifest {
     /// Protocol version.
     pub version: SchemaVersion,
     /// Stable capture identity.
@@ -372,9 +388,13 @@ pub struct ChangeRecord {
 }
 
 /// Bounded change stream with a fixed snapshot boundary.
+pub type ChangeBatchV1 = Checked<ChangeBatch>;
+
+/// Fields checked when building or decoding the V1 record.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct ChangeBatchV1 {
+#[schemars(rename = "ChangeBatchV1")]
+pub struct ChangeBatch {
     /// Protocol version.
     pub version: SchemaVersion,
     /// Owning library.
@@ -390,9 +410,13 @@ pub struct ChangeBatchV1 {
 }
 
 /// Connected service negotiation contract.
+pub type CapabilitiesV1 = Checked<CapabilityAdvertisement>;
+
+/// Fields checked when building or decoding the V1 record.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct CapabilitiesV1 {
+#[schemars(rename = "CapabilitiesV1")]
+pub struct CapabilityAdvertisement {
     /// Protocol version.
     pub version: SchemaVersion,
     /// Server identity.
@@ -419,18 +443,18 @@ impl MutationEnvelopeV1 {
     /// # Errors
     /// Rejects a foreign library or invalid replica sequence.
     pub fn new(
-        library: LibraryId,
+        destination: &ConnectedDestination,
         identity: MutationIdentity,
         command: &LibraryCommand,
     ) -> Result<Self, ContractError> {
-        if identity.library != library {
+        if &identity.destination != destination {
             return Err(ContractError::ForeignLibrary);
         }
         if identity.sequence == 0 {
             return Err(ContractError::InvalidState);
         }
         let bytes = serde_json::to_vec(command).map_err(|_| ContractError::InvalidState)?;
-        Ok(Self {
+        Self::try_new(MutationData {
             version: SchemaVersion::V1,
             identity,
             payload_hash: PayloadHash::of(&bytes),

@@ -133,6 +133,8 @@ pub struct LibraryState {
     library: LibraryId,
     binding: Option<crate::wire::ReplicaBinding>,
     revision: u64,
+    spent_memberships: HashSet<MembershipId>,
+    operations: HashMap<crate::ids::OperationId, CommandReceipt>,
     items: HashMap<ItemId, Item>,
     folders: HashSet<FolderId>,
     tags: HashSet<TagId>,
@@ -147,6 +149,8 @@ impl LibraryState {
             library,
             binding: None,
             revision: 0,
+            spent_memberships: HashSet::new(),
+            operations: HashMap::new(),
             items: HashMap::new(),
             folders: HashSet::new(),
             tags: HashSet::new(),
@@ -212,21 +216,36 @@ impl LibraryState {
             (None, None) => None,
             (Some(binding), Some(identity)) => {
                 binding.check(&identity)?;
-                let envelope = MutationEnvelopeV1::new(binding.remote, identity, command)?;
+                let sequence = identity.sequence;
+                let envelope = MutationEnvelopeV1::new(&binding.remote, identity, command)?;
                 let frame = WireMessage {
                     version: SchemaVersion::V1,
                     payload: WirePayload::Mutation(envelope.clone()),
                 };
-                Some((envelope, frame.encode()?))
+                let request = frame.encode()?;
+                if let Some(prior) = self.operations.get(&envelope.identity.operation) {
+                    prior
+                        .encoded_request()
+                        .ok_or(ContractError::InvalidState)?
+                        .check_retry(request.bytes())?;
+                    return Ok(prior.clone());
+                }
+                if binding.last_sequence.checked_add(1) != Some(sequence) {
+                    return Err(ContractError::InvalidState);
+                }
+                Some((envelope, request))
             }
             _ => return Err(ContractError::InvalidState),
         };
         self.edit(command)?;
-        if let (Some(binding), Some((envelope, _))) = (&mut self.binding, &outbox) {
+        let receipt = CommandReceipt { revision, outbox };
+        if let (Some(binding), Some(envelope)) = (&mut self.binding, receipt.mutation()) {
             binding.last_sequence = envelope.identity.sequence;
+            self.operations
+                .insert(envelope.identity.operation, receipt.clone());
         }
         self.revision = revision;
-        Ok(CommandReceipt { revision, outbox })
+        Ok(receipt)
     }
 
     fn validate_targets(&self, items: &[ItemId]) -> Result<(), ContractError> {
@@ -292,16 +311,13 @@ impl LibraryState {
                 tag,
                 membership,
             } => {
-                if self
-                    .items
-                    .values()
-                    .any(|entry| entry.memberships.contains_key(membership))
-                {
+                if self.spent_memberships.contains(membership) {
                     return Err(ContractError::Duplicate);
                 }
                 self.tagged_item(*item, *tag)?
                     .memberships
                     .insert(*membership, *tag);
+                self.spent_memberships.insert(*membership);
             }
             LibraryCommand::RemoveTag {
                 item,

@@ -38,11 +38,16 @@ use openpaper_core::{ScalarOffset, ScalarRange};
 fn shared_frames_are_byte_stable() -> Result<(), Box<dyn std::error::Error>> {
     use openpaper_core::wire::WireMessage;
     for frame in include_str!("fixtures/wire/valid.ndjson").lines() {
+        assert_eq!(
+            openpaper_core::wire::decode_frame_json(frame.as_bytes()).as_deref(),
+            Some(frame)
+        );
         let decoded = WireMessage::decode(frame.as_bytes()).map_err(|e| format!("{e:?}"))?;
         assert_eq!(serde_json::to_vec(&decoded)?, frame.as_bytes());
     }
     for frame in include_str!("fixtures/wire/invalid.ndjson").lines() {
         assert!(WireMessage::decode(frame.as_bytes()).is_err());
+        assert!(openpaper_core::wire::decode_frame_json(frame.as_bytes()).is_none());
     }
     assert!(WireMessage::decode(&vec![b' '; WireMessage::MAX_BYTES + 1]).is_err());
     Ok(())

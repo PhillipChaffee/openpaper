@@ -124,6 +124,7 @@ fn removes_only_observed_tag_memberships() -> Result {
     assert_eq!(state.apply(&add(old), None), Err(ContractError::Duplicate));
     state.apply(&add(concurrent), None)?;
     state.apply(&remove(old)?, None)?;
+    assert_eq!(state.apply(&add(old), None), Err(ContractError::Duplicate));
     state.apply(&remove(old)?, None)?;
     assert!(state.tagged(item, tag));
     state.apply(&remove(concurrent)?, None)?;
@@ -134,7 +135,7 @@ fn removes_only_observed_tag_memberships() -> Result {
 fn identity() -> std::result::Result<MutationIdentity, Box<dyn std::error::Error>> {
     for line in include_str!("../fixtures/wire/valid.ndjson").lines() {
         if let WirePayload::Mutation(envelope) = WireMessage::decode(line.as_bytes())?.payload {
-            return Ok(envelope.identity);
+            return Ok(envelope.identity.clone());
         }
     }
     Err("missing mutation fixture".into())
@@ -148,7 +149,7 @@ fn reconciled_bindings_enforce_sequence_and_namespace() -> Result {
     let command = Command::Add { item: item(1)? };
     let binding = ReplicaBinding {
         local: local()?,
-        remote: identity.library,
+        remote: identity.destination.clone(),
         epoch: identity.epoch,
         device: identity.device,
         incarnation: identity.incarnation,
@@ -160,8 +161,8 @@ fn reconciled_bindings_enforce_sequence_and_namespace() -> Result {
     );
     assert_eq!(
         state.bind(ReplicaBinding {
-            local: identity.library,
-            ..binding
+            local: identity.destination.library,
+            ..binding.clone()
         }),
         Err(ContractError::ForeignLibrary)
     );
@@ -171,8 +172,10 @@ fn reconciled_bindings_enforce_sequence_and_namespace() -> Result {
         state.apply(&command, None),
         Err(ContractError::InvalidState)
     );
+    let mut other = identity.destination.clone();
+    other.library = local()?;
     let foreign = MutationIdentity {
-        library: local()?,
+        destination: other.clone(),
         ..identity.clone()
     };
     assert_eq!(
@@ -180,15 +183,33 @@ fn reconciled_bindings_enforce_sequence_and_namespace() -> Result {
         Err(ContractError::ForeignLibrary)
     );
     assert_eq!(
-        MutationEnvelopeV1::new(local()?, identity.clone(), &command),
+        MutationEnvelopeV1::new(&other, identity.clone(), &command),
         Err(ContractError::ForeignLibrary)
     );
+    let mut foreign_server = identity.clone();
+    foreign_server.destination.server = "server:550e8400-e29b-41d4-a716-446655440001".parse()?;
+    let mut foreign_account = identity.clone();
+    foreign_account.destination.account = "account:550e8400-e29b-41d4-a716-446655440001".parse()?;
+    for other in [foreign_server, foreign_account] {
+        assert_eq!(
+            state.apply(&command, Some(other)),
+            Err(ContractError::ForeignLibrary)
+        );
+    }
     let zero = MutationIdentity {
         sequence: 0,
         ..identity.clone()
     };
     assert_eq!(
-        MutationEnvelopeV1::new(identity.library, zero, &command),
+        MutationEnvelopeV1::new(&identity.destination, zero, &command),
+        Err(ContractError::InvalidState)
+    );
+    let skipped = MutationIdentity {
+        sequence: 2,
+        ..identity.clone()
+    };
+    assert_eq!(
+        state.apply(&command, Some(skipped)),
         Err(ContractError::InvalidState)
     );
     let receipt = state.apply(&command, Some(identity.clone()))?;
@@ -200,18 +221,24 @@ fn reconciled_bindings_enforce_sequence_and_namespace() -> Result {
         return Err("wrong outbox frame".into());
     };
     assert_eq!(Some(&replayed), receipt.mutation());
+    let repeated = MutationIdentity {
+        sequence: 2,
+        ..identity.clone()
+    };
+    let changed = Command::Add { item: item(2)? };
+    assert_eq!(
+        state.apply(&changed, Some(repeated)),
+        Err(ContractError::ChangedPayload)
+    );
     assert_eq!(receipt.revision, 1);
     assert_eq!(
         receipt.mutation().cloned(),
         Some(MutationEnvelopeV1::new(
-            identity.library,
+            &identity.destination,
             identity.clone(),
             &command
         )?)
     );
-    assert_eq!(
-        state.apply(&command, Some(identity)),
-        Err(ContractError::InvalidState)
-    );
+    assert_eq!(state.apply(&command, Some(identity)), Ok(receipt));
     Ok(())
 }

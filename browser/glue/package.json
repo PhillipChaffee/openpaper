@@ -9,8 +9,9 @@
     "lint": "eslint .",
     "lint:graph": "depcruise --validate .dependency-cruiser.cjs src",
     "lint:lockfile": "lockfile-lint -p package-lock.json -t npm -a registry.npmjs.org -o \"https:\" -n -i -e false",
+    "pretest": "node ../../tests/contracts/build-wire.mjs",
     "test": "vitest run --coverage",
-    "pretypecheck": "node ../../tests/contracts/generate-wire.mjs --check",
+    "pretypecheck": "node ../../tests/contracts/build-wire.mjs && node ../../tests/contracts/generate-wire.mjs --check",
     "typecheck": "tsc --noEmit -p . && tsc --noEmit -p src/window && tsc --noEmit -p src/worker"
   },
   "engines": {

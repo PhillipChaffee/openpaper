@@ -102,3 +102,31 @@ fn schema_and_limits_cover_transport_values() -> Result {
     assert_eq!(ContractError::ForeignLibrary.to_string(), "ForeignLibrary");
     Ok(())
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn command_digest_and_exact_transport_digest_have_distinct_inputs() -> Result {
+    use openpaper_core::wire::{MutationEnvelopeV1, WirePayload};
+    for line in include_str!("../fixtures/wire/valid.ndjson").lines() {
+        let raw = EncodedRequest::new(line.as_bytes().to_vec());
+        if let WirePayload::Mutation(envelope) = WireMessage::decode(raw.bytes())?.payload {
+            let command_bytes = serde_json::to_vec(&envelope.command)?;
+            assert_eq!(PayloadHash::of(&command_bytes), envelope.payload_hash);
+            assert_ne!(raw.hash(), envelope.payload_hash);
+            let spaced = format!(" {line}");
+            assert_eq!(
+                WireMessage::decode(spaced.as_bytes())?.payload,
+                WirePayload::Mutation(envelope.clone())
+            );
+            assert_eq!(
+                raw.check_retry(spaced.as_bytes()),
+                Err(ContractError::ChangedPayload)
+            );
+            let mut tampered = serde_json::to_value(&envelope)?;
+            tampered["payload_hash"] = serde_json::to_value(PayloadHash::of(b"different"))?;
+            assert!(serde_json::from_value::<MutationEnvelopeV1>(tampered).is_err());
+            return Ok(());
+        }
+    }
+    Err("missing mutation frame".into())
+}

@@ -139,6 +139,7 @@ const header = [
 ];
 const lines = [
   ...header,
+  'import { decode_frame_json } from "../../../../target/wire-browser/openpaper_core.js";',
   'import {values} from "./wire-values";',
   "const maxUint8 = 255;",
   "const maxUint32 = 4294967295;",
@@ -164,7 +165,7 @@ primitives.push(
 );
 lines.push(...declarations(emitted));
 lines.push(
-  "export const wire = {" +
+  "const wire = {" +
     Array.from(emitted.keys())
       .filter((name) =>
         /V1$|^(WireMessage|AttachmentDescriptor|LibraryCommand|FieldRevision)$/.test(
@@ -174,6 +175,9 @@ lines.push(
       .join(",") +
     "};",
   "export type Wire = { [K in keyof typeof wire]: z.infer<(typeof wire)[K]> };",
+);
+lines.push(
+  '/**\n * Decodes original V1 frame bytes with the initialized Rust Wasm module.\n * @param bytes - Original encoded request.\n * @returns The validated frame, or undefined for invalid input.\n */\nexport function decodeFrame(bytes: Uint8Array): Wire["WireMessage"] | undefined {\n  if (bytes.byteLength > maxFrameBytes) return undefined;\n  const json = decode_frame_json(bytes);\n  if (json === undefined) return undefined;\n  const value: unknown = JSON.parse(json);\n  return wire.WireMessage.safeParse(value).data;\n}',
 );
 for (const [name, source] of [
   ["wire", lines],

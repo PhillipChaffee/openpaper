@@ -36,6 +36,10 @@ jobs:
       # darwin-optional and skipped on this ubuntu runner.
       - run: npm ci
       - run: npm run format:check
+      - name: Install the locked Rust browser binding tools
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo install --locked --version 0.2.129 wasm-bindgen-cli
       - run: npm run typecheck
       - run: npm run lint
       # The 95% coverage gate: vitest fails the run under the thresholds

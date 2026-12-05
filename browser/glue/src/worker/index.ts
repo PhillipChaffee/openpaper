@@ -1,23 +1,5 @@
-import { maxFrameBytes, wire, type Wire } from "../generated/wire";
-
-/**
- * Decodes a bounded V1 frame received by the worker.
- * @param bytes - Original encoded request.
- * @returns The validated frame, or undefined for invalid input.
- */
-export function decodeFrame(
-  bytes: Uint8Array,
-): Wire["WireMessage"] | undefined {
-  if (bytes.byteLength > maxFrameBytes) return undefined;
-  try {
-    const value: unknown = JSON.parse(
-      new TextDecoder("utf-8", { fatal: true }).decode(bytes),
-    );
-    return wire.WireMessage.safeParse(value).data;
-  } catch {
-    return undefined;
-  }
-}
+export { default as initializeWire } from "../../../../target/wire-browser/openpaper_core.js";
+export { decodeFrame } from "../generated/wire";
 
 /**
  * Forwards binary messages to the core for wire validation.
