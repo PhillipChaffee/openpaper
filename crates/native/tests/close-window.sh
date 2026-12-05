@@ -70,7 +70,9 @@ if [[ "$platform" == Linux ]]; then
 			echo "Could not obtain the private X11 display startup lock" >&2
 			exit 1
 		fi
-		exec xvfb-run -a dbus-run-session -- bash "$0" --private-display "$display_lock" "$1"
+		# Keep the server active between the geometry check and Openbox's connection.
+		exec xvfb-run -a --server-args='-screen 0 1280x1024x24 -noreset' \
+			dbus-run-session -- bash "$0" --private-display "$display_lock" "$1"
 	fi
 	display_lock=$2
 	shift 2
