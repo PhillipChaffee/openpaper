@@ -1,0 +1,30 @@
+{
+  "productName": "Openpaper",
+  "version": "0.1.0",
+  "identifier": "org.openpaper.reader",
+  "build": {
+    "devUrl": "http://127.0.0.1:41827",
+    "beforeBuildCommand": { "script": "node build-reader.mts", "cwd": "../ui" },
+    "frontendDist": "../ui/dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "reader",
+        "title": "Openpaper"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self' ipc: http://ipc.localhost; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'",
+      "capabilities": [
+        {
+          "identifier": "local-reader",
+          "windows": [
+            "reader"
+          ],
+          "permissions": ["allow-host-capabilities"]
+        }
+      ]
+    }
+  }
+}

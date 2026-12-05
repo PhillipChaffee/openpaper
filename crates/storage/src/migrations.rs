@@ -1,0 +1,39 @@
+//! Single-writer schema initialization.
+use crate::StoreError;
+use rusqlite::{Connection, TransactionBehavior};
+
+pub(super) fn open(connection: &mut Connection) -> Result<(), StoreError> {
+    if rusqlite::version_number() < 3_051_003 {
+        return Err(StoreError::Unsupported);
+    }
+    connection.busy_timeout(std::time::Duration::ZERO)?;
+    connection.pragma_update(None, "foreign_keys", true)?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let mode: String = loop {
+        match connection.query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0)) {
+            Err(error)
+                if error.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy)
+                    && std::time::Instant::now() < deadline =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            result => break result?,
+        }
+    };
+    if mode != "wal" {
+        return Err(StoreError::Unsupported);
+    }
+    connection.busy_timeout(std::time::Duration::from_secs(3))?;
+    connection.pragma_update(None, "synchronous", "FULL")?;
+    connection.pragma_update(None, "fullfsync", true)?;
+    let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let version: u32 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    match version {
+        0 => tx.execute_batch(include_str!("../migrations/0001_initial.sql"))?,
+        1 => {}
+        _ => return Err(StoreError::Unsupported),
+    }
+    tx.execute_batch("CREATE INDEX IF NOT EXISTS captures_by_library ON captures(library)")?;
+    tx.commit()?;
+    Ok(())
+}

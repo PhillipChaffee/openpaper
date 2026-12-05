@@ -1,0 +1,12 @@
+{
+  "name": "openpaper-reader-proof",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "proof": "node browser.mts"
+  },
+  "devDependencies": {
+    "playwright": "1.65.2"
+  }
+}

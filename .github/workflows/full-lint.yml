@@ -1,0 +1,21 @@
+permissions:
+  contents: read  # least privilege: no job writes to the repo
+name: full-lint
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# The called workflow sets no concurrency of its own (its github.workflow
+# would be this file's name), so the caller owns it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  full-lint:
+    uses: PhillipChaffee/full-lint/.github/workflows/rust.yml@99fd5562da923b3550b652f5c64c7888bf100c0b
+    with:
+      apt-packages: libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth wmctrl openbox dbus-daemon xdotool x11-utils libglib2.0-bin
+      code-timeout-minutes: 60

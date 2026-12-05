@@ -1,0 +1,11 @@
+[[target]]
+manifest = "Cargo.toml"
+package = "openpaper-core"
+
+[[target]]
+manifest = "Cargo.toml"
+package = "openpaper-ui"
+
+[[target]]
+manifest = "Cargo.toml"
+package = "openpaper-content"
