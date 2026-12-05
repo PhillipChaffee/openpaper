@@ -64,6 +64,6 @@ doc_paragraphs_missing_punctuation = "warn"
 workspace = true
 
 [workspace]
-members = ["crates/ui", "crates/native"]
-default-members = [".", "crates/ui", "crates/native"]
+members = ["crates/ui", "crates/native", "crates/content"]
+default-members = [".", "crates/ui", "crates/native", "crates/content"]
 resolver = "3"
