@@ -11,6 +11,13 @@ report_linux_state() {
 	wmctrl -lp | awk '{ print "Managed window:", $1, "PID:", $3 }' >&2 || true
 	# Search the private display for reader-owned windows, including unmapped ones.
 	xdotool search --pid "$reader" | awk '{ print "Reader X window:", $1 }' >&2 || true
+	# A window without PID metadata cannot be attributed to the reader.
+	echo "Private X11 tree (window ownership undetermined):" >&2
+	xwininfo -root -tree 2>/dev/null | awk '$1 ~ /^0x[[:xdigit:]]+$/ { print $1 }' |
+		while read -r window; do
+			xwininfo -id "$window" -stats 2>/dev/null |
+				awk -v id="$window" '$1 == "Map" && $2 == "State:" && $3 ~ /^(IsViewable|IsUnviewable|IsUnMapped)$/ { print id, $3 }' || true
+		done >&2 || true
 }
 
 platform=$(uname -s)
