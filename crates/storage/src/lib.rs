@@ -2,7 +2,7 @@
 mod blobs;
 mod sqlite;
 pub use blobs::VerifiedBlob;
-pub use sqlite::{CaptureRecord, Store};
+pub use sqlite::{CaptureRecord, ConfirmedCheckpoint, Store};
 
 /// Failures prevent the store from acknowledging an intake.
 #[derive(Debug, thiserror::Error)]

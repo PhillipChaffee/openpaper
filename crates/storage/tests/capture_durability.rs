@@ -272,6 +272,9 @@ fn fixture(name: &str) -> Result<WirePayload> {
 
 #[test]
 fn receipt_and_page_are_owner_bound_and_atomic() -> Result<()> {
+    use openpaper_core::policy::ContractError;
+    use openpaper_storage::StoreError;
+
     let directory = tempfile::tempdir()?;
     let store = Store::open(directory.path())?;
     let (_, _, local, item) = capture()?;
@@ -307,40 +310,69 @@ fn receipt_and_page_are_owner_bound_and_atomic() -> Result<()> {
             .apply_receipts(owner.clone(), &[outcome.clone(), invalid])
             .is_err()
     );
-    let connection = rusqlite::Connection::open(directory.path().join("openpaper.sqlite"))?;
-    assert!(connection.query_row("SELECT pending FROM commands", [], |r| r.get::<_, bool>(0))?);
     assert_eq!(store.pending_requests(owner.clone(), 16)?.len(), 1);
     assert!(store.pending_requests(owner.clone(), 17).is_err());
     for _ in 0..2 {
         store.apply_receipts(owner.clone(), std::slice::from_ref(&outcome))?;
     }
-    assert!(!connection.query_row("SELECT pending FROM commands", [], |r| r.get::<_, bool>(0))?);
     assert!(store.pending_requests(owner.clone(), 16)?.is_empty());
     let mut foreign = owner.clone();
     foreign.remote.account = "account:850e8400-e29b-41d4-a716-446655440000".parse()?;
     assert!(
         store
-            .apply_changes_and_cursor(foreign, None, page.clone())
+            .apply_changes_and_cursor(foreign.clone(), None, page.clone())
             .is_err()
     );
+    let next_item: ItemId = "item:850e8400-e29b-41d4-a716-446655440000".parse()?;
+    let mut first = serde_json::to_value(page)?;
+    first["high_water"] = 2.into();
+    let mut next = first.clone();
+    next["changes"][0]["position"] = 2.into();
+    next["changes"][0]["outcome"]["operation"] =
+        "operation:850e8400-e29b-41d4-a716-446655440000".into();
+    next["changes"][0]["effect"]["item"] = serde_json::to_value(next_item)?;
+    next["cursor"] = "next".into();
+    store.apply_changes_and_cursor(owner.clone(), None, serde_json::from_value(first)?)?;
+    drop(store);
+
+    let store = Store::open(directory.path())?;
+    assert!(matches!(
+        store.confirmed_checkpoint(foreign),
+        Err(StoreError::Contract(ContractError::ForeignLibrary))
+    ));
+    let saved = store.confirmed_checkpoint(owner.clone())?;
+    assert_eq!(saved.cursor.as_deref(), Some("opaque"));
+    assert_eq!(saved.projection.position(), 1);
+    assert_eq!(saved.projection.state().order(), &[item]);
+    let next: openpaper_core::wire::ChangeBatchV1 = serde_json::from_value(next)?;
     assert!(
         store
-            .apply_changes_and_cursor(owner.clone(), Some("stale".into()), page.clone())
+            .apply_changes_and_cursor(owner.clone(), None, next.clone())
             .is_err()
     );
-    store.apply_changes_and_cursor(owner.clone(), None, page.clone())?;
-    assert_eq!(
-        store.confirmed_state(owner.clone())?.state().order(),
-        &[item]
-    );
-    assert_eq!(store.library_state(local)?.order(), &[item]);
-    assert!(store.apply_changes_and_cursor(owner, None, page).is_err());
-    let (cursor, rows): (String, u32) = connection.query_row(
-        "SELECT cursor,(SELECT count(*) FROM confirmed_changes) FROM cursors",
-        [],
-        |r| Ok((r.get(0)?, r.get(1)?)),
+    let fault = rusqlite::Connection::open(directory.path().join("openpaper.sqlite"))?;
+    fault.execute_batch(
+        "CREATE TRIGGER reject_checkpoint BEFORE UPDATE ON cursors
+         BEGIN SELECT RAISE(ABORT, 'checkpoint write failed'); END;",
     )?;
-    assert_eq!((cursor.as_str(), rows), ("opaque", 1));
+    assert!(matches!(
+        store.apply_changes_and_cursor(owner.clone(), saved.cursor.clone(), next.clone()),
+        Err(StoreError::Database(_))
+    ));
+    let unchanged = store.confirmed_checkpoint(owner.clone())?;
+    assert_eq!(unchanged.cursor, saved.cursor);
+    assert_eq!(
+        unchanged.projection.snapshot()?,
+        saved.projection.snapshot()?
+    );
+    fault.execute_batch("DROP TRIGGER reject_checkpoint")?;
+    store.apply_changes_and_cursor(owner.clone(), unchanged.cursor, next)?;
+    let resumed = store.confirmed_checkpoint(owner.clone())?;
+    assert_eq!(resumed.cursor.as_deref(), Some("next"));
+    assert_eq!(resumed.projection.position(), 2);
+    assert_eq!(resumed.projection.state().order(), &[item, next_item]);
+    assert_eq!(store.library_state(local)?.order(), &[item]);
+    assert!(store.pending_requests(owner, 16)?.is_empty());
     Ok(())
 }
 
@@ -631,7 +663,8 @@ fn corrupt_outbox_and_binding_cannot_return_a_successful_retry() -> Result<()> {
 
 #[test]
 fn confirmed_cursor_rejects_gaps_and_keeps_optimistic_edits_separate() -> Result<()> {
-    use openpaper_core::wire::ChangeBatchV1;
+    use openpaper_core::{policy::ContractError, wire::ChangeBatchV1};
+    use openpaper_storage::StoreError;
     let directory = tempfile::tempdir()?;
     let store = Store::open(directory.path())?;
     let (_, _, local, item) = capture()?;
@@ -647,10 +680,23 @@ fn confirmed_cursor_rejects_gaps_and_keeps_optimistic_edits_separate() -> Result
         incarnation: id.incarnation,
         last_sequence: 0,
     };
+    assert!(matches!(
+        store.confirmed_checkpoint(owner.clone()),
+        Err(StoreError::Contract(ContractError::ForeignLibrary))
+    ));
     store.bind(&owner)?;
+    let initial = store.confirmed_checkpoint(owner.clone())?;
+    assert_eq!(initial.cursor, None);
+    assert_eq!(initial.projection.position(), 0);
+    assert!(initial.projection.state().order().is_empty());
     let WirePayload::Changes(first) = fixture("Changes")? else {
         return Err("wrong page".into());
     };
+    assert!(
+        store
+            .apply_changes_and_cursor(owner.clone(), Some("stale".into()), first.clone())
+            .is_err()
+    );
     let mut next = serde_json::to_value(&first)?;
     next["changes"][0]["position"] = 3.into();
     next["high_water"] = 3.into();
@@ -660,12 +706,13 @@ fn confirmed_cursor_rejects_gaps_and_keeps_optimistic_edits_separate() -> Result
             .apply_changes_and_cursor(owner.clone(), None, gap)
             .is_err()
     );
-    store.apply_changes_and_cursor(owner.clone(), None, first.clone())?;
+    store.apply_changes_and_cursor(owner.clone(), initial.cursor, first.clone())?;
     assert_eq!(
         store.confirmed_state(owner.clone())?.state().order(),
         &[item]
     );
     assert!(store.library_state(local)?.order().is_empty());
+    let saved = store.confirmed_checkpoint(owner.clone())?;
     let mut empty = serde_json::to_value(first)?;
     empty["changes"] = serde_json::json!([]);
     empty["cursor"] = "next".into();
@@ -674,17 +721,20 @@ fn confirmed_cursor_rejects_gaps_and_keeps_optimistic_edits_separate() -> Result
         store
             .apply_changes_and_cursor(
                 owner.clone(),
-                Some("opaque".into()),
+                saved.cursor.clone(),
                 serde_json::from_value(empty.clone())?
             )
             .is_err()
     );
     empty["high_water"] = 1.into();
-    store.apply_changes_and_cursor(
-        owner.clone(),
-        Some("opaque".into()),
-        serde_json::from_value(empty)?,
-    )?;
+    store.apply_changes_and_cursor(owner.clone(), saved.cursor, serde_json::from_value(empty)?)?;
+    let advanced = store.confirmed_checkpoint(owner.clone())?;
+    assert_eq!(advanced.cursor.as_deref(), Some("next"));
+    assert_eq!(advanced.projection.position(), 1);
+    assert_eq!(
+        advanced.projection.snapshot()?,
+        saved.projection.snapshot()?
+    );
     let db = rusqlite::Connection::open(directory.path().join("openpaper.sqlite"))?;
     db.execute("UPDATE cursors SET image=zeroblob(64)", [])?;
     assert!(store.confirmed_state(owner).is_err());

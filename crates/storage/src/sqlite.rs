@@ -504,6 +504,15 @@ fn require_owner(
     Ok((initial, owner))
 }
 
+/// Confirmed server state and the opaque cursor saved with it.
+#[derive(Debug)]
+pub struct ConfirmedCheckpoint {
+    /// Confirmed effects through the last materialized record.
+    pub projection: ConfirmedProjection,
+    /// Cursor to resume from, or `None` before the first page commits.
+    pub cursor: Option<String>,
+}
+
 struct Checkpoint {
     cursor: String,
     position: u32,
@@ -532,22 +541,21 @@ fn checkpoint(db: &Connection, library: LibraryId) -> Result<Option<Checkpoint>,
 }
 
 fn confirmed(
-    db: &Connection,
-    owner: &ReplicaBinding,
+    mut mapping: ReplicaBinding,
+    initial: u32,
     prior: Option<&Checkpoint>,
 ) -> Result<ConfirmedProjection, StoreError> {
-    let (initial, mut mapping) = require_owner(db, owner)?;
     mapping.last_sequence = initial;
     if let Some(p) = prior {
         Ok(ConfirmedProjection::restore_at(
-            owner.local,
+            mapping.local,
             p.revision.try_into().map_err(|_| StoreError::Corrupt)?,
             &mapping,
             p.position,
             &p.image,
         )?)
     } else {
-        Ok(ConfirmedProjection::new(owner.local, mapping)?)
+        Ok(ConfirmedProjection::new(mapping.local, mapping)?)
     }
 }
 
@@ -574,7 +582,31 @@ impl Store {
         &self,
         owner: ReplicaBinding,
     ) -> Result<ConfirmedProjection, StoreError> {
-        self.query(move |db| confirmed(db, &owner, checkpoint(db, owner.local)?.as_ref()))
+        Ok(self.confirmed_checkpoint(owner)?.projection)
+    }
+
+    /// Reads the confirmed projection and its resume cursor from one database snapshot.
+    ///
+    /// A bound replica with no committed page has an empty projection and no cursor.
+    /// An empty page can advance the cursor without changing the projection's position.
+    ///
+    /// # Errors
+    /// Rejects foreign or unbound owners, corrupt checkpoints and failed database reads.
+    pub fn confirmed_checkpoint(
+        &self,
+        owner: ReplicaBinding,
+    ) -> Result<ConfirmedCheckpoint, StoreError> {
+        self.query(move |db| {
+            let read = db.transaction()?;
+            let (initial, mapping) = require_owner(&read, &owner)?;
+            let saved = checkpoint(&read, owner.local)?;
+            let projection = confirmed(mapping, initial, saved.as_ref())?;
+            read.commit()?;
+            Ok(ConfirmedCheckpoint {
+                projection,
+                cursor: saved.map(|checkpoint| checkpoint.cursor),
+            })
+        })
     }
 
     /// Commits a contiguous page of confirmed effects, field versions and its successor cursor.
@@ -607,7 +639,8 @@ impl Store {
                 if position.checked_add(1)!=Some(*next){return Err(ContractError::InvalidState.into());}
                 position = *next;
             }
-            let mut projection=confirmed(db,&owner,prior.as_ref())?;
+            let (initial, mapping) = require_owner(db, &owner)?;
+            let mut projection=confirmed(mapping,initial,prior.as_ref())?;
             let revision=i64::try_from(projection.apply_changes(&owner.remote,&page)?).map_err(|_|ContractError::Exhausted)?;
             let image=projection.snapshot()?;
             let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
