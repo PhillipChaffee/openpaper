@@ -86,7 +86,7 @@ fn sqlite_reopen_rebuild_update_and_continuation() -> Result<(), Box<dyn Error>>
     ];
     let mut index = NativeIndex::open(&path, a)?;
     let start = index.generation()?;
-    let version = index.index_revision(start, true, &docs, &[])?;
+    let version = index.index_revision(&start, true, &docs, &[])?;
     drop(index);
     let mut index = NativeIndex::open(&path, a)?;
     let query = Query::parse("\"東京\"", Field::Body, Some(true))?;
@@ -108,17 +108,17 @@ fn sqlite_reopen_rebuild_update_and_continuation() -> Result<(), Box<dyn Error>>
             .is_err()
     );
     assert!(index.query(&query, None, 0).is_err());
-    assert!(index.index_revision(start, false, &[], &[]).is_err());
+    assert!(index.index_revision(&start, false, &[], &[]).is_err());
     let duplicate = [docs[0].clone(), docs[0].clone()];
     assert!(
         index
-            .index_revision(version, true, &duplicate, &[])
+            .index_revision(&version, true, &duplicate, &[])
             .is_err()
     );
     assert_eq!(index.generation()?, version);
     assert_eq!(index.query(&query, None, 100)?.hits.len(), 3);
     let updated = document(1, "", "café", true)?;
-    index.index_revision(version, false, &[updated], &[docs[2].item])?;
+    index.index_revision(&version, false, &[updated], &[docs[2].item])?;
     assert!(index.query(&query, Some(&cursor), 1).is_err());
     assert_eq!(index.query(&query, None, 100)?.hits.len(), 1);
     assert_eq!(
@@ -140,7 +140,7 @@ wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen_test::wasm_bindgen_test]
 fn browser_contract() -> Result<(), String> {
-    use openpaper_search::browser::{BrowserQuery, library_key, search_keys};
+    use openpaper_search::browser::{BrowserQuery, item_key, library_key, search_keys};
     let library = "library:11111111-1111-4111-8111-111111111111";
     assert_eq!(library_key(library)?, library);
     assert!(library_key("x").is_err());
@@ -149,6 +149,8 @@ fn browser_contract() -> Result<(), String> {
     assert!(BrowserQuery::new("x", "東京", "body", None).is_err());
     let query = BrowserQuery::new(library, "東京", "body", None)?;
     let doc = document(1, "", "東京", false).map_err(|e| e.to_string())?;
+    assert_eq!(item_key(&doc.item.to_string())?, doc.item.to_string());
+    assert!(item_key("wrong").is_err());
     let data = serde_json::to_string(&doc).map_err(|e| e.to_string())?;
     let keys = search_keys(&data)?;
     assert!(query.keys().iter().all(|key| keys.contains(key)));
@@ -158,19 +160,19 @@ fn browser_contract() -> Result<(), String> {
     assert!(query.evaluate("").is_err());
     let miss = BrowserQuery::new(library, "nothing", "any", None)?;
     assert!(miss.evaluate(&data)?.is_none());
-    let cursor = query.cursor(1, &doc.item.to_string())?;
-    assert_eq!(query.resume(1, &cursor)?, doc.item.to_string());
-    assert!(query.resume(2, &cursor).is_err());
-    assert!(query.resume(1, "?").is_err());
-    assert!(query.cursor(1, "?").is_err());
+    let cursor = query.cursor("inc:1", &doc.item.to_string())?;
+    assert_eq!(query.resume("inc:1", &cursor)?, doc.item.to_string());
+    assert!(query.resume("inc:2", &cursor).is_err());
+    assert!(query.resume("inc:1", "?").is_err());
+    assert!(query.cursor("inc:1", "?").is_err());
     let other = BrowserQuery::new(
         "library:22222222-1111-4111-8111-111111111111",
         "東京",
         "body",
         None,
     )?;
-    assert!(other.resume(1, &cursor).is_err());
-    assert!(miss.resume(1, &cursor).is_err());
+    assert!(other.resume("inc:1", &cursor).is_err());
+    assert!(miss.resume("inc:1", &cursor).is_err());
     Ok(())
 }
 
@@ -183,7 +185,12 @@ fn corrupt_index_and_denied_writes_can_be_rebuilt() -> Result<(), Box<dyn Error>
     let mut index = NativeIndex::open(&path, library)?;
     let raw = rusqlite::Connection::open(&path)?;
     let base = document(1, "cached", "rebuild", true)?;
-    index.index_revision(0, false, std::slice::from_ref(&base), &[])?;
+    let version = index.index_revision(
+        &index.generation()?,
+        false,
+        std::slice::from_ref(&base),
+        &[],
+    )?;
     for hook in [
         "BEFORE DELETE ON docs",
         "BEFORE INSERT ON docs",
@@ -194,10 +201,10 @@ fn corrupt_index_and_denied_writes_can_be_rebuilt() -> Result<(), Box<dyn Error>
         ))?;
         assert!(
             index
-                .index_revision(1, false, std::slice::from_ref(&base), &[])
+                .index_revision(&version, false, std::slice::from_ref(&base), &[])
                 .is_err()
         );
-        assert_eq!(index.generation()?, 1);
+        assert_eq!(index.generation()?, version);
         assert_eq!(
             index
                 .query(&Query::parse("rebuild", Field::Body, None)?, None, 2)?
@@ -217,22 +224,26 @@ fn corrupt_index_and_denied_writes_can_be_rebuilt() -> Result<(), Box<dyn Error>
     oversized.notes.resize(4097, base.notes[0].clone());
     assert_eq!(
         index
-            .index_revision(1, true, &[oversized], &[])
+            .index_revision(&version, true, &[oversized], &[])
             .err()
             .ok_or("expected resource limit")?
             .to_string(),
         "revision exceeds index budget"
     );
-    index.index_revision(1, true, &[base], &[])?;
+    index.index_revision(&version, true, &[base], &[])?;
     raw.execute_batch("UPDATE generations SET version=4294967295")?;
-    assert!(index.index_revision(u32::MAX, false, &[], &[]).is_err());
+    assert!(
+        index
+            .index_revision(&index.generation()?, false, &[], &[])
+            .is_err()
+    );
     raw.execute_batch("DROP TABLE generations")?;
     assert!(
         index
             .query(&Query::parse("cached", Field::Any, None)?, None, 2)
             .is_err()
     );
-    assert!(index.index_revision(2, false, &[], &[]).is_err());
+    assert!(index.index_revision(&version, false, &[], &[]).is_err());
     drop(index);
     drop(raw);
     std::fs::remove_file(path)?;
@@ -247,7 +258,7 @@ fn ten_thousand_item_native_parity() -> Result<(), Box<dyn Error>> {
         std::path::Path::new(":memory:"),
         "library:11111111-1111-4111-8111-111111111111".parse()?,
     )?;
-    let mut version = 0;
+    let mut version = index.generation()?;
     for chunk in 0..100 {
         let docs = (chunk * 100..chunk * 100 + 100)
             .map(|n| {
@@ -260,7 +271,7 @@ fn ten_thousand_item_native_parity() -> Result<(), Box<dyn Error>> {
                 )
             })
             .collect::<Result<Vec<_>, _>>()?;
-        version = index.index_revision(version, chunk == 0, &docs, &[])?;
+        version = index.index_revision(&version, chunk == 0, &docs, &[])?;
     }
     let q = Query::parse(r#"needle "café 東京""#, Field::Body, Some(true))?;
     let first = index.query(&q, None, 1)?;
@@ -277,5 +288,42 @@ fn ten_thousand_item_native_parity() -> Result<(), Box<dyn Error>> {
             .hits
             .is_empty()
     );
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn recreated_sqlite_index_rejects_old_writer_and_cursor() -> Result<(), Box<dyn Error>> {
+    use openpaper_search::native::NativeIndex;
+    let local = "library:11111111-1111-4111-8111-111111111111".parse()?;
+    let path = std::path::Path::new(":memory:");
+    let mut original = NativeIndex::open(path, local)?;
+    let query = Query::parse("term", Field::Any, None)?;
+    let docs = [
+        document(1, "", "term", false)?,
+        document(2, "", "term", false)?,
+    ];
+    let old = original.index_revision(&original.generation()?, false, &docs, &[])?;
+    let cursor = original
+        .query(&query, None, 1)?
+        .next
+        .ok_or("missing cursor")?;
+    drop(original);
+    let mut replacement = NativeIndex::open(path, local)?;
+    replacement.index_revision(&replacement.generation()?, false, &docs, &[])?;
+    assert!(replacement.query(&query, Some(&cursor), 1).is_err());
+    assert!(
+        replacement
+            .index_revision(&old, false, &[], &[docs[0].item])
+            .is_err()
+    );
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn densely_tokenized_revision_is_bounded() -> Result<(), Box<dyn Error>> {
+    let doc = document(1, "", &"a ".repeat(65537), false)?;
+    assert!(compile(&doc).is_err());
     Ok(())
 }

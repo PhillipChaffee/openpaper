@@ -111,16 +111,24 @@ pub fn compile(document: &Document) -> Result<Indexed<'_>, SearchError> {
     {
         return Err(SearchError("revision exceeds index budget"));
     }
-    let mut fields = vec![
-        (Field::Title, None, tokens(&document.title)),
-        (Field::Body, None, tokens(&document.body)),
+    let sources = [
+        (Field::Title, None, &document.title),
+        (Field::Body, None, &document.body),
     ];
-    fields.extend(
+    let mut fields = Vec::new();
+    let mut remaining = 65_536;
+    for (field, annotation, text) in sources.into_iter().chain(
         document
             .notes
             .iter()
-            .map(|note| (Field::Note, Some(note.annotation), tokens(&note.text))),
-    );
+            .map(|note| (Field::Note, Some(note.annotation), &note.text)),
+    ) {
+        let words: Vec<_> = tokens(text).take(remaining + 1).collect();
+        remaining = remaining
+            .checked_sub(words.len())
+            .ok_or(SearchError("revision exceeds token budget"))?;
+        fields.push((field, annotation, words));
+    }
     Ok(Indexed { document, fields })
 }
 

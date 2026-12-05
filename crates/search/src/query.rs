@@ -16,7 +16,7 @@ pub struct Query {
 #[serde(deny_unknown_fields)]
 pub struct Cursor {
     library: LibraryId,
-    generation: u32,
+    generation: String,
     query: PayloadHash,
     after: ItemId,
 }
@@ -32,7 +32,7 @@ impl Query {
         }
         let mut groups = Vec::new();
         for (i, text) in raw.split('"').enumerate() {
-            let words: Vec<_> = tokens(text).into_iter().map(|token| token.term).collect();
+            let words: Vec<_> = tokens(text).map(|token| token.term).collect();
             if i % 2 == 1 {
                 if words.is_empty() {
                     return Err(SearchError("empty phrase"));
@@ -64,10 +64,10 @@ impl Query {
 
     /// Creates a cursor after an emitted item.
     #[must_use]
-    pub fn cursor(&self, library: LibraryId, generation: u32, after: ItemId) -> Cursor {
+    pub fn cursor(&self, library: LibraryId, generation: &str, after: ItemId) -> Cursor {
         Cursor {
             library,
-            generation,
+            generation: generation.to_owned(),
             after,
             query: self.fingerprint(),
         }
@@ -80,7 +80,7 @@ impl Query {
     pub fn resume(
         &self,
         library: LibraryId,
-        generation: u32,
+        generation: &str,
         cursor: &Cursor,
     ) -> Result<ItemId, SearchError> {
         if cursor.library != library

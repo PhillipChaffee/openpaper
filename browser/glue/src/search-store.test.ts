@@ -4,6 +4,7 @@ import { beforeAll, expect, it } from "vitest";
 import { initSync } from "../../../target/search-browser/openpaper_search";
 import { openSearch } from "./search-store";
 
+const dbPrefix = "openpaper-search-v1/";
 const library = "library:11111111-1111-4111-8111-111111111111";
 const elsewhere = "library:22222222-1111-4111-8111-111111111111";
 const id = (n: number) =>
@@ -18,7 +19,7 @@ const doc = (n: number, body: string) =>
     archived: true,
   });
 const batch = (
-  expected: number,
+  expected: string,
   documents: string[],
   deleted: string[] = [],
 ) => ({ expected, documents, deleted, rebuild: false });
@@ -43,10 +44,10 @@ it("reopens a scoped index and invalidates continuations after changes", async (
     doc(n, n === 2 ? "東京 cafe" : "😀 Cafe\u0301 — 東京"),
   );
   const version = await index.indexRevision({
-    ...batch(0, documents),
+    ...batch(await index.generation(), documents),
     rebuild: true,
   });
-  expect(version).toBe(1);
+  expect(version).toMatch(/:1$/);
   index.close();
   const reopened = await openSearch(library);
   expect(await reopened.generation()).toBe(version);
@@ -63,21 +64,27 @@ it("reopens a scoped index and invalidates continuations after changes", async (
   await expect(
     other.query({ ...search, cursor: first.next ?? "" }),
   ).rejects.toBeDefined();
-  await expect(reopened.indexRevision(batch(0, []))).rejects.toThrow("Stale");
+  await expect(reopened.indexRevision(batch("obsolete", []))).rejects.toThrow(
+    "Stale",
+  );
   await expect(
-    reopened.indexRevision(batch(1, [doc(1, "replacement"), doc(1, "other")])),
+    reopened.indexRevision(
+      batch(version, [doc(1, "replacement"), doc(1, "other")]),
+    ),
   ).rejects.toThrow("Duplicate");
-  expect(await reopened.generation()).toBe(1);
-  await reopened.indexRevision(batch(1, [doc(1, "replacement")], [id(3)]));
+  expect(await reopened.generation()).toBe(version);
+  await reopened.indexRevision(
+    batch(version, [doc(1, "replacement")], [id(3)]),
+  );
   await expect(
     reopened.query({ ...search, cursor: first.next ?? "" }),
   ).rejects.toBeDefined();
   expect((await reopened.query({ ...search, limit: 100 })).hits.length).toBe(2);
   const rebuilt = await reopened.indexRevision({
-    ...batch(2, [doc(1, "recovered")]),
+    ...batch(await reopened.generation(), [doc(1, "recovered")]),
     rebuild: true,
   });
-  expect(rebuilt).toBe(3);
+  expect(rebuilt).toMatch(/:3$/);
   expect(await reopened.query(search)).toEqual({ hits: [] });
   expect(
     (await reopened.query({ ...search, text: "recovered" })).hits.length,
@@ -95,7 +102,9 @@ it("discards a batch that aborts after clearing the previous snapshot", async ()
   const index = await openSearch(
     "library:33333333-1111-4111-8111-111111111111",
   );
-  await index.indexRevision(batch(0, [doc(1, "recovered")]));
+  await index.indexRevision(
+    batch(await index.generation(), [doc(1, "recovered")]),
+  );
   const generation = await index.generation();
   const invalid = [undefined] as unknown as string[];
   await expect(
@@ -112,7 +121,7 @@ it("yields an old connection on upgrade and rejects an incompatible schema", asy
   const scoped = "library:44444444-1111-4111-8111-111111111111";
   const index = await openSearch(scoped);
   const upgraded = await new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open("openpaper-search-v1/" + scoped, 2);
+    const request = indexedDB.open(dbPrefix + scoped, 3);
     request.onsuccess = () => {
       resolve(request.result);
     };
@@ -129,12 +138,12 @@ it("rejects a corrupt derived row and rebuilds from an authoritative snapshot", 
   const scoped = "library:55555555-1111-4111-8111-111111111111";
   const index = await openSearch(scoped);
   await index.indexRevision(
-    batch(0, [doc(1, "common rare"), doc(2, "common")]),
+    batch(await index.generation(), [doc(1, "common rare"), doc(2, "common")]),
   );
   const rare = await index.query({ ...search, text: "common rare" });
   expect(rare.hits).toHaveLength(1);
   const raw = await new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open("openpaper-search-v1/" + scoped);
+    const request = indexedDB.open(dbPrefix + scoped);
     request.onsuccess = () => {
       resolve(request.result);
     };
@@ -160,13 +169,121 @@ it("rejects a corrupt derived row and rebuilds from an authoritative snapshot", 
   await expect(index.query({ ...search, text: "rare" })).rejects.toThrow(
     "aborted",
   );
-  expect(await index.generation()).toBe(1);
+  expect(await index.generation()).toMatch(/:1$/);
   await index.indexRevision({
-    ...batch(1, [doc(1, "restored")]),
+    ...batch(await index.generation(), [doc(1, "restored")]),
     rebuild: true,
   });
   expect(
     (await index.query({ ...search, text: "restored" })).hits,
+  ).toHaveLength(1);
+  index.close();
+});
+
+it("rejects a reader and writer from a previous incarnation at the same generation", async () => {
+  const scoped = "library:66666666-1111-4111-8111-111111111111";
+  const original = await openSearch(scoped);
+  const old = await original.indexRevision(
+    batch(await original.generation(), [doc(4, "common"), doc(5, "common")]),
+  );
+  const cursor =
+    (await original.query({ ...search, text: "common" })).next ?? "";
+  original.close();
+  await new Promise<void>((resolve, reject) => {
+    const drop = indexedDB.deleteDatabase(dbPrefix + scoped);
+    drop.onsuccess = () => {
+      resolve();
+    };
+    drop.onerror = () => {
+      reject(drop.error ?? new Error("Delete failed"));
+    };
+  });
+  const fresh = await openSearch(scoped);
+  const version = await fresh.indexRevision(
+    batch(await fresh.generation(), [doc(1, "common"), doc(2, "common")]),
+  );
+  await expect(
+    fresh.query({ ...search, text: "common", cursor }),
+  ).rejects.toBeDefined();
+  await expect(
+    fresh.indexRevision(batch(old, [doc(1, "stale")])),
+  ).rejects.toBeDefined();
+  expect(await fresh.generation()).toBe(version);
+  fresh.close();
+});
+
+it("rejects a mixed invalid deletion before publishing any replacement", async () => {
+  const scoped = "library:77777777-1111-4111-8111-111111111111";
+  const index = await openSearch(scoped);
+  const version = await index.indexRevision(
+    batch(await index.generation(), [doc(1, "preserved")]),
+  );
+  await expect(
+    index.indexRevision(
+      batch(version, [doc(2, "replacement")], [id(1), "wrong"]),
+    ),
+  ).rejects.toBeDefined();
+  expect(await index.generation()).toBe(version);
+  expect(
+    (await index.query({ ...search, text: "preserved" })).hits,
+  ).toHaveLength(1);
+  await index.indexRevision(batch(version, [], [id(99)]));
+  index.close();
+});
+
+it("releases bounded candidate slices and rejects a scan interrupted by a writer", async () => {
+  const scoped = "library:88888888-1111-4111-8111-111111111111";
+  const index = await openSearch(scoped);
+  const writer = await openSearch(scoped);
+  const version = await index.indexRevision(
+    batch(
+      await index.generation(),
+      Array.from({ length: 150 }, (_, n) => doc(n, "common phrase")),
+    ),
+  );
+  const reverse = { ...search, text: '"phrase common"' };
+  expect((await index.query(reverse)).hits).toEqual([]);
+  const scan = expect(index.query(reverse)).rejects.toThrow("changed");
+  await writer.indexRevision(batch(version, [doc(2, "changed")]));
+  await scan;
+  await expect(
+    index.indexRevision(batch(version, [], Array<string>(10001).fill(id(1)))),
+  ).rejects.toThrow("large");
+  await expect(
+    index.indexRevision(batch(version, ["x".repeat(32 * 1024 * 1024 + 1)])),
+  ).rejects.toThrow("large");
+  index.close();
+  writer.close();
+});
+
+it("preserves a version-one index during incarnation migration", async () => {
+  const scoped = "library:99999999-1111-4111-8111-111111111111";
+  await new Promise<void>((resolve, reject) => {
+    const request = indexedDB.open(dbPrefix + scoped, 1);
+    request.onupgradeneeded = () => {
+      const docs = request.result.createObjectStore("docs", {
+        keyPath: "item",
+      });
+      docs.createIndex("terms", "terms", { multiEntry: true });
+      docs.put({
+        item: id(1),
+        source: doc(1, "existing"),
+        terms: ["existing"],
+      });
+      request.result.createObjectStore("meta").put(17, "generation");
+    };
+    request.onsuccess = () => {
+      request.result.close();
+      resolve();
+    };
+    request.onerror = () => {
+      reject(request.error ?? new Error("Migration failed"));
+    };
+  });
+  const index = await openSearch(scoped);
+  expect(await index.generation()).toMatch(/^[0-9a-f]{32}:17$/);
+  expect(
+    (await index.query({ ...search, text: "existing" })).hits,
   ).toHaveLength(1);
   index.close();
 });

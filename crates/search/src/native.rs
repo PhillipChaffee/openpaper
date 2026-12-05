@@ -29,11 +29,16 @@ impl NativeIndex {
         let db = Connection::open(path)?;
         db.execute_batch("BEGIN;
             CREATE TABLE IF NOT EXISTS generations(library TEXT PRIMARY KEY, version INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS incarnations(library TEXT PRIMARY KEY, tag BLOB NOT NULL);
             CREATE TABLE IF NOT EXISTS docs(library TEXT NOT NULL,item TEXT NOT NULL,data TEXT NOT NULL, UNIQUE(library,item));
             CREATE VIRTUAL TABLE IF NOT EXISTS postings USING fts5(terms, tokenize='ascii');
             COMMIT;")?;
         db.execute(
             "INSERT OR IGNORE INTO generations VALUES(?1,0)",
+            [library.to_string()],
+        )?;
+        db.execute(
+            "INSERT OR IGNORE INTO incarnations VALUES(?1,randomblob(16))",
             [library.to_string()],
         )?;
         Ok(Self { library, db })
@@ -43,7 +48,7 @@ impl NativeIndex {
     ///
     /// # Errors
     /// Returns a database error if the generation cannot be read.
-    pub fn generation(&self) -> rusqlite::Result<u32> {
+    pub fn generation(&self) -> rusqlite::Result<String> {
         generation(&self.db, self.library)
     }
 
@@ -54,20 +59,17 @@ impl NativeIndex {
     /// Rejects stale generations, oversized revisions and database failures.
     pub fn index_revision(
         &mut self,
-        expected: u32,
+        expected: &str,
         rebuild: bool,
         documents: &[Document],
         deleted: &[ItemId],
-    ) -> Result<u32, Box<dyn Error>> {
+    ) -> Result<String, Box<dyn Error>> {
         let mut records = Vec::with_capacity(documents.len());
         for doc in documents {
             let compiled = compile(doc)?;
             let keys: Vec<_> = compiled.terms().into_iter().map(key).collect();
             records.push((doc.item, serde_json::to_string(doc)?, keys.join(" ")));
         }
-        let next = expected
-            .checked_add(1)
-            .ok_or(SearchError("index generation exhausted"))?;
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -95,10 +97,14 @@ impl NativeIndex {
                 params![tx.last_insert_rowid(), keys],
             )?;
         }
-        tx.execute(
-            "UPDATE generations SET version=?1 WHERE library=?2",
-            params![next, library],
-        )?;
+        if tx.execute(
+            "UPDATE generations SET version=version+1 WHERE library=?1 AND version<4294967295",
+            [&library],
+        )? != 1
+        {
+            return Err(SearchError("index generation exhausted").into());
+        }
+        let next = generation(&tx, self.library)?;
         tx.commit()?;
         Ok(next)
     }
@@ -119,7 +125,7 @@ impl NativeIndex {
         let tx = self.db.transaction()?;
         let version = generation(&tx, self.library)?;
         let after = cursor
-            .map(|c| query.resume(self.library, version, c))
+            .map(|c| query.resume(self.library, &version, c))
             .transpose()?
             .map(|id| id.to_string())
             .unwrap_or_default();
@@ -134,7 +140,7 @@ impl NativeIndex {
                 if hits.len() == limit {
                     let next = hits
                         .last()
-                        .map(|last| query.cursor(self.library, version, last.item));
+                        .map(|last| query.cursor(self.library, &version, last.item));
                     return Ok(Page { hits, next });
                 }
                 hits.push(hit);
@@ -144,9 +150,9 @@ impl NativeIndex {
     }
 }
 
-fn generation(db: &Connection, library: LibraryId) -> rusqlite::Result<u32> {
+fn generation(db: &Connection, library: LibraryId) -> rusqlite::Result<String> {
     db.query_row(
-        "SELECT version FROM generations WHERE library=?1",
+        "SELECT lower(hex(tag)) || ':' || version FROM generations JOIN incarnations USING(library) WHERE library=?1",
         [library.to_string()],
         |r| r.get(0),
     )

@@ -19,6 +19,17 @@ pub fn library_key(library: &str) -> Result<String, String> {
         .map_err(message)
 }
 
+/// Checks an item identity before modifying derived records.
+///
+/// # Errors
+/// Rejects malformed or foreign-kind identifiers.
+#[wasm_bindgen]
+pub fn item_key(item: &str) -> Result<String, String> {
+    item.parse::<ItemId>()
+        .map(|id| id.to_string())
+        .map_err(message)
+}
+
 /// Produces an ID and a deduplicated key set for one document.
 ///
 /// # Errors
@@ -71,7 +82,7 @@ impl BrowserQuery {
     ///
     /// # Errors
     /// Rejects stale, foreign or malformed cursors.
-    pub fn resume(&self, generation: u32, cursor: &str) -> Result<String, String> {
+    pub fn resume(&self, generation: &str, cursor: &str) -> Result<String, String> {
         let cursor: Cursor = serde_json::from_str(cursor).map_err(message)?;
         self.query
             .resume(self.library, generation, &cursor)
@@ -83,7 +94,7 @@ impl BrowserQuery {
     ///
     /// # Errors
     /// Rejects an invalid last item.
-    pub fn cursor(&self, generation: u32, last: &str) -> Result<String, String> {
+    pub fn cursor(&self, generation: &str, last: &str) -> Result<String, String> {
         let last: ItemId = last.parse().map_err(message)?;
         serde_json::to_string(&self.query.cursor(self.library, generation, last)).map_err(message)
     }

@@ -1,4 +1,5 @@
 // Run the isolated IndexedDB adapter with its compiled Rust WebAssembly core.
+import {workerMemory} from "./memory.mjs";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
@@ -30,6 +31,7 @@ try {
   const context = await browser.newContext();
   const page = await context.newPage();
   await page.goto("http://127.0.0.1:" + server.address().port);
+  const ready = page.waitForEvent("worker");
   await page.evaluate(() => {
     const worker = new Worker("./scenario.js", {type: "module"});
     globalThis.runSearchProof = (phase) => new Promise((resolve, reject) => {
@@ -38,7 +40,9 @@ try {
       worker.postMessage(phase);
     });
   });
-  const init = await page.evaluate(async () => {
+  await ready;
+  const measure = engine === "chromium" ? await workerMemory(browser) : (action) => action();
+  const init = await measure(() => page.evaluate(async () => {
     const gaps = [];
     let last = performance.now();
     const timer = setInterval(() => {
@@ -51,8 +55,14 @@ try {
       gaps.sort((a,b)=>a-b);
       return {...summary, mainThreadTimerP95Ms:gaps[Math.floor(gaps.length*0.95)]};
     } finally {clearInterval(timer);}
-  });
+  }));
   await context.setOffline(true);
+  const resources = {};
+  for (const phase of ["atomic","dense","fullscan","race"]) {
+    resources[phase] = await measure(()=>page.evaluate((key)=>globalThis.runSearchProof(key), phase));
+  }
+  console.log(JSON.stringify(resources));
+  assert.match(resources.race.scan, /changed|stale/i);
   const measured = await page.evaluate(() => globalThis.runSearchProof("offline"));
   assert.ok(measured.firstHit.item.endsWith("000000000000"));
   assert.ok(measured.secondHit.item.endsWith("0000000003e6"));
