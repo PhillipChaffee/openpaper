@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 
@@ -26,24 +27,27 @@ try {
   await page.keyboard.press('Enter');
   assert.equal(await article.evaluate(el => getComputedStyle(el).fontSize), '32px');
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
-  const measurements = await article.evaluate(async el => {
-    const [first, second] = el.querySelectorAll('p');
-    const samples = [];
-    for (let sample = 0; sample < 30; sample++) {
-      const start = performance.now();
-      const range = document.createRange();
-      range.setStart(first.firstChild, 0);
-      range.setEnd(second.firstChild, second.textContent.length);
-      getSelection().removeAllRanges();
-      getSelection().addRange(range);
-      await new Promise(requestAnimationFrame);
-      if (!getSelection().toString().includes(second.textContent)) throw Error('Selection lost');
-      samples.push(performance.now() - start);
-    }
-    return { usefulMs: performance.getEntriesByName('reader-ready')[0].startTime,
-      selectionP95Ms: samples.sort((a,b) => a-b)[28], text: getSelection().toString() };
+  const selectionSource = readFileSync(new URL('./selection.mts', import.meta.url), 'utf8');
+  const measure = () => page.evaluate(selectionSource + "(document.querySelector('article'))");
+  const measurements = {
+    usefulMs: await page.evaluate(() => performance.getEntriesByName('reader-ready')[0].startTime),
+    selectionP95Ms: await measure(),
+  };
+  // Model a selection engine choosing the first occurrence of identical text.
+  await page.evaluate(() => {
+    const paragraphs = document.querySelectorAll('section p');
+    const add = Selection.prototype.addRange;
+    Selection.prototype.addRange = function(range) {
+      if (range.startContainer === paragraphs[99].firstChild) {
+        const wrong = document.createRange();
+        wrong.setStart(paragraphs[0].firstChild, range.startOffset);
+        wrong.setEnd(paragraphs[0].firstChild, range.endOffset);
+        return add.call(this, wrong);
+      }
+      return add.call(this, range);
+    };
   });
-  assert.equal(measurements.text, 'Ventilation changes the color of the glaze.\n\nالقياس 42 mm 漢字 e\u0301 📚');
+  await assert.rejects(measure, /wrong occurrence or offsets/);
   assert.deepEqual(external, []);
   console.log(JSON.stringify(measurements));
   assert.ok(measurements.usefulMs <= 2000 && measurements.selectionP95Ms < 100);

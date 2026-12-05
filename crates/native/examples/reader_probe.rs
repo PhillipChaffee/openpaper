@@ -2,7 +2,12 @@
 use std::{io::Write, sync::mpsc, time::Duration};
 use tauri::{Manager, WebviewWindow};
 
-const SCENARIO: &str = include_str!("../../../tests/platform/reader-proof/native.mts");
+const SCENARIO: &str = concat!(
+    "window.readerSelectionProof = ",
+    include_str!("../../../tests/platform/reader-proof/selection.mts"),
+    ";",
+    include_str!("../../../tests/platform/reader-proof/native.mts")
+);
 
 fn read_value(window: &WebviewWindow, expression: &str) -> Option<String> {
     let (send, receive) = mpsc::channel();

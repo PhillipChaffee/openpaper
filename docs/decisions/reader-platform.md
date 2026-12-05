@@ -28,25 +28,30 @@ this shell. A frame is unnecessary for rendering saved content.
 All times are milliseconds. The useful-content mark is the first animation
 frame after mounting the article. The browser runner reloads once before the
 measurement. The native runner uses bundled assets. Selection latency is
-the 95th percentile of 30 cross-paragraph DOM selections observed on animation
-frames. This tests rendered selection; manual handle dragging and clipboard
-integration still require device checks.
+the 95th percentile of 30 selections cycling through the mixed-script
+introduction and identical sentences in the first and last article sections.
+After each animation frame, the probe verifies both endpoint nodes, both
+offsets and the exact text. Manual handle dragging and clipboard integration
+still require device checks.
 
 | Runtime and device | Observed result | Useful | Selection p95 |
 | --- | --- | ---: | ---: |
-| Chrome 158.0.8127.108, macOS 26.6.1 arm64 | Exact selection, 200% type without horizontal overflow at 320 px, 100 decoded images, no external request | 166.5 | 17.5 |
-| Tauri / WKWebView, macOS 26.6.1 arm64 | Bundled article, exact selection, 200% type, permitted typed query, rejected unknown command | 129 | 20 |
-| Android 15 API 35 emulator, WebView 124.0.6367.219 | Installed debug APK, bundled article and all native probe checks | 182.9 | 18.9 |
+| Chrome 158.0.8127.108, macOS 26.6.1 arm64 | Exact selection, 200% type without horizontal overflow at 320 px, 100 decoded images, no external request | 49.3 | 17.4 |
+| Tauri / WKWebView, macOS 26.6.1 arm64 | Bundled article, exact selection, 200% type, permitted typed query, rejected unknown command | 285 | 7 |
+| Android 15 API 35 emulator, WebView 124.0.6367.219 | Installed debug APK, bundled article and all native probe checks | 182.9 | 19.7 |
 | iPhone 17 Pro simulator, iOS 26.5 | Installed app showed heading, mixed-language passage and large-type button | Pending | Pending |
 | Windows / WebView2 | Runtime pending | Pending | Pending |
-| Ubuntu 24.04 amd64 container / WebKitGTK 2.52.6, virtual display | Bundled article and all native probe checks | 1,818 | 91 |
+| Ubuntu 24.04 amd64 container / WebKitGTK 2.52.6, virtual display | Bundled article and all native probe checks | 1,760 | 55 |
 | Safari and Firefox web | Runtime pending | Pending | Pending |
 | Physical iPhone, iPad and Android | Runtime pending | Pending | Pending |
 
-The measured desktop and Android samples meet the proposed 2,000 ms useful
-content and 100 ms selection thresholds. One tested version does not establish
-a runtime floor. macOS native timing came from the packaged-origin diagnostic
-runner. Its click toggles the same control used by the separate Chrome keyboard
+The host was a Mac15,8 with an Apple M3 Max, 16 CPU cores and 64 GiB RAM.
+Docker Desktop exposed 16 CPUs and 12,528,717,824 bytes RAM to its Linux VM.
+The amd64 container used that VM without further CPU or RAM caps. The Android
+emulator reported four CPUs and 2,531,992 KiB guest RAM. The iPhone simulator
+shared the host resources. The Android selection rerun used the installed
+page and retained its original useful-content mark. Runtime floors remain
+open. macOS native timing came from the packaged-origin diagnostic runner. Its click toggles the same control used by the separate Chrome keyboard
 test. The simulator screenshot establishes visual rendering only.
 
 ## Build and repeat
@@ -56,7 +61,7 @@ Install Rust 1.98.0 with the wasm32-unknown-unknown target, wasm-bindgen CLI
 root unless a step specifies a different directory.
 
 ```sh
-node crates/ui/build-reader.mts
+node tests/platform/reader-proof/build.mts
 python3 -m http.server 41827 --bind 127.0.0.1 --directory crates/ui/dist
 ```
 
