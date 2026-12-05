@@ -14,6 +14,11 @@ categories = ["data-structures"]
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "=0.3.79"
 
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+csv = "=1.4.0"
+serde_json = "=1.0.154"
+sha2 = "=0.10.9"
+
 # >>> full-lint managed (./gates sync rewrites this block; add a line with "# exception: <reason>" to extend it)
 [workspace.lints.rust]
 unsafe_code = "forbid"
