@@ -56,10 +56,15 @@ fn corpus(records: &[Value], rights: &[StringRecord]) -> Result<bool> {
         let key = record["path"].as_str().ok_or("missing path")?;
         let category = record["category"].as_str().ok_or("missing category")?;
         let path = Path::new(key);
+        let expected_language = if key.ends_with("-mixed.html") {
+            "en-ar"
+        } else {
+            "en"
+        };
         if path.parent() != Some(Path::new(category))
             || !inventory.insert(key)
             || !matches!(category, "html" | "markdown" | "plain" | "pdf" | "scan")
-            || !matches!(record["language"].as_str(), Some("en" | "en-ar"))
+            || record["language"].as_str() != Some(expected_language)
             || anchor(record) != Some(true)
         {
             return Ok(false);
@@ -167,6 +172,13 @@ fn checks_files_classes_rights_and_quotes() -> Result<()> {
         damaged[0][field] = Value::from(value);
         assert!(!corpus(&damaged, &rights)?);
     }
+    let mut mislabeled = records.clone();
+    let mixed = mislabeled
+        .iter_mut()
+        .find(|record| record["language"] == "en-ar")
+        .ok_or("missing mixed-language fixture")?;
+    mixed["language"] = Value::from("en");
+    assert!(!corpus(&mislabeled, &rights)?);
     let mut damaged = records;
     damaged[0]["anchor"]["quote"] = Value::from("wrong");
     assert!(!corpus(&damaged, &rights)?);
