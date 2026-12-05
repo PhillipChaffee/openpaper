@@ -1,0 +1,340 @@
+//! Account-free local library transitions.
+
+use crate::{
+    ids::{FolderId, ItemId, LibraryId, MembershipId, TagId},
+    policy::{ContractError, SchemaVersion},
+    wire::{EncodedRequest, MutationEnvelopeV1, MutationIdentity, WireMessage, WirePayload},
+};
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+
+/// Item location within the library lifecycle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub enum Lifecycle {
+    /// Available in the reading inbox.
+    Inbox,
+    /// Filed in the archive.
+    Archived,
+    /// Retained in the trash.
+    Trashed,
+}
+
+/// An atomic edit. Bulk targets must all exist and occur exactly once.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "command", deny_unknown_fields)]
+pub enum LibraryCommand {
+    /// Introduces a new inbox item.
+    Add {
+        /// Item being introduced.
+        item: ItemId,
+    },
+    /// Creates a folder.
+    CreateFolder {
+        /// Target folder identity.
+        folder: FolderId,
+    },
+    /// Creates a tag.
+    CreateTag {
+        /// Target tag identity.
+        tag: TagId,
+    },
+    /// Sets the lifecycle of the target items.
+    SetLifecycle {
+        /// Ordered target item identities.
+        #[serde(deserialize_with = "decode_targets")]
+        #[schemars(with = "crate::policy::BoundedList<ItemId, 4096>")]
+        items: Vec<ItemId>,
+        /// Requested lifecycle.
+        lifecycle: Lifecycle,
+    },
+    /// Moves the target items into a folder or the library root.
+    Move {
+        /// Ordered target item identities.
+        #[serde(deserialize_with = "decode_targets")]
+        #[schemars(with = "crate::policy::BoundedList<ItemId, 4096>")]
+        items: Vec<ItemId>,
+        /// Target folder identity.
+        folder: Option<FolderId>,
+    },
+    /// Adds one independently identifiable tag membership.
+    AddTag {
+        /// Item being tagged.
+        item: ItemId,
+        /// Existing tag.
+        tag: TagId,
+        /// Unique identity for this addition.
+        membership: MembershipId,
+    },
+    /// Removes just the additions observed by the author.
+    RemoveTag {
+        /// Item being edited.
+        item: ItemId,
+        /// Existing tag.
+        tag: TagId,
+        /// Observed tag additions to remove.
+        observed: crate::policy::BoundedList<MembershipId, 4096>,
+    },
+    /// Replaces the manual library order with a complete permutation.
+    Reorder {
+        /// Ordered target item identities.
+        #[serde(deserialize_with = "decode_targets")]
+        #[schemars(with = "crate::policy::BoundedList<ItemId, 4096>")]
+        items: Vec<ItemId>,
+    },
+}
+
+fn decode_targets<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<Vec<ItemId>, D::Error> {
+    crate::policy::BoundedList::<ItemId, 4096>::deserialize(decoder).map(Into::into)
+}
+
+/// Durable store receipt after the proposed local edit is committed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandReceipt {
+    /// Store revision to commit with the edit.
+    pub revision: u64,
+    /// Outbox record when the library is connected.
+    outbox: Option<(MutationEnvelopeV1, EncodedRequest)>,
+}
+
+impl CommandReceipt {
+    /// Connected intent paired with its frozen transport representation.
+    #[must_use]
+    pub fn mutation(&self) -> Option<&MutationEnvelopeV1> {
+        self.outbox.as_ref().map(|(envelope, _)| envelope)
+    }
+
+    /// Exact bytes the store persists with the local revision and replays on retry.
+    #[must_use]
+    pub fn encoded_request(&self) -> Option<&EncodedRequest> {
+        self.outbox.as_ref().map(|(_, request)| request)
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Item {
+    lifecycle: Lifecycle,
+    folder: Option<FolderId>,
+    memberships: HashMap<MembershipId, TagId>,
+}
+
+impl Item {
+    fn remove_observed(&mut self, tag: TagId, observed: &[MembershipId]) {
+        for membership in observed {
+            if self.memberships.get(membership) == Some(&tag) {
+                self.memberships.remove(membership);
+            }
+        }
+    }
+}
+
+/// Pure library state with a local revision counter.
+#[derive(Debug, Clone)]
+pub struct LibraryState {
+    library: LibraryId,
+    binding: Option<crate::wire::ReplicaBinding>,
+    revision: u64,
+    items: HashMap<ItemId, Item>,
+    folders: HashSet<FolderId>,
+    tags: HashSet<TagId>,
+    order: Vec<ItemId>,
+}
+
+impl LibraryState {
+    /// Opens an empty account-free library.
+    #[must_use]
+    pub fn new(library: LibraryId) -> Self {
+        Self {
+            library,
+            binding: None,
+            revision: 0,
+            items: HashMap::new(),
+            folders: HashSet::new(),
+            tags: HashSet::new(),
+            order: Vec::new(),
+        }
+    }
+
+    /// Accepts a reconciled binding between this local library and its remote destination.
+    ///
+    /// # Errors
+    /// Rejects foreign local state or replacement of an active binding.
+    pub fn bind(&mut self, binding: crate::wire::ReplicaBinding) -> Result<(), ContractError> {
+        if binding.local != self.library {
+            return Err(ContractError::ForeignLibrary);
+        }
+        if self.binding.is_some() {
+            return Err(ContractError::InvalidState);
+        }
+        self.binding = Some(binding);
+        Ok(())
+    }
+
+    /// Reads the lifecycle of an existing item.
+    #[must_use]
+    pub fn lifecycle(&self, item: ItemId) -> Option<Lifecycle> {
+        self.items.get(&item).map(|entry| entry.lifecycle)
+    }
+
+    /// Reads the current folder of an existing item.
+    #[must_use]
+    pub fn folder(&self, item: ItemId) -> Option<FolderId> {
+        self.items.get(&item).and_then(|entry| entry.folder)
+    }
+
+    /// Checks actual item membership in a tag.
+    #[must_use]
+    pub fn tagged(&self, item: ItemId, tag: TagId) -> bool {
+        self.items
+            .get(&item)
+            .is_some_and(|entry| entry.memberships.values().any(|stored| *stored == tag))
+    }
+
+    /// Reads the explicit manual ordering.
+    #[must_use]
+    pub fn order(&self) -> &[ItemId] {
+        &self.order
+    }
+
+    /// Applies an edit atomically in memory for a store to commit.
+    ///
+    /// # Errors
+    /// Invalid membership, ordering, or binding leaves the library untouched.
+    pub fn apply(
+        &mut self,
+        command: &LibraryCommand,
+        remote: Option<MutationIdentity>,
+    ) -> Result<CommandReceipt, ContractError> {
+        let revision = self
+            .revision
+            .checked_add(1)
+            .ok_or(ContractError::Exhausted)?;
+        let outbox = match (&self.binding, remote) {
+            (None, None) => None,
+            (Some(binding), Some(identity)) => {
+                binding.check(&identity)?;
+                let envelope = MutationEnvelopeV1::new(binding.remote, identity, command)?;
+                let frame = WireMessage {
+                    version: SchemaVersion::V1,
+                    payload: WirePayload::Mutation(envelope.clone()),
+                };
+                Some((envelope, frame.encode()?))
+            }
+            _ => return Err(ContractError::InvalidState),
+        };
+        self.edit(command)?;
+        if let (Some(binding), Some((envelope, _))) = (&mut self.binding, &outbox) {
+            binding.last_sequence = envelope.identity.sequence;
+        }
+        self.revision = revision;
+        Ok(CommandReceipt { revision, outbox })
+    }
+
+    fn validate_targets(&self, items: &[ItemId]) -> Result<(), ContractError> {
+        if items.is_empty() {
+            return Err(ContractError::InvalidState);
+        }
+        if items.len() > 4096 {
+            return Err(ContractError::TooLarge);
+        }
+        if items.iter().any(|item| !self.items.contains_key(item)) {
+            return Err(ContractError::UnknownEntity);
+        }
+        if items.iter().collect::<HashSet<_>>().len() != items.len() {
+            return Err(ContractError::Duplicate);
+        }
+        Ok(())
+    }
+
+    fn edit(&mut self, command: &LibraryCommand) -> Result<(), ContractError> {
+        match command {
+            LibraryCommand::Add { item } => {
+                if self.items.contains_key(item) {
+                    return Err(ContractError::Duplicate);
+                }
+                self.items.insert(
+                    *item,
+                    Item {
+                        lifecycle: Lifecycle::Inbox,
+                        folder: None,
+                        memberships: HashMap::new(),
+                    },
+                );
+                self.order.push(*item);
+            }
+            LibraryCommand::CreateFolder { folder } => {
+                if !self.folders.insert(*folder) {
+                    return Err(ContractError::Duplicate);
+                }
+            }
+            LibraryCommand::CreateTag { tag } => {
+                if !self.tags.insert(*tag) {
+                    return Err(ContractError::Duplicate);
+                }
+            }
+            LibraryCommand::Reorder { items } => {
+                self.validate_targets(items)?;
+                if self.items.len() != items.len() {
+                    return Err(ContractError::InvalidState);
+                }
+                self.order.clone_from(items);
+            }
+            LibraryCommand::Move { items, folder } => {
+                if folder.is_some_and(|id| !self.folders.contains(&id)) {
+                    return Err(ContractError::UnknownEntity);
+                }
+                self.bulk(items, |entry| entry.folder = *folder)?;
+            }
+            LibraryCommand::SetLifecycle { items, lifecycle } => {
+                self.bulk(items, |entry| entry.lifecycle = *lifecycle)?;
+            }
+            LibraryCommand::AddTag {
+                item,
+                tag,
+                membership,
+            } => {
+                if self
+                    .items
+                    .values()
+                    .any(|entry| entry.memberships.contains_key(membership))
+                {
+                    return Err(ContractError::Duplicate);
+                }
+                self.tagged_item(*item, *tag)?
+                    .memberships
+                    .insert(*membership, *tag);
+            }
+            LibraryCommand::RemoveTag {
+                item,
+                tag,
+                observed,
+            } => {
+                let entry = self.tagged_item(*item, *tag)?;
+                entry.remove_observed(*tag, observed.as_ref());
+            }
+        }
+        Ok(())
+    }
+
+    fn tagged_item(&mut self, item: ItemId, tag: TagId) -> Result<&mut Item, ContractError> {
+        if !self.tags.contains(&tag) {
+            return Err(ContractError::UnknownEntity);
+        }
+        self.items
+            .get_mut(&item)
+            .ok_or(ContractError::UnknownEntity)
+    }
+
+    fn bulk(
+        &mut self,
+        items: &[ItemId],
+        mut edit: impl FnMut(&mut Item),
+    ) -> Result<(), ContractError> {
+        self.validate_targets(items)?;
+        for id in items {
+            if let Some(entry) = self.items.get_mut(id) {
+                edit(entry);
+            }
+        }
+        Ok(())
+    }
+}

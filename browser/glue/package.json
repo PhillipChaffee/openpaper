@@ -10,6 +10,7 @@
     "lint:graph": "depcruise --validate .dependency-cruiser.cjs src",
     "lint:lockfile": "lockfile-lint -p package-lock.json -t npm -a registry.npmjs.org -o \"https:\" -n -i -e false",
     "test": "vitest run --coverage",
+    "pretypecheck": "node ../../tests/contracts/generate-wire.mjs --check",
     "typecheck": "tsc --noEmit -p . && tsc --noEmit -p src/window && tsc --noEmit -p src/worker"
   },
   "engines": {
@@ -34,5 +35,8 @@
   "overrides": {
     "cross-spawn": "7.1.2",
     "minimatch": "11.0.9"
+  },
+  "dependencies": {
+    "zod": "4.6.7"
   }
 }

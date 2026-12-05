@@ -1,0 +1,217 @@
+//! Atomic local and connected edits.
+
+use openpaper_core::{
+    ids::{FolderId, ItemId, LibraryId, MembershipId, TagId},
+    library::{LibraryCommand as Command, LibraryState, Lifecycle},
+    policy::ContractError,
+    wire::{MutationEnvelopeV1, MutationIdentity, ReplicaBinding, WireMessage, WirePayload},
+};
+
+type Result = std::result::Result<(), Box<dyn std::error::Error>>;
+
+fn item(n: u32) -> std::result::Result<ItemId, openpaper_core::ids::InvalidId> {
+    format!("item:550e8400-e29b-41d4-a716-{n:012x}").parse()
+}
+
+fn local() -> std::result::Result<LibraryId, openpaper_core::ids::InvalidId> {
+    "library:550e8400-e29b-41d4-a716-446655440001".parse()
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn folders_lifecycle_and_order() -> Result {
+    let mut state = LibraryState::new(local()?);
+    let first = item(1)?;
+    let second = item(2)?;
+    let folder: FolderId = "folder:550e8400-e29b-41d4-a716-446655440000".parse()?;
+    let move_items = Command::Move {
+        items: vec![first, second],
+        folder: Some(folder),
+    };
+    assert_eq!(
+        state.apply(&move_items, None),
+        Err(ContractError::UnknownEntity)
+    );
+    for id in [first, second] {
+        state.apply(&Command::Add { item: id }, None)?;
+    }
+    assert_eq!(
+        state.apply(&Command::Add { item: first }, None),
+        Err(ContractError::Duplicate)
+    );
+    state.apply(&Command::CreateFolder { folder }, None)?;
+    assert_eq!(
+        state.apply(&Command::CreateFolder { folder }, None),
+        Err(ContractError::Duplicate)
+    );
+    state.apply(&move_items, None)?;
+    assert_eq!(state.folder(first), Some(folder));
+    state.apply(
+        &Command::Move {
+            items: vec![first],
+            folder: None,
+        },
+        None,
+    )?;
+    assert_eq!(state.folder(first), None);
+    for lifecycle in [Lifecycle::Archived, Lifecycle::Trashed, Lifecycle::Inbox] {
+        state.apply(
+            &Command::SetLifecycle {
+                items: vec![first, second],
+                lifecycle,
+            },
+            None,
+        )?;
+        assert_eq!(state.lifecycle(first), Some(lifecycle));
+    }
+    for (targets, error) in [
+        (vec![], ContractError::InvalidState),
+        (vec![first], ContractError::InvalidState),
+        (vec![first, first], ContractError::Duplicate),
+        (vec![first; 4097], ContractError::TooLarge),
+    ] {
+        assert_eq!(
+            state.apply(&Command::Reorder { items: targets }, None),
+            Err(error)
+        );
+        assert_eq!(state.order(), &[first, second]);
+    }
+    state.apply(
+        &Command::Reorder {
+            items: vec![second, first],
+        },
+        None,
+    )?;
+    assert_eq!(state.order(), &[second, first]);
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn removes_only_observed_tag_memberships() -> Result {
+    let mut state = LibraryState::new(local()?);
+    let item = item(1)?;
+    let tag: TagId = "tag:550e8400-e29b-41d4-a716-446655440000".parse()?;
+    let old: MembershipId = "membership:550e8400-e29b-41d4-a716-446655440000".parse()?;
+    let concurrent: MembershipId = "membership:550e8400-e29b-41d4-a716-446655440001".parse()?;
+    let add = |membership| Command::AddTag {
+        item,
+        tag,
+        membership,
+    };
+    let remove = |membership| -> std::result::Result<_, &'static str> {
+        Ok(Command::RemoveTag {
+            item,
+            tag,
+            observed: vec![membership].try_into()?,
+        })
+    };
+    assert_eq!(
+        state.apply(&add(old), None),
+        Err(ContractError::UnknownEntity)
+    );
+    state.apply(&Command::CreateTag { tag }, None)?;
+    assert_eq!(
+        state.apply(&Command::CreateTag { tag }, None),
+        Err(ContractError::Duplicate)
+    );
+    assert_eq!(
+        state.apply(&add(old), None),
+        Err(ContractError::UnknownEntity)
+    );
+    state.apply(&Command::Add { item }, None)?;
+    state.apply(&add(old), None)?;
+    assert_eq!(state.apply(&add(old), None), Err(ContractError::Duplicate));
+    state.apply(&add(concurrent), None)?;
+    state.apply(&remove(old)?, None)?;
+    state.apply(&remove(old)?, None)?;
+    assert!(state.tagged(item, tag));
+    state.apply(&remove(concurrent)?, None)?;
+    assert!(!state.tagged(item, tag));
+    Ok(())
+}
+
+fn identity() -> std::result::Result<MutationIdentity, Box<dyn std::error::Error>> {
+    for line in include_str!("../fixtures/wire/valid.ndjson").lines() {
+        if let WirePayload::Mutation(envelope) = WireMessage::decode(line.as_bytes())?.payload {
+            return Ok(envelope.identity);
+        }
+    }
+    Err("missing mutation fixture".into())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn reconciled_bindings_enforce_sequence_and_namespace() -> Result {
+    let identity = identity()?;
+    let mut state = LibraryState::new(local()?);
+    let command = Command::Add { item: item(1)? };
+    let binding = ReplicaBinding {
+        local: local()?,
+        remote: identity.library,
+        epoch: identity.epoch,
+        device: identity.device,
+        incarnation: identity.incarnation,
+        last_sequence: 0,
+    };
+    assert_eq!(
+        state.apply(&command, Some(identity.clone())),
+        Err(ContractError::InvalidState)
+    );
+    assert_eq!(
+        state.bind(ReplicaBinding {
+            local: identity.library,
+            ..binding
+        }),
+        Err(ContractError::ForeignLibrary)
+    );
+    state.bind(binding.clone())?;
+    assert_eq!(state.bind(binding), Err(ContractError::InvalidState));
+    assert_eq!(
+        state.apply(&command, None),
+        Err(ContractError::InvalidState)
+    );
+    let foreign = MutationIdentity {
+        library: local()?,
+        ..identity.clone()
+    };
+    assert_eq!(
+        state.apply(&command, Some(foreign)),
+        Err(ContractError::ForeignLibrary)
+    );
+    assert_eq!(
+        MutationEnvelopeV1::new(local()?, identity.clone(), &command),
+        Err(ContractError::ForeignLibrary)
+    );
+    let zero = MutationIdentity {
+        sequence: 0,
+        ..identity.clone()
+    };
+    assert_eq!(
+        MutationEnvelopeV1::new(identity.library, zero, &command),
+        Err(ContractError::InvalidState)
+    );
+    let receipt = state.apply(&command, Some(identity.clone()))?;
+    let bytes = receipt
+        .encoded_request()
+        .ok_or("missing frozen connected request")?
+        .bytes();
+    let WirePayload::Mutation(replayed) = WireMessage::decode(bytes)?.payload else {
+        return Err("wrong outbox frame".into());
+    };
+    assert_eq!(Some(&replayed), receipt.mutation());
+    assert_eq!(receipt.revision, 1);
+    assert_eq!(
+        receipt.mutation().cloned(),
+        Some(MutationEnvelopeV1::new(
+            identity.library,
+            identity.clone(),
+            &command
+        )?)
+    );
+    assert_eq!(
+        state.apply(&command, Some(identity)),
+        Err(ContractError::InvalidState)
+    );
+    Ok(())
+}
