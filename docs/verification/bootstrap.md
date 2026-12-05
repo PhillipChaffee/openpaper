@@ -21,13 +21,12 @@ Chrome, set `WASM_BINDGEN_USE_BROWSER=1` and point `CHROMEDRIVER` at the
 driver matching the installed browser.
 
 Both installer profiles come from full-lint revision
-`45ed09c14ad9fab891c2dcbbd2f956f63d8712e6`. Until that revision is
-published, set `FULL_LINT_DIR` to a clean checkout at this commit.
+`99fd5562da923b3550b652f5c64c7888bf100c0b`. For an offline installation, set `FULL_LINT_DIR` to a clean checkout at this commit.
 Check the source before running the installer or the gates:
 
 ```sh
 test "$(git -C "$FULL_LINT_DIR" rev-parse HEAD)" = \
-  45ed09c14ad9fab891c2dcbbd2f956f63d8712e6
+  99fd5562da923b3550b652f5c64c7888bf100c0b
 test -z "$(git -C "$FULL_LINT_DIR" status --porcelain)"
 ```
 

@@ -34,7 +34,7 @@ add "link-check" "lychee --no-progress ."
 add "secret-scan" "gitleaks detect --no-git --redact"
 add "bidi-hygiene" "rc=0; grep -rPn \"[\\x{202A}-\\x{202E}\\x{2066}-\\x{2069}\\x{200B}-\\x{200F}\\x{2060}-\\x{2064}\\x{FEFF}\\x{00AD}\\x{180E}]\" --include='*.ts' --include='*.tsx' --include='*.js' --include='*.cjs' --include='*.mjs' --include='*.json' --include='*.md' --exclude-dir=node_modules --exclude-dir=coverage --exclude-dir=.git --exclude-dir=stryker-tmp --exclude-dir=mutants . || rc=\$?; test \"\$rc\" -eq 1"
 add "duplication" "jscpd"
-add "advisories" "osv-scanner scan -r ."
+add "advisories" "./gates advisories"
 add "license-check" "./gates license-check"
 add "shell-lint" 'git ls-files -z -- "*.sh" | xargs -0 -r shellcheck --'
 add "shell-format" 'git ls-files -z -- "*.sh" | xargs -0 -r shfmt -d --'

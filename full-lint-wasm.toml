@@ -1,3 +1,7 @@
 [[target]]
 manifest = "Cargo.toml"
 package = "openpaper-core"
+
+[[target]]
+manifest = "Cargo.toml"
+package = "openpaper-ui"

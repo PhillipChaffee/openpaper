@@ -146,7 +146,7 @@ jobs:
       - name: Copy-paste detection (jscpd v5.2.0)
         run: jscpd
       - name: Dependency advisories (osv-scanner v2.5.1)
-        run: osv-scanner scan -r .
+        run: ./gates advisories
       - name: License check (osv-scanner v2.5.1)
         run: ./gates license-check
       - name: Shell lint (shellcheck v0.11.0)

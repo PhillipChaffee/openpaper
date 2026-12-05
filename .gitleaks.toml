@@ -1,5 +1,34 @@
-# gitleaks configuration. The default ruleset runs as-is; this repository has
-# no allowlist entries. Add one only with a reason (for example, a test
-# fixture that carries a fake credential on purpose).
+# Default Gitleaks rules plus verified fixture hashes for no-git scans.
 [extend]
 useDefault = true
+
+[[rules]]
+id = "generic-api-key"
+
+[[rules.allowlists]]
+description = "Verified authenticated fixture digests"
+condition = "AND"
+regexTarget = "secret"
+paths = ["^tests/fixtures/manifest[.]json$"]
+regexes = [
+    "^02f45cf29ffe461d39e6ea9fe3c8f890053acca226329f28b23c9d4b660d1243$",
+    "^05d0baf6ede2e4420811036ff4f0cb2068a5ad01ba617113cb40ebb304fd7ee4$",
+    "^0e3f47dd4a137b8feb7974582f35e8c4573d6cc4cd794e1195333e2f2ed1186b$",
+    "^140c708553edc034ff995cd8d9ed65b35dae933bf524966dfad18765518137e6$",
+    "^1e5e792bf1fb38cb4a7b125cf6f8ae1ef3d1a37d231ffe5b0ef4eab49314031a$",
+    "^398b845f2c3bcfe9f39770cb05e38957e3cd58d78b0181e92feda4e0913afb59$",
+    "^404c5c5b71760e217acac21348b400abfff861669ff1f8ea4836362878486afc$",
+    "^4656755e3f647d82f7b67831b9d67b79be7fa3aee3e9f382a0c580ff2f76825f$",
+    "^4b31949791c9f4691478352b7abeb29efdd3f9837aeb9e7d700705594a6bba93$",
+    "^699bbc62dc1aae18c59e00b95da77035e9a355de23854d9f2e8c8361a35dcf36$",
+    "^6dbd43ab313298c200febfc7c05464f9880541a68ccedbbc4ddcd09446638dca$",
+    "^73090af9439614db6387930c424f8c976d92045ade60708620ed80dc349ee12c$",
+    "^7715d59117e6a88bca4d8a1d18e87aac1e91382dcf3f1a7837626e7e72e6972b$",
+    "^83bde490e8ddb37b74f599ad094c086585dbd41ed813b95229fc03e2c8950b5f$",
+    "^84f92e58547cb2792a8f22fe2bc06433b014cefe45bedadb18119eaab23eebbe$",
+    "^e7e3079dd5bafaea26ff50141d460581dfa9282418036d222f961c76aa107c7b$",
+    "^eaa7d8c755898ecb192ef0f3d64b8303d1f08c000c917b7a005ad5020627012b$",
+    "^ed2bdfa41a76cfc350e077d575fc92368bfa2882082e15b5f7fcc7317997ee20$",
+    "^f8399cb43bc996c9033b61c48e90869644d626347fad8f19feb8790c280be4e3$",
+    "^fc50e28bd44ac87a6e433daf12cf8f2f6468c62ade79f2c01b87ff16d66ab17f$",
+]

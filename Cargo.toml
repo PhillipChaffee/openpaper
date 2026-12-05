@@ -51,3 +51,8 @@ doc_paragraphs_missing_punctuation = "warn"
 
 [lints]
 workspace = true
+
+[workspace]
+members = ["crates/ui", "crates/native"]
+default-members = [".", "crates/ui", "crates/native"]
+resolver = "3"
