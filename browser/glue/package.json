@@ -5,7 +5,9 @@
   "type": "module",
   "scripts": {
     "format:check": "prettier --check .",
+    "preknip": "node ../../tests/contracts/build-wire.mjs",
     "knip": "knip",
+    "prelint": "node ../../tests/contracts/build-wire.mjs",
     "lint": "eslint .",
     "lint:graph": "depcruise --validate .dependency-cruiser.cjs src",
     "lint:lockfile": "lockfile-lint -p package-lock.json -t npm -a registry.npmjs.org -o \"https:\" -n -i -e false",
