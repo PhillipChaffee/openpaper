@@ -1,0 +1,64 @@
+//! Native single-host durable intake.
+mod blobs;
+mod sqlite;
+pub use blobs::VerifiedBlob;
+pub use sqlite::{CaptureRecord, ConfirmedCheckpoint, Store};
+
+/// Failures prevent the store from acknowledging an intake.
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    /// The filesystem could not complete an operation.
+    #[error(transparent)]
+    File(#[from] std::io::Error),
+    /// The database could not complete a query or commit.
+    #[error(transparent)]
+    Database(#[from] rusqlite::Error),
+    /// A persisted or proposed record failed to decode.
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+    /// A command, owner binding or retry violates the shared domain contract.
+    #[error(transparent)]
+    Contract(#[from] openpaper_core::policy::ContractError),
+    /// Stored bytes could not be restored as their original typed record.
+    #[error("inconsistent persisted record")]
+    Corrupt,
+    /// A concurrent writer advanced the library before the proposed commit.
+    #[error("concurrent writer advanced library; retry the intent")]
+    Concurrent,
+    /// The verified file differs from the promised content.
+    #[error("blob digest or length mismatch")]
+    InvalidBlob,
+    /// The worker stopped before returning a result.
+    #[error("database worker unavailable")]
+    Worker,
+    /// Database release or schema cannot provide the required guarantees.
+    #[error("unsupported SQLite version or database schema")]
+    Unsupported,
+}
+
+/// Processing status of a durably accepted original.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaptureState {
+    /// Accepted and waiting.
+    Queued,
+    /// Processing has started.
+    Processing,
+    /// Some derived content is available.
+    Partial,
+    /// All requested processing finished.
+    Ready,
+    /// Processing failed and can be retried from the retained original.
+    Error,
+}
+
+impl CaptureState {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Processing => "processing",
+            Self::Partial => "partial",
+            Self::Ready => "ready",
+            Self::Error => "error",
+        }
+    }
+}
