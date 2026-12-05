@@ -5,7 +5,7 @@ use openpaper_core::{ScalarOffset, ScalarRange};
 use std::ops::Range;
 
 /// Coordinates within the immutable acquisition or the versioned parser's tree.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
 pub enum Origin {
     /// Half-open byte range in the acquired plain text.
     OriginalBytes(Range<usize>),
@@ -22,7 +22,7 @@ pub enum Origin {
 
 /// Version-one relation between source extents and canonical scalar intervals.
 /// A parsed node refers to its entire decoded value, including decoded entities.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
 pub struct Mapping {
     /// Origins contributing to the canonical intervals.
     pub origins: Vec<Origin>,

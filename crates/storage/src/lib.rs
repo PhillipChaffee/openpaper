@@ -62,3 +62,9 @@ impl CaptureState {
         }
     }
 }
+
+mod publication;
+pub use publication::{
+    AcquisitionStatus, Asset, Extraction, OfflineReader, PreservedResource, PublicationFiles,
+    ReaderProjection,
+};

@@ -1,5 +1,7 @@
 //! Deterministic processing of an acquired document.
 
+mod acquisition;
+pub use acquisition::{AcquisitionBudget, PinnedDestination, pin_destination};
 mod document;
 mod html;
 mod mapping;
@@ -8,7 +10,7 @@ mod plain;
 mod prepared;
 mod sanitize;
 pub use mapping::{Mapping, Origin};
-pub use prepared::{PreparedRevision, prepare};
+pub use prepared::{PreparedRevision, Publication, prepare, publish};
 
 pub use document::*;
 use openpaper_core::ids::RevisionId;

@@ -98,6 +98,16 @@ impl PreparedRevision {
     /// Returns image references requested by the tree in document order.
     #[must_use]
     pub fn asset_requests(&self) -> Vec<&NetworkRef> {
+        self.resources(false)
+    }
+
+    /// Returns preservable images and optional media in document order.
+    #[must_use]
+    pub fn preservation_requests(&self) -> Vec<&NetworkRef> {
+        self.resources(true)
+    }
+
+    fn resources(&self, media: bool) -> Vec<&NetworkRef> {
         let mut requests = Vec::new();
         let mut pending: Vec<_> = self.nodes.iter().rev().collect();
         while let Some(node) = pending.pop() {
@@ -109,6 +119,7 @@ impl PreparedRevision {
                 | Node::Thread(_, children) => {
                     pending.extend(children.iter().rev());
                 }
+                Node::Video(url) if media => requests.push(url),
                 Node::Text(_, _) | Node::Video(_) => {}
             }
         }
@@ -131,4 +142,27 @@ impl PreparedRevision {
             source_map: Vec::new(),
         }
     }
+}
+
+/// A destination that verifies local files and commits one immutable revision.
+pub trait Publication {
+    /// Failure while validating or committing publication.
+    type Error;
+
+    /// Commits the prepared view with the destination's verified assets.
+    ///
+    /// # Errors
+    /// Reports missing evidence, ownership mismatches and persistence failures.
+    fn commit(self, prepared: &PreparedRevision) -> Result<ReaderRevision, Self::Error>;
+}
+
+/// Publishes one prepared revision at the destination owning its verified files.
+///
+/// # Errors
+/// Returns the destination's validation or durability error.
+pub fn publish<P: Publication>(
+    prepared: &PreparedRevision,
+    verified_assets: P,
+) -> Result<ReaderRevision, P::Error> {
+    verified_assets.commit(prepared)
 }

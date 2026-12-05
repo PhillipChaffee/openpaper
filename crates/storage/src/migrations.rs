@@ -30,8 +30,11 @@ pub(super) fn open(connection: &mut Connection) -> Result<(), StoreError> {
     let version: u32 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
     match version {
         0 => tx.execute_batch(include_str!("../migrations/0001_initial.sql"))?,
-        1 => {}
+        1 | 2 => {}
         _ => return Err(StoreError::Unsupported),
+    }
+    if version < 2 {
+        tx.execute_batch(include_str!("../migrations/0002_publication.sql"))?;
     }
     tx.commit()?;
     Ok(())

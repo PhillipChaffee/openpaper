@@ -2782,6 +2782,7 @@ dependencies = [
  "dom_query",
  "openpaper-core",
  "pulldown-cmark",
+ "serde",
  "serde_json",
  "url",
  "wasm-bindgen-test",
@@ -2816,6 +2817,7 @@ name = "openpaper-storage"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "openpaper-content",
  "openpaper-core",
  "rusqlite",
  "serde_json",

@@ -460,7 +460,7 @@ fn simultaneous_first_open_migrates_once() -> Result<()> {
     let db = rusqlite::Connection::open(dir.path().join("openpaper.sqlite"))?;
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))?,
-        1
+        2
     );
     assert_eq!(
         db.query_row("SELECT count(*) FROM captures", [], |r| r.get::<_, u32>(0))?,

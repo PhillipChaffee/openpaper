@@ -790,6 +790,19 @@ impl Store {
         library: LibraryId,
         capture: CaptureId,
     ) -> Result<Option<CaptureRecord>, StoreError> {
+        self.capture_record(library, capture)?
+            .map(|(record, manifest)| {
+                self.verify_manifest(library, &manifest, None)?;
+                Ok(record)
+            })
+            .transpose()
+    }
+
+    pub(crate) fn capture_record(
+        &self,
+        library: LibraryId,
+        capture: CaptureId,
+    ) -> Result<Option<(CaptureRecord, CaptureEnvelopeV1)>, StoreError> {
         let saved = self.query(move |db| {
             Ok(db.query_row(
                 "SELECT manifest,digest,receipt,state FROM captures WHERE library=?1 AND capture=?2",
@@ -818,12 +831,14 @@ impl Store {
                     return Err(StoreError::Corrupt);
                 }
                 let receipt = decode_receipt(&manifest, &original, &record)?;
-                self.verify_manifest(library, &manifest, None)?;
-                Ok(CaptureRecord {
-                    original,
-                    receipt,
-                    state,
-                })
+                Ok((
+                    CaptureRecord {
+                        original,
+                        receipt,
+                        state,
+                    },
+                    manifest,
+                ))
             })
             .transpose()
     }
