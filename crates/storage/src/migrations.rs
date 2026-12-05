@@ -33,6 +33,7 @@ pub(super) fn open(connection: &mut Connection) -> Result<(), StoreError> {
         1 => {}
         _ => return Err(StoreError::Unsupported),
     }
+    tx.execute_batch("CREATE INDEX IF NOT EXISTS captures_by_library ON captures(library)")?;
     tx.commit()?;
     Ok(())
 }

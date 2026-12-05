@@ -1,5 +1,7 @@
 //! Bounded database worker.
 use crate::StoreError;
+mod capture_pages;
+pub use capture_pages::{CaptureMetadata, CapturePages, OriginalAvailability};
 #[path = "migrations.rs"]
 mod migrations;
 use rusqlite::Connection;
@@ -110,14 +112,15 @@ fn binding(
 ) -> Result<Option<(u32, ReplicaBinding)>, StoreError> {
     let saved = db
         .query_row(
-            "SELECT mapping,sequence FROM bindings WHERE library=?1",
-            [library.to_string()],
-            |row| <(Vec<u8>, u32)>::try_from(row),
+            "SELECT CASE WHEN length(mapping) <= ?2 THEN mapping END, sequence FROM bindings WHERE library=?1",
+            params![library.to_string(), WireMessage::MAX_BYTES.cast_signed()],
+            |row| <(Option<Vec<u8>>, u32)>::try_from(row),
         )
         .optional()?;
     saved
         .map(|(bytes, sequence)| {
-            let mut mapping: ReplicaBinding = serde_json::from_slice(&bytes)?;
+            let mut mapping: ReplicaBinding =
+                serde_json::from_slice(&bytes.ok_or(StoreError::Corrupt)?)?;
             let initial = mapping.last_sequence;
             if mapping.local != library || sequence < initial {
                 return Err(StoreError::Corrupt);
@@ -799,14 +802,7 @@ impl Store {
         })?;
         saved
             .map(|(bytes, hash, record, status)| {
-                let state = match status.as_str() {
-                    "queued" => CaptureState::Queued,
-                    "processing" => CaptureState::Processing,
-                    "partial" => CaptureState::Partial,
-                    "ready" => CaptureState::Ready,
-                    "error" => CaptureState::Error,
-                    _ => return Err(StoreError::Corrupt),
-                };
+                let state = CaptureState::from_name(&status).ok_or(StoreError::Corrupt)?;
                 let original =
                     EncodedRequest::restore(bytes, hash.parse().map_err(|_| StoreError::Corrupt)?)?;
                 let WirePayload::Capture(CaptureMessageV1::Begin(manifest)) =
