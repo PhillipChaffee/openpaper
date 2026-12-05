@@ -2,9 +2,10 @@
 use openpaper_server::{http::serve, initialize};
 use rusqlite::Connection;
 use std::{env, error::Error, net::Ipv4Addr};
-use tiny_http::Server;
-fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
-    let mut db = Connection::open(env::var("OPENPAPER_DATABASE")?)?;
+use tokio::net::TcpListener;
+#[tokio::main(worker_threads = 2)]
+async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
+    let db = Connection::open(env::var("OPENPAPER_DATABASE")?)?;
     initialize(&db)?;
     let port = env::var("OPENPAPER_PORT")
         .unwrap_or_else(|_| "8742".into())
@@ -15,6 +16,14 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
         Ok("single") | Err(env::VarError::NotPresent) => true,
         _ => return Err("invalid OPENPAPER_MODE".into()),
     };
-    let server = Server::http((Ipv4Addr::LOCALHOST, port))?;
-    serve(&mut db, server.incoming_requests(), single, &redirect)
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
+    serve(
+        db,
+        listener,
+        single,
+        redirect.into(),
+        std::future::pending(),
+    )
+    .await?;
+    Ok(())
 }

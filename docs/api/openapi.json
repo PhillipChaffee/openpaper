@@ -27,8 +27,85 @@
       }
     },
     "responses": {
-      "error": {
-        "description": "400 malformed request, 401 unavailable credential, 403 insufficient scope or CSRF, 404 missing resource, 405 unsupported method, 409 conflict, 413 quota, 415 unsupported media, 422 digest mismatch, 426 unsupported version, 429 rate limited with Retry-After, 500 service error. Ordered sync epoch and sequence conflicts are reserved for the sync protocol."
+      "Conflict": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Conflict"
+            }
+          }
+        },
+        "description": "Conflicting state or stale export receipt"
+      },
+      "EpochMismatch": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/EpochMismatch"
+            }
+          }
+        },
+        "description": "Reserved ordered sync conflict requiring an epoch check"
+      },
+      "Error": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "description": "Structured service error"
+      },
+      "ExpectedSequence": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ExpectedSequence"
+            }
+          }
+        },
+        "description": "Reserved ordered sync sequence conflict"
+      },
+      "Quota": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Quota"
+            }
+          }
+        },
+        "description": "Request or account capacity exhausted"
+      },
+      "RateLimited": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/RateLimited"
+            }
+          }
+        },
+        "description": "Retry after the indicated seconds",
+        "headers": {
+          "Retry-After": {
+            "description": "Seconds until retry",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        }
+      },
+      "UnsupportedVersion": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/UnsupportedVersion"
+            }
+          }
+        },
+        "description": "Supported inclusive protocol and schema windows"
       }
     },
     "schemas": {
@@ -125,6 +202,158 @@
         ],
         "title": "CapabilitiesV1",
         "type": "object"
+      },
+      "Conflict": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Error"
+          },
+          {
+            "properties": {
+              "error": {
+                "const": "conflict"
+              },
+              "status": {
+                "const": 409
+              }
+            }
+          }
+        ]
+      },
+      "EpochMismatch": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Error"
+          },
+          {
+            "properties": {
+              "current_epoch": {
+                "description": "Server incarnation ID",
+                "type": "string"
+              },
+              "error": {
+                "const": "epoch_mismatch"
+              },
+              "status": {
+                "const": 409
+              }
+            },
+            "required": [
+              "current_epoch"
+            ]
+          }
+        ]
+      },
+      "Error": {
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status",
+          "error"
+        ],
+        "type": "object"
+      },
+      "ExpectedSequence": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Error"
+          },
+          {
+            "properties": {
+              "error": {
+                "const": "expected_sequence"
+              },
+              "expected_sequence": {
+                "maximum": 4294967295,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "status": {
+                "const": 409
+              }
+            },
+            "required": [
+              "expected_sequence"
+            ]
+          }
+        ]
+      },
+      "Quota": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Error"
+          },
+          {
+            "properties": {
+              "error": {
+                "const": "quota_exceeded"
+              },
+              "status": {
+                "const": 413
+              }
+            }
+          }
+        ]
+      },
+      "RateLimited": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Error"
+          },
+          {
+            "properties": {
+              "error": {
+                "const": "rate_limited"
+              },
+              "status": {
+                "const": 429
+              }
+            }
+          }
+        ]
+      },
+      "UnsupportedVersion": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Error"
+          },
+          {
+            "properties": {
+              "error": {
+                "const": "unsupported_version"
+              },
+              "protocol": {
+                "items": {
+                  "type": "integer"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "schema": {
+                "items": {
+                  "type": "integer"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "status": {
+                "const": 426
+              }
+            },
+            "required": [
+              "protocol",
+              "schema"
+            ]
+          }
+        ]
       }
     },
     "securitySchemes": {
@@ -158,19 +387,108 @@
             "$ref": "#/components/parameters/csrf"
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "receipt": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "receipt"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "Success"
           },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
-            "$ref": "#/components/responses/error"
+            "$ref": "#/components/responses/Error"
           }
         },
-        "summary": "Delete an exported account"
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Delete the account using the receipt from the completed current export"
       }
     },
     "/v1/account/export": {
       "get": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "objects": {
+                      "items": {
+                        "required": [
+                          "id",
+                          "kind",
+                          "body"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "owner": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "owner",
+                    "objects"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Export owned objects"
+      },
+      "post": {
         "parameters": [
           {
             "$ref": "#/components/parameters/protocol"
@@ -187,9 +505,29 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "properties": {
+                    "objects": {
+                      "items": {
+                        "required": [
+                          "id",
+                          "kind",
+                          "body"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "owner": {
+                      "type": "string"
+                    },
+                    "receipt": {
+                      "type": "string"
+                    }
+                  },
                   "required": [
                     "owner",
-                    "objects"
+                    "objects",
+                    "receipt"
                   ],
                   "type": "object"
                 }
@@ -197,11 +535,22 @@
             },
             "description": "Success"
           },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
-            "$ref": "#/components/responses/error"
+            "$ref": "#/components/responses/Error"
           }
         },
-        "summary": "Export owned objects"
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Export a snapshot and issue a ten-minute receipt bound to this session and content revision"
       }
     },
     "/v1/annotations/{id}": {
@@ -221,11 +570,18 @@
           "200": {
             "description": "Success"
           },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
-            "$ref": "#/components/responses/error"
+            "$ref": "#/components/responses/Error"
           }
         },
-        "summary": "Delete an owned resource"
+        "summary": "Delete an owned resource",
+        "x-required-scope": "write"
       },
       "get": {
         "parameters": [
@@ -234,20 +590,24 @@
           },
           {
             "$ref": "#/components/parameters/schema"
-          },
-          {
-            "$ref": "#/components/parameters/csrf"
           }
         ],
         "responses": {
           "200": {
             "description": "Success"
           },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
-            "$ref": "#/components/responses/error"
+            "$ref": "#/components/responses/Error"
           }
         },
-        "summary": "Read an owned resource"
+        "summary": "Read an owned resource",
+        "x-required-scope": "read"
       },
       "parameters": [
         {
@@ -286,11 +646,24 @@
           "200": {
             "description": "Success"
           },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/Quota"
+          },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
-            "$ref": "#/components/responses/error"
+            "$ref": "#/components/responses/Error"
           }
         },
-        "summary": "Store an owned resource"
+        "summary": "Store an owned resource",
+        "x-required-scope": "write"
       }
     },
     "/v1/blobs/{id}": {
@@ -310,11 +683,18 @@
           "200": {
             "description": "Success"
           },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
-            "$ref": "#/components/responses/error"
+            "$ref": "#/components/responses/Error"
           }
         },
-        "summary": "Delete an owned resource"
+        "summary": "Delete an owned resource",
+        "x-required-scope": "write"
       },
       "get": {
         "parameters": [
@@ -323,20 +703,24 @@
           },
           {
             "$ref": "#/components/parameters/schema"
-          },
-          {
-            "$ref": "#/components/parameters/csrf"
           }
         ],
         "responses": {
           "200": {
             "description": "Success"
           },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
-            "$ref": "#/components/responses/error"
+            "$ref": "#/components/responses/Error"
           }
         },
-        "summary": "Read an owned resource"
+        "summary": "Read an owned resource",
+        "x-required-scope": "read"
       },
       "parameters": [
         {
@@ -387,11 +771,24 @@
           "200": {
             "description": "Success"
           },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/Quota"
+          },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
-            "$ref": "#/components/responses/error"
+            "$ref": "#/components/responses/Error"
           }
         },
-        "summary": "Store an owned resource"
+        "summary": "Store an owned resource",
+        "x-required-scope": "write"
       }
     },
     "/v1/capabilities": {
@@ -402,9 +799,6 @@
           },
           {
             "$ref": "#/components/parameters/schema"
-          },
-          {
-            "$ref": "#/components/parameters/csrf"
           }
         ],
         "responses": {
@@ -418,8 +812,14 @@
             },
             "description": "Success"
           },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
-            "$ref": "#/components/responses/error"
+            "$ref": "#/components/responses/Error"
           }
         },
         "summary": "Negotiate protocol and service limits"
@@ -433,20 +833,24 @@
           },
           {
             "$ref": "#/components/parameters/schema"
-          },
-          {
-            "$ref": "#/components/parameters/csrf"
           }
         ],
         "responses": {
           "200": {
             "description": "Success"
           },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
-            "$ref": "#/components/responses/error"
+            "$ref": "#/components/responses/Error"
           }
         },
-        "summary": "Read an owned resource"
+        "summary": "Read an owned resource",
+        "x-required-scope": "read"
       },
       "parameters": [
         {
@@ -468,9 +872,6 @@
           },
           {
             "$ref": "#/components/parameters/schema"
-          },
-          {
-            "$ref": "#/components/parameters/csrf"
           }
         ],
         "responses": {
@@ -478,6 +879,14 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "properties": {
+                    "devices": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
                   "required": [
                     "devices"
                   ],
@@ -487,10 +896,21 @@
             },
             "description": "Success"
           },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
-            "$ref": "#/components/responses/error"
+            "$ref": "#/components/responses/Error"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "List owned devices"
       }
     },
@@ -546,6 +966,17 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "redirect_uri": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "type": "string"
+                    }
+                  },
                   "required": [
                     "code",
                     "state",
@@ -557,10 +988,21 @@
             },
             "description": "Success"
           },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
-            "$ref": "#/components/responses/error"
+            "$ref": "#/components/responses/Error"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Authorize a registered client"
       }
     },
@@ -581,10 +1023,21 @@
           "200": {
             "description": "Success"
           },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
-            "$ref": "#/components/responses/error"
+            "$ref": "#/components/responses/Error"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Revoke a device and its grants"
       },
       "parameters": [
@@ -616,11 +1069,18 @@
           "200": {
             "description": "Success"
           },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
-            "$ref": "#/components/responses/error"
+            "$ref": "#/components/responses/Error"
           }
         },
-        "summary": "Delete an owned resource"
+        "summary": "Delete an owned resource",
+        "x-required-scope": "write"
       },
       "get": {
         "parameters": [
@@ -629,20 +1089,24 @@
           },
           {
             "$ref": "#/components/parameters/schema"
-          },
-          {
-            "$ref": "#/components/parameters/csrf"
           }
         ],
         "responses": {
           "200": {
             "description": "Success"
           },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
-            "$ref": "#/components/responses/error"
+            "$ref": "#/components/responses/Error"
           }
         },
-        "summary": "Read an owned resource"
+        "summary": "Read an owned resource",
+        "x-required-scope": "read"
       },
       "parameters": [
         {
@@ -681,11 +1145,24 @@
           "200": {
             "description": "Success"
           },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/Quota"
+          },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
-            "$ref": "#/components/responses/error"
+            "$ref": "#/components/responses/Error"
           }
         },
-        "summary": "Store an owned resource"
+        "summary": "Store an owned resource",
+        "x-required-scope": "write"
       }
     },
     "/v1/jobs/{id}": {
@@ -696,20 +1173,24 @@
           },
           {
             "$ref": "#/components/parameters/schema"
-          },
-          {
-            "$ref": "#/components/parameters/csrf"
           }
         ],
         "responses": {
           "200": {
             "description": "Success"
           },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
-            "$ref": "#/components/responses/error"
+            "$ref": "#/components/responses/Error"
           }
         },
-        "summary": "Read an owned resource"
+        "summary": "Read an owned resource",
+        "x-required-scope": "read"
       },
       "parameters": [
         {
@@ -724,28 +1205,6 @@
       ]
     },
     "/v1/libraries/{id}": {
-      "delete": {
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/protocol"
-          },
-          {
-            "$ref": "#/components/parameters/schema"
-          },
-          {
-            "$ref": "#/components/parameters/csrf"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "default": {
-            "$ref": "#/components/responses/error"
-          }
-        },
-        "summary": "Delete an owned resource"
-      },
       "get": {
         "parameters": [
           {
@@ -753,20 +1212,24 @@
           },
           {
             "$ref": "#/components/parameters/schema"
-          },
-          {
-            "$ref": "#/components/parameters/csrf"
           }
         ],
         "responses": {
           "200": {
             "description": "Success"
           },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
-            "$ref": "#/components/responses/error"
+            "$ref": "#/components/responses/Error"
           }
         },
-        "summary": "Read an owned resource"
+        "summary": "Read an owned resource",
+        "x-required-scope": "read"
       },
       "parameters": [
         {
@@ -795,6 +1258,14 @@
           "content": {
             "application/json": {
               "schema": {
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
                 "type": "object"
               }
             }
@@ -805,11 +1276,24 @@
           "200": {
             "description": "Success"
           },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/Quota"
+          },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
-            "$ref": "#/components/responses/error"
+            "$ref": "#/components/responses/Error"
           }
         },
-        "summary": "Store an owned resource"
+        "summary": "Store an owned resource",
+        "x-required-scope": "write"
       }
     },
     "/v1/login": {
@@ -849,6 +1333,14 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "properties": {
+                    "csrf": {
+                      "type": "string"
+                    },
+                    "device": {
+                      "type": "string"
+                    }
+                  },
                   "required": [
                     "csrf",
                     "device"
@@ -857,10 +1349,24 @@
                 }
               }
             },
-            "description": "Success"
+            "description": "Success",
+            "headers": {
+              "Set-Cookie": {
+                "description": "Secure HttpOnly SameSite=Strict host session",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
-            "$ref": "#/components/responses/error"
+            "$ref": "#/components/responses/Error"
           }
         },
         "security": [],
@@ -884,8 +1390,14 @@
           "200": {
             "description": "Success"
           },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
-            "$ref": "#/components/responses/error"
+            "$ref": "#/components/responses/Error"
           }
         },
         "summary": "Revoke the current device"
@@ -927,6 +1439,14 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "properties": {
+                    "device": {
+                      "type": "string"
+                    },
+                    "token": {
+                      "type": "string"
+                    }
+                  },
                   "required": [
                     "token",
                     "device"
@@ -937,10 +1457,21 @@
             },
             "description": "Success"
           },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
-            "$ref": "#/components/responses/error"
+            "$ref": "#/components/responses/Error"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Create a scoped personal token"
       }
     },
@@ -981,6 +1512,11 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "properties": {
+                    "recovery_code": {
+                      "type": "string"
+                    }
+                  },
                   "required": [
                     "recovery_code"
                   ],
@@ -990,8 +1526,14 @@
             },
             "description": "Success"
           },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
-            "$ref": "#/components/responses/error"
+            "$ref": "#/components/responses/Error"
           }
         },
         "security": [],
@@ -1031,9 +1573,25 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "properties": {
+                    "access_token": {
+                      "type": "string"
+                    },
+                    "device": {
+                      "type": "string"
+                    },
+                    "expires_in": {
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "refresh_token": {
+                      "type": "string"
+                    }
+                  },
                   "required": [
                     "access_token",
                     "refresh_token",
+                    "expires_in",
                     "device"
                   ],
                   "type": "object"
@@ -1042,8 +1600,14 @@
             },
             "description": "Success"
           },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
-            "$ref": "#/components/responses/error"
+            "$ref": "#/components/responses/Error"
           }
         },
         "security": [],
@@ -1087,6 +1651,17 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "properties": {
+                    "library": {
+                      "type": "string"
+                    },
+                    "owner": {
+                      "type": "string"
+                    },
+                    "recovery_code": {
+                      "type": "string"
+                    }
+                  },
                   "required": [
                     "owner",
                     "library",
@@ -1098,8 +1673,17 @@
             },
             "description": "Success"
           },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
-            "$ref": "#/components/responses/error"
+            "$ref": "#/components/responses/Error"
           }
         },
         "security": [],
@@ -1151,9 +1735,25 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "properties": {
+                    "access_token": {
+                      "type": "string"
+                    },
+                    "device": {
+                      "type": "string"
+                    },
+                    "expires_in": {
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "refresh_token": {
+                      "type": "string"
+                    }
+                  },
                   "required": [
                     "access_token",
                     "refresh_token",
+                    "expires_in",
                     "device"
                   ],
                   "type": "object"
@@ -1162,8 +1762,14 @@
             },
             "description": "Success"
           },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
-            "$ref": "#/components/responses/error"
+            "$ref": "#/components/responses/Error"
           }
         },
         "security": [],

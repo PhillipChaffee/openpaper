@@ -103,9 +103,28 @@ impl std::fmt::Debug for Reply {
 }
 impl Failure {
     fn reply(self) -> Reply {
+        let error = match self.0 {
+            400 => "invalid_request",
+            401 => "invalid_credential",
+            403 => "access_denied",
+            404 => "not_found",
+            405 => "method_not_allowed",
+            409 => "conflict",
+            413 => "quota_exceeded",
+            415 => "unsupported_media_type",
+            422 => "digest_mismatch",
+            426 => "unsupported_version",
+            429 => "rate_limited",
+            _ => "service_error",
+        };
+        let mut body = json!({"status":self.0,"error":error});
+        if self.0 == 426 {
+            body["protocol"] = json!([1, 1]);
+            body["schema"] = json!([1, 1]);
+        }
         Reply {
             status: self.0,
-            body: json!({"status":self.0}),
+            body,
             cookie: None,
         }
     }
@@ -116,6 +135,8 @@ fn admit(db: &mut Connection, peer: &str, path: &str) -> Result<i64> {
     tx.execute("DELETE FROM limits WHERE until<=?1", [now])?;
     tx.execute("DELETE FROM grants WHERE expiry<=?1", [now])?;
     tx.execute("DELETE FROM codes WHERE expiry<=?1", [now])?;
+    tx.execute("DELETE FROM export_receipts WHERE expiry<=?1", [now])?;
+    tx.execute("DELETE FROM devices WHERE NOT EXISTS(SELECT 1 FROM grants WHERE grants.owner=devices.owner AND grants.device=devices.id AND used=0) AND NOT EXISTS(SELECT 1 FROM codes WHERE codes.owner=devices.owner AND codes.device=devices.id)",[])?;
     limit(&tx, &format!("all:{peer}"), now, 120)?;
     if matches!(path, "/v1/login" | "/v1/register" | "/v1/recovery") {
         limit(&tx, &format!("account:{peer}"), now, 15)?;

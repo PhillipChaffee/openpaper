@@ -21,17 +21,8 @@ fn send(port: u16, method: &str, path: &str, headers: &str, body: &str) -> std::
 }
 #[test]
 fn session_cookie_headers_and_input_boundaries() -> Result<(), Box<dyn Error>> {
-    let server = tiny_http::Server::http(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
-    let port = server
-        .server_addr()
-        .to_ip()
-        .ok_or("not a TCP address")?
-        .port();
-    let worker = thread::spawn(move || -> Result<(), Box<dyn Error + Send + Sync>> {
-        let mut db = rusqlite::Connection::open_in_memory()?;
-        openpaper_server::initialize(&db)?;
-        openpaper_server::http::serve(&mut db, server.incoming_requests().take(7), true, "")
-    });
+    let server = Running::start(0)?;
+    let port = server.port;
     let sample = r#"{"username":"synthetic-http","password":"synthetic passphrase"}"#;
     let content = "Content-Type: application/json\r\n";
     assert!(send(port, "POST", "/v1/register", "", sample)?.starts_with("HTTP/1.1 415"));
@@ -79,10 +70,7 @@ fn session_cookie_headers_and_input_boundaries() -> Result<(), Box<dyn Error>> {
     )?;
     assert!(result.starts_with("HTTP/1.1 200"));
     assert!(result.contains("Max-Age=0"));
-    worker
-        .join()
-        .map_err(|_| "server thread failed")?
-        .map_err(|e| e.to_string())?;
+    server.stop()?;
     Ok(())
 }
 
@@ -110,19 +98,8 @@ fn process_rejects_bad_configuration_and_occupied_listener() -> Result<(), Box<d
 
 #[test]
 fn rejected_http_requests_receive_bounded_redacted_responses() -> Result<(), Box<dyn Error>> {
-    let server = tiny_http::Server::http(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
-    let port = server
-        .server_addr()
-        .to_ip()
-        .ok_or("missing TCP address")?
-        .port();
-    let worker = thread::spawn(move || -> Result<(), Box<dyn Error + Send + Sync>> {
-        let mut db = rusqlite::Connection::open_in_memory()?;
-        openpaper_server::initialize(&db)?;
-        openpaper_server::http::serve(&mut db, server.incoming_requests().take(2), true, "")?;
-        db.execute("UPDATE limits SET count=120", [])?;
-        openpaper_server::http::serve(&mut db, server.incoming_requests().take(1), true, "")
-    });
+    let server = Running::start(118)?;
+    let port = server.port;
     let big = "x".repeat(256 * 1024 + 1);
     assert!(
         send(
@@ -146,9 +123,48 @@ fn rejected_http_requests_receive_bounded_redacted_responses() -> Result<(), Box
     assert!(result.starts_with("HTTP/1.1 429"));
     assert!(result.contains("Retry-After: 60"));
     assert!(!result.contains("synthetic-private-value"));
-    worker
-        .join()
-        .map_err(|_| "server thread failed")?
-        .map_err(|e| e.to_string())?;
+    server.stop()?;
     Ok(())
+}
+
+struct Running {
+    port: u16,
+    stop: tokio::sync::oneshot::Sender<()>,
+    worker: thread::JoinHandle<Result<(), Box<dyn Error + Send + Sync>>>,
+}
+impl Running {
+    fn start(budget: i64) -> Result<Self, Box<dyn Error>> {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
+        let port = listener.local_addr()?.port();
+        listener.set_nonblocking(true)?;
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        let worker = thread::spawn(move || {
+            let db = rusqlite::Connection::open_in_memory()?;
+            openpaper_server::initialize(&db)?;
+            db.execute(
+                "INSERT INTO limits VALUES ('all:127.0.0.1',?1,unixepoch()+600)",
+                [budget],
+            )?;
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?;
+            rt.block_on(async {
+                let listener = tokio::net::TcpListener::from_std(listener)?;
+                openpaper_server::http::serve(db, listener, true, "".into(), async {
+                    let _ = stopped.await;
+                })
+                .await
+            })?;
+            Ok(())
+        });
+        Ok(Self { port, stop, worker })
+    }
+    fn stop(self) -> Result<(), Box<dyn Error>> {
+        let _ = self.stop.send(());
+        self.worker
+            .join()
+            .map_err(|_| "server worker failed")?
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
 }

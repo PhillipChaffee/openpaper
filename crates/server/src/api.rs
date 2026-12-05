@@ -44,7 +44,7 @@ pub(crate) fn route(
             p.require("write")?;
             let (kind, id) = resource_id(req.path)?;
             store(db, &p.owner, kind, id, &value)?;
-            return changed(db, &p.owner, id);
+            return Ok(ok(json!({"id":id})));
         }
         Prepared::Ready => {}
     }
@@ -74,26 +74,8 @@ pub(crate) fn route(
             }
             Ok(reply)
         }
-        ("GET", "/v1/account/export") => {
-            p.require("all")?;
-            let mut statement =
-                db.prepare("SELECT kind,id,body FROM objects WHERE owner=?1 ORDER BY kind,id")?;
-            let mut rows = statement.query([&p.owner])?;
-            let mut result = Vec::new();
-            while let Some(row) = rows.next()? {
-                let body = decode(&row.get::<_, String>(2)?)?;
-                result.push(json!({"kind":row.get::<_,String>(0)?,"id":row.get::<_,String>(1)?,"body":body}));
-            }
-            db.execute("UPDATE accounts SET exported=1 WHERE id=?1", [&p.owner])?;
-            Ok(ok(json!({"owner":p.owner,"objects":result})))
-        }
-        ("DELETE", "/v1/account") => {
-            p.require("all")?;
-            if db.execute("DELETE FROM accounts WHERE id=?1 AND exported=1", [p.owner])? == 0 {
-                return Err(Failure(409));
-            }
-            Ok(ok(json!({})))
-        }
+        ("GET" | "POST", "/v1/account/export") => export(db, req, &p, now),
+        ("DELETE", "/v1/account") => delete_account(db, req, &p, now),
         _ => resource(db, req, &p),
     }
 }
@@ -123,6 +105,23 @@ fn resource(db: &Connection, req: &Request<'_>, p: &auth::Principal) -> Result<R
     ) {
         return Err(Failure(404));
     }
+    if kind == "libraries" {
+        let primary: String = db.query_row(
+            "SELECT library FROM accounts WHERE id=?1",
+            [&p.owner],
+            |r| r.get(0),
+        )?;
+        if primary != id {
+            return Err(Failure(404));
+        }
+        if req.method == "DELETE" {
+            p.require("write")?;
+            return Err(Failure(409));
+        }
+        if req.method == "PUT" && req.body.get("id").and_then(Value::as_str) != Some(id) {
+            return Err(Failure(400));
+        }
+    }
     let key = params![p.owner, kind, id];
     match req.method {
         "GET" => {
@@ -140,7 +139,7 @@ fn resource(db: &Connection, req: &Request<'_>, p: &auth::Principal) -> Result<R
         "PUT" | "DELETE" if !matches!(kind, "jobs" | "cursors") => {
             p.require("write")?;
             change(db, req, &p.owner, kind, id)?;
-            changed(db, &p.owner, id)
+            Ok(ok(json!({"id":id})))
         }
         _ => Err(Failure(405)),
     }
@@ -156,7 +155,10 @@ fn change(db: &Connection, req: &Request<'_>, owner: &str, kind: &str, id: &str)
             return Err(Failure(404));
         }
     } else {
-        if !req.body.is_object() || req.body.get("owner").is_some() {
+        if !req.body.is_object()
+            || req.body.get("owner").is_some()
+            || req.body.get("id").is_some_and(|v| v.as_str() != Some(id))
+        {
             return Err(Failure(400));
         }
         store(db, owner, kind, id, &req.body.to_string())?;
@@ -207,9 +209,47 @@ fn resource_id(path: &str) -> Result<(&str, &str)> {
     }
     Ok((kind, id))
 }
-fn changed(db: &Connection, owner: &str, id: &str) -> Result<Reply> {
-    db.execute("UPDATE accounts SET exported=0 WHERE id=?1", [owner])?;
-    Ok(ok(json!({"id":id})))
+fn export(db: &Connection, req: &Request<'_>, p: &auth::Principal, now: i64) -> Result<Reply> {
+    p.require("all")?;
+    let mut statement =
+        db.prepare("SELECT kind,id,body FROM objects WHERE owner=?1 ORDER BY kind,id")?;
+    let mut rows = statement.query([&p.owner])?;
+    let mut objects = Vec::new();
+    while let Some(row) = rows.next()? {
+        let body = decode(&row.get::<_, String>(2)?)?;
+        objects
+            .push(json!({"kind":row.get::<_,String>(0)?,"id":row.get::<_,String>(1)?,"body":body}));
+    }
+    let mut result = json!({"owner":p.owner,"objects":objects});
+    if req.method == "POST" {
+        let receipt = auth::random()?;
+        db.execute("INSERT OR REPLACE INTO export_receipts SELECT owner,?2,revision,?3,?4 FROM export_versions WHERE owner=?1",params![p.owner,p.device,auth::hash(&receipt),now+600])?;
+        result["receipt"] = json!(receipt);
+    }
+    Ok(ok(result))
+}
+fn delete_account(
+    db: &Connection,
+    req: &Request<'_>,
+    p: &auth::Principal,
+    now: i64,
+) -> Result<Reply> {
+    p.require("all")?;
+    let token = req
+        .body
+        .get("receipt")
+        .and_then(Value::as_str)
+        .ok_or(Failure(409))?;
+    let removed = db.execute(
+        "DELETE FROM accounts WHERE id=?1 AND EXISTS (
+        SELECT 1 FROM export_receipts r JOIN export_versions v USING(owner,revision)
+        WHERE owner=?1 AND device=?2 AND digest=?3 AND expiry>?4)",
+        params![p.owner, p.device, auth::hash(token), now],
+    )?;
+    if removed == 0 {
+        return Err(Failure(409));
+    }
+    Ok(ok(json!({})))
 }
 
 #[cfg(test)]

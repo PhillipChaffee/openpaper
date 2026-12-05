@@ -315,8 +315,8 @@ fn immutable_stage_and_account_lifecycle() -> rusqlite::Result<()> {
         ("PUT", "/v1/annotations/a", json!({"text":"private"}), 200),
         ("DELETE", "/v1/account", Value::Null, 409),
         ("GET", "/v1/account/export", Value::Null, 200),
-        ("DELETE", "/v1/account", Value::Null, 200),
-        ("GET", "/v1/capabilities", Value::Null, 401),
+        ("DELETE", "/v1/account", Value::Null, 409),
+        ("GET", "/v1/capabilities", Value::Null, 200),
     ] {
         assert_eq!(writer.send(&mut db, method, path, body).status, status);
     }
@@ -520,7 +520,7 @@ fn capacity_and_database_failures_never_publish_a_partial_write() -> rusqlite::R
             .status,
         404
     );
-    db.execute_batch("DELETE FROM objects; CREATE TRIGGER reject_export_marker BEFORE UPDATE OF exported ON accounts BEGIN SELECT RAISE(ABORT,'synthetic storage fault'); END;")?;
+    db.execute_batch("DELETE FROM objects; CREATE TRIGGER reject_export_marker AFTER INSERT ON objects BEGIN SELECT RAISE(ABORT,'synthetic storage fault'); END;")?;
     assert_eq!(
         session
             .send(&mut db, "PUT", "/v1/items/new", json!({"title":"rollback"}))
@@ -675,5 +675,204 @@ fn reopening_preserves_account_library_epoch_and_session() -> Result<(), Box<dyn
             .body,
         caps
     );
+    Ok(())
+}
+
+#[test]
+fn preview_and_incomplete_exports_cannot_authorize_deletion() -> rusqlite::Result<()> {
+    let mut db = setup()?;
+    let (client, _) = account(&mut db, "synthetic-receipts");
+    let preview = client.send(&mut db, "GET", "/v1/account/export", Value::Null);
+    assert!(preview.body.get("receipt").is_none());
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM export_receipts", [], |row| row
+            .get::<_, i64>(0))?,
+        0
+    );
+    let delete = |db: &mut Connection, receipt: &Value| {
+        client
+            .send(db, "DELETE", "/v1/account", json!({"receipt":receipt}))
+            .status
+    };
+    assert_eq!(delete(&mut db, &Value::Null), 409);
+    let receipt = client
+        .send(&mut db, "POST", "/v1/account/export", Value::Null)
+        .body["receipt"]
+        .clone();
+    assert!(receipt.is_string());
+    assert_eq!(delete(&mut db, &json!("incomplete")), 409);
+    assert_eq!(
+        client
+            .send(&mut db, "PUT", "/v1/items/new", json!({"title":"new"}))
+            .status,
+        200
+    );
+    assert_eq!(delete(&mut db, &receipt), 409);
+    let issued = client.send(&mut db, "POST", "/v1/account/export", Value::Null);
+    let delivered = issued.body.to_string();
+    let prefix = delivered
+        .split_once("\"receipt\"")
+        .map(|(data, _)| data)
+        .unwrap_or_default();
+    assert!(prefix.contains("objects"));
+    assert!(!prefix.contains(issued.body["receipt"].as_str().unwrap_or_default()));
+    let login = Client::anonymous().send(
+        &mut db,
+        "POST",
+        "/v1/login",
+        json!({"username":"synthetic-receipts","password":"synthetic example phrase"}),
+    );
+    let other = Client {
+        web: true,
+        secret: login.cookie.unwrap_or_default(),
+        csrf: login.body["csrf"].as_str().unwrap_or_default().into(),
+    };
+    assert_eq!(
+        other
+            .send(
+                &mut db,
+                "DELETE",
+                "/v1/account",
+                json!({"receipt":issued.body["receipt"]})
+            )
+            .status,
+        409
+    );
+    db.execute("UPDATE export_receipts SET expiry=0", [])?;
+    assert_eq!(delete(&mut db, &issued.body["receipt"]), 409);
+    let fresh = client.send(&mut db, "POST", "/v1/account/export", Value::Null);
+    assert_eq!(delete(&mut db, &fresh.body["receipt"]), 200);
+    Ok(())
+}
+
+#[test]
+fn primary_library_survives_rejected_replacement_or_deletion() -> rusqlite::Result<()> {
+    let mut db = setup()?;
+    let (client, account) = account(&mut db, "synthetic-library");
+    let path = format!(
+        "/v1/libraries/{}",
+        account["library"].as_str().unwrap_or_default()
+    );
+    assert_eq!(
+        client.send(&mut db, "DELETE", &path, Value::Null).status,
+        409
+    );
+    assert_eq!(
+        client
+            .send(&mut db, "PUT", "/v1/libraries/other", json!({"id":"other"}))
+            .status,
+        404
+    );
+    assert_eq!(
+        client
+            .send(&mut db, "PUT", &path, json!({"id":"other"}))
+            .status,
+        400
+    );
+    assert_eq!(
+        client.send(&mut db, "GET", &path, Value::Null).body["id"],
+        account["library"]
+    );
+    assert_eq!(
+        client
+            .send(&mut db, "GET", "/v1/capabilities", Value::Null)
+            .body["library"],
+        account["library"]
+    );
+    Ok(())
+}
+
+#[test]
+fn expired_grant_devices_are_removed_from_owner_inventory() -> rusqlite::Result<()> {
+    let mut db = setup()?;
+    let (session, _) = account(&mut db, "synthetic-device-expiry");
+    let token = session.send(
+        &mut db,
+        "POST",
+        "/v1/personal-tokens",
+        json!({"scope":"read"}),
+    );
+    let device = token.body["device"].as_str().unwrap_or_default();
+    db.execute("UPDATE grants SET expiry=0 WHERE device=?1", [device])?;
+    let list = session.send(&mut db, "GET", "/v1/devices", Value::Null);
+    assert!(
+        !list.body["devices"]
+            .as_array()
+            .is_some_and(|v| v.contains(&json!(device)))
+    );
+    Ok(())
+}
+
+#[test]
+fn reopening_repairs_primary_library_from_an_older_store() -> rusqlite::Result<()> {
+    let mut db = setup()?;
+    let (session, registered) = account(&mut db, "synthetic-upgrade");
+    let library = registered["library"].as_str().unwrap_or_default();
+    let path = format!("/v1/libraries/{library}");
+    db.execute("UPDATE objects SET body=json_object('id','old','name','Kept') WHERE kind='libraries' AND id=?1",[library])?;
+    initialize(&db)?;
+    assert_eq!(
+        session.send(&mut db, "GET", &path, Value::Null).body,
+        json!({"id":library,"name":"Kept"})
+    );
+    db.execute(
+        "DELETE FROM objects WHERE kind='libraries' AND id=?1",
+        [library],
+    )?;
+    initialize(&db)?;
+    assert_eq!(
+        session.send(&mut db, "GET", &path, Value::Null).body["id"],
+        library
+    );
+    assert_eq!(
+        session
+            .send(
+                &mut db,
+                "PUT",
+                &path,
+                json!({"id":library,"name":"Renamed"})
+            )
+            .status,
+        200
+    );
+    assert_eq!(
+        session.send(&mut db, "GET", &path, Value::Null).body["name"],
+        "Renamed"
+    );
+    Ok(())
+}
+
+#[test]
+fn pending_authorization_keeps_its_approving_device_until_expiry() -> rusqlite::Result<()> {
+    let mut db = setup()?;
+    let (session, _) = account(&mut db, "synthetic-pending-device");
+    let request = json!({"code_challenge":URL_SAFE_NO_PAD.encode([0;32]),"code_challenge_method":"S256","state":"synthetic pending state","redirect_uri":REDIRECT,"scope":"read"});
+    assert_eq!(
+        session
+            .send(&mut db, "POST", "/v1/devices/authorize", request)
+            .status,
+        200
+    );
+    let device: String = db.query_row("SELECT device FROM codes", [], |r| r.get(0))?;
+    db.execute("UPDATE grants SET expiry=0 WHERE device=?1", [&device])?;
+    let login = Client::anonymous().send(
+        &mut db,
+        "POST",
+        "/v1/login",
+        json!({"username":"synthetic-pending-device","password":"synthetic example phrase"}),
+    );
+    let active = Client {
+        web: true,
+        secret: login.cookie.unwrap_or_default(),
+        csrf: login.body["csrf"].as_str().unwrap_or_default().into(),
+    };
+    let listed = |db: &mut Connection| {
+        active.send(db, "GET", "/v1/devices", Value::Null).body["devices"]
+            .as_array()
+            .is_some_and(|v| v.contains(&json!(device)))
+    };
+    assert!(listed(&mut db));
+    db.execute("UPDATE codes SET expiry=0", [])?;
+    assert!(!listed(&mut db));
     Ok(())
 }

@@ -36,8 +36,23 @@ requests. Expired grants and pending codes are removed on admission. Proxied cal
 budget before reading bodies, limits metadata to 256 KiB, verifies uploads up
 to 16 MiB and caps serialized objects at 64 MiB per account.
 
-Download the account export before requesting deletion. A later write makes
-a new export necessary. Account deletion removes active database references to
+The HTTP/1 listener admits sixteen concurrent connections. Each connection
+has an absolute 30-second deadline for request headers, body and response
+delivery. Network waits release the executor for other connections. SQLite
+work runs on blocking workers and obtains exclusive access per operation.
+Admission discards devices whose access and refresh grants, web sessions,
+personal tokens and pending authorization codes have expired or been revoked.
+The primary library ID belongs to the authenticated account and is stable.
+A library update must retain that ID. Deleting the account removes its library.
+
+GET `/v1/account/export` previews the current snapshot. To delete an account,
+explicitly POST to that same route with the web session and CSRF header.
+Save the complete response and then submit its trailing `receipt` in the JSON
+body of DELETE `/v1/account`, using the same web session and CSRF header.
+The service stores only a digest and checks the device, current object revision
+and ten-minute expiry in the deletion transaction. Issuing a new receipt for
+that device supersedes its previous one. An interrupted download can be
+retried. Account deletion removes active database references to
 content, devices, grants and recovery records in one transaction. SQLite pages,
 WAL files and operator-managed backups may retain bytes until overwritten or
 expired. Set and disclose backup retention in the host's deployment policy.

@@ -4,8 +4,7 @@ PRAGMA synchronous = FULL;
 BEGIN IMMEDIATE;
 CREATE TABLE IF NOT EXISTS service (singleton INTEGER PRIMARY KEY CHECK(singleton=1), id TEXT NOT NULL, epoch TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS accounts (
- id TEXT PRIMARY KEY NOT NULL, library TEXT UNIQUE NOT NULL, username TEXT UNIQUE NOT NULL, salt TEXT NOT NULL, verifier TEXT NOT NULL, recovery TEXT UNIQUE NOT NULL,
- exported INTEGER NOT NULL DEFAULT 0
+ id TEXT PRIMARY KEY NOT NULL, library TEXT UNIQUE NOT NULL, username TEXT UNIQUE NOT NULL, salt TEXT NOT NULL, verifier TEXT NOT NULL, recovery TEXT UNIQUE NOT NULL
 );
 CREATE TABLE IF NOT EXISTS objects (
  owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -29,4 +28,27 @@ CREATE TABLE IF NOT EXISTS limits (bucket TEXT PRIMARY KEY NOT NULL, count INTEG
 CREATE INDEX IF NOT EXISTS limits_expiry ON limits(until);
 CREATE INDEX IF NOT EXISTS grants_expiry ON grants(expiry);
 CREATE INDEX IF NOT EXISTS codes_expiry ON codes(expiry);
+CREATE INDEX IF NOT EXISTS device_grants ON grants(owner,device,used);
+CREATE INDEX IF NOT EXISTS device_codes ON codes(owner,device);
+CREATE TABLE IF NOT EXISTS export_versions (
+ owner TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE, revision INTEGER NOT NULL
+);
+INSERT OR IGNORE INTO export_versions SELECT id,0 FROM accounts;
+CREATE TABLE IF NOT EXISTS export_receipts (
+ owner TEXT NOT NULL, device TEXT NOT NULL, revision INTEGER NOT NULL, digest TEXT NOT NULL, expiry INTEGER NOT NULL,
+ PRIMARY KEY(owner,device), FOREIGN KEY(owner,device) REFERENCES devices(owner,id) ON DELETE CASCADE
+);
+CREATE TRIGGER IF NOT EXISTS version_insert AFTER INSERT ON objects BEGIN
+ INSERT INTO export_versions VALUES (NEW.owner,1) ON CONFLICT(owner) DO UPDATE SET revision=revision+1;
+END;
+CREATE TRIGGER IF NOT EXISTS version_update AFTER UPDATE ON objects BEGIN
+ UPDATE export_versions SET revision=revision+1 WHERE owner=NEW.owner;
+END;
+CREATE TRIGGER IF NOT EXISTS version_delete AFTER DELETE ON objects BEGIN
+ UPDATE export_versions SET revision=revision+1 WHERE owner=OLD.owner;
+END;
+INSERT OR IGNORE INTO objects SELECT id,'libraries',library,json_object('id',library,'name','Library') FROM accounts;
+UPDATE objects SET body=json_set(body,'$.id',id)
+ WHERE kind='libraries' AND json_valid(body) AND json_type(body)='object'
+ AND json_extract(body,'$.id') IS NOT id AND EXISTS(SELECT 1 FROM accounts WHERE accounts.id=owner AND accounts.library=objects.id);
 COMMIT;

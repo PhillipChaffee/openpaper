@@ -30,14 +30,14 @@ const ROUTES: &[(&str, &str, &str, &str, &str)] = &[
         "token",
         "Redeem one public-client authorization code",
         "code redirect_uri state code_verifier",
-        "access_token refresh_token device",
+        "access_token refresh_token expires_in device",
     ),
     (
         "post",
         "refresh",
         "Rotate a device refresh grant",
         "refresh_token",
-        "access_token refresh_token device",
+        "access_token refresh_token expires_in device",
     ),
     (
         "get",
@@ -75,7 +75,20 @@ const ROUTES: &[(&str, &str, &str, &str, &str)] = &[
         "",
         "owner objects",
     ),
-    ("delete", "account", "Delete an exported account", "", ""),
+    (
+        "post",
+        "account/export",
+        "Export a snapshot and issue a ten-minute receipt bound to this session and content revision",
+        "",
+        "owner objects receipt",
+    ),
+    (
+        "delete",
+        "account",
+        "Delete the account using the receipt from the completed current export",
+        "receipt",
+        "",
+    ),
 ];
 
 fn document() -> io::Result<Value> {
@@ -83,10 +96,11 @@ fn document() -> io::Result<Value> {
     let spec = json!({"openapi":"3.1.0","info":{"title":"Openpaper service","version":"1.0.0"},"security":[{"bearer":[]},{"session":[]}],"components":{
         "schemas":{"CapabilitiesV1":schemars::schema_for!(openpaper_core::wire::CapabilitiesV1)},
         "securitySchemes":{"bearer":{"type":"http","scheme":"bearer"},"session":{"type":"apiKey","in":"cookie","name":"__Host-openpaper"}},
-        "responses":{"error":{"description":"400 malformed request, 401 unavailable credential, 403 insufficient scope or CSRF, 404 missing resource, 405 unsupported method, 409 conflict, 413 quota, 415 unsupported media, 422 digest mismatch, 426 unsupported version, 429 rate limited with Retry-After, 500 service error. Ordered sync epoch and sequence conflicts are reserved for the sync protocol."}},
+        "responses":{},
         "parameters":{"protocol":{"in":"header","name":"Openpaper-Version","schema":{"type":"string","default":"1"}},"schema":{"in":"header","name":"Openpaper-Schema","schema":{"type":"string","default":"1"}},"csrf":{"in":"header","name":"X-CSRF-Token","description":"Required for protected cookie writes","schema":{"type":"string"}}}
     },"paths":paths});
     let mut spec = spec;
+    error_contract(&mut spec);
     // Move schemars definitions to the document root to retain their reference targets.
     let caps = &mut spec["components"]["schemas"]["CapabilitiesV1"];
     let definitions = caps.as_object_mut().and_then(|m| m.remove("definitions"));
@@ -116,49 +130,109 @@ fn body(fields: &str) -> Value {
     }
     json!({"required":true,"content":{"application/json":{"schema":schema}}})
 }
-fn operation(summary: &str, public: bool) -> Value {
-    let mut op = json!({"summary":summary,"responses":{"200":{"description":"Success"},"default":{"$ref":"#/components/responses/error"}},"parameters":[{"$ref":"#/components/parameters/protocol"},{"$ref":"#/components/parameters/schema"}]});
-    if public {
-        op["security"] = json!([]);
-    } else if let Some(params) = op["parameters"].as_array_mut() {
-        params.push(json!({"$ref":"#/components/parameters/csrf"}));
+fn operation(summary: &str, method: &str, access: &str) -> Value {
+    let mut op = json!({"summary":summary,"responses":{"200":{"description":"Success"},"default":{"$ref":"#/components/responses/Error"},"426":{"$ref":"#/components/responses/UnsupportedVersion"},"429":{"$ref":"#/components/responses/RateLimited"}},"parameters":[{"$ref":"#/components/parameters/protocol"},{"$ref":"#/components/parameters/schema"}]});
+    match access {
+        "public" => op["security"] = json!([]),
+        "web" => op["security"] = json!([{"session":[]}]),
+        "read" | "write" => op["x-required-scope"] = json!(access),
+        _ => {}
+    }
+    if access != "public" && method != "get" {
+        op["parameters"]
+            .as_array_mut()
+            .into_iter()
+            .for_each(|p| p.push(json!({"$ref":"#/components/parameters/csrf"})));
     }
     op
+}
+fn error_contract(spec: &mut Value) {
+    let schemas = &mut spec["components"]["schemas"];
+    schemas["Error"] = json!({"type":"object","required":["status","error"],"properties":{"status":{"type":"integer"},"error":{"type":"string"}}});
+    for (name, status, code) in [
+        ("Conflict", 409, "conflict"),
+        ("Quota", 413, "quota_exceeded"),
+        ("UnsupportedVersion", 426, "unsupported_version"),
+        ("RateLimited", 429, "rate_limited"),
+        ("EpochMismatch", 409, "epoch_mismatch"),
+        ("ExpectedSequence", 409, "expected_sequence"),
+    ] {
+        schemas[name] = json!({"allOf":[{"$ref":"#/components/schemas/Error"},{"properties":{"status":{"const":status},"error":{"const":code}}}]});
+    }
+    let window = json!({"type":"array","items":{"type":"integer"},"minItems":2,"maxItems":2});
+    schemas["UnsupportedVersion"]["allOf"][1]["required"] = json!(["protocol", "schema"]);
+    for key in ["protocol", "schema"] {
+        schemas["UnsupportedVersion"]["allOf"][1]["properties"][key] = window.clone();
+    }
+    schemas["EpochMismatch"]["allOf"][1]["required"] = json!(["current_epoch"]);
+    schemas["EpochMismatch"]["allOf"][1]["properties"]["current_epoch"] =
+        json!({"type":"string","description":"Server incarnation ID"});
+    schemas["ExpectedSequence"]["allOf"][1]["required"] = json!(["expected_sequence"]);
+    schemas["ExpectedSequence"]["allOf"][1]["properties"]["expected_sequence"] =
+        json!({"type":"integer","minimum":1,"maximum":u32::MAX});
+    let responses = &mut spec["components"]["responses"];
+    for (name, description) in [
+        ("Error", "Structured service error"),
+        ("Conflict", "Conflicting state or stale export receipt"),
+        ("Quota", "Request or account capacity exhausted"),
+        (
+            "UnsupportedVersion",
+            "Supported inclusive protocol and schema windows",
+        ),
+        ("RateLimited", "Retry after the indicated seconds"),
+        (
+            "EpochMismatch",
+            "Reserved ordered sync conflict requiring an epoch check",
+        ),
+        (
+            "ExpectedSequence",
+            "Reserved ordered sync sequence conflict",
+        ),
+    ] {
+        responses[name] = json!({"description":description,"content":{"application/json":{"schema":{"$ref":format!("#/components/schemas/{name}")}}}});
+    }
+    responses["RateLimited"]["headers"] = json!({"Retry-After":{"required":true,"schema":{"type":"integer","minimum":1},"description":"Seconds until retry"}});
+}
+fn successful(fields: &str) -> Value {
+    let mut schema =
+        json!({"type":"object","required":fields.split_whitespace().collect::<Vec<_>>()});
+    for field in fields.split_whitespace() {
+        schema["properties"][field] = match field {
+            "objects" => {
+                json!({"type":"array","items":{"type":"object","required":["id","kind","body"]}})
+            }
+            "devices" => json!({"type":"array","items":{"type":"string"}}),
+            "expires_in" => json!({"type":"integer","minimum":1}),
+            _ => json!({"type":"string"}),
+        };
+    }
+    json!({"application/json":{"schema":schema}})
 }
 
 fn paths() -> Value {
     let mut paths = json!({});
     for (method, path, summary, input, output) in ROUTES.iter().copied() {
-        let public = matches!(
-            path,
-            "register" | "login" | "recovery" | "token" | "refresh"
-        );
-        let mut op = operation(summary, public);
+        let access = match path {
+            "register" | "login" | "recovery" | "token" | "refresh" => "public",
+            "capabilities" | "logout" => "authenticated",
+            _ => "web",
+        };
+        let mut op = operation(summary, method, access);
+        if matches!(path, "register" | "account") {
+            op["responses"]["409"] = json!({"$ref":"#/components/responses/Conflict"});
+        }
+        if path == "login" {
+            op["responses"]["200"]["headers"] = json!({"Set-Cookie":{"schema":{"type":"string"},"description":"Secure HttpOnly SameSite=Strict host session"}});
+        }
         if !input.is_empty() {
             op["requestBody"] = body(input);
         }
         if !output.is_empty() {
-            op["responses"]["200"]["content"] = json!({"application/json":{"schema":{"type":"object","required":output.split_whitespace().collect::<Vec<_>>()}}});
+            op["responses"]["200"]["content"] = successful(output);
         }
         paths[format!("/v1/{path}")][method] = op;
     }
-    for kind in [
-        "libraries",
-        "items",
-        "annotations",
-        "blobs",
-        "jobs",
-        "cursors",
-    ] {
-        let path = format!("/v1/{kind}/{{id}}");
-        paths[&path]["get"] = operation("Read an owned resource", false);
-        if !matches!(kind, "jobs" | "cursors") {
-            let mut op = operation("Store an owned resource", false);
-            op["requestBody"] = body(if kind == "blobs" { "sha256 data" } else { "" });
-            paths[&path]["put"] = op;
-            paths[&path]["delete"] = operation("Delete an owned resource", false);
-        }
-    }
+    resources(&mut paths);
     for (path, methods) in paths.as_object_mut().into_iter().flatten() {
         if path.contains("{id}") {
             methods["parameters"] = json!([{"name":"id","in":"path","required":true,"schema":{"type":"string","maxLength":128}}]);
@@ -171,5 +245,74 @@ fn paths() -> Value {
 fn generated_contract_matches_distribution() -> io::Result<()> {
     let checked: Value = serde_json::from_str(include_str!("../../../docs/api/openapi.json"))?;
     assert_eq!(document()?, checked);
+    Ok(())
+}
+
+fn resources(paths: &mut Value) {
+    for kind in [
+        "libraries",
+        "items",
+        "annotations",
+        "blobs",
+        "jobs",
+        "cursors",
+    ] {
+        let path = format!("/v1/{kind}/{{id}}");
+        paths[&path]["get"] = operation("Read an owned resource", "get", "read");
+        if !matches!(kind, "jobs" | "cursors") {
+            let mut op = operation("Store an owned resource", "put", "write");
+            op["requestBody"] = body(match kind {
+                "blobs" => "sha256 data",
+                "libraries" => "id",
+                _ => "",
+            });
+            op["responses"]["413"] = json!({"$ref":"#/components/responses/Quota"});
+            op["responses"]["409"] = json!({"$ref":"#/components/responses/Conflict"});
+            paths[&path]["put"] = op;
+            if kind != "libraries" {
+                paths[&path]["delete"] = operation("Delete an owned resource", "delete", "write");
+            }
+        }
+    }
+}
+
+#[test]
+fn privileged_authentication_and_sync_recovery_are_typed() -> io::Result<()> {
+    let api = document()?;
+    for (path, method) in [
+        ("/v1/account", "delete"),
+        ("/v1/devices", "get"),
+        ("/v1/account/export", "post"),
+        ("/v1/personal-tokens", "post"),
+    ] {
+        assert_eq!(
+            api["paths"][path][method]["security"],
+            json!([{"session":[]}])
+        );
+    }
+    assert_eq!(api["paths"]["/v1/recovery"]["post"]["security"], json!([]));
+    assert_eq!(
+        api["paths"]["/v1/items/{id}"]["get"]["x-required-scope"],
+        "read"
+    );
+    assert_eq!(
+        api["paths"]["/v1/account"]["delete"]["requestBody"]["content"]["application/json"]["schema"]
+            ["required"],
+        json!(["receipt"])
+    );
+    assert!(
+        api["components"]["responses"]["RateLimited"]["headers"]["Retry-After"]["required"]
+            .as_bool()
+            .unwrap_or_default()
+    );
+    for (name, field) in [
+        ("EpochMismatch", "current_epoch"),
+        ("ExpectedSequence", "expected_sequence"),
+    ] {
+        assert_eq!(
+            api["components"]["schemas"][name]["allOf"][1]["required"],
+            json!([field])
+        );
+    }
     Ok(())
 }

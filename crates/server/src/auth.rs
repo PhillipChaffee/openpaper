@@ -6,12 +6,12 @@ use rusqlite::{Connection, OptionalExtension as _, params};
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
 use subtle::ConstantTimeEq as _;
-fn random() -> Result<String> {
+pub(crate) fn random() -> Result<String> {
     let mut value = [0; 32];
     getrandom::fill(&mut value).map_err(|_| Failure(500))?;
     Ok(B64.encode(value))
 }
-fn hash(value: &str) -> String {
+pub(crate) fn hash(value: &str) -> String {
     B64.encode(Sha256::digest(value.as_bytes()))
 }
 pub(crate) fn password(body: &serde_json::Value) -> Result<(String, String)> {
@@ -274,11 +274,7 @@ pub(crate) fn refresh(db: &Connection, req: &Request<'_>, now: i64) -> Result<Re
             "DELETE FROM devices WHERE owner=?1 AND id=?2",
             params![owner, device],
         )?;
-        return Ok(Reply {
-            status: 401,
-            body: json!({"status":401}),
-            cookie: None,
-        });
+        return Ok(Failure(401).reply());
     }
     db.execute("UPDATE grants SET used=1 WHERE hash=?1", [digest])?;
     tokens(db, owner, device, scope, now)
