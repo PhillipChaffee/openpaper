@@ -142,13 +142,7 @@ impl Publication for PublicationFiles<'_> {
         {
             return Err(StoreError::InvalidBlob);
         }
-        let resources = verified_resources(
-            prepared,
-            resources,
-            store,
-            owner,
-            manifest.attachments.as_ref(),
-        )?;
+        let resources = verified_resources(prepared, resources, store, owner, &manifest)?;
         let base = prepared.reader().identity();
         let projection = serde_json::to_vec(&(
             prepared.nodes(),
@@ -206,10 +200,10 @@ fn extraction_state(flags: &[Quality]) -> Extraction {
     }
 }
 
-fn captured_resource(url: String, entry: &AttachmentDescriptor) -> ResourceRecord {
+fn captured_resource(url: String, entry: &AttachmentDescriptor, inline: bool) -> ResourceRecord {
     (
         url,
-        entry.status == AttachmentStatus::Required,
+        inline || entry.status == AttachmentStatus::Required,
         (entry.status != AttachmentStatus::Missing).then_some((entry.blob, entry.length)),
     )
 }
@@ -219,7 +213,7 @@ fn verified_resources(
     resources: &[Asset<'_>],
     store: &Store,
     owner: LibraryId,
-    attachments: &[AttachmentDescriptor],
+    manifest: &crate::Manifest,
 ) -> Result<Vec<u8>, StoreError> {
     use std::collections::{BTreeMap, BTreeSet};
     let requests = prepared.preservation_requests();
@@ -228,16 +222,14 @@ fn verified_resources(
     }
     let mut captured = BTreeMap::new();
     let mut entries = Vec::new();
-    for entry in attachments {
-        if let Some(raw) = entry.source_url.as_deref() {
-            let url = NetworkRef::parse(raw.as_ref()).ok_or(ContractError::InvalidPayload)?;
-            if captured.insert(url.as_str().to_owned(), entry).is_some() {
-                return Err(ContractError::InvalidPayload.into());
-            }
+    for (name, entry) in manifest.entries() {
+        if let Some(url) = name {
+            captured.insert(url.as_str().to_owned(), entry);
         } else {
             entries.push(captured_resource(
                 format!("urn:sha256:{}", entry.blob),
                 entry,
+                false,
             ));
         }
     }
@@ -251,7 +243,7 @@ fn verified_resources(
         let file = verify_asset(asset, descriptor, owner, store)?;
         entries.push(descriptor.map_or_else(
             || (asset.url.to_owned(), images.contains(&reference), file),
-            |entry| captured_resource(asset.url.to_owned(), entry),
+            |entry| captured_resource(asset.url.to_owned(), entry, images.contains(&reference)),
         ));
         used.insert(asset.url);
     }
@@ -259,7 +251,7 @@ fn verified_resources(
         captured
             .into_iter()
             .filter(|(url, _)| !used.contains(url.as_str()))
-            .map(|(url, entry)| captured_resource(url, entry)),
+            .map(|(url, entry)| captured_resource(url, entry, false)),
     );
     Ok(serde_json::to_vec(&(2u8, entries))?)
 }
@@ -296,7 +288,7 @@ fn verify_asset(
 fn legacy_resources(
     bytes: &[u8],
     nodes: &[Node],
-    attachments: &[AttachmentDescriptor],
+    manifest: &crate::Manifest,
 ) -> Result<Vec<ResourceRecord>, StoreError> {
     let mut records = serde_json::from_slice::<Vec<ResourceRecord>>(bytes)?;
     let images = openpaper_content::image_requests(nodes);
@@ -304,12 +296,8 @@ fn legacy_resources(
         *required = images.iter().any(|url| url.as_str() == name);
         *file = None;
     }
-    for descriptor in attachments {
-        let url = descriptor
-            .source_url
-            .as_deref()
-            .and_then(|url| NetworkRef::parse(url.as_ref()));
-        let name = url.as_ref().map_or_else(
+    for (url, descriptor) in manifest.entries() {
+        let name = url.map_or_else(
             || format!("urn:sha256:{}", descriptor.blob),
             |url| url.as_str().to_owned(),
         );
@@ -318,14 +306,25 @@ fn legacy_resources(
             .filter(|(reference, _, _)| *reference == name)
             .collect::<Vec<_>>();
         if matched.is_empty() {
-            records.push(captured_resource(name, descriptor));
+            records.push(captured_resource(name, descriptor, false));
         } else {
             for record in matched {
-                *record = captured_resource(name.clone(), descriptor);
+                *record = captured_resource(name.clone(), descriptor, record.1);
             }
         }
     }
     Ok(records)
+}
+
+fn restore_required_images(records: Vec<ResourceRecord>, nodes: &[Node]) -> Vec<ResourceRecord> {
+    let images = openpaper_content::image_requests(nodes);
+    records
+        .into_iter()
+        .map(|(url, required, file)| {
+            let inline = images.iter().any(|image| image.as_str() == url);
+            (url, required || inline, file)
+        })
+        .collect()
 }
 
 fn published_inputs(
@@ -411,12 +410,12 @@ impl Store {
         let resource_records = if let Ok((2, records)) =
             serde_json::from_slice::<(u8, Vec<ResourceRecord>)>(&resources)
         {
-            records
+            restore_required_images(records, &semantic_tree)
         } else {
             let (_, manifest) = self
                 .capture_record(owner, capture)?
                 .ok_or(ContractError::UnknownEntity)?;
-            legacy_resources(&resources, &semantic_tree, manifest.attachments.as_ref())?
+            legacy_resources(&resources, &semantic_tree, &manifest)?
         };
         let resources = resource_records
             .into_iter()

@@ -8,7 +8,7 @@ use openpaper_core::{
     document::ReaderRevision,
     ids::{BlobId, CaptureId, LibraryId},
     policy::ContractError,
-    wire::{AcquisitionKind, AttachmentDescriptor, AttachmentStatus, CaptureEnvelopeV1},
+    wire::{AcquisitionKind, AttachmentDescriptor, AttachmentStatus},
 };
 use std::{
     collections::HashMap,
@@ -225,7 +225,6 @@ fn bounded_read(input: impl Read, limit: u64) -> Result<Vec<u8>, StoreError> {
 
 fn stage(store: &Store, owner: LibraryId, source: &Source) -> Result<VerifiedBlob, StoreError> {
     let descriptor = AttachmentDescriptor {
-        source_url: None,
         blob: BlobId::of(&source.bytes),
         mime: source.mime.clone().try_into().map_err(rejected)?,
         length: u32::try_from(source.bytes.len()).map_err(oversized)?,
@@ -287,7 +286,7 @@ impl Store {
     fn process_capture(
         &self,
         owner: LibraryId,
-        manifest: &CaptureEnvelopeV1,
+        manifest: &crate::Manifest,
         session: &mut Session<'_>,
     ) -> Result<ReaderRevision, StoreError> {
         let source_limit = if manifest.kind == AcquisitionKind::UrlRequest {
@@ -324,14 +323,7 @@ impl Store {
         let images = prepared.asset_requests();
         let mut files = HashMap::new();
         for reference in &refs {
-            let captured = manifest.attachments.as_ref().iter().any(|entry| {
-                entry
-                    .source_url
-                    .as_deref()
-                    .and_then(|url| NetworkRef::parse(url.as_ref()))
-                    .as_ref()
-                    == Some(reference)
-            });
+            let captured = manifest.entries().any(|(name, _)| name == Some(*reference));
             if !captured && !files.contains_key(reference.as_str()) {
                 let proof = session
                     .preserve(self, owner, reference, images.contains(reference))

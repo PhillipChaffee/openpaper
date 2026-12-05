@@ -1,6 +1,14 @@
 //! Native single-host durable intake.
 mod blobs;
+mod manifest;
 mod sqlite;
+
+#[derive(Clone)]
+struct Manifest {
+    envelope: openpaper_core::wire::CaptureEnvelopeV1,
+    names: Vec<Option<openpaper_content::NetworkRef>>,
+}
+
 pub use blobs::VerifiedBlob;
 pub use sqlite::{CaptureRecord, ConfirmedCheckpoint, Store};
 

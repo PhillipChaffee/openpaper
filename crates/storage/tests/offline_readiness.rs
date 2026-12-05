@@ -35,12 +35,13 @@ fn capture_assets(
     frame["payload"]["mime"] = "text/html".into();
     frame["payload"]["length"] = body.len().into();
     frame["payload"]["blob"] = BlobId::of(body).to_string().into();
-    frame["attachments"]=serde_json::Value::Array(assets.iter().map(|(url,data,status)|{
-        let mut entry=serde_json::json!({"blob":BlobId::of(data).to_string(),"mime":"image/png","length":data.len(),"chunk_size":1,"status":status});
-        if let Some(url)=url {entry["source_url"]=(*url).into();}
-        entry
-    }).collect());
-    let raw = EncodedRequest::new(serde_json::to_vec(&value)?);
+    frame["attachments"]=serde_json::Value::Array(assets.iter().map(|(_,data,status)|
+        serde_json::json!({"blob":BlobId::of(data).to_string(),"mime":"image/png","length":data.len(),"chunk_size":1,"status":status})
+    ).collect());
+    let names = assets.iter().map(|(name, _, _)| *name).collect::<Vec<_>>();
+    let mut bytes = serde_json::to_vec_pretty(&value)?;
+    bytes.push(b'\n');
+    let raw = EncodedRequest::new(bytes);
     let WirePayload::Capture(CaptureMessageV1::Begin(manifest)) =
         WireMessage::decode(raw.bytes())?.payload
     else {
@@ -53,13 +54,18 @@ fn capture_assets(
             staged.push(store.stage_blob(owner, entry, *data)?);
         }
     }
-    store.commit_capture(
+    store.commit_bound_capture(
         owner,
-        raw,
+        (raw.clone(), &names),
         &staged,
         "item:550e8400-e29b-41d4-a716-446655440000".parse()?,
         None,
     )?;
+    let saved = store
+        .capture(owner, manifest.capture)?
+        .ok_or("missing original")?;
+    assert_eq!(saved.original.bytes(), raw.bytes());
+    assert_eq!(saved.receipt.payload_hash, raw.hash());
     Ok((owner, manifest.capture, manifest.payload.clone()))
 }
 
@@ -145,7 +151,7 @@ fn reject_snapshot_substitution(files: PublicationFiles<'_>) {
 fn offline_readiness() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let store = Store::open(dir.path())?;
-    let body=br#"<article><h1>Saved words</h1><img src="https://assets.example/figure" alt="diagram"><img src="https://assets.example/movie" alt="clip"></article>"#;
+    let body=br#"<article><h1>Saved words</h1><img src="https://assets.example/figure" alt="diagram"><video src="https://assets.example/movie"></video></article>"#;
     let (owner, capture, mut descriptor) = capture_assets(
         &store,
         "BrowserSnapshot",
@@ -711,12 +717,18 @@ fn native_acquisition_rejects_invalid_commands_sources_and_scope() -> Result<()>
 }
 
 #[test]
-fn conflicting_capture_asset_bindings_cannot_publish() -> Result<()> {
+fn conflicting_capture_asset_bindings_cannot_commit() -> Result<()> {
     let url = "https://assets.example/picture";
-    for references in [[Some(url), Some(url)], [Some("file:///unusable"), None]] {
+    let expanded = format!("https://assets.example/{}", "é".repeat(1500));
+    for references in [
+        [Some(expanded.as_str()), None],
+        [Some(url), Some("https://ASSETS.example:443/picture")],
+        [Some("file:///unusable"), None],
+        [Some("https://user:pass@assets.example/image"), None],
+    ] {
         let dir = tempfile::tempdir()?;
         let store = Store::open(dir.path())?;
-        let (owner, capture, _) = capture_assets(
+        let result = capture_assets(
             &store,
             "BrowserSnapshot",
             b"source",
@@ -724,7 +736,175 @@ fn conflicting_capture_asset_bindings_cannot_publish() -> Result<()> {
                 (references[0], b"first", "Required"),
                 (references[1], b"second", "Optional"),
             ],
+        );
+        assert!(result.is_err());
+        let db = rusqlite::Connection::open(dir.path().join("openpaper.sqlite"))?;
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM captures", [], |row| row
+                .get::<_, u32>(0))?,
+            0
+        );
+        capture_assets(
+            &store,
+            "BrowserSnapshot",
+            b"source",
+            &[
+                (Some(url), b"first", "Required"),
+                (None, b"second", "Optional"),
+            ],
         )?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_missing_inline_image_prevents_readiness() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let store = Store::open(dir.path())?;
+    let url = "https://assets.example/figure";
+    let body = format!("<article>Words<img src='{url}'></article>");
+    let (owner, capture, _) = capture_assets(
+        &store,
+        "BrowserSnapshot",
+        body.as_bytes(),
+        &[(Some(url), b"absent", "Missing")],
+    )?;
+    let revision = store.acquire_local(
+        owner,
+        capture,
+        openpaper_content::AcquisitionBudget::default(),
+    )?;
+    let saved = store.reopen_reader(owner, capture, revision.identity())?;
+    assert!(saved.resources[0].required);
+    assert!(!saved.ready());
+    let record = store.capture(owner, capture)?.ok_or("capture missing")?;
+    assert!(!std::str::from_utf8(record.original.bytes())?.contains("source_url"));
+    Ok(())
+}
+
+#[test]
+fn named_capture_retains_strict_v1_bytes() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let store = Store::open(directory.path())?;
+    let (owner, capture, _) = capture_assets(
+        &store,
+        "BrowserSnapshot",
+        b"text",
+        &[(Some("https://assets.example/v"), b"extra", "Optional")],
+    )?;
+    let record = store.capture(owner, capture)?.ok_or("missing record")?;
+    assert!(!std::str::from_utf8(record.original.bytes())?.contains("source_url"));
+    assert_eq!(record.receipt.payload_hash, record.original.hash());
+    let item = record.receipt.item;
+    let original = record.original;
+    assert_eq!(
+        store.commit_capture(owner, original.clone(), &[], item, None)?,
+        record.receipt
+    );
+    let equivalent = Some("https://ASSETS.example:443/v");
+    assert_eq!(
+        store.commit_bound_capture(owner, (original.clone(), &[equivalent]), &[], item, None)?,
+        record.receipt
+    );
+    for names in [
+        vec![Some("https://assets.example/other")],
+        vec![None],
+        vec![None, None],
+    ] {
+        assert!(
+            store
+                .commit_bound_capture(owner, (original.clone(), &names), &[], item, None)
+                .is_err()
+        );
+    }
+    let mut changed = original.bytes().to_vec();
+    changed.push(b' ');
+    assert!(
+        store
+            .commit_capture(owner, EncodedRequest::new(changed), &[], item, None)
+            .is_err()
+    );
+    let mut extended: serde_json::Value = serde_json::from_slice(original.bytes())?;
+    extended["payload"]["Capture"]["Begin"]["attachments"][0]["source_url"] =
+        "https://assets.example/v".into();
+    let extended = EncodedRequest::new(serde_json::to_vec(&extended)?);
+    assert!(WireMessage::decode(extended.bytes()).is_err());
+    assert!(
+        store
+            .commit_capture(owner, extended.clone(), &[], item, None)
+            .is_err()
+    );
+    let fresh = tempfile::tempdir()?;
+    assert!(
+        Store::open(fresh.path())?
+            .commit_capture(owner, extended.clone(), &[], item, None)
+            .is_err()
+    );
+    let db = rusqlite::Connection::open(directory.path().join("openpaper.sqlite"))?;
+    // Restore a prior native record exactly as its original receiver accepted it.
+    let mut historical_receipt = record.receipt;
+    historical_receipt.payload_hash = extended.hash();
+    db.execute(
+        "UPDATE captures SET manifest=?1,digest=?2,receipt=?3,local_bindings=NULL",
+        rusqlite::params![
+            extended.bytes(),
+            extended.hash().to_string(),
+            serde_json::to_vec(&historical_receipt)?
+        ],
+    )?;
+    drop(store);
+    db.execute_batch("ALTER TABLE captures DROP COLUMN local_bindings; PRAGMA user_version=2;")?;
+    drop(db);
+    let store = Store::open(directory.path())?;
+    let historical = store.capture(owner, capture)?.ok_or("historical record")?;
+    assert_eq!(historical.original.bytes(), extended.bytes());
+    assert_eq!(
+        store.commit_capture(owner, extended, &[], item, None)?,
+        historical_receipt
+    );
+    Ok(())
+}
+
+#[test]
+fn damaged_local_bindings_fail_before_receipt_or_publication() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let store = Store::open(dir.path())?;
+    let (owner, capture, _) = capture_assets(
+        &store,
+        "BrowserSnapshot",
+        b"body",
+        &[(Some("https://assets.example/image"), b"image", "Required")],
+    )?;
+    let record = store.capture(owner, capture)?.ok_or("capture")?;
+    let item = record.receipt.item;
+    let too_long = format!("https://assets.example/{}", "x".repeat(8192));
+    assert!(
+        store
+            .commit_bound_capture(
+                owner,
+                (record.original.clone(), &[Some(&too_long)]),
+                &[],
+                item,
+                None
+            )
+            .is_err()
+    );
+    let db = rusqlite::Connection::open(dir.path().join("openpaper.sqlite"))?;
+    let raw: Vec<u8> = db.query_row("SELECT local_bindings FROM captures", [], |row| row.get(0))?;
+    let mut metadata: serde_json::Value = serde_json::from_slice(&raw)?;
+    metadata[2][0] = "https://assets.example/other".into();
+    for invalid in [
+        serde_json::to_vec(&metadata)?,
+        serde_json::to_vec(&serde_json::json!([2, record.original.hash(), []]))?,
+        b"invalid".to_vec(),
+    ] {
+        db.execute("UPDATE captures SET local_bindings=?1", [invalid])?;
+        assert!(store.capture(owner, capture).is_err());
+        assert!(
+            store
+                .commit_capture(owner, record.original.clone(), &[], item, None)
+                .is_err()
+        );
         assert!(
             store
                 .acquire_local(
@@ -734,12 +914,109 @@ fn conflicting_capture_asset_bindings_cannot_publish() -> Result<()> {
                 )
                 .is_err()
         );
-        let db = rusqlite::Connection::open(dir.path().join("openpaper.sqlite"))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn simultaneous_local_bindings_keep_the_winning_capture() -> Result<()> {
+    let source = tempfile::tempdir()?;
+    let existing = Store::open(source.path())?;
+    let (owner, id, _) = capture_assets(
+        &existing,
+        "BrowserSnapshot",
+        b"document",
+        &[(None, b"media", "Optional")],
+    )?;
+    let record = existing.capture(owner, id)?.ok_or("record")?;
+    let item = record.receipt.item;
+    let raw = record.original;
+    let WirePayload::Capture(CaptureMessageV1::Begin(manifest)) =
+        WireMessage::decode(raw.bytes())?.payload
+    else {
+        return Err("begin".into());
+    };
+    let dir = tempfile::tempdir()?;
+    let hosts = [Store::open(dir.path())?, Store::open(dir.path())?];
+    let proofs = vec![
+        hosts[0].stage_blob(owner, &manifest.payload, b"document".as_slice())?,
+        hosts[0].stage_blob(
+            owner,
+            &manifest.attachments.as_ref()[0],
+            b"media".as_slice(),
+        )?,
+    ];
+    let db = rusqlite::Connection::open(dir.path().join("openpaper.sqlite"))?;
+    db.execute_batch("BEGIN IMMEDIATE")?;
+    let barrier = std::sync::Barrier::new(3);
+    let urls = ["https://assets.example/one", "https://assets.example/two"];
+    let results = std::thread::scope(|scope| -> Result<Vec<bool>> {
+        let handles = hosts
+            .iter()
+            .zip(urls)
+            .map(|(host, url)| {
+                let raw = raw.clone();
+                let barrier = &barrier;
+                let proofs = &proofs;
+                scope.spawn(move || {
+                    barrier.wait();
+                    host.commit_bound_capture(owner, (raw, &[Some(url)]), proofs, item, None)
+                        .is_ok()
+                })
+            })
+            .collect::<Vec<_>>();
+        barrier.wait();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        db.execute_batch("COMMIT")?;
+        handles
+            .into_iter()
+            .map(|handle| handle.join().map_err(|_| "worker".into()))
+            .collect()
+    })?;
+    assert_eq!(results.iter().filter(|&&ok| ok).count(), 1);
+    for (won, url) in results.into_iter().zip(urls) {
         assert_eq!(
-            db.query_row("SELECT count(*) FROM reader_revisions", [], |row| row
-                .get::<_, u32>(0))?,
-            0
+            hosts[0]
+                .commit_bound_capture(owner, (raw.clone(), &[Some(url)]), &[], item, None)
+                .is_ok(),
+            won
         );
     }
+    assert_eq!(
+        hosts[0].commit_capture(owner, raw, &[], item, None)?,
+        record.receipt
+    );
+    Ok(())
+}
+
+#[test]
+fn malformed_descriptor_extensions_never_receive_an_intake_receipt() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let store = Store::open(dir.path())?;
+    let owner = "library:550e8400-e29b-41d4-a716-446655440000".parse()?;
+    let item = "item:550e8400-e29b-41d4-a716-446655440000".parse()?;
+    let sample = include_str!("../../../tests/fixtures/wire/valid.ndjson")
+        .lines()
+        .next()
+        .ok_or("fixture")?;
+    let sample: serde_json::Value = serde_json::from_str(sample)?;
+    let mut descriptor = sample["payload"]["Capture"]["Begin"]["payload"].clone();
+    descriptor["source_url"] = serde_json::json!({"url":"https://assets.example/"});
+    for (key, value) in [
+        ("payload", serde_json::Value::Null),
+        ("attachments", serde_json::json!({})),
+        ("attachments", serde_json::json!([descriptor])),
+    ] {
+        let mut frame = sample.clone();
+        frame["payload"]["Capture"]["Begin"][key] = value;
+        let raw = EncodedRequest::new(serde_json::to_vec(&frame)?);
+        assert!(store.commit_capture(owner, raw, &[], item, None).is_err());
+    }
+    let db = rusqlite::Connection::open(dir.path().join("openpaper.sqlite"))?;
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM captures", [], |row| row
+            .get::<_, u32>(0))?,
+        0
+    );
     Ok(())
 }

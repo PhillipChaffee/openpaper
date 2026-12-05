@@ -306,10 +306,6 @@ pub struct MutationData {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AttachmentDescriptor {
-    /// Original reference bound to these bytes by the capture's Begin frame.
-    /// Older frames omit the binding and retain the attachment by digest.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source_url: Option<Box<BoundedText<8192>>>,
     /// SHA-256 of the attachment.
     pub blob: BlobId,
     /// Media type.

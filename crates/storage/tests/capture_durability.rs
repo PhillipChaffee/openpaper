@@ -460,7 +460,7 @@ fn simultaneous_first_open_migrates_once() -> Result<()> {
     let db = rusqlite::Connection::open(dir.path().join("openpaper.sqlite"))?;
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))?,
-        2
+        3
     );
     assert_eq!(
         db.query_row("SELECT count(*) FROM captures", [], |r| r.get::<_, u32>(0))?,
@@ -475,7 +475,7 @@ fn invalid_store_roots_schemas_and_blob_links_fail_closed() -> Result<()> {
     assert!(Store::open(&directory.path().join("absent")).is_err());
     let database = directory.path().join("openpaper.sqlite");
     let db = rusqlite::Connection::open(&database)?;
-    db.pragma_update(None, "user_version", 3)?;
+    db.pragma_update(None, "user_version", 4)?;
     assert!(Store::open(directory.path()).is_err());
     db.pragma_update(None, "user_version", 0)?;
     let store = Store::open(directory.path())?;
