@@ -1,0 +1,160 @@
+# The CI gates for a strict TypeScript repository: the same commands the README
+# runs, and nothing else. `npm ci` keeps the install deterministic against the
+# committed package-lock.json; without that lock the gate is aspirational.
+permissions:
+  contents: read  # least privilege: no step in this workflow writes to the repo (GitHub secure-use reference)
+name: Browser TypeScript
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    defaults:
+      run:
+        working-directory: browser/glue
+    runs-on: ubuntu-latest
+    timeout-minutes: 20  # bounds a hung network gate; GitHub's default is 360
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      # Node 22 is the engines floor; 24 is the Active LTS the template is
+      # verified against. Pin the major so a runner default cannot drift.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: browser/glue/package-lock.json
+      # The one npm install that may run package lifecycle scripts; the
+      # committed lockfile (sha512 integrity via lockfile-lint) bounds the
+      # supply chain, and the single hasInstallScript entry (fsevents) is
+      # darwin-optional and skipped on this ubuntu runner.
+      - run: npm ci
+      - run: npm run format:check
+      - run: npm run typecheck
+      - run: npm run lint
+      # The 95% coverage gate: vitest fails the run under the thresholds
+      # configured in vitest.config.ts (all four axes).
+      - run: npm test
+      # knip reports unused dependencies, unused exports, and dead files;
+      # its entry/project config is knip.jsonc.
+      - name: Dependency hygiene (knip v6.35.1)
+        run: npm run knip
+      # The lockfile policy: the official registry over HTTPS, matching
+      # package names, sha512 integrity (reasons in the README).
+      - name: Lockfile policy (lockfile-lint v5.0.1)
+        run: npm run lint:lockfile
+      # The dependency-graph contract: cycles, orphans, and imports of the
+      # entry point (rules and reasons in .dependency-cruiser.cjs).
+      - name: Dependency graph (dependency-cruiser v18.3.1)
+        run: npm run lint:graph
+      # vitest writes coverage/lcov.info (reportOnFailure keeps it on a red
+      # build). Free for public repositories, no account and no secret: the
+      # action takes the built-in GITHUB_TOKEN. lcov is Coveralls' native
+      # format; pinned action version.
+      # The badge is not a gate: a coveralls.io flake must not redden an
+      # otherwise-green build.
+      - name: Upload coverage to Coveralls
+        if: always()
+        continue-on-error: true
+        uses: coverallsapp/github-action@8d6379e14d29928660c4ba802d8e85393440b329  # v2
+        with:
+          file: browser/glue/coverage/lcov.info
+
+  hygiene:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20  # bounds a hung network gate; GitHub's default is 360
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          fetch-depth: 0
+      - name: Install pinned hygiene tools
+        run: |
+          # Pinned hygiene tools: one download per tool, no installer actions.
+          # Every download's sha256 digest is embedded in this file (computed
+          # from the exact release asset at pin time and checked on download),
+          # the same trust-anchor model as the python lockfile's --require-hashes:
+          # a re-uploaded or retargeted upstream asset fails the gate instead of
+          # executing. Registry installs (npm global, pip) are version-pinned,
+          # run with --ignore-scripts where npm is involved, and resolve their
+          # transitive trees from the registry — recorded residual. yamllint is
+          # the one license exception: GPL-3.0-or-later, deliberately excluded
+          # from the permissive-only lockfile, installed by exact pin.
+          TYPOS_VERSION=1.50.1
+          curl --connect-timeout 10 --max-time 300 -sSfL "https://github.com/crate-ci/typos/releases/download/v${TYPOS_VERSION}/typos-v${TYPOS_VERSION}-x86_64-unknown-linux-musl.tar.gz" -o /tmp/typos.tar.gz
+          echo "edf0545109aee6a22751d04ddecb97c45be47d3aa0409564fb895eeeace91b1e  /tmp/typos.tar.gz" | sha256sum --check --status
+          mkdir /tmp/typosx && tar xz -C /tmp/typosx -f /tmp/typos.tar.gz
+          sudo mv /tmp/typosx/typos /usr/local/bin/
+          npm install -g --ignore-scripts markdownlint-cli2@0.23.2
+          LYCHEE_VERSION=0.24.2
+          curl --connect-timeout 10 --max-time 300 -sSfL "https://github.com/lycheeverse/lychee/releases/download/lychee-v${LYCHEE_VERSION}/lychee-x86_64-unknown-linux-gnu.tar.gz" -o /tmp/lychee.tar.gz
+          echo "1f4e0ef7f6554a6ed33dd7ac144fb2e1bbed98598e7af973042fc5cd43951c9a  /tmp/lychee.tar.gz" | sha256sum --check --status
+          mkdir /tmp/lycheex && tar xz -C /tmp/lycheex -f /tmp/lychee.tar.gz
+          sudo mv /tmp/lycheex/lychee-x86_64-unknown-linux-gnu/lychee /usr/local/bin/
+          GITLEAKS_VERSION=8.30.1
+          curl --connect-timeout 10 --max-time 300 -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" -o /tmp/gitleaks.tar.gz
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  /tmp/gitleaks.tar.gz" | sha256sum --check --status
+          mkdir /tmp/gitleaksx && tar xz -C /tmp/gitleaksx -f /tmp/gitleaks.tar.gz
+          sudo mv /tmp/gitleaksx/gitleaks /usr/local/bin/
+          npm install -g --ignore-scripts jscpd@5.2.0
+          SHELLCHECK_VERSION=0.11.0
+          curl --connect-timeout 10 --max-time 300 -sSfL "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz" -o /tmp/shellcheck.tar.xz
+          echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  /tmp/shellcheck.tar.xz" | sha256sum --check --status
+          mkdir /tmp/shellcheckx && tar xJ -C /tmp/shellcheckx -f /tmp/shellcheck.tar.xz
+          sudo mv /tmp/shellcheckx/shellcheck-v${SHELLCHECK_VERSION}/shellcheck /usr/local/bin/
+          SHFMT_VERSION=3.14.0
+          curl --connect-timeout 10 --max-time 300 -sSfL "https://github.com/mvdan/sh/releases/download/v${SHFMT_VERSION}/shfmt_v${SHFMT_VERSION}_linux_amd64" -o /tmp/shfmt
+          echo "fe42021c7272ef2d67ea36cbc3031683c625d0badec733ef3a57b567246a0b66  /tmp/shfmt" | sha256sum --check --status
+          sudo mv /tmp/shfmt /usr/local/bin/
+          sudo chmod +x /usr/local/bin/shfmt
+          # yamllint is the one license exception: GPL-3.0-or-later, deliberately
+          # excluded from the permissive-only lockfile, installed by exact pin.
+          python3 -m pip install --quiet yamllint==1.38.0
+          ACTIONLINT_VERSION=1.7.12
+          curl --connect-timeout 10 --max-time 300 -sSfL "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" -o /tmp/actionlint.tar.gz
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  /tmp/actionlint.tar.gz" | sha256sum --check --status
+          mkdir /tmp/actionlintx && tar xz -C /tmp/actionlintx -f /tmp/actionlint.tar.gz
+          sudo mv /tmp/actionlintx/actionlint /usr/local/bin/
+          OSV_VERSION=2.5.1
+          curl --connect-timeout 10 --max-time 300 -sSfL "https://github.com/google/osv-scanner/releases/download/v${OSV_VERSION}/osv-scanner_linux_amd64" -o /tmp/osv-scanner
+          echo "f9f25499a2c8cc367b3af45df2ea7eeca7fbccceab9c35079968f4b3652194be  /tmp/osv-scanner" | sha256sum --check --status
+          sudo mv /tmp/osv-scanner /usr/local/bin/
+          sudo chmod +x /usr/local/bin/osv-scanner
+      - name: Spell check (typos v1.50.1)
+        run: typos
+      - name: Markdown lint (markdownlint-cli2 v0.23.2)
+        run: git ls-files -z --cached --others --exclude-standard -- '*.md' | xargs -0 -r markdownlint-cli2 --no-globs --
+      - name: Link check (lychee v0.24.2)
+        run: lychee --no-progress .
+      - name: Secret scan (gitleaks v8.30.1)
+        run: gitleaks detect --source . --redact
+      # Trojan Source hygiene: bidi and invisible control characters fail
+      # the build. The class bans only the bidi-embedding/override block
+      # (U+202A-202E), the bidi isolate/override block (U+2066-2069), the
+      # zero-width and direction-mark range (U+200B-200F), invisible math
+      # marks (U+2060-2064), the zero-width no-break space / BOM (U+FEFF),
+      # the soft hyphen (U+00AD), and Mongolian vowel separator (U+180E):
+      # all invisible to a reviewer, all useful for spoofing identifiers.
+      # Ordinary non-ASCII text (accented words, emoji) passes.
+      - name: Bidi and invisible-character hygiene (grep)
+        run: "rc=0; grep -rPn \"[\\x{202A}-\\x{202E}\\x{2066}-\\x{2069}\\x{200B}-\\x{200F}\\x{2060}-\\x{2064}\\x{FEFF}\\x{00AD}\\x{180E}]\" --include='*.ts' --include='*.tsx' --include='*.js' --include='*.cjs' --include='*.mjs' --include='*.json' --include='*.md' --exclude-dir=node_modules --exclude-dir=coverage --exclude-dir=.git --exclude-dir=stryker-tmp --exclude-dir=mutants . || rc=$?; test \"$rc\" -eq 1"
+      - name: Copy-paste detection (jscpd v5.2.0)
+        run: jscpd
+      - name: Dependency advisories (osv-scanner v2.5.1)
+        run: osv-scanner scan -r .
+      - name: License check (osv-scanner v2.5.1)
+        run: ./gates license-check
+      - name: Shell lint (shellcheck v0.11.0)
+        run: git ls-files -z -- "*.sh" | xargs -0 -r shellcheck --
+      - name: Shell format (shfmt v3.14.0)
+        run: git ls-files -z -- "*.sh" | xargs -0 -r shfmt -d --
+      - name: Workflow YAML lint (yamllint v1.38.0)
+        # Initialized-repo layout: every workflow lives in .github/workflows/.
+        run: yamllint ./.github/workflows/*.yml
+      - name: Workflow lint (actionlint v1.7.12)
+        run: actionlint ./.github/workflows/*.yml
