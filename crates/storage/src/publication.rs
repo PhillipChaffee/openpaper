@@ -222,7 +222,7 @@ fn verified_resources(
     }
     let mut captured = BTreeMap::new();
     let mut entries = Vec::new();
-    for (name, entry) in manifest.entries() {
+    for (name, entry) in manifest.entries()? {
         if let Some(url) = name {
             captured.insert(url.as_str().to_owned(), entry);
         } else {
@@ -296,7 +296,7 @@ fn legacy_resources(
         *required = images.iter().any(|url| url.as_str() == name);
         *file = None;
     }
-    for (url, descriptor) in manifest.entries() {
+    for (url, descriptor) in manifest.entries()? {
         let name = url.map_or_else(
             || format!("urn:sha256:{}", descriptor.blob),
             |url| url.as_str().to_owned(),

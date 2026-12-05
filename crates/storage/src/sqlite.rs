@@ -408,7 +408,11 @@ impl Store {
         let (raw, names) = input;
         let (manifest, historical) = Manifest::proposed(&raw, names)?;
         let explicit = !names.is_empty();
-        let local = manifest.encoded(&raw)?;
+        let local = if historical {
+            None
+        } else {
+            manifest.encoded(&raw)?
+        };
         let envelope = manifest.envelope;
         let destination = capture_destination(library, identity.as_ref());
         if envelope.payload.status == AttachmentStatus::Missing {

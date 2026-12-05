@@ -6,7 +6,8 @@ mod sqlite;
 #[derive(Clone)]
 struct Manifest {
     envelope: openpaper_core::wire::CaptureEnvelopeV1,
-    names: Vec<Option<openpaper_content::NetworkRef>>,
+    names:
+        Result<Vec<Option<openpaper_content::NetworkRef>>, openpaper_core::policy::ContractError>,
 }
 
 pub use blobs::VerifiedBlob;

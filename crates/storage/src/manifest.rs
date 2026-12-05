@@ -20,11 +20,17 @@ impl std::ops::Deref for Manifest {
 impl Manifest {
     pub(crate) fn entries(
         &self,
-    ) -> impl Iterator<Item = (Option<&NetworkRef>, &AttachmentDescriptor)> {
-        self.names
+    ) -> Result<
+        impl Iterator<Item = (Option<&NetworkRef>, &AttachmentDescriptor)> + Clone,
+        ContractError,
+    > {
+        Ok(self
+            .names
+            .as_ref()
+            .map_err(|error| *error)?
             .iter()
             .map(Option::as_ref)
-            .zip(self.attachments.as_ref())
+            .zip(self.attachments.as_ref()))
     }
 
     pub(crate) fn proposed(
@@ -42,18 +48,25 @@ impl Manifest {
         envelope: CaptureEnvelopeV1,
         names: &[Option<&str>],
     ) -> Result<Self, StoreError> {
-        let count = envelope.attachments.as_ref().len();
+        let names = Self::validate_names(envelope.attachments.as_ref().len(), names)?;
+        Ok(Self {
+            envelope,
+            names: Ok(names),
+        })
+    }
+
+    fn validate_names(
+        count: usize,
+        names: &[Option<&str>],
+    ) -> Result<Vec<Option<NetworkRef>>, ContractError> {
         if names.is_empty() {
-            return Ok(Self {
-                envelope,
-                names: vec![None; count],
-            });
+            return Ok(vec![None; count]);
         }
         if names.len() != count {
-            return Err(ContractError::InvalidPayload.into());
+            return Err(ContractError::InvalidPayload);
         }
         let mut used = BTreeSet::new();
-        let names = names
+        names
             .iter()
             .map(|name| {
                 name.map(|s| {
@@ -71,16 +84,15 @@ impl Manifest {
                 })
                 .transpose()
             })
-            .collect::<Result<_, _>>()?;
-        Ok(Self { envelope, names })
+            .collect()
     }
 
     pub(crate) fn encoded(&self, raw: &EncodedRequest) -> Result<Option<Vec<u8>>, StoreError> {
-        if self.names.iter().all(Option::is_none) {
+        let valid = self.names.as_ref().map_err(|error| *error)?;
+        if valid.iter().all(Option::is_none) {
             return Ok(None);
         }
-        let names: Vec<_> = self
-            .names
+        let names: Vec<_> = valid
             .iter()
             .map(|name| name.as_ref().map(NetworkRef::as_str))
             .collect();
@@ -154,10 +166,14 @@ impl Manifest {
         if !extended {
             return Err(ContractError::InvalidPayload.into());
         }
-        Self::new(
-            decode(&serde_json::to_vec(&frame)?)?,
+        let envelope = decode(&serde_json::to_vec(&frame)?)?;
+        // Prior receipts authenticated the original bytes before binding checks existed.
+        // Preserve that envelope, but carry the association error to every resource consumer.
+        let names = Self::validate_names(
+            envelope.attachments.as_ref().len(),
             &names.iter().map(Option::as_deref).collect::<Vec<_>>(),
-        )
+        );
+        Ok(Self { envelope, names })
     }
 }
 

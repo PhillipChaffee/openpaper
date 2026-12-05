@@ -289,6 +289,7 @@ impl Store {
         manifest: &crate::Manifest,
         session: &mut Session<'_>,
     ) -> Result<ReaderRevision, StoreError> {
+        let entries = manifest.entries()?;
         let source_limit = if manifest.kind == AcquisitionKind::UrlRequest {
             8192
         } else {
@@ -323,7 +324,7 @@ impl Store {
         let images = prepared.asset_requests();
         let mut files = HashMap::new();
         for reference in &refs {
-            let captured = manifest.entries().any(|(name, _)| name == Some(*reference));
+            let captured = entries.clone().any(|(name, _)| name == Some(*reference));
             if !captured && !files.contains_key(reference.as_str()) {
                 let proof = session
                     .preserve(self, owner, reference, images.contains(reference))
