@@ -69,9 +69,10 @@ macro_rules! schema_string {
 }
 
 macro_rules! entity_id {
-    ($name:ident, $scope:literal) => {
+    ($name:ident, $scope:literal $(, $ordering:meta)?) => {
         #[doc = concat!("Opaque identifier in the ", $scope, " namespace.")]
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+        $(#[$ordering])?
         #[serde(try_from = "String", into = "String")]
         pub struct $name(Uuid);
         schema_string!($name, concat!("^", $scope, ":(?!00000000-0000-0000-0000-000000000000$|ffffffff-ffff-ffff-ffff-ffffffffffff$)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$"));
@@ -104,9 +105,9 @@ entity_id!(DeviceId, "device");
 entity_id!(IncarnationId, "incarnation");
 entity_id!(OperationId, "operation");
 entity_id!(AnnotationId, "annotation");
-entity_id!(FolderId, "folder");
-entity_id!(TagId, "tag");
-entity_id!(MembershipId, "membership");
+entity_id!(FolderId, "folder", derive(Ord, PartialOrd));
+entity_id!(TagId, "tag", derive(Ord, PartialOrd));
+entity_id!(MembershipId, "membership", derive(Ord, PartialOrd));
 
 fn parse_digest(value: &str) -> Result<[u8; 32], InvalidId> {
     let mut bytes = [0; 32];

@@ -2,6 +2,8 @@
 
 #[path = "domain/library.rs"]
 mod library;
+#[path = "domain/library_reads.rs"]
+mod library_reads;
 
 #[path = "domain/values.rs"]
 mod values;

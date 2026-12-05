@@ -1,8 +1,7 @@
 //! Materialized state without a replay journal. Durable receipts remain keyed store rows.
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     fmt::Display,
-    hash::Hash,
 };
 
 use serde::{Deserialize, Serialize};
@@ -43,10 +42,13 @@ fn sorted<T: Copy + Display>(set: &HashSet<T>) -> Vec<T> {
     values
 }
 
-fn unique<T: Eq + Hash>(values: Vec<T>) -> Result<HashSet<T>, ContractError> {
+fn unique<T, S: FromIterator<T>>(
+    values: Vec<T>,
+    len: impl FnOnce(&S) -> usize,
+) -> Result<S, ContractError> {
     let count = values.len();
-    let set: HashSet<_> = values.into_iter().collect();
-    if set.len() == count {
+    let set = values.into_iter().collect();
+    if len(&set) == count {
         Ok(set)
     } else {
         Err(ContractError::Duplicate)
@@ -112,8 +114,11 @@ impl LibraryState {
             .iter()
             .map(|id| {
                 let item = &self.items[id];
-                let mut memberships: Vec<_> =
-                    item.memberships.iter().map(|(a, b)| (*a, *b)).collect();
+                let mut memberships: Vec<_> = item
+                    .memberships
+                    .iter()
+                    .flat_map(|(&tag, ids)| ids.iter().map(move |&id| (id, tag)))
+                    .collect();
                 memberships.sort_by_cached_key(|(id, _)| id.to_string());
                 StoredItem {
                     id: *id,
@@ -128,8 +133,8 @@ impl LibraryState {
             revision: self.revision,
             binding: self.binding.clone(),
             position,
-            folders: sorted(&self.folders),
-            tags: sorted(&self.tags),
+            folders: self.folders.iter().copied().collect(),
+            tags: self.tags.iter().copied().collect(),
             spent: sorted(&self.spent_memberships),
             items,
             versions,
@@ -152,9 +157,9 @@ impl LibraryState {
         }
         state.revision = stored.revision;
         state.external_receipts = true;
-        state.folders = unique(stored.folders)?;
-        state.tags = unique(stored.tags)?;
-        state.spent_memberships = unique(stored.spent)?;
+        state.folders = unique(stored.folders, BTreeSet::len)?;
+        state.tags = unique(stored.tags, BTreeSet::len)?;
+        state.spent_memberships = unique(stored.spent, HashSet::len)?;
         let mut active = HashSet::new();
         for item in stored.items {
             state.restore_item(item, &mut active)?;
@@ -190,7 +195,7 @@ impl LibraryState {
         if stored.folder.is_some_and(|id| !self.folders.contains(&id)) {
             return Err(ContractError::UnknownEntity);
         }
-        let mut memberships = HashMap::new();
+        let mut memberships: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
         for (id, tag) in stored.memberships {
             if !self.tags.contains(&tag) || !self.spent_memberships.contains(&id) {
                 return Err(ContractError::UnknownEntity);
@@ -198,7 +203,7 @@ impl LibraryState {
             if !active.insert(id) {
                 return Err(ContractError::Duplicate);
             }
-            memberships.insert(id, tag);
+            memberships.entry(tag).or_default().insert(id);
         }
         let item = Item {
             lifecycle: stored.lifecycle,

@@ -2,9 +2,11 @@
 
 mod confirmed;
 mod image;
+mod read;
 mod receipt;
 mod snapshot;
 pub use confirmed::ConfirmedProjection;
+pub use read::{ItemFilter, ItemPage, LibraryItem, LibrarySection, ReadPageSize, TagFilter};
 
 use crate::{
     ids::{FolderId, ItemId, LibraryId, MembershipId, TagId},
@@ -12,7 +14,7 @@ use crate::{
     wire::{EncodedRequest, MutationEnvelopeV1, MutationIdentity, WireMessage, WirePayload},
 };
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// Item location within the library lifecycle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -121,14 +123,17 @@ impl CommandReceipt {
 struct Item {
     lifecycle: Lifecycle,
     folder: Option<FolderId>,
-    memberships: HashMap<MembershipId, TagId>,
+    memberships: BTreeMap<TagId, BTreeSet<MembershipId>>,
 }
 
 impl Item {
     fn remove_observed(&mut self, tag: TagId, observed: &[MembershipId]) {
-        for membership in observed {
-            if self.memberships.get(membership) == Some(&tag) {
-                self.memberships.remove(membership);
+        if let Some(ids) = self.memberships.get_mut(&tag) {
+            for membership in observed {
+                ids.remove(membership);
+            }
+            if ids.is_empty() {
+                self.memberships.remove(&tag);
             }
         }
     }
@@ -145,8 +150,8 @@ pub struct LibraryState {
     external_receipts: bool,
     versions: HashMap<(crate::wire::FieldTarget, crate::wire::Field), u32>,
     items: HashMap<ItemId, Item>,
-    folders: HashSet<FolderId>,
-    tags: HashSet<TagId>,
+    folders: BTreeSet<FolderId>,
+    tags: BTreeSet<TagId>,
     order: Vec<ItemId>,
 }
 
@@ -163,8 +168,8 @@ impl LibraryState {
             external_receipts: false,
             versions: HashMap::new(),
             items: HashMap::new(),
-            folders: HashSet::new(),
-            tags: HashSet::new(),
+            folders: BTreeSet::new(),
+            tags: BTreeSet::new(),
             order: Vec::new(),
         }
     }
@@ -229,7 +234,7 @@ impl LibraryState {
     pub fn tagged(&self, item: ItemId, tag: TagId) -> bool {
         self.items
             .get(&item)
-            .is_some_and(|entry| entry.memberships.values().any(|stored| *stored == tag))
+            .is_some_and(|entry| entry.memberships.contains_key(&tag))
     }
 
     /// Reads the explicit manual ordering.
@@ -352,7 +357,7 @@ impl LibraryState {
                     Item {
                         lifecycle: Lifecycle::Inbox,
                         folder: None,
-                        memberships: HashMap::new(),
+                        memberships: BTreeMap::new(),
                     },
                 );
                 self.order.push(*item);
@@ -393,7 +398,9 @@ impl LibraryState {
                 }
                 self.tagged_item(*item, *tag)?
                     .memberships
-                    .insert(*membership, *tag);
+                    .entry(*tag)
+                    .or_default()
+                    .insert(*membership);
                 self.spent_memberships.insert(*membership);
             }
             LibraryCommand::RemoveTag {
