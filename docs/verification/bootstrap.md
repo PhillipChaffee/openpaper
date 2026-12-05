@@ -10,9 +10,11 @@ root.
 rustup target add --toolchain 1.98.0 wasm32-unknown-unknown
 cargo +1.98.0 install --locked --version 0.2.129 wasm-bindgen-cli
 npm --prefix browser/glue ci
+./gates tools hygiene
+export PATH="${XDG_CACHE_HOME:-$HOME/.cache}/full-lint/tools/bin:$PATH"
 ```
 
-Run `./browser-gates.sh` at the root.
+Run `./browser-gates.sh` in the same shell at the root.
 Run the native fixture suite with `cargo test --locked --test bootstrap`.
 
 The root Wasm target declaration adds the same fixture suite to the measured
@@ -24,9 +26,9 @@ rustup toolchain install nightly-2026-06-01 --profile minimal \
 ```
 
 Full Lint builds its coverage runner from the pinned wasm-bindgen-cli
-crate. Run `./gates tools` and `./gates` at the root, or run
-`./gates wasm-coverage` for that gate alone. To run inside headless
-Chrome, set `WASM_BINDGEN_USE_BROWSER=1` and point `CHROMEDRIVER` at the
+crate. Run `./gates tools code` at the root, then run `./gates` for all
+gates or `./gates wasm-coverage` for Wasm coverage alone. To run inside
+headless Chrome, set `WASM_BINDGEN_USE_BROWSER=1` and point `CHROMEDRIVER` at the
 driver matching the installed browser.
 
 Both reusable Rust workflows and the local gate launcher use full-lint revision
