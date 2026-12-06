@@ -2,6 +2,7 @@
 pub mod api;
 pub mod auth;
 pub mod http;
+mod protocol;
 pub mod uploads;
 
 use rusqlite::{Connection, Transaction, TransactionBehavior};
@@ -85,7 +86,7 @@ const fn ok(body: Value) -> Reply {
 /// public redirect URI configured by the operator.
 pub fn handle(db: &mut Connection, req: &Request<'_>, single: bool, redirect: &str) -> Reply {
     match admit(db, req.peer, req.path) {
-        Ok(now) => admitted(db, req, single, redirect, now),
+        Ok(now) => admitted(db, req, single, redirect, now, None),
         Err(e) => e.reply(),
     }
 }
@@ -150,6 +151,7 @@ fn admitted(
     single: bool,
     redirect: &str,
     now: i64,
+    body_bytes: Option<&[u8]>,
 ) -> Reply {
     let result = (|| {
         if req.version != "1" || req.schema != "1" {
@@ -157,7 +159,20 @@ fn admitted(
         }
         let prepared = api::Prepared::new(db, req, now)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let reply = api::route(&tx, req, single, redirect, current_time()?, prepared)?;
+        let now = current_time()?;
+        let reply = if (req.method, req.path) == ("POST", "/v1/mutations") {
+            let principal = auth::authenticate(&tx, req, now)?;
+            let encoded;
+            let bytes = if let Some(bytes) = body_bytes {
+                bytes
+            } else {
+                encoded = serde_json::to_vec(&req.body).map_err(|_| Failure(400))?;
+                &encoded
+            };
+            protocol::mutate(&tx, &principal, bytes)?
+        } else {
+            api::route(&tx, req, single, redirect, now, prepared)?
+        };
         tx.commit()?;
         Ok(reply)
     })();

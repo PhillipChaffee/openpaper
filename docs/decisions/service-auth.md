@@ -66,3 +66,23 @@ expired. Set and disclose backup retention in the host's deployment policy.
 
 Regenerate the HTTP contract with
 `cargo run -p openpaper-server --example openapi > docs/api/openapi.json`.
+
+## Ordered synchronization
+
+Submit the original outbox frame to `POST /v1/mutations` with write scope.
+Each device binds its first contiguous sequence to its replica incarnation.
+The transaction rechecks the authenticated device, the destination and epoch,
+then stores the terminal result alongside its materialized effect and ordered
+change. Retry the original bytes after a lost response. A gap returns HTTP
+409 with `expected_sequence`. A changed retry or a reused operation ID also
+returns HTTP 409. The server retains exact retry receipts for the most recent
+256 sequences per device. Older sequences return `receipt_compacted` and the
+committed watermark. Pull the immutable log to recover those terminal results.
+Capture IDs belong to a separate namespace.
+
+With read scope, send the current epoch and optionally a cursor and page limit
+to `POST /v1/changes`. The default limit is 64 records and the maximum is 256.
+The first page fixes the high-water mark. Persist each page and its opaque
+cursor in the same local transaction. When a page reaches its high-water mark,
+poll again with that cursor to discover newer changes. Foreground polling
+provides the complete stream, including after a disconnect.

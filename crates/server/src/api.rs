@@ -55,6 +55,7 @@ pub(crate) fn route(
     }
     let p = auth::authenticate(db, req, now)?;
     match (req.method, req.path) {
+        ("POST", "/v1/changes") => crate::protocol::pull(db, &p, &req.body),
         ("GET", "/v1/capabilities") => capabilities(db, &p.owner),
         ("GET", "/v1/devices") => {
             p.require("all")?;
@@ -189,7 +190,7 @@ fn capabilities(db: &Connection, owner: &str) -> Result<Reply> {
         [owner],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
-    let value = json!({"version":"v1","server":server,"epoch":epoch,"library":library,"protocol":[1,1],"schema":[1,1],"features":["staged_blobs"],"max_bytes":uploads::MAX_BYTES,"retention_floor":0});
+    let value = json!({"version":"v1","server":server,"epoch":epoch,"library":library,"protocol":[1,1],"schema":[1,1],"features":["staged_blobs","ordered_mutations","paged_changes"],"max_bytes":uploads::MAX_BYTES,"retention_floor":0});
     let caps: openpaper_core::wire::CapabilitiesV1 =
         serde_json::from_value(value).map_err(|_| Failure(500))?;
     Ok(ok(json!(caps)))
@@ -221,7 +222,17 @@ fn export(db: &Connection, req: &Request<'_>, p: &auth::Principal, now: i64) -> 
         objects
             .push(json!({"kind":row.get::<_,String>(0)?,"id":row.get::<_,String>(1)?,"body":body}));
     }
-    let mut result = json!({"owner":p.owner,"objects":objects});
+    let mut changes = db.prepare(
+        "SELECT epoch,record FROM mutation_changes WHERE owner=?1 ORDER BY epoch,position",
+    )?;
+    let mut rows = changes.query([&p.owner])?;
+    let mut history = Vec::new();
+    while let Some(row) = rows.next()? {
+        history.push(
+            json!({"epoch":row.get::<_,String>(0)?,"change":decode(&row.get::<_,String>(1)?)?}),
+        );
+    }
+    let mut result = json!({"owner":p.owner,"objects":objects,"changes":history});
     if req.method == "POST" {
         let receipt = auth::random()?;
         db.execute("INSERT OR REPLACE INTO export_receipts SELECT owner,?2,revision,?3,?4 FROM export_versions WHERE owner=?1",params![p.owner,p.device,auth::hash(&receipt),now+600])?;

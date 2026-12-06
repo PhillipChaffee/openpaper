@@ -346,6 +346,63 @@ impl LibraryState {
         Ok(())
     }
 
+    /// Applies one server command to the unbound confirmed library. Returns whether
+    /// it changed materialized state. Repeated creation of an existing entity is
+    /// already satisfied. Invalid bulk edits leave the projection untouched.
+    ///
+    /// # Errors
+    /// Returns an error for invalid targets, a bound replica or revision exhaustion.
+    pub fn apply_confirmed_command(
+        &mut self,
+        command: &LibraryCommand,
+    ) -> Result<bool, ContractError> {
+        if self.binding.is_some() {
+            return Err(ContractError::InvalidState);
+        }
+        let satisfied = match command {
+            LibraryCommand::Add { item } => self.items.contains_key(item),
+            LibraryCommand::CreateFolder { folder } => self.folders.contains(folder),
+            LibraryCommand::CreateTag { tag } => self.tags.contains(tag),
+            LibraryCommand::AddTag {
+                item,
+                tag,
+                membership,
+            } => self
+                .items
+                .get(item)
+                .and_then(|entry| entry.memberships.get(tag))
+                .is_some_and(|ids| ids.contains(membership)),
+            LibraryCommand::RemoveTag {
+                item,
+                tag,
+                observed,
+            } => self
+                .tagged_item(*item, *tag)?
+                .memberships
+                .get(tag)
+                .is_none_or(|ids| observed.as_ref().iter().all(|id| !ids.contains(id))),
+            LibraryCommand::Move { items, folder } => {
+                self.validate_targets(items)?;
+                if folder.is_some_and(|id| !self.folders.contains(&id)) {
+                    return Err(ContractError::UnknownEntity);
+                }
+                items.iter().all(|id| self.folder(*id) == *folder)
+            }
+            LibraryCommand::SetLifecycle { items, lifecycle } => {
+                self.validate_targets(items)?;
+                items
+                    .iter()
+                    .all(|id| self.lifecycle(*id) == Some(*lifecycle))
+            }
+            LibraryCommand::Reorder { items } => !items.is_empty() && items == &self.order,
+        };
+        if satisfied {
+            return Ok(false);
+        }
+        self.apply(command, None)?;
+        Ok(true)
+    }
+
     fn edit(&mut self, command: &LibraryCommand) -> Result<(), ContractError> {
         match command {
             LibraryCommand::Add { item } => {

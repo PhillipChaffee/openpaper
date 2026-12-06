@@ -233,6 +233,38 @@ fn paths() -> Value {
         paths[format!("/v1/{path}")][method] = op;
     }
     resources(&mut paths);
+    for (path, scope, summary, request, response) in [
+        (
+            "mutations",
+            "write",
+            "Submit an exact V1 mutation frame",
+            "WireMessage containing MutationEnvelopeV1",
+            "MutationOutcomeV1",
+        ),
+        (
+            "changes",
+            "read",
+            "Pull a page of ordered changes",
+            "Pull request with current epoch, optional cursor and limit",
+            "ChangeBatchV1",
+        ),
+    ] {
+        let mut op = operation(summary, "post", scope);
+        let mut input = json!({"type":"object","description":request});
+        if path == "changes" {
+            input["required"] = json!(["epoch"]);
+            input["properties"] = json!({"epoch":{"type":"string"},"cursor":{"type":["string","null"]},"limit":{"type":"integer","minimum":1,"maximum":256}});
+        } else {
+            input["required"] = json!(["version", "payload"]);
+        }
+        op["requestBody"] =
+            json!({"required":true,"content":{"application/json":{"schema":input}}});
+        op["responses"]["200"]["content"] =
+            json!({"application/json":{"schema":{"type":"object","description":response}}});
+        op["responses"]["409"] = json!({"description":"Inspect the error code for epoch, replica, sequence, receipt retention or duplicate-operation recovery."});
+        op["responses"]["413"] = json!({"$ref":"#/components/responses/Quota"});
+        paths[format!("/v1/{path}")]["post"] = op;
+    }
     for (path, methods) in paths.as_object_mut().into_iter().flatten() {
         if path.contains("{id}") {
             methods["parameters"] = json!([{"name":"id","in":"path","required":true,"schema":{"type":"string","maxLength":128}}]);

@@ -49,6 +49,8 @@ async fn dispatch(
     let now = database(&db, move |db| admit(db, &admission_peer, &route)).await??;
     let limit = if parts.uri.path().starts_with("/v1/blobs/") {
         MAX_BODY
+    } else if parts.uri.path() == "/v1/mutations" {
+        openpaper_core::wire::WireMessage::MAX_BYTES
     } else {
         256 * 1024
     };
@@ -108,6 +110,7 @@ async fn dispatch(
             single,
             &redirect,
             now,
+            Some(&bytes),
         )
     })
     .await
