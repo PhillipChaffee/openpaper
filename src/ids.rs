@@ -301,3 +301,11 @@ impl ScalarRange {
         packed.to_le_bytes()
     }
 }
+
+impl ScalarOffset {
+    /// Returns the number of Unicode scalars from the start of the text.
+    #[must_use]
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+}

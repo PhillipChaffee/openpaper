@@ -2,6 +2,12 @@
 
 mod acquisition;
 pub use acquisition::{AcquisitionBudget, PinnedDestination, pin_destination};
+mod anchors;
+mod browser_selection;
+pub use browser_selection::prepare_browser_revision;
+mod offsets;
+pub use anchors::{AnchorResolution, resolve_anchor};
+pub use offsets::{DomPoint, MappingError, Utf8Offset, Utf16Offset, map_dom_range};
 mod document;
 mod html;
 mod mapping;
@@ -48,7 +54,12 @@ fn input_identity(source: &Source, policy: Policy) -> RevisionId {
     RevisionId::of(&digest)
 }
 
-fn extract(source: &Source, policy: Policy, flags: &mut Vec<Quality>) -> (Vec<Node>, Metadata) {
+fn extract(
+    source: &Source,
+    policy: Policy,
+    flags: &mut Vec<Quality>,
+    root_path: &mut Option<Vec<usize>>,
+) -> (Vec<Node>, Metadata) {
     let (mime, parameters) = source.mime.split_once(';').unwrap_or((&source.mime, ""));
     let mime = mime.trim().to_ascii_lowercase();
     let limitation = if source.bytes.len() > policy.byte_limit {
@@ -75,8 +86,10 @@ fn extract(source: &Source, policy: Policy, flags: &mut Vec<Quality>) -> (Vec<No
     {
         let base = source.observed_url.as_ref();
         match mime.as_str() {
-            "text/html" => Metadata::extract(text, flags, base),
-            "text/markdown" => Metadata::extract(&Source::markdown_markup(text), flags, base),
+            "text/html" => Metadata::extract(text, flags, base, root_path),
+            "text/markdown" => {
+                Metadata::extract(&Source::markdown_markup(text), flags, base, &mut None)
+            }
             _ => (vec![Node::plain(text)], Metadata::default()),
         }
     } else {

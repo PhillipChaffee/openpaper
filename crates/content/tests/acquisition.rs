@@ -117,6 +117,28 @@ fn rejects_each_exhausted_acquisition_budget() {
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
+fn default_budget_enforces_decompression_and_redirect_limits() {
+    let budget = AcquisitionBudget::default();
+    let at_limit = AcquisitionBudget {
+        wire_bytes: 8 * 1024 * 1024,
+        decoded_bytes: 16 * 1024 * 1024,
+        pixels: 4_000_000,
+        milliseconds: 15_000,
+        redirects: 4,
+    };
+    assert!(budget.permits(at_limit));
+    assert!(!budget.permits(AcquisitionBudget {
+        decoded_bytes: at_limit.decoded_bytes + 1,
+        ..at_limit
+    }));
+    assert!(!budget.permits(AcquisitionBudget {
+        redirects: at_limit.redirects + 1,
+        ..at_limit
+    }));
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
 fn preserved_resources_and_validated_references() -> Result<(), &'static str> {
     use openpaper_content::{
         Policy, PreparedRevision, Publication, Reference, Source, prepare, publish,
