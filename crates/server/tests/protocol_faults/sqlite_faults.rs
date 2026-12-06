@@ -188,3 +188,9 @@ fn migration_repairs_deleted_legacy_projection_without_replaying_old_organizatio
     );
     Ok(())
 }
+
+#[path = "qualification.rs"]
+mod qualification;
+
+#[path = "replica_recovery.rs"]
+mod replica_recovery;
