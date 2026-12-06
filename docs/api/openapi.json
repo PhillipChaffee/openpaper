@@ -1,0 +1,3222 @@
+{
+  "components": {
+    "parameters": {
+      "csrf": {
+        "description": "Required for protected cookie writes",
+        "in": "header",
+        "name": "X-CSRF-Token",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "protocol": {
+        "in": "header",
+        "name": "Openpaper-Version",
+        "schema": {
+          "default": "1",
+          "type": "string"
+        }
+      },
+      "schema": {
+        "in": "header",
+        "name": "Openpaper-Schema",
+        "schema": {
+          "default": "1",
+          "type": "string"
+        }
+      }
+    },
+    "responses": {
+      "Conflict": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Conflict"
+            }
+          }
+        },
+        "description": "Conflicting state or stale export receipt"
+      },
+      "EpochMismatch": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/EpochMismatch"
+            }
+          }
+        },
+        "description": "Reserved ordered sync conflict requiring an epoch check"
+      },
+      "Error": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "description": "Structured service error"
+      },
+      "ExpectedSequence": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ExpectedSequence"
+            }
+          }
+        },
+        "description": "Reserved ordered sync sequence conflict"
+      },
+      "Quota": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Quota"
+            }
+          }
+        },
+        "description": "Request or account capacity exhausted"
+      },
+      "RateLimited": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/RateLimited"
+            }
+          }
+        },
+        "description": "Retry after the indicated seconds",
+        "headers": {
+          "Retry-After": {
+            "description": "Seconds until retry",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        }
+      },
+      "UnsupportedVersion": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/UnsupportedVersion"
+            }
+          }
+        },
+        "description": "Supported inclusive protocol and schema windows"
+      }
+    },
+    "schemas": {
+      "CapabilitiesV1": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "description": "Fields checked when building or decoding the V1 record.",
+        "properties": {
+          "epoch": {
+            "allOf": [
+              {
+                "$ref": "#/x-wire-definitions/IncarnationId"
+              }
+            ],
+            "description": "Current server epoch."
+          },
+          "features": {
+            "allOf": [
+              {
+                "$ref": "#/x-wire-definitions/ListText128Max256"
+              }
+            ],
+            "description": "Supported capabilities."
+          },
+          "library": {
+            "allOf": [
+              {
+                "$ref": "#/x-wire-definitions/LibraryId"
+              }
+            ],
+            "description": "Authenticated library identity."
+          },
+          "max_bytes": {
+            "description": "Maximum request size.",
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "protocol": {
+            "description": "Inclusive protocol version window.",
+            "items": {
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "retention_floor": {
+            "description": "Oldest retained change.",
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "schema": {
+            "description": "Inclusive schema version window.",
+            "items": {
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "server": {
+            "allOf": [
+              {
+                "$ref": "#/x-wire-definitions/ServerId"
+              }
+            ],
+            "description": "Server identity."
+          },
+          "version": {
+            "allOf": [
+              {
+                "$ref": "#/x-wire-definitions/SchemaVersion"
+              }
+            ],
+            "description": "Protocol version."
+          }
+        },
+        "required": [
+          "epoch",
+          "features",
+          "library",
+          "max_bytes",
+          "protocol",
+          "retention_floor",
+          "schema",
+          "server",
+          "version"
+        ],
+        "title": "CapabilitiesV1",
+        "type": "object"
+      },
+      "ChangeBatchV1": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "description": "Fields checked when building or decoding the V1 record.",
+        "properties": {
+          "changes": {
+            "allOf": [
+              {
+                "$ref": "#/x-wire-definitions/ListChangeRecordMax4096"
+              }
+            ],
+            "description": "Ordered immutable change records."
+          },
+          "cursor": {
+            "allOf": [
+              {
+                "$ref": "#/x-wire-definitions/Text512"
+              }
+            ],
+            "description": "Opaque owner-bound server cursor."
+          },
+          "epoch": {
+            "allOf": [
+              {
+                "$ref": "#/x-wire-definitions/IncarnationId"
+              }
+            ],
+            "description": "Server epoch."
+          },
+          "high_water": {
+            "description": "Fixed high-water mark.",
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "library": {
+            "allOf": [
+              {
+                "$ref": "#/x-wire-definitions/LibraryId"
+              }
+            ],
+            "description": "Owning library."
+          },
+          "version": {
+            "allOf": [
+              {
+                "$ref": "#/x-wire-definitions/SchemaVersion"
+              }
+            ],
+            "description": "Protocol version."
+          }
+        },
+        "required": [
+          "changes",
+          "cursor",
+          "epoch",
+          "high_water",
+          "library",
+          "version"
+        ],
+        "title": "ChangeBatchV1",
+        "type": "object"
+      },
+      "Conflict": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Error"
+          },
+          {
+            "properties": {
+              "error": {
+                "const": "conflict"
+              },
+              "status": {
+                "const": 409
+              }
+            }
+          }
+        ]
+      },
+      "EpochMismatch": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Error"
+          },
+          {
+            "properties": {
+              "current_epoch": {
+                "description": "Server incarnation ID",
+                "type": "string"
+              },
+              "error": {
+                "const": "epoch_mismatch"
+              },
+              "status": {
+                "const": 409
+              }
+            },
+            "required": [
+              "current_epoch"
+            ]
+          }
+        ]
+      },
+      "Error": {
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status",
+          "error"
+        ],
+        "type": "object"
+      },
+      "ExpectedSequence": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Error"
+          },
+          {
+            "properties": {
+              "error": {
+                "const": "expected_sequence"
+              },
+              "expected_sequence": {
+                "maximum": 4294967295,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "status": {
+                "const": 409
+              }
+            },
+            "required": [
+              "expected_sequence"
+            ]
+          }
+        ]
+      },
+      "MutationEnvelopeV1": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "description": "Fields checked when building or decoding the V1 record.",
+        "properties": {
+          "command": {
+            "allOf": [
+              {
+                "$ref": "#/x-wire-definitions/LibraryCommand"
+              }
+            ],
+            "description": "Entity and requested operation."
+          },
+          "identity": {
+            "allOf": [
+              {
+                "$ref": "#/x-wire-definitions/MutationIdentity"
+              }
+            ],
+            "description": "Replica and authoring context."
+          },
+          "payload_hash": {
+            "allOf": [
+              {
+                "$ref": "#/x-wire-definitions/PayloadHash"
+              }
+            ],
+            "description": "SHA-256 of the canonical Serde JSON command bytes, independent of the frame digest."
+          },
+          "version": {
+            "allOf": [
+              {
+                "$ref": "#/x-wire-definitions/SchemaVersion"
+              }
+            ],
+            "description": "Protocol version."
+          }
+        },
+        "required": [
+          "command",
+          "identity",
+          "payload_hash",
+          "version"
+        ],
+        "title": "MutationEnvelopeV1",
+        "type": "object"
+      },
+      "MutationOutcomeV1": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "description": "Terminal result for a submitted operation.",
+        "properties": {
+          "operation": {
+            "allOf": [
+              {
+                "$ref": "#/x-wire-definitions/OperationId"
+              }
+            ],
+            "description": "Operation that received this terminal result."
+          },
+          "payload_hash": {
+            "allOf": [
+              {
+                "$ref": "#/x-wire-definitions/PayloadHash"
+              }
+            ],
+            "description": "Digest of the originally submitted command."
+          },
+          "result": {
+            "allOf": [
+              {
+                "$ref": "#/x-wire-definitions/TerminalResult"
+              }
+            ],
+            "description": "Terminal result committed with the operation."
+          }
+        },
+        "required": [
+          "operation",
+          "payload_hash",
+          "result"
+        ],
+        "title": "MutationOutcomeV1",
+        "type": "object"
+      },
+      "Quota": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Error"
+          },
+          {
+            "properties": {
+              "error": {
+                "const": "quota_exceeded"
+              },
+              "status": {
+                "const": 413
+              }
+            }
+          }
+        ]
+      },
+      "RateLimited": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Error"
+          },
+          {
+            "properties": {
+              "error": {
+                "const": "rate_limited"
+              },
+              "status": {
+                "const": 429
+              }
+            }
+          }
+        ]
+      },
+      "ResourcePageV2": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "description": "Snapshot-bounded page. Start is the previously committed position.",
+        "properties": {
+          "cursor": {
+            "description": "Successor cursor, committed with the page.",
+            "type": "string"
+          },
+          "destination": {
+            "allOf": [
+              {
+                "$ref": "#/x-wire-definitions/ConnectedDestination"
+              }
+            ],
+            "description": "Authenticated service, account and library."
+          },
+          "epoch": {
+            "allOf": [
+              {
+                "$ref": "#/x-wire-definitions/IncarnationId"
+              }
+            ],
+            "description": "Server epoch."
+          },
+          "events": {
+            "description": "Consecutive changes.",
+            "items": {
+              "$ref": "#/x-wire-definitions/ResourceEvent"
+            },
+            "type": "array"
+          },
+          "high_water": {
+            "description": "Inclusive high-water boundary.",
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "start": {
+            "description": "Exclusive start position.",
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "stream": {
+            "description": "Generation of the retained history.",
+            "type": "string"
+          },
+          "version": {
+            "description": "Format version, exactly two.",
+            "format": "uint8",
+            "minimum": 0.0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cursor",
+          "destination",
+          "epoch",
+          "events",
+          "high_water",
+          "start",
+          "stream",
+          "version"
+        ],
+        "title": "ResourcePageV2",
+        "type": "object"
+      },
+      "UnsupportedVersion": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Error"
+          },
+          {
+            "properties": {
+              "error": {
+                "const": "unsupported_version"
+              },
+              "protocol": {
+                "items": {
+                  "type": "integer"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "schema": {
+                "items": {
+                  "type": "integer"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "status": {
+                "const": 426
+              }
+            },
+            "required": [
+              "protocol",
+              "schema"
+            ]
+          }
+        ]
+      }
+    },
+    "securitySchemes": {
+      "bearer": {
+        "scheme": "bearer",
+        "type": "http"
+      },
+      "session": {
+        "in": "cookie",
+        "name": "__Host-openpaper",
+        "type": "apiKey"
+      }
+    }
+  },
+  "info": {
+    "title": "Openpaper service",
+    "version": "1.0.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/v1/account": {
+      "delete": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          },
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "receipt": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "receipt"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Delete the account using the receipt from the completed current export"
+      }
+    },
+    "/v1/account/export": {
+      "get": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "objects": {
+                      "items": {
+                        "required": [
+                          "id",
+                          "kind",
+                          "body"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "owner": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "owner",
+                    "objects"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Export owned objects"
+      },
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          },
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "objects": {
+                      "items": {
+                        "required": [
+                          "id",
+                          "kind",
+                          "body"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "owner": {
+                      "type": "string"
+                    },
+                    "receipt": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "owner",
+                    "objects",
+                    "receipt"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Export a snapshot and issue a ten-minute receipt bound to this session and content revision"
+      }
+    },
+    "/v1/annotations/{id}": {
+      "delete": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          },
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Delete an owned resource",
+        "x-required-scope": "write"
+      },
+      "get": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Read an owned resource",
+        "x-required-scope": "read"
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "maxLength": 128,
+            "type": "string"
+          }
+        }
+      ],
+      "put": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          },
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/Quota"
+          },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Store an owned resource",
+        "x-required-scope": "write"
+      }
+    },
+    "/v1/blobs/{id}": {
+      "delete": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          },
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Delete an owned resource",
+        "x-required-scope": "write"
+      },
+      "get": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Read an owned resource",
+        "x-required-scope": "read"
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "maxLength": 128,
+            "type": "string"
+          }
+        }
+      ],
+      "put": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          },
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "data": {
+                    "type": "string"
+                  },
+                  "sha256": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "sha256",
+                  "data"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/Quota"
+          },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Store an owned resource",
+        "x-required-scope": "write"
+      }
+    },
+    "/v1/capabilities": {
+      "get": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapabilitiesV1"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Negotiate protocol and service limits"
+      }
+    },
+    "/v1/changes": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          },
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "description": "Pull request with current epoch, optional cursor and limit",
+                "properties": {
+                  "cursor": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "epoch": {
+                    "type": "string"
+                  },
+                  "limit": {
+                    "maximum": 256,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "epoch"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeBatchV1"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "409": {
+            "description": "Inspect the error code for epoch, replica, sequence, receipt retention or duplicate-operation recovery."
+          },
+          "413": {
+            "$ref": "#/components/responses/Quota"
+          },
+          "426": {
+            "description": "Keep the prior cursor and pending bytes. Recover through /v2/changes."
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Pull a page of ordered changes",
+        "x-required-scope": "read"
+      }
+    },
+    "/v1/cursors/{id}": {
+      "get": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Read an owned resource",
+        "x-required-scope": "read"
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "maxLength": 128,
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/v1/devices": {
+      "get": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "devices": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "devices"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "List owned devices"
+      }
+    },
+    "/v1/devices/authorize": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          },
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "code_challenge": {
+                    "type": "string"
+                  },
+                  "code_challenge_method": {
+                    "type": "string"
+                  },
+                  "redirect_uri": {
+                    "type": "string"
+                  },
+                  "scope": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "redirect_uri",
+                  "state",
+                  "code_challenge",
+                  "code_challenge_method",
+                  "scope"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "redirect_uri": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "state",
+                    "redirect_uri"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Authorize a registered client"
+      }
+    },
+    "/v1/devices/{id}": {
+      "delete": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          },
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Revoke a device and its grants"
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "maxLength": 128,
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/v1/items/{id}": {
+      "delete": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          },
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Delete an owned resource",
+        "x-required-scope": "write"
+      },
+      "get": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Read an owned resource",
+        "x-required-scope": "read"
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "maxLength": 128,
+            "type": "string"
+          }
+        }
+      ],
+      "put": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          },
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/Quota"
+          },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Store an owned resource",
+        "x-required-scope": "write"
+      }
+    },
+    "/v1/jobs/{id}": {
+      "get": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Read an owned resource",
+        "x-required-scope": "read"
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "maxLength": 128,
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/v1/libraries/{id}": {
+      "delete": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          },
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Delete an existing legacy secondary library",
+        "x-required-scope": "write"
+      },
+      "get": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Read an owned resource",
+        "x-required-scope": "read"
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "maxLength": 128,
+            "type": "string"
+          }
+        }
+      ],
+      "put": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          },
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/Quota"
+          },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Update the authenticated account's primary library",
+        "x-required-scope": "write"
+      }
+    },
+    "/v1/login": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "password": {
+                    "type": "string"
+                  },
+                  "username": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "username",
+                  "password"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "csrf": {
+                      "type": "string"
+                    },
+                    "device": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "csrf",
+                    "device"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success",
+            "headers": {
+              "Set-Cookie": {
+                "description": "Secure HttpOnly SameSite=Strict host session",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "Start a web session"
+      }
+    },
+    "/v1/logout": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          },
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Revoke the current device"
+      }
+    },
+    "/v1/mutations": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          },
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "description": "WireMessage containing MutationEnvelopeV1",
+                "properties": {
+                  "payload": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "Mutation": {
+                        "$ref": "#/components/schemas/MutationEnvelopeV1"
+                      }
+                    },
+                    "required": [
+                      "Mutation"
+                    ],
+                    "type": "object"
+                  },
+                  "version": {
+                    "const": "v1"
+                  }
+                },
+                "required": [
+                  "version",
+                  "payload"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MutationOutcomeV1"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "409": {
+            "description": "Inspect the error code for epoch, replica, sequence, receipt retention or duplicate-operation recovery."
+          },
+          "413": {
+            "$ref": "#/components/responses/Quota"
+          },
+          "426": {
+            "description": "Keep the prior cursor and pending bytes. Recover through /v2/changes."
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Submit an exact V1 mutation frame",
+        "x-required-scope": "write"
+      }
+    },
+    "/v1/personal-tokens": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          },
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "scope": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "scope"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "device": {
+                      "type": "string"
+                    },
+                    "token": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "token",
+                    "device"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Create a scoped personal token"
+      }
+    },
+    "/v1/recovery": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "password": {
+                    "type": "string"
+                  },
+                  "recovery_code": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "recovery_code",
+                  "password"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "recovery_code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "recovery_code"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "Rotate recovery factor and revoke every device"
+      }
+    },
+    "/v1/refresh": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "refresh_token": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "refresh_token"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "access_token": {
+                      "type": "string"
+                    },
+                    "device": {
+                      "type": "string"
+                    },
+                    "expires_in": {
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "refresh_token": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "access_token",
+                    "refresh_token",
+                    "expires_in",
+                    "device"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "Rotate a device refresh grant"
+      }
+    },
+    "/v1/register": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "password": {
+                    "type": "string"
+                  },
+                  "username": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "username",
+                  "password"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "library": {
+                      "type": "string"
+                    },
+                    "owner": {
+                      "type": "string"
+                    },
+                    "recovery_code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "owner",
+                    "library",
+                    "recovery_code"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "Register an account"
+      }
+    },
+    "/v1/token": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  },
+                  "code_verifier": {
+                    "type": "string"
+                  },
+                  "redirect_uri": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code",
+                  "redirect_uri",
+                  "state",
+                  "code_verifier"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "access_token": {
+                      "type": "string"
+                    },
+                    "device": {
+                      "type": "string"
+                    },
+                    "expires_in": {
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "refresh_token": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "access_token",
+                    "refresh_token",
+                    "expires_in",
+                    "device"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "Redeem one public-client authorization code"
+      }
+    },
+    "/v2/changes": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          },
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "description": "Pull request with current epoch, optional cursor and limit",
+                "properties": {
+                  "cursor": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "epoch": {
+                    "type": "string"
+                  },
+                  "limit": {
+                    "maximum": 256,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "epoch"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResourcePageV2"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "409": {
+            "description": "Inspect the error code for epoch, replica, sequence, receipt retention or duplicate-operation recovery."
+          },
+          "413": {
+            "$ref": "#/components/responses/Quota"
+          },
+          "426": {
+            "description": "Keep the prior cursor and pending bytes. Recover through /v2/changes."
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Pull exact resources and typed outcomes at a fixed boundary",
+        "x-required-scope": "read"
+      }
+    },
+    "/v2/mutations": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          },
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "frame": {
+                    "type": "string"
+                  },
+                  "generations": {
+                    "additionalProperties": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "type": "object"
+                  },
+                  "recreate": {
+                    "default": false,
+                    "description": "An Add explicitly targeting an observed deleted generation.",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "frame",
+                  "generations"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MutationOutcomeV1"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "409": {
+            "description": "Inspect the error code for epoch, replica, sequence, receipt retention or duplicate-operation recovery."
+          },
+          "413": {
+            "$ref": "#/components/responses/Quota"
+          },
+          "426": {
+            "description": "Keep the prior cursor and pending bytes. Recover through /v2/changes."
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Submit original authored bytes with observed resource generations",
+        "x-required-scope": "write"
+      }
+    }
+  },
+  "security": [
+    {
+      "bearer": []
+    },
+    {
+      "session": []
+    }
+  ],
+  "x-wire-definitions": {
+    "AccountId": {
+      "pattern": "^account:(?!00000000-0000-0000-0000-000000000000$|ffffffff-ffff-ffff-ffff-ffffffffffff$)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "ChangeRecord": {
+      "additionalProperties": false,
+      "description": "Immutable server-ordered record committed alongside a terminal receipt.",
+      "properties": {
+        "effect": {
+          "anyOf": [
+            {
+              "$ref": "#/x-wire-definitions/LibraryCommand"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Effective edit if this operation changed confirmed state."
+        },
+        "outcome": {
+          "allOf": [
+            {
+              "$ref": "#/x-wire-definitions/MutationOutcomeV1"
+            }
+          ],
+          "description": "Persisted terminal result identifying the operation."
+        },
+        "position": {
+          "description": "Position in the named library epoch.",
+          "format": "uint32",
+          "minimum": 1.0,
+          "type": "integer"
+        },
+        "versions": {
+          "allOf": [
+            {
+              "$ref": "#/x-wire-definitions/ListFieldRevisionMax4096"
+            }
+          ],
+          "description": "Resulting field versions."
+        }
+      },
+      "required": [
+        "outcome",
+        "position",
+        "versions"
+      ],
+      "type": "object"
+    },
+    "ConnectedDestination": {
+      "additionalProperties": false,
+      "description": "Fixed connected address selected at capture time.",
+      "properties": {
+        "account": {
+          "allOf": [
+            {
+              "$ref": "#/x-wire-definitions/AccountId"
+            }
+          ],
+          "description": "Selected account namespace, to be checked against authenticated context."
+        },
+        "library": {
+          "allOf": [
+            {
+              "$ref": "#/x-wire-definitions/LibraryId"
+            }
+          ],
+          "description": "Library within the selected account."
+        },
+        "server": {
+          "allOf": [
+            {
+              "$ref": "#/x-wire-definitions/ServerId"
+            }
+          ],
+          "description": "Connected service namespace."
+        }
+      },
+      "required": [
+        "account",
+        "library",
+        "server"
+      ],
+      "type": "object"
+    },
+    "DeviceId": {
+      "pattern": "^device:(?!00000000-0000-0000-0000-000000000000$|ffffffff-ffff-ffff-ffff-ffffffffffff$)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "Field": {
+      "description": "Independently versioned library field.",
+      "oneOf": [
+        {
+          "description": "Inbox, archive, or trash.",
+          "enum": [
+            "Lifecycle"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Folder membership.",
+          "enum": [
+            "Folder"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Tag membership.",
+          "enum": [
+            "Tags"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Library item ordering.",
+          "enum": [
+            "ManualOrder"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "FieldRevision": {
+      "additionalProperties": false,
+      "description": "A field and its last confirmed server revision.",
+      "properties": {
+        "field": {
+          "allOf": [
+            {
+              "$ref": "#/x-wire-definitions/Field"
+            }
+          ],
+          "description": "Field being compared."
+        },
+        "revision": {
+          "description": "Confirmed field revision.",
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "target": {
+          "allOf": [
+            {
+              "$ref": "#/x-wire-definitions/FieldTarget"
+            }
+          ],
+          "description": "Entity whose confirmed field version was observed."
+        }
+      },
+      "required": [
+        "field",
+        "revision",
+        "target"
+      ],
+      "type": "object"
+    },
+    "FieldTarget": {
+      "description": "Entity whose field revision is the basis of a command.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Field on an individual item.",
+          "properties": {
+            "Item": {
+              "$ref": "#/x-wire-definitions/ItemId"
+            }
+          },
+          "required": [
+            "Item"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Library-wide field such as manual order.",
+          "properties": {
+            "Library": {
+              "$ref": "#/x-wire-definitions/LibraryId"
+            }
+          },
+          "required": [
+            "Library"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Folder-level revision.",
+          "properties": {
+            "Folder": {
+              "$ref": "#/x-wire-definitions/FolderId"
+            }
+          },
+          "required": [
+            "Folder"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Tag-level revision.",
+          "properties": {
+            "Tag": {
+              "$ref": "#/x-wire-definitions/TagId"
+            }
+          },
+          "required": [
+            "Tag"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "FolderId": {
+      "pattern": "^folder:(?!00000000-0000-0000-0000-000000000000$|ffffffff-ffff-ffff-ffff-ffffffffffff$)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "IncarnationId": {
+      "pattern": "^incarnation:(?!00000000-0000-0000-0000-000000000000$|ffffffff-ffff-ffff-ffff-ffffffffffff$)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "ItemId": {
+      "pattern": "^item:(?!00000000-0000-0000-0000-000000000000$|ffffffff-ffff-ffff-ffff-ffffffffffff$)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "LibraryCommand": {
+      "description": "An atomic edit. Bulk targets must all exist and occur exactly once.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Introduces a new inbox item.",
+          "properties": {
+            "command": {
+              "enum": [
+                "Add"
+              ],
+              "type": "string"
+            },
+            "item": {
+              "allOf": [
+                {
+                  "$ref": "#/x-wire-definitions/ItemId"
+                }
+              ],
+              "description": "Item being introduced."
+            }
+          },
+          "required": [
+            "command",
+            "item"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Creates a folder.",
+          "properties": {
+            "command": {
+              "enum": [
+                "CreateFolder"
+              ],
+              "type": "string"
+            },
+            "folder": {
+              "allOf": [
+                {
+                  "$ref": "#/x-wire-definitions/FolderId"
+                }
+              ],
+              "description": "Target folder identity."
+            }
+          },
+          "required": [
+            "command",
+            "folder"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Creates a tag.",
+          "properties": {
+            "command": {
+              "enum": [
+                "CreateTag"
+              ],
+              "type": "string"
+            },
+            "tag": {
+              "allOf": [
+                {
+                  "$ref": "#/x-wire-definitions/TagId"
+                }
+              ],
+              "description": "Target tag identity."
+            }
+          },
+          "required": [
+            "command",
+            "tag"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Sets the lifecycle of the target items.",
+          "properties": {
+            "command": {
+              "enum": [
+                "SetLifecycle"
+              ],
+              "type": "string"
+            },
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/x-wire-definitions/ListItemIdMax4096"
+                }
+              ],
+              "description": "Ordered target item identities."
+            },
+            "lifecycle": {
+              "allOf": [
+                {
+                  "$ref": "#/x-wire-definitions/Lifecycle"
+                }
+              ],
+              "description": "Requested lifecycle."
+            }
+          },
+          "required": [
+            "command",
+            "items",
+            "lifecycle"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Moves the target items into a folder or the library root.",
+          "properties": {
+            "command": {
+              "enum": [
+                "Move"
+              ],
+              "type": "string"
+            },
+            "folder": {
+              "anyOf": [
+                {
+                  "$ref": "#/x-wire-definitions/FolderId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Target folder identity."
+            },
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/x-wire-definitions/ListItemIdMax4096"
+                }
+              ],
+              "description": "Ordered target item identities."
+            }
+          },
+          "required": [
+            "command",
+            "items"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Adds one independently identifiable tag membership.",
+          "properties": {
+            "command": {
+              "enum": [
+                "AddTag"
+              ],
+              "type": "string"
+            },
+            "item": {
+              "allOf": [
+                {
+                  "$ref": "#/x-wire-definitions/ItemId"
+                }
+              ],
+              "description": "Item being tagged."
+            },
+            "membership": {
+              "allOf": [
+                {
+                  "$ref": "#/x-wire-definitions/MembershipId"
+                }
+              ],
+              "description": "Unique identity for this addition."
+            },
+            "tag": {
+              "allOf": [
+                {
+                  "$ref": "#/x-wire-definitions/TagId"
+                }
+              ],
+              "description": "Existing tag."
+            }
+          },
+          "required": [
+            "command",
+            "item",
+            "membership",
+            "tag"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Removes just the additions observed by the author.",
+          "properties": {
+            "command": {
+              "enum": [
+                "RemoveTag"
+              ],
+              "type": "string"
+            },
+            "item": {
+              "allOf": [
+                {
+                  "$ref": "#/x-wire-definitions/ItemId"
+                }
+              ],
+              "description": "Item being edited."
+            },
+            "observed": {
+              "allOf": [
+                {
+                  "$ref": "#/x-wire-definitions/ListMembershipIdMax4096"
+                }
+              ],
+              "description": "Observed tag additions to remove."
+            },
+            "tag": {
+              "allOf": [
+                {
+                  "$ref": "#/x-wire-definitions/TagId"
+                }
+              ],
+              "description": "Existing tag."
+            }
+          },
+          "required": [
+            "command",
+            "item",
+            "observed",
+            "tag"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Replaces the manual library order with a complete permutation.",
+          "properties": {
+            "command": {
+              "enum": [
+                "Reorder"
+              ],
+              "type": "string"
+            },
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/x-wire-definitions/ListItemIdMax4096"
+                }
+              ],
+              "description": "Ordered target item identities."
+            }
+          },
+          "required": [
+            "command",
+            "items"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "LibraryId": {
+      "pattern": "^library:(?!00000000-0000-0000-0000-000000000000$|ffffffff-ffff-ffff-ffff-ffffffffffff$)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "Lifecycle": {
+      "description": "Item location within the library lifecycle.",
+      "oneOf": [
+        {
+          "description": "Available in the reading inbox.",
+          "enum": [
+            "Inbox"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Filed in the archive.",
+          "enum": [
+            "Archived"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Retained in the trash.",
+          "enum": [
+            "Trashed"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "ListChangeRecordMax4096": {
+      "items": {
+        "$ref": "#/x-wire-definitions/ChangeRecord"
+      },
+      "maxItems": 4096,
+      "type": "array"
+    },
+    "ListFieldRevisionMax4096": {
+      "items": {
+        "$ref": "#/x-wire-definitions/FieldRevision"
+      },
+      "maxItems": 4096,
+      "type": "array"
+    },
+    "ListItemIdMax4096": {
+      "items": {
+        "$ref": "#/x-wire-definitions/ItemId"
+      },
+      "maxItems": 4096,
+      "type": "array"
+    },
+    "ListMembershipIdMax4096": {
+      "items": {
+        "$ref": "#/x-wire-definitions/MembershipId"
+      },
+      "maxItems": 4096,
+      "type": "array"
+    },
+    "ListText128Max256": {
+      "items": {
+        "$ref": "#/x-wire-definitions/Text128"
+      },
+      "maxItems": 256,
+      "type": "array"
+    },
+    "MembershipId": {
+      "pattern": "^membership:(?!00000000-0000-0000-0000-000000000000$|ffffffff-ffff-ffff-ffff-ffffffffffff$)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "MutationIdentity": {
+      "additionalProperties": false,
+      "description": "Connected replica identity and explicit reconciliation context.",
+      "properties": {
+        "base": {
+          "allOf": [
+            {
+              "$ref": "#/x-wire-definitions/ListFieldRevisionMax4096"
+            }
+          ],
+          "description": "Confirmed base field versions."
+        },
+        "destination": {
+          "allOf": [
+            {
+              "$ref": "#/x-wire-definitions/ConnectedDestination"
+            }
+          ],
+          "description": "Complete address chosen during reconciliation."
+        },
+        "device": {
+          "allOf": [
+            {
+              "$ref": "#/x-wire-definitions/DeviceId"
+            }
+          ],
+          "description": "Device identifier."
+        },
+        "epoch": {
+          "allOf": [
+            {
+              "$ref": "#/x-wire-definitions/IncarnationId"
+            }
+          ],
+          "description": "Server epoch."
+        },
+        "incarnation": {
+          "allOf": [
+            {
+              "$ref": "#/x-wire-definitions/IncarnationId"
+            }
+          ],
+          "description": "Replica incarnation."
+        },
+        "operation": {
+          "allOf": [
+            {
+              "$ref": "#/x-wire-definitions/OperationId"
+            }
+          ],
+          "description": "Stable operation identity."
+        },
+        "sequence": {
+          "description": "Contiguous positive sequence.",
+          "format": "uint32",
+          "minimum": 1.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "base",
+        "destination",
+        "device",
+        "epoch",
+        "incarnation",
+        "operation",
+        "sequence"
+      ],
+      "type": "object"
+    },
+    "MutationOutcomeV1": {
+      "additionalProperties": false,
+      "description": "Terminal result for a submitted operation.",
+      "properties": {
+        "operation": {
+          "allOf": [
+            {
+              "$ref": "#/x-wire-definitions/OperationId"
+            }
+          ],
+          "description": "Operation that received this terminal result."
+        },
+        "payload_hash": {
+          "allOf": [
+            {
+              "$ref": "#/x-wire-definitions/PayloadHash"
+            }
+          ],
+          "description": "Digest of the originally submitted command."
+        },
+        "result": {
+          "allOf": [
+            {
+              "$ref": "#/x-wire-definitions/TerminalResult"
+            }
+          ],
+          "description": "Terminal result committed with the operation."
+        }
+      },
+      "required": [
+        "operation",
+        "payload_hash",
+        "result"
+      ],
+      "type": "object"
+    },
+    "OperationId": {
+      "pattern": "^operation:(?!00000000-0000-0000-0000-000000000000$|ffffffff-ffff-ffff-ffff-ffffffffffff$)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "PayloadHash": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "Rejection": {
+      "description": "Reasons a particular mutation cannot be accepted as authored.",
+      "oneOf": [
+        {
+          "description": "The operation attempted to change a tombstoned entity.",
+          "enum": [
+            "Deleted"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "The submitted operation was structurally valid but disallowed for the entity.",
+          "enum": [
+            "InvalidState"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "A previously used identifier carried different bytes.",
+          "enum": [
+            "ChangedPayload"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "ResourceEvent": {
+      "description": "One event in the combined resource and mutation order.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Complete replacement of the named generation.",
+          "properties": {
+            "action": {
+              "enum": [
+                "put"
+              ],
+              "type": "string"
+            },
+            "body": {
+              "description": "Complete JSON value."
+            },
+            "generation": {
+              "description": "Creation generation, starting at one.",
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "id": {
+              "description": "Exact external identifier.",
+              "type": "string"
+            },
+            "kind": {
+              "description": "Direct endpoint collection.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "body",
+            "generation",
+            "id",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Hard removal of the named generation.",
+          "properties": {
+            "action": {
+              "enum": [
+                "delete"
+              ],
+              "type": "string"
+            },
+            "generation": {
+              "description": "Generation removed.",
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "id": {
+              "description": "Exact external identifier.",
+              "type": "string"
+            },
+            "kind": {
+              "description": "Direct endpoint collection.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "generation",
+            "id",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Terminal mutation outcome and confirmed effect.",
+          "properties": {
+            "action": {
+              "enum": [
+                "typed"
+              ],
+              "type": "string"
+            },
+            "record": {
+              "allOf": [
+                {
+                  "$ref": "#/x-wire-definitions/ChangeRecord"
+                }
+              ],
+              "description": "Frozen V1 record committed by the service."
+            }
+          },
+          "required": [
+            "action",
+            "record"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
+        "position": {
+          "description": "Contiguous position in this feed.",
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "position"
+      ],
+      "type": "object"
+    },
+    "RevisionId": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "SchemaVersion": {
+      "description": "Version marker with exactly one accepted representation.",
+      "oneOf": [
+        {
+          "description": "The original Openpaper protocol.",
+          "enum": [
+            "v1"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "ServerId": {
+      "pattern": "^server:(?!00000000-0000-0000-0000-000000000000$|ffffffff-ffff-ffff-ffff-ffffffffffff$)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "TagId": {
+      "pattern": "^tag:(?!00000000-0000-0000-0000-000000000000$|ffffffff-ffff-ffff-ffff-ffffffffffff$)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "TerminalResult": {
+      "description": "Classification of a durably recorded operation result.",
+      "oneOf": [
+        {
+          "description": "Applied as authored.",
+          "enum": [
+            "Accepted"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Already satisfied.",
+          "enum": [
+            "NoOp"
+          ],
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Preserved conflicting authored content.",
+          "properties": {
+            "PreservedConflict": {
+              "$ref": "#/x-wire-definitions/RevisionId"
+            }
+          },
+          "required": [
+            "PreservedConflict"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Terminal rejection with a machine-readable reason.",
+          "properties": {
+            "PermanentRejection": {
+              "$ref": "#/x-wire-definitions/Rejection"
+            }
+          },
+          "required": [
+            "PermanentRejection"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Text128": {
+      "maxLength": 128,
+      "type": "string"
+    },
+    "Text512": {
+      "maxLength": 512,
+      "type": "string"
+    }
+  }
+}

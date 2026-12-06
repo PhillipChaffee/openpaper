@@ -1,0 +1,85 @@
+// Package the accepted reader with a content-addressed service-worker manifest.
+import { execFileSync } from "node:child_process";
+import { join, relative } from "node:path";
+import { createHash } from "node:crypto";
+import { cp, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { stripTypeScriptTypes } from "node:module";
+import process from "node:process";
+import { URL, fileURLToPath } from "node:url";
+
+const root = new URL("../../", import.meta.url);
+const app = new URL("target/offline-reader/", root);
+execFileSync(
+  process.execPath,
+  [fileURLToPath(new URL("crates/ui/build-reader.mts", root))],
+  { stdio: "inherit" },
+);
+const source = new URL("crates/ui/dist/", root);
+await mkdir(app, { recursive: true });
+const names = (await readdir(source, { recursive: true, withFileTypes: true }))
+  .filter((entry) => entry.isFile())
+  .map((entry) => {
+    const prefix = fileURLToPath(source);
+    return relative(prefix, join(entry.parentPath, entry.name));
+  })
+  .filter((name) => !name.endsWith(".d.ts"))
+  .sort();
+for (const name of names) {
+  await mkdir(new URL("./", new URL(name, app)), { recursive: true });
+  await cp(new URL(name, source), new URL(name, app));
+}
+const modules = [
+  "storage.js",
+  "web.js",
+  "openpaper_browser.js",
+  "openpaper_browser_bg.wasm",
+];
+for (const name of modules.slice(2))
+  await cp(new URL("target/browser-store/" + name, root), new URL(name, app));
+for (const name of ["storage", "web"]) {
+  const text = stripTypeScriptTypes(
+    await readFile(new URL("src/" + name + ".ts", import.meta.url), "utf8"),
+  )
+    .replace('"./storage"', '"./storage.js"')
+    .replace(
+      '"../../../target/browser-store/openpaper_browser"',
+      '"./openpaper_browser.js"',
+    );
+  await writeFile(new URL(name + ".js", app), text);
+}
+const index = new URL("index.html", app);
+await writeFile(
+  index,
+  (await readFile(index, "utf8")).replace(
+    "</body>",
+    '<aside><button id="keep-storage">Keep offline data</button> <output id="storage-status">Browser eviction or data removal can delete local-only work.</output> <span>Server transport unconfigured.</span></aside><script type="module" src="./offline.js"></script>\n</body>',
+  ),
+);
+await writeFile(
+  new URL("offline.js", app),
+  'import {bootOffline} from "./web.js"; await bootOffline();\n',
+);
+const digest = (data) => createHash("sha256").update(data).digest("base64");
+const assets = await Promise.all(
+  [...names, ...modules, "offline.js"].map(async (path) => ({
+    path,
+    integrity: "sha256-" + digest(await readFile(new URL(path, app))),
+  })),
+);
+assets.push({
+  path: "./",
+  integrity: assets.find((asset) => asset.path === "index.html").integrity,
+});
+const version = createHash("sha256")
+  .update(JSON.stringify(assets))
+  .digest("hex");
+const worker = stripTypeScriptTypes(
+  await readFile(new URL("src/service-worker.ts", import.meta.url), "utf8"),
+);
+await writeFile(
+  new URL("sw.js", app),
+  worker +
+    "\nregisterAppCache(self," +
+    JSON.stringify({ assets, version }) +
+    ");\n",
+);

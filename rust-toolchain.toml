@@ -1,0 +1,4 @@
+# full-lint managed (./gates sync rewrites this file; add a line with "# exception: <reason>" to extend it)
+[toolchain]
+channel = "1.98.0"
+components = ["clippy", "rustfmt", "llvm-tools-preview"]

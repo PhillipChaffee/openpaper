@@ -1,0 +1,37 @@
+[package]
+name = "openpaper-server"
+version = "0.1.0"
+edition = "2024"
+description = "Openpaper identity and owner-scoped HTTP service"
+license = "MIT"
+publish = false
+
+[dependencies]
+openpaper-sync = { path = "../sync" }
+openpaper-core = { path = "../.." }
+uuid = { version = "=1.29.3", features = ["v4"] }
+base64 = "=0.22.1"
+argon2 = { version = "=0.5.3", default-features = false, features = ["alloc"] }
+getrandom = "=0.4.3"
+sha2 = "=0.10.9"
+subtle = "=2.6.1"
+rusqlite = { version = "=0.42.0", features = ["bundled"] }
+serde_json = "=1.0.154"
+http-body-util = "=0.1.5"
+hyper = { version = "=1.13.0", features = ["http1", "server"] }
+hyper-util = { version = "=0.1.21", features = ["tokio"] }
+tokio = { version = "=1.54.1", features = ["macros", "rt-multi-thread", "net", "sync", "time"] }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+rusqlite = { version = "=0.42.0", features = ["hooks"] }
+openpaper-storage = { path = "../storage" }
+tokio = { version = "=1.54.1", features = ["test-util"] }
+schemars = "=0.8.22"
+tempfile = "=3.27.0"
+
+[[example]]
+name = "openapi"
+test = true
