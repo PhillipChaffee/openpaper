@@ -376,3 +376,52 @@ fn authoring_refresh_tracks_remote_folders_tags_and_complete_order() -> Result {
     assert_eq!(local_state.order(), &[item(2)?, item(1)?]);
     Ok(())
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn refresh_remembers_tag_additions_removed_between_pulls() -> Result {
+    let library = local()?;
+    let item = item(1)?;
+    let tag = "tag:550e8400-e29b-41d4-a716-446655440001".parse()?;
+    let membership = "membership:550e8400-e29b-41d4-a716-446655440001".parse()?;
+    let add = Command::AddTag {
+        item,
+        tag,
+        membership,
+    };
+    let mut confirmed = LibraryState::new(library);
+    confirmed.apply_confirmed_command(&Command::Add { item })?;
+    confirmed.apply_confirmed_command(&Command::CreateTag { tag })?;
+
+    let author = identity()?;
+    let mut working = LibraryState::new(library);
+    working.bind(ReplicaBinding {
+        local: library,
+        remote: author.destination.clone(),
+        epoch: author.epoch,
+        device: author.device,
+        incarnation: author.incarnation,
+        last_sequence: 0,
+    })?;
+    assert!(working.adopt_resource_projection(confirmed.clone())?);
+
+    confirmed.apply_confirmed_command(&add)?;
+    confirmed.apply_confirmed_command(&Command::RemoveTag {
+        item,
+        tag,
+        observed: vec![membership].try_into()?,
+    })?;
+    assert!(!working.tagged(item, tag));
+    assert!(!confirmed.tagged(item, tag));
+    assert!(working.adopt_resource_projection(confirmed.clone())?);
+    assert!(!working.adopt_resource_projection(confirmed)?);
+
+    let after_pull = working.snapshot()?;
+    let mut reopened = LibraryState::restore(library, &after_pull)?;
+    assert_eq!(
+        reopened.apply_with_prior(&add, Some(author), None),
+        Err(ContractError::Duplicate)
+    );
+    assert_eq!(reopened.snapshot()?, after_pull);
+    Ok(())
+}
