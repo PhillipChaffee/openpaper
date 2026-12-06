@@ -209,7 +209,8 @@ fn migration_repairs_deleted_legacy_projection_without_replaying_old_organizatio
         params![owner, key],
     )?;
     let poll = json!({"epoch":epoch});
-    let page = send(&mut db, "/v2/changes", &poll);
+    let page =
+        super::sqlite_faults::retry_with_sqlite_faults(&mut db, "POST", "/v2/changes", &poll)?;
     assert_eq!(page.status, 200);
     assert_eq!(send(&mut db, "/v2/changes", &poll).body, page.body);
     let envelope: openpaper_core::wire::MutationEnvelopeV1 =

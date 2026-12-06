@@ -118,3 +118,86 @@ fn interrupted_page_activation_and_pending_replay_are_atomic() -> Result<(), Box
     assert_eq!(store.resource_request(owner, id.operation)?, request);
     Ok(())
 }
+
+#[test]
+fn damaged_pending_history_cannot_publish_a_partial_repaired_view() -> Result<(), Box<dyn Error>> {
+    let directory = tempfile::tempdir()?;
+    let store = Store::open(directory.path())?;
+    let WirePayload::Mutation(edit) = fixture("Mutation")? else {
+        return Err("missing mutation".into());
+    };
+    let owner = ReplicaBinding {
+        local: edit.identity.destination.library,
+        remote: edit.identity.destination.clone(),
+        epoch: edit.identity.epoch,
+        device: edit.identity.device,
+        incarnation: edit.identity.incarnation,
+        last_sequence: 0,
+    };
+    store.bind(&owner)?;
+    let key = edit.command.target_items()[0].to_string();
+    let page = ResourcePageV2 {
+        version: 2,
+        destination: owner.remote.clone(),
+        epoch: owner.epoch,
+        stream: "active".into(),
+        start: 0,
+        high_water: 0,
+        cursor: "zero".into(),
+        events: vec![],
+    };
+    store.apply_resource_page(owner.clone(), None, page.clone())?;
+    store.commit_resource_intent(
+        owner.clone(),
+        edit.command.clone(),
+        edit.identity.clone(),
+        BTreeMap::from([(key.clone(), 0)]),
+    )?;
+    let queue = store.pending_requests(owner.clone(), 16)?;
+    let request = store
+        .resource_request(owner.clone(), edit.identity.operation)?
+        .ok_or("missing request")?;
+    let before = store.library_state(owner.local)?.snapshot()?;
+    drop(store);
+    let db = Connection::open(directory.path().join("openpaper.sqlite"))?;
+    db.execute("DELETE FROM resource_outbox_projections", [])?;
+    let command: Vec<u8> = db.query_row("SELECT command FROM commands", [], |r| r.get(0))?;
+    for (damaged_command, damaged_request) in [
+        (b"{".as_slice(), request.bytes()),
+        (command.as_slice(), b"{".as_slice()),
+        (command.as_slice(), br#"{"generations":{}}"#.as_slice()),
+    ] {
+        db.execute("UPDATE commands SET command=?1", [damaged_command])?;
+        db.execute("UPDATE resource_requests SET request=?1", [damaged_request])?;
+        assert!(Store::open(directory.path()).is_err());
+        assert_eq!(
+            db.query_row(
+                "SELECT count(*) FROM resource_outbox_projections",
+                [],
+                |r| r.get::<_, u32>(0)
+            )?,
+            0
+        );
+        assert_eq!(
+            db.query_row("SELECT image FROM optimistic", [], |r| r
+                .get::<_, Vec<u8>>(0))?,
+            before
+        );
+    }
+    db.execute("UPDATE commands SET command=?1", [command])?;
+    db.execute("UPDATE resource_requests SET request=?1", [request.bytes()])?;
+    drop(db);
+    let store = Store::open(directory.path())?;
+    assert_eq!(store.pending_requests(owner.clone(), 16)?, queue);
+    assert_eq!(
+        store.resource_request(owner.clone(), edit.identity.operation)?,
+        Some(request)
+    );
+    assert_eq!(store.library_state(owner.local)?.order(), &[key.parse()?]);
+    assert!(store.resource_state(owner.clone())?.order().is_empty());
+    assert_eq!(
+        store.resource_cursor(owner)?.as_deref(),
+        Some(page.cursor.as_str())
+    );
+    Ok(())
+}
