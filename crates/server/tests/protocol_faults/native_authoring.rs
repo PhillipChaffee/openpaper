@@ -295,7 +295,7 @@ fn old_resource_checkpoint_rehydrates_once_and_failed_page_keeps_the_authoring_i
     // Earlier releases marked this working image complete even when its
     // replay included local commands from before the binding.
     sql.execute_batch(
-        "DROP TABLE resource_outbox_projections;
+        "DROP TABLE resource_receipt_projections;
         CREATE TABLE resource_working_copies(library TEXT PRIMARY KEY);
         INSERT INTO resource_working_copies SELECT library FROM resource_active;",
     )?;

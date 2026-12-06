@@ -160,7 +160,7 @@ fn damaged_pending_history_cannot_publish_a_partial_repaired_view() -> Result<()
     let before = store.library_state(owner.local)?.snapshot()?;
     drop(store);
     let db = Connection::open(directory.path().join("openpaper.sqlite"))?;
-    db.execute("DELETE FROM resource_outbox_projections", [])?;
+    db.execute("DELETE FROM resource_receipt_projections", [])?;
     let command: Vec<u8> = db.query_row("SELECT command FROM commands", [], |r| r.get(0))?;
     for (damaged_command, damaged_request) in [
         (b"{".as_slice(), request.bytes()),
@@ -172,7 +172,7 @@ fn damaged_pending_history_cannot_publish_a_partial_repaired_view() -> Result<()
         assert!(Store::open(directory.path()).is_err());
         assert_eq!(
             db.query_row(
-                "SELECT count(*) FROM resource_outbox_projections",
+                "SELECT count(*) FROM resource_receipt_projections",
                 [],
                 |r| r.get::<_, u32>(0)
             )?,

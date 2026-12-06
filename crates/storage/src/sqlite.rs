@@ -684,7 +684,8 @@ impl Store {
         })
     }
 
-    /// Acknowledges the matching durable outbox entries while retaining their immutable operation identities.
+    /// Commits terminal receipts and refreshes the active resource authoring image.
+    /// Accepted edits stay visible until their feed outcomes arrive.
     ///
     /// # Errors
     /// Rejects an unknown owner, unknown operation, mismatched hash or conflicting terminal receipt.
@@ -709,13 +710,16 @@ impl Store {
         self.query(move |db|{
             let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             require_owner(&tx,&owner)?;
-            for (operation,hash,bytes) in outcomes{
+            for (operation,hash,bytes) in &outcomes{
                 let count=tx.execute(
                     "UPDATE commands SET outcome=?4,pending=0
                      WHERE library=?1 AND operation=?2 AND command_hash=?3 AND (outcome IS NULL OR outcome=?4)",
                     params![owner.local.to_string(),operation,hash,bytes],
                 )?;
                 if count!=1 {return Err(ContractError::InvalidState.into());}
+            }
+            if !outcomes.is_empty() {
+                resource_overlay::refresh_active(&tx, owner.local)?;
             }
             tx.commit()?;
             Ok(())

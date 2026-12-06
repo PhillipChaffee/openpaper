@@ -172,7 +172,7 @@ fn inventory(db: &Connection) -> Result<String, StoreError> {
             (SELECT count(*) FROM resource_requests),(SELECT count(*) FROM resource_documents),
             (SELECT count(*) FROM resource_checkpoints),(SELECT count(*) FROM resource_outcomes),
             (SELECT count(*) FROM resource_images),(SELECT count(*) FROM resource_active),
-            (SELECT count(*) FROM resource_outbox_projections),(SELECT count(*) FROM resource_retired))",
+            (SELECT count(*) FROM resource_receipt_projections),(SELECT count(*) FROM resource_retired))",
         [],
         |row| row.get(0),
     )?)

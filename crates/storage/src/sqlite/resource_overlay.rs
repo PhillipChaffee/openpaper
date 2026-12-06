@@ -5,6 +5,7 @@ use openpaper_core::{
     library::{LibraryCommand, LibraryState},
     policy::ContractError,
     resource_feed::generation_matches,
+    wire::{MutationOutcomeV1, TerminalResult},
 };
 use rusqlite::{Connection, OptionalExtension as _, params};
 use serde::Deserialize;
@@ -18,22 +19,30 @@ struct Observation {
 }
 
 pub(super) fn upgrade(db: &Connection) -> Result<(), StoreError> {
-    let mut query=db.prepare("SELECT a.library,a.stream,i.image FROM resource_active a JOIN resource_images i USING(library,stream) LEFT JOIN resource_outbox_projections w USING(library) WHERE w.library IS NULL")?;
-    let rows = query.query_map([], |r| {
-        Ok((
-            r.get::<_, String>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, Vec<u8>>(2)?,
-        ))
-    })?;
-    for row in rows {
-        let (local, stream, image) = row?;
-        let library = local.parse().map_err(|_| StoreError::Corrupt)?;
+    let mut query = db.prepare(
+        "SELECT a.library FROM resource_active a LEFT JOIN resource_receipt_projections w USING(library)
+         WHERE w.library IS NULL",
+    )?;
+    let libraries = query.query_map([], |r| r.get::<_, String>(0))?;
+    for library in libraries {
+        refresh_active(db, library?.parse().map_err(|_| StoreError::Corrupt)?)?;
+    }
+    Ok(())
+}
+
+pub(super) fn refresh_active(db: &Connection, library: LibraryId) -> Result<(), StoreError> {
+    let active = db.query_row(
+        "SELECT a.stream,i.image FROM resource_active a LEFT JOIN resource_images i USING(library,stream)
+         WHERE a.library=?1",
+        [library.to_string()],
+        |r| <(String, Vec<u8>)>::try_from(r),
+    ).optional()?;
+    if let Some((stream, bytes)) = active {
         refresh(
             db,
             library,
             &stream,
-            LibraryState::restore(library, &image)?,
+            LibraryState::restore(library, &bytes)?,
         )?;
     }
     Ok(())
@@ -48,26 +57,34 @@ pub(super) fn refresh(
     let local = library.to_string();
     let (_, owner) = binding(db, library)?.ok_or(StoreError::Corrupt)?;
     let mut working = restore(library, read_image(db, library)?, Some(&owner))?;
-    // Binding already reconciled the local-only history. Replay the outbox
-    // until its operation appears in this confirmed stream.
+    // Only connected commands have operation IDs. Their accepted effects
+    // remain visible until the active feed contains the operation.
     let mut query = db.prepare(
-        "SELECT c.command,w.request FROM commands c
+        "SELECT c.command,w.request,c.outcome FROM commands c
          LEFT JOIN resource_requests w USING(library,operation)
-         WHERE c.library=?1 AND c.pending=1 AND NOT EXISTS(
+         WHERE c.library=?1 AND c.operation IS NOT NULL AND NOT EXISTS(
              SELECT 1 FROM resource_outcomes o
              WHERE o.library=c.library AND o.stream=?2 AND o.operation=c.operation)
          ORDER BY c.revision",
     )?;
     let rows = query.query_map(params![local, stream], |r| {
-        Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Option<Vec<u8>>>(1)?))
+        <(Vec<u8>, Option<Vec<u8>>, Option<Vec<u8>>)>::try_from(r)
     })?;
     for row in rows {
-        let (command, wrapper) = row?;
+        let (command, wrapper, outcome) = row?;
         let command: LibraryCommand = serde_json::from_slice(&command)?;
-        let observation = wrapper
-            .map(|v| serde_json::from_slice::<Observation>(&v))
-            .transpose()?;
-        if applicable(db, &local, stream, &command, observation.as_ref())? {
+        let replay = if let Some(bytes) = outcome {
+            // The server already checked the generations. In particular, its
+            // document Put can arrive one page before the typed Add.
+            serde_json::from_slice::<MutationOutcomeV1>(&bytes)?.result == TerminalResult::Accepted
+        } else {
+            let observation = wrapper
+                .as_deref()
+                .map(serde_json::from_slice::<Observation>)
+                .transpose()?;
+            applicable(db, &local, stream, &command, observation.as_ref())?
+        };
+        if replay {
             // An earlier pending operation can cease to be applicable after a
             // pull. Keep its original intent durable for reconciliation.
             match confirmed.apply_confirmed_command(&command) {
@@ -86,7 +103,7 @@ pub(super) fn refresh(
         write_image(db, library, revision, &working.snapshot()?)?;
     }
     db.execute(
-        "INSERT OR IGNORE INTO resource_outbox_projections VALUES (?1)",
+        "INSERT OR IGNORE INTO resource_receipt_projections VALUES (?1)",
         [local],
     )?;
     Ok(())

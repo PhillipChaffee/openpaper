@@ -630,3 +630,6 @@ mod native_authoring;
 
 #[path = "protocol_faults/sqlite_faults.rs"]
 mod sqlite_faults;
+
+#[path = "protocol_faults/receipt_overlay.rs"]
+mod receipt_overlay;
