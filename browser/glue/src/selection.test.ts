@@ -10,6 +10,7 @@ type Item = {
   contains: (item: Item) => boolean;
 };
 type Point = [Item, number];
+const noMappedText = "No mapped text";
 
 /**
  * Build the node relationships used by the adapter.
@@ -43,6 +44,31 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
 });
+
+/**
+ * Model the characters included between two ordered DOM points.
+ * @param texts - Text nodes in document order.
+ * @param pointOrder - Document order of one boundary.
+ * @param extent - Points bounding the selection.
+ * @returns The selected text, without canonical separators.
+ */
+function selectedText(
+  texts: Item[],
+  pointOrder: (point: Point) => number,
+  extent: [Point, Point],
+): string {
+  const left = pointOrder(extent[0]);
+  const right = pointOrder(extent[1]);
+  return texts
+    .map((node) => {
+      const start = pointOrder([node, 0]);
+      return node.data.slice(
+        Math.max(0, left - start),
+        Math.max(0, right - start),
+      );
+    })
+    .join("");
+}
 
 /**
  * Provide TreeWalker and Range ordering for the fixture's document tree.
@@ -100,6 +126,7 @@ function mockSelection(root: Item) {
         endOffset: to[1],
         commonAncestorContainer: root,
         collapsed: pointOrder(from) === pointOrder(to),
+        toString: () => selectedText(texts, pointOrder, [from, to]),
         comparePoint: (node: Item, offset: number) => {
           const point = pointOrder([node, offset]);
           if (point < pointOrder(from)) return -1;
@@ -123,18 +150,18 @@ it("passes only selected text points to the prepared revision", () => {
   expect(JSON.parse(select([root, 0], [root, 3]))).toEqual([first, last]);
   expect(JSON.parse(select([comment, 1], [b, 0]))).toEqual([
     first,
-    { ...first, offset: 3 },
+    { ...last, offset: 0 },
   ]);
   expect(JSON.parse(select([a, 3], [root, 3]))).toEqual([
-    { ...last, offset: 0 },
+    { ...first, offset: 3 },
     last,
   ]);
   expect(JSON.parse(select([a, 1], [b, 1]))).toEqual([
     { ...first, offset: 1 },
     last,
   ]);
-  expect(() => select([root, 0], [a, 0])).toThrow("No mapped text");
-  expect(() => select([b, 1], [root, 3])).toThrow("No mapped text");
+  expect(() => select([root, 0], [a, 0])).toThrow(noMappedText);
+  expect(() => select([b, 1], [root, 3])).toThrow(noMappedText);
   expect(() => select([a, 1], [a, 1])).toThrow("Empty selection");
   const foreign = item(3, "other");
   expect(() => select([foreign, 0], [b, 1])).toThrow("outside");
@@ -142,4 +169,20 @@ it("passes only selected text points to the prepared revision", () => {
 
   group.parentNode = null;
   expect(() => select([a, 0], [b, 1])).toThrow("Detached");
+});
+
+it("preserves explicit text offsets on either side of a paragraph separator", () => {
+  const a = item(3, "A");
+  const bc = item(3, "BC");
+  const root = item(1, "", item(1, "", a), item(1, "", bc));
+  const select = mockSelection(root);
+  const start = { path: [0, 0], text: "A", offset: 0 };
+  const end = { path: [1, 0], text: "BC", offset: 0 };
+
+  expect(JSON.parse(select([a, 1], [bc, 1]))).toEqual([
+    { ...start, offset: 1 },
+    { ...end, offset: 1 },
+  ]);
+  expect(JSON.parse(select([a, 0], [bc, 0]))).toEqual([start, end]);
+  expect(() => select([a, 1], [bc, 0])).toThrow(noMappedText);
 });

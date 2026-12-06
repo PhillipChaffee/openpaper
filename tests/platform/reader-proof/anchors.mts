@@ -12,8 +12,10 @@ const ts = createRequire(new URL("browser/glue/package.json", root))("typescript
 execFileSync("cargo", ["build", "--locked", "-p", "openpaper-content", "--lib", "--release", "--target", "wasm32-unknown-unknown"], {cwd: root, stdio: "inherit"});
 execFileSync("wasm-bindgen", ["--target", "web", "--out-dir", fileURLToPath(bindings), "target/wasm32-unknown-unknown/release/openpaper_content.wasm"], {cwd: root, stdio: "inherit"});
 const html = "<article><!-- origin --><p>é🙂&amp;</p><p>漢字</p><p><!-- leading --><span></span>漢字<b><i></i><!-- nested --></b><!-- trailing --></p></article><article><p>漢字</p></article>";
+const paragraphHtml = "<article><p>A</p><p>BC</p></article>";
 const files = new Map([
   ["/", ["text/html; charset=utf-8", html]],
+  ["/paragraph-edges", ["text/html; charset=utf-8", paragraphHtml]],
   ["/selection.js", ["text/javascript", ts.transpileModule(readFileSync(new URL("browser/glue/src/selection.ts", root), "utf8"), {compilerOptions: {target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext}}).outputText]],
   ["/openpaper_content.js", ["text/javascript", readFileSync(new URL("openpaper_content.js", bindings))]],
   ["/openpaper_content_bg.wasm", ["application/wasm", readFileSync(new URL("openpaper_content_bg.wasm", bindings))]],
@@ -83,7 +85,43 @@ try {
     true, "🙂&\n漢", ["2","6"], "漢字", ["8","10"], true,
     {Exact:["2","6"]}, true, true,
   ]);
-  console.log(JSON.stringify({engine:browser.version(), cases:result}));
+  await page.goto("https://reader.test/paragraph-edges");
+  const paragraphEdges = await page.evaluate(async (snapshot) => {
+    const {captureSelection} = await import("/selection.js");
+    const wasm = await import("/openpaper_content.js");
+    await wasm.default();
+    const root = document.querySelector("article");
+    const [first, second] = root.querySelectorAll("p");
+    const prepared = wasm.prepare_browser_revision(
+      new TextEncoder().encode(snapshot),
+      JSON.stringify({
+        mime: document.contentType + "; charset=" + document.characterSet,
+        provenance: "proof",
+        observed_url: location.href,
+        byte_limit: 4096,
+      }),
+    );
+    const capture = (points) => prepared.capture_dom_selection(points);
+    const range = document.createRange();
+    const selected = (start, end) => {
+      range.setStart(first.firstChild, start);
+      range.setEnd(second.firstChild, end);
+      const {quote, range: offsets} = JSON.parse(captureSelection(root, range, capture));
+      return [quote, offsets];
+    };
+    const leading = selected(1, 1);
+    const trailing = selected(0, 0);
+    let separatorOnlyRejected = false;
+    try { selected(1, 0); } catch { separatorOnlyRejected = true; }
+    prepared.free();
+    return {leading, trailing, separatorOnlyRejected};
+  }, paragraphHtml);
+  console.log(JSON.stringify({engine:browser.version(), cases:result, paragraphEdges}));
+  assert.deepEqual(paragraphEdges, {
+    leading: ["\nB", ["1","3"]],
+    trailing: ["A\n", ["0","2"]],
+    separatorOnlyRejected: true,
+  });
 } finally {
   await browser.close();
 }

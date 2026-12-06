@@ -3,7 +3,7 @@
 type Boundary = { path: number[]; text: string; offset: number };
 
 /**
- * Find the first or last selected text point in document order.
+ * Keep an explicit text point or find the nearest selected text in document order.
  * @param root - Captured parser root.
  * @param range - Live extent within that root.
  * @param start - Whether this boundary opens the selected extent.
@@ -16,10 +16,7 @@ function textPoint(
 ): [Text, number] {
   const container = start ? range.startContainer : range.endContainer;
   const offset = start ? range.startOffset : range.endOffset;
-  if (container.nodeType === Node.TEXT_NODE) {
-    const text = container as Text;
-    if (start ? offset < text.length : offset > 0) return [text, offset];
-  }
+  if (container.nodeType === Node.TEXT_NODE) return [container as Text, offset];
 
   const opposite = start ? range.endContainer : range.startContainer;
   const oppositeOffset = start ? range.endOffset : range.startOffset;
@@ -85,6 +82,12 @@ export function captureSelection(
   )
     throw new RangeError("Selection outside captured root");
   if (range.collapsed) throw new RangeError("Empty selection");
+  if (
+    range.startContainer.nodeType === Node.TEXT_NODE &&
+    range.endContainer.nodeType === Node.TEXT_NODE &&
+    !range.toString()
+  )
+    throw new RangeError("No mapped text inside selection");
   const start = boundary(root, textPoint(root, range, true));
   const end = boundary(root, textPoint(root, range, false));
   return capture(JSON.stringify([start, end]));
