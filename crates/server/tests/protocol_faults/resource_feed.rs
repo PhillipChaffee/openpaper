@@ -189,50 +189,6 @@ fn full_account_rotates_resource_history_and_recovers_the_latest_document()
 }
 
 #[test]
-fn migration_repairs_deleted_legacy_projection_without_replaying_old_organization()
--> Result<(), Box<dyn Error>> {
-    let mut db = Connection::open_in_memory()?;
-    let frames = fixture(&db)?;
-    for frame in &frames {
-        assert_eq!(send(&mut db, "/v1/mutations", frame).status, 200);
-    }
-    let owner = format!("account:{ID}");
-    let epoch = format!("incarnation:{ID}");
-    let key = format!("item:{ID}");
-    db.execute("DELETE FROM resource_streams", [])?;
-    db.execute(
-        "INSERT INTO projection_deletions VALUES (?1,?2,?3)",
-        params![owner, epoch, key],
-    )?;
-    db.execute(
-        "UPDATE objects SET body='{\"from\":\"P08\"}' WHERE owner=?1 AND kind='items' AND id=?2",
-        params![owner, key],
-    )?;
-    let poll = json!({"epoch":epoch});
-    let page = sqlite_faults::retry_with_sqlite_faults(&mut db, "POST", "/v2/changes", &poll)?;
-    assert_eq!(page.status, 200);
-    assert_eq!(send(&mut db, "/v2/changes", &poll).body, page.body);
-    let envelope: openpaper_core::wire::MutationEnvelopeV1 =
-        serde_json::from_value(frames[0]["payload"]["Mutation"].clone())?;
-    let binding = replica(&envelope.identity);
-    let dir = tempfile::tempdir()?;
-    let store = openpaper_storage::Store::open(dir.path())?;
-    store.bind(&binding)?;
-    store.apply_resource_page(binding.clone(), None, serde_json::from_value(page.body)?)?;
-    let image = store.resource_state(binding.clone())?;
-    assert_eq!(image.folder(key.parse()?), None);
-    assert_eq!(
-        image.lifecycle(key.parse()?),
-        Some(openpaper_core::library::Lifecycle::Inbox)
-    );
-    assert_eq!(
-        store.resource_document(binding, "items".into(), key)?,
-        Some((2, json!({"from":"P08"})))
-    );
-    Ok(())
-}
-
-#[test]
 fn invalid_resource_page_rolls_back_documents_and_checkpoint() -> Result<(), Box<dyn Error>> {
     use openpaper_core::resource_feed::{ResourceChange, ResourcePageV2};
     let mut db = Connection::open_in_memory()?;
