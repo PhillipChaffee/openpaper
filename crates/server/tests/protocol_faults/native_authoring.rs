@@ -292,7 +292,13 @@ fn old_resource_checkpoint_rehydrates_once_and_failed_page_keeps_the_authoring_i
     pull(&mut db, &store, &owner)?;
     let cursor = store.resource_cursor(owner.clone())?;
     drop(store);
-    sql.execute_batch("DROP TABLE resource_working_copies")?;
+    // Earlier releases marked this working image complete even when its
+    // replay included local commands from before the binding.
+    sql.execute_batch(
+        "DROP TABLE resource_outbox_projections;
+        CREATE TABLE resource_working_copies(library TEXT PRIMARY KEY);
+        INSERT INTO resource_working_copies SELECT library FROM resource_active;",
+    )?;
     sql.execute("UPDATE optimistic SET revision=0,image=?1", [original])?;
     drop(sql);
     let store = openpaper_storage::Store::open(dir.path())?;
@@ -307,4 +313,82 @@ fn old_resource_checkpoint_rehydrates_once_and_failed_page_keeps_the_authoring_i
         repaired.snapshot()?
     );
     Ok(())
+}
+
+#[test]
+fn reconciled_archive_follows_remote_inbox_with_an_empty_outbox() -> Result<(), Box<dyn Error>> {
+    use openpaper_core::{
+        library::{LibraryCommand, Lifecycle},
+        wire::MutationEnvelopeV1,
+    };
+    let mut db = Connection::open_in_memory()?;
+    let frames = fixture(&db)?;
+    let first: MutationEnvelopeV1 =
+        serde_json::from_value(frames[0]["payload"]["Mutation"].clone())?;
+    let owner = replica(&first.identity);
+    let item = format!("item:{ID}").parse()?;
+    let add = LibraryCommand::Add { item };
+    let archive = LibraryCommand::SetLifecycle {
+        items: vec![item],
+        lifecycle: Lifecycle::Archived,
+    };
+    let inbox = LibraryCommand::SetLifecycle {
+        items: vec![item],
+        lifecycle: Lifecycle::Inbox,
+    };
+    let dir = tempfile::tempdir()?;
+    let store = openpaper_storage::Store::open(dir.path())?;
+    let local_only = "library:550e8400-e29b-41d4-a716-446655449999".parse()?;
+    for local in [owner.local, local_only] {
+        store.commit_intent(local, add.clone(), None)?;
+        store.commit_intent(local, archive.clone(), None)?;
+    }
+    let remote_frame = |index: usize, command: &LibraryCommand| -> Result<Value, Box<dyn Error>> {
+        let mut frame = frames[index].clone();
+        let identity = serde_json::from_value(frame["payload"]["Mutation"]["identity"].clone())?;
+        frame["payload"]["Mutation"] =
+            serde_json::to_value(MutationEnvelopeV1::new(&owner.remote, identity, command)?)?;
+        Ok(frame)
+    };
+    for (index, command) in [&add, &archive].into_iter().enumerate() {
+        assert_eq!(
+            send(&mut db, "/v1/mutations", &remote_frame(index, command)?).body["result"],
+            "Accepted"
+        );
+    }
+    store.bind(&owner)?;
+    pull(&mut db, &store, &owner)?;
+    assert_eq!(
+        store.library_state(owner.local)?.lifecycle(item),
+        Some(Lifecycle::Archived)
+    );
+    assert_eq!(
+        store.resource_state(owner.clone())?.lifecycle(item),
+        Some(Lifecycle::Archived)
+    );
+    assert!(store.pending_requests(owner.clone(), 16)?.is_empty());
+    assert_eq!(
+        send(&mut db, "/v1/mutations", &remote_frame(2, &inbox)?).body["result"],
+        "Accepted"
+    );
+    pull(&mut db, &store, &owner)?;
+    let verify = |store: &openpaper_storage::Store| -> Result<(), Box<dyn Error>> {
+        assert_eq!(
+            store.resource_state(owner.clone())?.lifecycle(item),
+            Some(Lifecycle::Inbox)
+        );
+        assert_eq!(
+            store.library_state(owner.local)?.lifecycle(item),
+            Some(Lifecycle::Inbox)
+        );
+        assert!(store.pending_requests(owner.clone(), 16)?.is_empty());
+        assert_eq!(
+            store.library_state(local_only)?.lifecycle(item),
+            Some(Lifecycle::Archived)
+        );
+        Ok(())
+    };
+    verify(&store)?;
+    drop(store);
+    verify(&openpaper_storage::Store::open(dir.path())?)
 }

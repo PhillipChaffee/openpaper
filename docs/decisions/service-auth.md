@@ -134,7 +134,8 @@ only while that tombstone remains current. The flag is part of the frozen
 request and defaults to false.
 
 On activation, native pull updates the normal authoring image in the same
-transaction as the confirmed page and cursor. It reapplies compatible local
-work to the confirmed state in authoring order. A changed target generation
+transaction as the confirmed page and cursor. Binding records a reconciled local baseline. Pull replays
+pending connected commands in authoring order until their operations appear
+in the confirmed stream. Completed local history stays in the command ledger. A changed target generation
 can remove an optimistic effect from the view while its original outbox
 bytes remain available for receipt recovery or reconciliation.

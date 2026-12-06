@@ -5,7 +5,6 @@ use openpaper_core::{
     library::{LibraryCommand, LibraryState},
     policy::ContractError,
     resource_feed::generation_matches,
-    wire::{MutationOutcomeV1, TerminalResult},
 };
 use rusqlite::{Connection, OptionalExtension as _, params};
 use serde::Deserialize;
@@ -19,7 +18,7 @@ struct Observation {
 }
 
 pub(super) fn upgrade(db: &Connection) -> Result<(), StoreError> {
-    let mut query=db.prepare("SELECT a.library,a.stream,i.image FROM resource_active a JOIN resource_images i USING(library,stream) LEFT JOIN resource_working_copies w USING(library) WHERE w.library IS NULL")?;
+    let mut query=db.prepare("SELECT a.library,a.stream,i.image FROM resource_active a JOIN resource_images i USING(library,stream) LEFT JOIN resource_outbox_projections w USING(library) WHERE w.library IS NULL")?;
     let rows = query.query_map([], |r| {
         Ok((
             r.get::<_, String>(0)?,
@@ -49,22 +48,21 @@ pub(super) fn refresh(
     let local = library.to_string();
     let (_, owner) = binding(db, library)?.ok_or(StoreError::Corrupt)?;
     let mut working = restore(library, read_image(db, library)?, Some(&owner))?;
-    let mut query=db.prepare("SELECT c.command,c.outcome,w.request FROM commands c LEFT JOIN resource_requests w USING(library,operation) WHERE c.library=?1 AND NOT EXISTS(SELECT 1 FROM resource_outcomes o WHERE o.library=c.library AND o.stream=?2 AND o.operation=c.operation) ORDER BY c.revision")?;
+    // Binding already reconciled the local-only history. Replay the outbox
+    // until its operation appears in this confirmed stream.
+    let mut query = db.prepare(
+        "SELECT c.command,w.request FROM commands c
+         LEFT JOIN resource_requests w USING(library,operation)
+         WHERE c.library=?1 AND c.pending=1 AND NOT EXISTS(
+             SELECT 1 FROM resource_outcomes o
+             WHERE o.library=c.library AND o.stream=?2 AND o.operation=c.operation)
+         ORDER BY c.revision",
+    )?;
     let rows = query.query_map(params![local, stream], |r| {
-        Ok((
-            r.get::<_, Vec<u8>>(0)?,
-            r.get::<_, Option<Vec<u8>>>(1)?,
-            r.get::<_, Option<Vec<u8>>>(2)?,
-        ))
+        Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Option<Vec<u8>>>(1)?))
     })?;
     for row in rows {
-        let (command, outcome, wrapper) = row?;
-        if let Some(bytes) = outcome
-            && serde_json::from_slice::<MutationOutcomeV1>(&bytes)?.result
-                != TerminalResult::Accepted
-        {
-            continue;
-        }
+        let (command, wrapper) = row?;
         let command: LibraryCommand = serde_json::from_slice(&command)?;
         let observation = wrapper
             .map(|v| serde_json::from_slice::<Observation>(&v))
@@ -88,7 +86,7 @@ pub(super) fn refresh(
         write_image(db, library, revision, &working.snapshot()?)?;
     }
     db.execute(
-        "INSERT OR IGNORE INTO resource_working_copies VALUES (?1)",
+        "INSERT OR IGNORE INTO resource_outbox_projections VALUES (?1)",
         [local],
     )?;
     Ok(())
