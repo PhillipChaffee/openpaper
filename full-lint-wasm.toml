@@ -9,3 +9,7 @@ package = "openpaper-ui"
 [[target]]
 manifest = "Cargo.toml"
 package = "openpaper-content"
+
+[[target]]
+manifest = "Cargo.toml"
+package = "openpaper-search"
