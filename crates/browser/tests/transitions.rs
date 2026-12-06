@@ -210,3 +210,17 @@ fn malformed_images_frames_and_descriptors_are_rejected() -> Result {
     assert!(prepare_page(&binding, 0, 0, &[], begin.as_bytes()).is_err());
     Ok(())
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn source_digest_hashes_only_bounded_segments_in_order() -> Result {
+    let mut digest = openpaper_browser::SourceDigest::new();
+    assert!(digest.update(&vec![0; usize::from(u16::MAX) + 2]).is_err());
+    digest.update(b"a")?;
+    digest.update(b"bc")?;
+    assert_eq!(
+        digest.finish(),
+        openpaper_core::ids::BlobId::of(b"abc").to_string()
+    );
+    Ok(())
+}

@@ -11,3 +11,6 @@ fn error_text(error: impl std::fmt::Display) -> String {
 
 #[cfg(all(test, target_arch = "wasm32"))]
 use wasm_bindgen_test as _;
+
+mod source_digest;
+pub use source_digest::SourceDigest;

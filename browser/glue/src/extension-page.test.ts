@@ -1,0 +1,48 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { readActivePage } from "./extension-page";
+
+afterEach(() => vi.unstubAllGlobals());
+it("reads visible prose and maps UTF-16 selections to Unicode scalar offsets", () => {
+  const parent = (excluded: boolean, visible = true) => ({
+    closest: () => excluded,
+    checkVisibility: () => visible,
+  });
+  const first = { textContent: "A😀", parentElement: parent(false) };
+  const last = { textContent: "BC", parentElement: parent(false) };
+  const secret = { textContent: "secret", parentElement: parent(true) };
+  let nodes = [
+    first,
+    secret,
+    { textContent: " ", parentElement: parent(false) },
+    { textContent: "hidden", parentElement: parent(false, false) },
+    last,
+  ];
+  const selected = {
+    startContainer: first,
+    startOffset: 1,
+    endContainer: last,
+    endOffset: 1,
+  };
+  vi.stubGlobal("window", {
+    getSelection: () => ({ rangeCount: 1, getRangeAt: () => selected }),
+  });
+  vi.stubGlobal("NodeFilter", { SHOW_TEXT: 4 });
+  vi.stubGlobal("location", new URL("https://example.org/"));
+  vi.stubGlobal("document", {
+    querySelector: () => null,
+    body: {},
+    createRange: () => ({
+      selectNodeContents: () => {},
+      getClientRects: () => [1],
+    }),
+    createTreeWalker: () => ({ nextNode: () => nodes.shift() }),
+  });
+  expect(readActivePage()).toEqual({
+    url: location.href,
+    text: "A😀\nBC",
+    selections: [{ quote: "😀\nB", range: ["1", "4"] }],
+  });
+  nodes = [secret];
+  vi.stubGlobal("window", { getSelection: () => null });
+  expect(readActivePage().selections).toEqual([]);
+});

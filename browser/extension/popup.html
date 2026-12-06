@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <title>Openpaper capture</title>
+  <h1>Extension library</h1>
+  <button id="page" disabled>Save visible page text</button>
+  <form>
+    <label>Page URL <input type="url" required /></label
+    ><button disabled>Save URL</button>
+  </form>
+  <label>Attach a file <input id="attachment" type="file" /></label>
+  <p>Only the top frame is captured. URL queries and fragments are omitted.</p>
+  <output aria-live="polite"></output>
+  <script type="module" src="./popup.js"></script>
+</html>
