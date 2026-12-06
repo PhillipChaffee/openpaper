@@ -242,3 +242,41 @@ fn reconciled_bindings_enforce_sequence_and_namespace() -> Result {
     assert_eq!(state.apply(&command, Some(identity)), Ok(receipt));
     Ok(())
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn hard_deletion_removes_only_confirmed_items_and_rejects_bound_edits() -> Result {
+    let first = item(1)?;
+    let second = item(2)?;
+    let mut state = LibraryState::new(local()?);
+    for id in [first, second] {
+        let command = Command::Add { item: id };
+        assert_eq!(command.target_items(), &[id]);
+        state.apply_confirmed_command(&command)?;
+    }
+    state.remove_confirmed_item(first)?;
+    let after = state.snapshot()?;
+    assert_eq!(state.order(), &[second]);
+    assert!(state.lifecycle(first).is_none());
+    state.remove_confirmed_item(first)?;
+    assert_eq!(state.snapshot()?, after);
+    let command = Command::Reorder {
+        items: vec![second],
+    };
+    assert_eq!(command.target_items(), &[second]);
+    let identity = identity()?;
+    state.bind(ReplicaBinding {
+        local: local()?,
+        remote: identity.destination,
+        epoch: identity.epoch,
+        device: identity.device,
+        incarnation: identity.incarnation,
+        last_sequence: 0,
+    })?;
+    assert_eq!(
+        state.remove_confirmed_item(second),
+        Err(ContractError::InvalidState)
+    );
+    assert_eq!(state.order(), &[second]);
+    Ok(())
+}
