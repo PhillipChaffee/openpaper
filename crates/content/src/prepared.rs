@@ -8,7 +8,8 @@ use openpaper_core::document::ReaderRevision;
 #[must_use]
 pub fn prepare(source: Source, policy: Policy) -> PreparedRevision {
     let mut flags = Vec::new();
-    let (mut nodes, metadata) = extract(&source, policy, &mut flags);
+    let mut root_path = None;
+    let (mut nodes, metadata) = extract(&source, policy, &mut flags, &mut root_path);
     if let Some(reference) = &source.reference {
         match reference {
             Reference::Video(url) => {
@@ -24,6 +25,7 @@ pub fn prepare(source: Source, policy: Policy) -> PreparedRevision {
     let (text, source_map) = Mapping::canonicalize(&nodes);
     let reader = ReaderRevision::new(input_identity(&source, policy), text);
     PreparedRevision {
+        root_path,
         original: source,
         reader,
         nodes,
@@ -43,7 +45,10 @@ pub fn prepare(source: Source, policy: Policy) -> PreparedRevision {
 /// revision.original().bytes.clear();
 /// ```
 #[derive(Debug)]
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
 pub struct PreparedRevision {
+    /// Child indices from documentElement to the actual selected source-page root.
+    pub(crate) root_path: Option<Vec<usize>>,
     /// Unmodified acquisition.
     original: Source,
     /// Immutable canonical identity and text.
@@ -115,6 +120,7 @@ impl PreparedRevision {
         let mut parent = b"openpaper-content/manual/1".to_vec();
         parent.extend_from_slice(self.reader.identity().to_string().as_bytes());
         Self {
+            root_path: None,
             original: self.original.clone(),
             reader: ReaderRevision::new(RevisionId::of(&parent), corrected.clone()),
             nodes: vec![Node::Text(corrected, Origin::Manual)],
