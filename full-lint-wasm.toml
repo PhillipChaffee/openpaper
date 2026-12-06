@@ -13,3 +13,7 @@ package = "openpaper-content"
 [[target]]
 manifest = "Cargo.toml"
 package = "openpaper-search"
+
+[[target]]
+manifest = "Cargo.toml"
+package = "openpaper-browser"

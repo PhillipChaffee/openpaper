@@ -5,17 +5,21 @@
   "type": "module",
   "scripts": {
     "format:check": "prettier --check .",
-    "preknip": "node ../../tests/contracts/build-wire.mjs && node ../../tests/contracts/build-wire.mjs search",
+    "preknip": "node ../../tests/contracts/build-wire.mjs && node ../../tests/contracts/build-wire.mjs search && node ../../tests/platform/web-offline/build.mjs",
     "knip": "knip",
-    "prelint": "node ../../tests/contracts/build-wire.mjs && node ../../tests/contracts/build-wire.mjs search",
+    "prelint": "node ../../tests/contracts/build-wire.mjs && node ../../tests/contracts/build-wire.mjs search && node ../../tests/platform/web-offline/build.mjs",
     "lint": "eslint .",
     "lint:graph": "depcruise --validate .dependency-cruiser.cjs src",
     "lint:lockfile": "lockfile-lint -p package-lock.json -t npm -a registry.npmjs.org -o \"https:\" -n -i -e false",
-    "pretest": "node ../../tests/contracts/build-wire.mjs && node ../../tests/contracts/build-wire.mjs search",
+    "pretest": "node ../../tests/contracts/build-wire.mjs && node ../../tests/contracts/build-wire.mjs search && node ../../tests/platform/web-offline/build.mjs",
     "test": "vitest run --coverage",
     "test:browser-search": "node ../../tests/contracts/build-wire.mjs search && node ../../tests/platform/browser-search/proof.mjs",
-    "pretypecheck": "node ../../tests/contracts/build-wire.mjs && node ../../tests/contracts/build-wire.mjs search && node ../../tests/contracts/generate-wire.mjs --check",
-    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p src/window && tsc --noEmit -p src/worker"
+    "pretypecheck": "node ../../tests/contracts/build-wire.mjs && node ../../tests/contracts/build-wire.mjs search && node ../../tests/contracts/generate-wire.mjs --check && node ../../tests/platform/web-offline/build.mjs",
+    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p src/window && tsc --noEmit -p src/worker",
+    "test:web-offline": "node web-offline.mjs",
+    "pretest:web-offline": "npm run build:offline",
+    "build:offline": "node build-offline.mjs",
+    "prebuild:offline": "node ../../tests/platform/web-offline/build.mjs"
   },
   "engines": {
     "node": ">=22"
@@ -31,6 +35,7 @@
     "fake-indexeddb": "6.2.9",
     "knip": "6.35.1",
     "lockfile-lint": "5.0.1",
+    "playwright": "1.65.2",
     "prettier": "3.9.6",
     "typescript": "6.0.3",
     "typescript-eslint": "8.70.0",
