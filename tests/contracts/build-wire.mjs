@@ -11,7 +11,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import process from "node:process";
 
+const search = process.argv[2] === "search";
+const packageName = search ? "openpaper-search" : "openpaper-core";
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const run = (command, args) =>
   execFileSync(command, args, { cwd: root, stdio: "inherit" });
@@ -19,7 +22,7 @@ run("cargo", [
   "build",
   "--locked",
   "-p",
-  "openpaper-core",
+  packageName,
   "--lib",
   "--release",
   "--target-dir",
@@ -28,14 +31,14 @@ run("cargo", [
   "wasm32-unknown-unknown",
 ]);
 const stage = mkdtempSync(join(tmpdir(), "openpaper-wire-bindings-"));
-const destination = join(root, "target", "wire-browser");
+const destination = join(root, "target", search ? "search-browser" : "wire-browser");
 try {
   run("wasm-bindgen", [
     "--target",
     "web",
     "--out-dir",
     stage,
-    "target/wasm32-unknown-unknown/release/openpaper_core.wasm",
+    "target/wasm32-unknown-unknown/release/" + packageName.replace("-", "_") + ".wasm",
   ]);
   mkdirSync(destination, { recursive: true });
   // Typechecking and tests may build this same locked artifact concurrently.
