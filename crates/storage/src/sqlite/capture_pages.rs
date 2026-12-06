@@ -1,12 +1,12 @@
 //! Scope-bound snapshots of accepted capture metadata.
 use super::{Store, binding, decode_receipt};
-use crate::{CaptureState, StoreError};
+use crate::{CaptureState, Manifest, StoreError};
 use openpaper_core::{
     ids::{CaptureId, LibraryId},
     policy::BoundedText,
     wire::{
-        CaptureMessageV1, CaptureReceiptV1, ConnectedDestination, Destination, EncodedRequest,
-        WireMessage, WirePayload,
+        CaptureEnvelopeV1, CaptureReceiptV1, ConnectedDestination, Destination, EncodedRequest,
+        WireMessage,
     },
 };
 use rusqlite::{Connection, OpenFlags, Row, params};
@@ -156,7 +156,8 @@ const SELECT_PAGE: &str = "SELECT rowid,
     CASE WHEN length(manifest) <= ?3 THEN manifest END,
     CASE WHEN octet_length(digest) = 64 THEN digest END,
     CASE WHEN length(receipt) <= 4096 THEN receipt END,
-    CASE WHEN octet_length(state) <= 10 THEN state END
+    CASE WHEN octet_length(state) <= 10 THEN state END,
+    local_bindings IS NOT NULL
     FROM captures WHERE library=?1 AND rowid>=?2 ORDER BY rowid LIMIT ?4";
 
 fn read_page(
@@ -193,26 +194,34 @@ fn metadata(
         let digest = row.get::<_, String>(3).ok()?;
         let receipt = row.get::<_, Vec<u8>>(4).ok()?;
         let state = row.get::<_, String>(5).ok()?;
-        validate(bytes, &digest, &receipt, &state, capture, library, remote)
+        let has_bindings: bool = row.get(6).ok()?;
+        let original = EncodedRequest::restore(bytes, digest.parse().ok()?).ok()?;
+        // Local resource associations are verified separately from metadata. Only the
+        // original native extension could have used an extended Begin without a sidecar.
+        let manifest = Manifest::decode(original.bytes())
+            .or_else(|error| {
+                if has_bindings {
+                    return Err(error);
+                }
+                Manifest::historical(&original).map(|manifest| manifest.envelope)
+            })
+            .ok()?;
+        validate(
+            &manifest, &original, &receipt, &state, capture, library, remote,
+        )
     })();
     committed.unwrap_or(CaptureMetadata::Damaged { capture })
 }
 
 fn validate(
-    bytes: Vec<u8>,
-    hash: &str,
+    manifest: &CaptureEnvelopeV1,
+    original: &EncodedRequest,
     saved: &[u8],
     state: &str,
     capture: Option<CaptureId>,
     library: LibraryId,
     remote: Option<&ConnectedDestination>,
 ) -> Option<CaptureMetadata> {
-    let raw = EncodedRequest::restore(bytes, hash.parse().ok()?).ok()?;
-    let WirePayload::Capture(CaptureMessageV1::Begin(manifest)) =
-        WireMessage::decode(raw.bytes()).ok()?.payload
-    else {
-        return None;
-    };
     let expected = match &manifest.destination {
         Destination::Local(owner) => *owner == library,
         Destination::Connected(owner) => Some(owner) == remote,
@@ -223,7 +232,7 @@ fn validate(
     {
         return None;
     }
-    let receipt = decode_receipt(&manifest, &raw, saved).ok()?;
+    let receipt = decode_receipt(manifest, original, saved).ok()?;
     let state = CaptureState::from_name(state)?;
     Some(CaptureMetadata::Committed {
         receipt,

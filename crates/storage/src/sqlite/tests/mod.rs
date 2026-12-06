@@ -1,4 +1,5 @@
 use super::*;
+use openpaper_core::wire::{CaptureMessageV1, WireMessage, WirePayload};
 use std::error::Error;
 
 #[test]
@@ -306,7 +307,7 @@ fn interrupted_migration_never_advances_a_partial_schema() -> Result<(), Box<dyn
         db.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
         let version: u32 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
         if result.is_ok() {
-            assert_eq!(version, 1);
+            assert_eq!(version, 3);
             return Ok(());
         }
         assert_eq!(version, 0);

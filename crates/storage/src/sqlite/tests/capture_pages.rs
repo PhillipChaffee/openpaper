@@ -42,7 +42,10 @@ fn seed_captures(
     let mut frame: serde_json::Value = serde_json::from_str(source)?;
     let tx = db.transaction()?;
     {
-        let mut insert = tx.prepare("INSERT INTO captures VALUES(?1,?2,?3,?4,?5,'queued')")?;
+        let mut insert = tx.prepare(
+            "INSERT INTO captures (capture,library,manifest,digest,receipt,state)
+             VALUES(?1,?2,?3,?4,?5,'queued')",
+        )?;
         for index in 0..count {
             let key = format!("capture:550e8400-e29b-41d4-a716-{index:012x}");
             frame["payload"]["Capture"]["Begin"]["capture"] = key.clone().into();
