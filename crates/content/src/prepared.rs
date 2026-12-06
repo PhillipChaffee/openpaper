@@ -45,6 +45,7 @@ pub fn prepare(source: Source, policy: Policy) -> PreparedRevision {
 /// revision.original().bytes.clear();
 /// ```
 #[derive(Debug)]
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
 pub struct PreparedRevision {
     /// Child indices from documentElement to the actual selected source-page root.
     pub(crate) root_path: Option<Vec<usize>>,

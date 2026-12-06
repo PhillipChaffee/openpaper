@@ -2,7 +2,7 @@
 
 mod anchors;
 mod browser_selection;
-pub use browser_selection::capture_dom_selection;
+pub use browser_selection::prepare_browser_revision;
 mod offsets;
 pub use anchors::{AnchorResolution, resolve_anchor};
 pub use offsets::{DomPoint, MappingError, Utf8Offset, Utf16Offset, map_dom_range};

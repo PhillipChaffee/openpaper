@@ -32,9 +32,18 @@ pub struct QuoteAnchor {
     range: ScalarRange,
     unique_context: bool,
     unique_quote: bool,
+    #[serde(skip)]
+    repeat_extent: Option<RepeatExtent>,
     prefix: String,
     quote: String,
     suffix: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RepeatExtent {
+    before: usize,
+    after: usize,
+    digest: RevisionId,
 }
 
 impl QuoteAnchor {
@@ -53,11 +62,25 @@ impl QuoteAnchor {
         let suffix: String = chars.take(24).collect();
         let evidence = [prefix.as_str(), &quote, &suffix].concat();
         let text = revision.text();
+        let first = text.find(&quote)?;
+        let last = text.rfind(&quote)?;
+        let repeat_extent = if first == last {
+            None
+        } else {
+            let selection = text.char_indices().nth(start)?.0;
+            let end = last + quote.len();
+            Some(RepeatExtent {
+                before: selection - first,
+                after: end - selection,
+                digest: RevisionId::of(&text.as_bytes()[first..end]),
+            })
+        };
         Some(Self {
             revision: revision.identity(),
             range,
             unique_context: text.find(&evidence) == text.rfind(&evidence),
-            unique_quote: text.find(&quote) == text.rfind(&quote),
+            unique_quote: first == last,
+            repeat_extent,
             prefix,
             quote,
             suffix,
@@ -74,6 +97,23 @@ impl QuoteAnchor {
     #[must_use]
     pub const fn unique_quote(&self) -> bool {
         self.unique_quote
+    }
+
+    /// Checks whether the competing original occurrences survive around a candidate byte offset.
+    ///
+    /// For a repeated quote, the complete text from the first original occurrence through
+    /// the last must survive at the same distances from the candidate. A unique original
+    /// quote needs no competing-occurrence evidence. Restore rederives this evidence.
+    #[must_use]
+    pub fn retains_repeat_extent(&self, text: &str, candidate: usize) -> bool {
+        let Some(extent) = &self.repeat_extent else {
+            return true;
+        };
+        candidate
+            .checked_sub(extent.before)
+            .zip(candidate.checked_add(extent.after))
+            .and_then(|(start, end)| text.get(start..end))
+            .is_some_and(|window| RevisionId::of(window.as_bytes()) == extent.digest)
     }
 
     /// Restores a persisted selector by checking it against its independently retained revision.

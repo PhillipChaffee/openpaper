@@ -6,14 +6,13 @@ type Item = {
   data: string;
   length: number;
   parentNode: Item | null;
-  firstChild: Item | null;
-  lastChild: Item | null;
-  childNodes: Item[] & { item: (index: number) => Item | null };
+  childNodes: Item[];
   contains: (item: Item) => boolean;
 };
+type Point = [Item, number];
 
 /**
- * Build only the node relationships used by the adapter.
+ * Build the node relationships used by the adapter.
  * @param type - Element, text or comment node type.
  * @param data - Decoded text for a character data node.
  * @param children - Child nodes in source order.
@@ -25,11 +24,7 @@ function item(type: number, data: string, ...children: Item[]): Item {
     data,
     length: data.length,
     parentNode: null,
-    firstChild: children[0] ?? null,
-    lastChild: children.at(-1) ?? null,
-    childNodes: Object.assign(children, {
-      item: (index: number) => children[index] ?? null,
-    }),
+    childNodes: children,
     contains: (candidate) =>
       candidate === node || children.some((child) => child.contains(candidate)),
   };
@@ -38,47 +33,113 @@ function item(type: number, data: string, ...children: Item[]): Item {
 }
 
 beforeEach(() => {
-  vi.stubGlobal("Node", { TEXT_NODE: 3, ELEMENT_NODE: 1 });
+  vi.stubGlobal("Node", { TEXT_NODE: 3 });
+  vi.stubGlobal("NodeFilter", {
+    SHOW_TEXT: 4,
+    FILTER_ACCEPT: 1,
+    FILTER_SKIP: 3,
+  });
 });
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("passes ordered element and text boundaries to the supplied Rust bridge", () => {
-  const a = item(3, "a🙂"),
-    b = item(3, "b"),
-    group = item(1, "", a, b);
-  const root = item(1, "", item(8, "comment"), group);
-  Object.assign(root, { ownerDocument: { documentElement: root } });
-  const select = (
-    [start, left]: [Item, number],
-    [end, right]: [Item, number],
-  ) =>
+/**
+ * Provide TreeWalker and Range ordering for the fixture's document tree.
+ * @param root - Element serving as the captured parser root.
+ * @returns A function that captures two points in the fixture.
+ */
+function mockSelection(root: Item) {
+  const order = new Map<Item, number[]>();
+  const texts: Item[] = [];
+  let position = 0;
+
+  const visit = (node: Item) => {
+    const boundaries = [position++];
+    if (node.nodeType === 1) {
+      for (const child of node.childNodes) {
+        visit(child);
+        boundaries.push(position++);
+      }
+    } else {
+      if (node.nodeType === 3) texts.push(node);
+      for (let offset = 0; offset < node.length; offset++) {
+        boundaries.push(position++);
+      }
+    }
+    order.set(node, boundaries);
+  };
+  visit(root);
+  const ownerDocument = {
+    documentElement: root,
+    createTreeWalker: (
+      ancestor: Item,
+      show: number,
+      filter: (node: Item) => number,
+    ) => {
+      expect(show).toBe(4);
+      const accepted = texts.filter(
+        (node) => ancestor.contains(node) && filter(node) === 1,
+      );
+      return {
+        firstChild: () => accepted.at(0) ?? null,
+        lastChild: () => accepted.at(-1) ?? null,
+      };
+    },
+  };
+  Object.assign(root, { ownerDocument });
+
+  const pointOrder = ([node, offset]: Point) => order.get(node)?.[offset] ?? 0;
+  return (from: Point, to: Point) =>
     captureSelection(
       root as unknown as Element,
       {
-        startContainer: start,
-        startOffset: left,
-        endContainer: end,
-        endOffset: right,
+        startContainer: from[0],
+        startOffset: from[1],
+        endContainer: to[0],
+        endOffset: to[1],
+        commonAncestorContainer: root,
+        collapsed: pointOrder(from) === pointOrder(to),
+        comparePoint: (node: Item, offset: number) => {
+          const point = pointOrder([node, offset]);
+          if (point < pointOrder(from)) return -1;
+          return point > pointOrder(to) ? 1 : 0;
+        },
       } as unknown as Range,
       (points) => points,
     );
-  expect(JSON.parse(select([root, 1], [root, 2]))).toEqual([
-    { path: [1, 0], text: "a🙂", offset: 0 },
-    { path: [1, 1], text: "b", offset: 1 },
+}
+
+it("passes only selected text points to the prepared revision", () => {
+  const comment = item(8, "comment");
+  const a = item(3, "a🙂");
+  const b = item(3, "b");
+  const group = item(1, "", item(1, "", item(3, "")), a, b, item(1, ""));
+  const root = item(1, "", comment, group, item(8, "tail"));
+  const select = mockSelection(root);
+
+  const first = { path: [1, 1], text: "a🙂", offset: 0 };
+  const last = { path: [1, 2], text: "b", offset: 1 };
+  expect(JSON.parse(select([root, 0], [root, 3]))).toEqual([first, last]);
+  expect(JSON.parse(select([comment, 1], [b, 0]))).toEqual([
+    first,
+    { ...first, offset: 3 },
   ]);
-  expect(JSON.parse(select([a, 1], [group, 0]))).toEqual([
-    { path: [1, 0], text: "a🙂", offset: 1 },
-    { path: [1, 0], text: "a🙂", offset: 0 },
+  expect(JSON.parse(select([a, 3], [root, 3]))).toEqual([
+    { ...last, offset: 0 },
+    last,
   ]);
-  const parent = group.parentNode;
+  expect(JSON.parse(select([a, 1], [b, 1]))).toEqual([
+    { ...first, offset: 1 },
+    last,
+  ]);
+  expect(() => select([root, 0], [a, 0])).toThrow("No mapped text");
+  expect(() => select([b, 1], [root, 3])).toThrow("No mapped text");
+  expect(() => select([a, 1], [a, 1])).toThrow("Empty selection");
+  const foreign = item(3, "other");
+  expect(() => select([foreign, 0], [b, 1])).toThrow("outside");
+  expect(() => select([a, 0], [foreign, 1])).toThrow("outside");
+
   group.parentNode = null;
-  expect(() => select([a, 0], [b, 0])).toThrow("Detached");
-  group.parentNode = parent;
-  expect(() => select([root, 0], [b, 0])).toThrow("No mapped text");
-  expect(() => select([item(3, "other"), 0], [b, 0])).toThrow("outside");
-  expect(() => select([root.childNodes[0] as Item, 0], [b, 0])).toThrow(
-    "Expected text",
-  );
+  expect(() => select([a, 0], [b, 1])).toThrow("Detached");
 });

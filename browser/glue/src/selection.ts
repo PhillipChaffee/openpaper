@@ -3,25 +3,47 @@
 type Boundary = { path: number[]; text: string; offset: number };
 
 /**
- * Resolve element boundaries to their first or last descendant text.
- * @param container - Node reported by the DOM Range.
- * @param offset - Offset in the container's DOM units.
+ * Find the first or last selected text point in document order.
+ * @param root - Captured parser root.
+ * @param range - Live extent within that root.
  * @param start - Whether this boundary opens the selected extent.
  * @returns The text node and its UTF-16 offset.
  */
 function textPoint(
-  container: Node,
-  offset: number,
+  root: Element,
+  range: Range,
   start: boolean,
-): [Node, number] {
-  if (container.nodeType !== Node.ELEMENT_NODE) return [container, offset];
-  const right = offset < container.childNodes.length && (start || offset === 0);
-  const index = right ? offset : offset - 1;
-  let child: Node | null = container.childNodes.item(index);
-  while (child && child.nodeType !== Node.TEXT_NODE)
-    child = right ? child.firstChild : child.lastChild;
-  if (!child) throw new RangeError("No mapped text at element boundary");
-  return [child, right ? 0 : (child as Text).length];
+): [Text, number] {
+  const container = start ? range.startContainer : range.endContainer;
+  const offset = start ? range.startOffset : range.endOffset;
+  if (container.nodeType === Node.TEXT_NODE) {
+    const text = container as Text;
+    if (start ? offset < text.length : offset > 0) return [text, offset];
+  }
+
+  const opposite = start ? range.endContainer : range.startContainer;
+  const oppositeOffset = start ? range.endOffset : range.startOffset;
+  const ancestor = range.commonAncestorContainer;
+  const walker = root.ownerDocument.createTreeWalker(
+    ancestor,
+    NodeFilter.SHOW_TEXT,
+    (node) => {
+      const length = (node as Text).length;
+      const edge = start ? 0 : length;
+      if (
+        length === 0 ||
+        (node === opposite && edge === oppositeOffset) ||
+        range.comparePoint(node, edge) !== 0
+      )
+        return NodeFilter.FILTER_SKIP;
+      return NodeFilter.FILTER_ACCEPT;
+    },
+  );
+  const text = (
+    start ? walker.firstChild() : walker.lastChild()
+  ) as Text | null;
+  if (!text) throw new RangeError("No mapped text inside selection");
+  return [text, start ? 0 : text.length];
 }
 
 /**
@@ -30,27 +52,26 @@ function textPoint(
  * @param point - Resolved text node with its DOM offset.
  * @returns A text boundary relative to the document element.
  */
-function boundary(root: Element, point: [Node, number]): Boundary {
+function boundary(root: Element, point: [Text, number]): Boundary {
   const [node, offset] = point;
-  if (!root.contains(node))
-    throw new RangeError("Selection outside captured root");
-  if (node.nodeType !== Node.TEXT_NODE) throw new RangeError("Expected text");
-  const text = (node as Text).data;
   const path: number[] = [];
-  for (let cursor = node; cursor !== root.ownerDocument.documentElement;) {
+  for (
+    let cursor: Node = node;
+    cursor !== root.ownerDocument.documentElement;
+  ) {
     const parent = cursor.parentNode;
     if (!parent) throw new RangeError("Detached selection");
     path.push(Array.prototype.indexOf.call(parent.childNodes, cursor));
     cursor = parent;
   }
-  return { path: path.reverse(), text, offset };
+  return { path: path.reverse(), text: node.data, offset };
 }
 
 /**
- * Pass a DOM range to a Rust selection mapper bound to the immutable acquisition.
+ * Pass a DOM range to a Rust selection mapper bound to the immutable reader revision.
  * @param root - Captured parser root corresponding to the prepared source map.
  * @param range - Live DOM range over that root.
- * @param capture - Initialized Wasm capture function bound to acquired bytes and provenance.
+ * @param capture - Initialized Wasm capture method bound to the prepared revision.
  * @returns Original JSON selector produced by Rust.
  */
 export function captureSelection(
@@ -58,13 +79,13 @@ export function captureSelection(
   range: Range,
   capture: (endpoints: string) => string,
 ): string {
-  const start = boundary(
-    root,
-    textPoint(range.startContainer, range.startOffset, true),
-  );
-  const end = boundary(
-    root,
-    textPoint(range.endContainer, range.endOffset, false),
-  );
+  if (
+    !root.contains(range.startContainer) ||
+    !root.contains(range.endContainer)
+  )
+    throw new RangeError("Selection outside captured root");
+  if (range.collapsed) throw new RangeError("Empty selection");
+  const start = boundary(root, textPoint(root, range, true));
+  const end = boundary(root, textPoint(root, range, false));
   return capture(JSON.stringify([start, end]));
 }

@@ -11,7 +11,7 @@ const bindings = new URL("target/selection-browser/", root);
 const ts = createRequire(new URL("browser/glue/package.json", root))("typescript");
 execFileSync("cargo", ["build", "--locked", "-p", "openpaper-content", "--lib", "--release", "--target", "wasm32-unknown-unknown"], {cwd: root, stdio: "inherit"});
 execFileSync("wasm-bindgen", ["--target", "web", "--out-dir", fileURLToPath(bindings), "target/wasm32-unknown-unknown/release/openpaper_content.wasm"], {cwd: root, stdio: "inherit"});
-const html = "<article><!-- origin --><p>é🙂&amp;</p><p>漢字</p><p>漢字</p></article><article><p>漢字</p></article>";
+const html = "<article><!-- origin --><p>é🙂&amp;</p><p>漢字</p><p><!-- leading --><span></span>漢字<b><i></i><!-- nested --></b><!-- trailing --></p></article><article><p>漢字</p></article>";
 const files = new Map([
   ["/", ["text/html; charset=utf-8", html]],
   ["/selection.js", ["text/javascript", ts.transpileModule(readFileSync(new URL("browser/glue/src/selection.ts", root), "utf8"), {compilerOptions: {target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext}}).outputText]],
@@ -40,11 +40,32 @@ try {
     const selection = getSelection();
     selection.addRange(range);
     const bytes = new TextEncoder().encode(snapshot);
-    const capture = (points) => wasm.capture_dom_selection(bytes, "proof", points);
-    const first = JSON.parse(captureSelection(root, selection.getRangeAt(0), capture));
-    range.setStart(paragraphs[2], 0);
-    range.setEnd(paragraphs[2], 1);
+    const acquisition = {
+      mime: document.contentType + "; charset=" + document.characterSet,
+      provenance: "proof",
+      observed_url: location.href,
+      byte_limit: 4096,
+    };
+    const prepared = wasm.prepare_browser_revision(bytes, JSON.stringify(acquisition));
+    const capture = (points) => prepared.capture_dom_selection(points);
+    const firstSelector = captureSelection(root, selection.getRangeAt(0), capture);
+    const first = JSON.parse(firstSelector);
+    const exact = JSON.parse(prepared.resolve_dom_selection(prepared, firstSelector));
+    const otherRevision = wasm.prepare_browser_revision(bytes, JSON.stringify({
+      ...acquisition,
+      observed_url: location.href + "other",
+    }));
+    let foreignRevisionRejected = false;
+    try { prepared.resolve_dom_selection(otherRevision, firstSelector); }
+    catch { foreignRevisionRejected = true; }
+    otherRevision.free();
+    range.selectNodeContents(paragraphs[2]);
     const repeated = JSON.parse(captureSelection(root, range, capture));
+    range.setStart(paragraphs[2], 0);
+    range.setEnd(paragraphs[2], 2);
+    let textlessRejected = false;
+    try { captureSelection(root, range, capture); } catch { textlessRejected = true; }
+    range.setEnd(paragraphs[2], paragraphs[2].childNodes.length);
     range.setStart(paragraphs[0].firstChild, 3);
     let splitRejected = false;
     try { captureSelection(root, range, capture); } catch { splitRejected = true; }
@@ -52,9 +73,16 @@ try {
     range.selectNodeContents(other.firstChild);
     let otherRejected = false;
     try { captureSelection(other, range, capture); } catch { otherRejected = true; }
-    return [otherRejected, first.quote, first.range, repeated.quote, repeated.range, splitRejected];
+    prepared.free();
+    return [
+      otherRejected, first.quote, first.range, repeated.quote, repeated.range,
+      splitRejected, exact, foreignRevisionRejected, textlessRejected,
+    ];
   }, html);
-  assert.deepEqual(result, [true, "🙂&\n漢", ["2","6"], "漢字", ["8","10"], true]);
+  assert.deepEqual(result, [
+    true, "🙂&\n漢", ["2","6"], "漢字", ["8","10"], true,
+    {Exact:["2","6"]}, true, true,
+  ]);
   console.log(JSON.stringify({engine:browser.version(), cases:result}));
 } finally {
   await browser.close();

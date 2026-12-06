@@ -1,5 +1,8 @@
 //! Browser bridge for an immutable acquired HTML snapshot.
-use crate::{DomPoint, Policy, Source, Utf16Offset, map_dom_range, prepare};
+use crate::{
+    DomPoint, NetworkRef, Policy, PreparedRevision, Reference, Source, Utf16Offset, map_dom_range,
+    prepare, resolve_anchor,
+};
 use openpaper_core::annotation::QuoteAnchor;
 use serde::Deserialize;
 
@@ -25,34 +28,93 @@ impl Endpoint<'_> {
     }
 }
 
-/// Captures a selector against HTML bytes already acquired by the caller using the default preparation policy.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Acquisition {
+    mime: String,
+    provenance: String,
+    observed_url: Option<String>,
+    reference: Option<AcquiredReference>,
+    byte_limit: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "kind",
+    content = "url",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+enum AcquiredReference {
+    Thread(String),
+    Video(String),
+}
+
+fn network_ref(url: &str) -> Result<NetworkRef, String> {
+    NetworkRef::parse(url).ok_or_else(|| "Invalid acquisition URL".into())
+}
+
+/// Prepares the immutable reader revision used for browser selection capture.
 ///
-/// The two endpoints must refer to the corresponding captured parser root. Reusing this
-/// result requires the same acquisition description and immutable reader revision.
-/// The result is a JSON selector containing its original revision, position, quote and context.
+/// Acquisition JSON contains `mime`, `provenance`, and `byte_limit`, along with optional
+/// `observed_url` and `reference`. A reference contains `kind` (`thread` or `video`) and `url`.
+/// Addresses use the same validation as native preparation. This function performs no acquisition.
 ///
 /// # Errors
-/// Rejects unsupported sizes, invalid JSON, stale or ambiguous paths, split surrogate pairs
-/// and empty selections. Calling this function acquires no remote content.
+/// Rejects malformed acquisition descriptions and invalid network addresses.
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
-pub fn capture_dom_selection(
-    html: &[u8],
-    provenance: &str,
-    endpoints: &str,
-) -> Result<String, String> {
-    let policy = Policy::default();
-    if html.len() > policy.byte_limit {
-        return Err("Capture exceeds preparation limit".into());
-    }
-    let [start, end]: [Endpoint<'_>; 2] =
-        serde_json::from_str(endpoints).map_err(|e| e.to_string())?;
-    let prepared = prepare(Source::new("text/html", html.to_vec(), provenance), policy);
-    let root = prepared
-        .root_path
+pub fn prepare_browser_revision(
+    bytes: Vec<u8>,
+    acquisition: &str,
+) -> Result<PreparedRevision, String> {
+    let acquisition: Acquisition = serde_json::from_str(acquisition).map_err(|e| e.to_string())?;
+    let mut source = Source::new(&acquisition.mime, bytes, &acquisition.provenance);
+    source.observed_url = acquisition
+        .observed_url
         .as_deref()
-        .ok_or("Missing captured root")?;
-    let range = map_dom_range(&prepared, start.point(root)?, end.point(root)?)
-        .map_err(|_| "Unresolved source range")?;
-    let anchor = QuoteAnchor::capture(prepared.reader(), range).ok_or("Empty source range")?;
-    serde_json::to_string(&anchor).map_err(|e| e.to_string())
+        .map(network_ref)
+        .transpose()?;
+    source.reference = match acquisition.reference {
+        None => None,
+        Some(AcquiredReference::Thread(url)) => Some(Reference::Thread(network_ref(&url)?)),
+        Some(AcquiredReference::Video(url)) => Some(Reference::Video(network_ref(&url)?)),
+    };
+    Ok(prepare(
+        source,
+        Policy {
+            byte_limit: acquisition.byte_limit,
+        },
+    ))
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
+impl PreparedRevision {
+    /// Captures a selector against this immutable reader revision and its source map.
+    ///
+    /// The result is a JSON selector containing the original revision, position, quote and
+    /// context. The two JSON endpoints must refer to the corresponding captured parser root.
+    ///
+    /// # Errors
+    /// Rejects invalid JSON, absent source maps, stale or ambiguous paths, split surrogate
+    /// pairs and empty selections.
+    pub fn capture_dom_selection(&self, endpoints: &str) -> Result<String, String> {
+        let [start, end]: [Endpoint<'_>; 2] =
+            serde_json::from_str(endpoints).map_err(|e| e.to_string())?;
+        let root = self.root_path.as_deref().ok_or("Missing captured root")?;
+        let range = map_dom_range(self, start.point(root)?, end.point(root)?)
+            .map_err(|_| "Unresolved source range")?;
+        let anchor = QuoteAnchor::capture(self.reader(), range).ok_or("Empty source range")?;
+        serde_json::to_string(&anchor).map_err(|e| e.to_string())
+    }
+
+    /// Checks a JSON selector against its original revision and resolves it on this revision.
+    ///
+    /// Returns JSON containing an `Exact` or `Projected` range, or the string `Unresolved`.
+    ///
+    /// # Errors
+    /// Rejects malformed selectors and selectors that disagree with their original revision.
+    pub fn resolve_dom_selection(&self, original: &Self, selector: &str) -> Result<String, String> {
+        let anchor = QuoteAnchor::restore(original.reader(), selector.as_bytes())?;
+        serde_json::to_string(&resolve_anchor(&anchor, self.reader())).map_err(|e| e.to_string())
+    }
 }

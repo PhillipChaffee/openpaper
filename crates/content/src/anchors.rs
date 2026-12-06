@@ -4,7 +4,7 @@ use openpaper_core::{
 };
 
 /// Result for a retained selector. Unresolved anchors keep their original quote and position.
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq, serde::Serialize)]
 pub enum AnchorResolution {
     /// The original immutable revision and coordinates.
     Exact(ScalarRange),
@@ -31,7 +31,10 @@ fn projection(anchor: &QuoteAnchor, text: &str) -> Option<usize> {
     }
     let evidence = [prefix, quote, suffix].concat();
     if let Some(left) = unique_start(text, &evidence) {
-        return Some(left + prefix.len());
+        let candidate = left + prefix.len();
+        return anchor
+            .retains_repeat_extent(text, candidate)
+            .then_some(candidate);
     }
     // When surrounding material changed, require a unique original AND target quote
     // and substantial unchanged evidence on at least one side.

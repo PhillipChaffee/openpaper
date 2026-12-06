@@ -1,7 +1,8 @@
 //! Behaviour of revision-bound selectors and source-page boundary conversion.
 
 use openpaper_content::{
-    AnchorResolution, DomPoint, Policy, Source, Utf16Offset, map_dom_range, prepare, resolve_anchor,
+    AnchorResolution, DomPoint, NetworkRef, Policy, Source, Utf16Offset, map_dom_range, prepare,
+    prepare_browser_revision, resolve_anchor,
 };
 use openpaper_core::{
     ScalarOffset, ScalarRange, annotation::QuoteAnchor, document::ReaderRevision, ids::RevisionId,
@@ -130,16 +131,112 @@ fn does_not_promote_ambiguous_original_after_one_copy_disappears() -> Result<(),
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
-fn bridge_rejects_invalid_positions_and_returns_original_selector() -> Result<(), String> {
-    use openpaper_content::capture_dom_selection;
+fn cannot_transfer_a_deleted_selection_to_its_surviving_duplicate() -> Result<(), &'static str> {
+    let shared = format!(" {}", "-".repeat(24));
+    for (before, between, after, selected_second) in [
+        (
+            "Lead ".into(),
+            format!("{shared} other "),
+            shared.clone(),
+            false,
+        ),
+        (
+            shared.clone(),
+            format!(" other {shared}"),
+            " tail".into(),
+            true,
+        ),
+    ] {
+        let original = revision(&format!("{before}x{between}x{after}"));
+        let start = before.chars().count() as u64
+            + if selected_second {
+                1 + between.chars().count() as u64
+            } else {
+                0
+            };
+        let span = range(start, start + 1)?;
+        let anchor = QuoteAnchor::capture(&original, span).ok_or("missing quote")?;
+        assert!(!anchor.unique_quote());
+        assert!(anchor.unique_context());
+        let surviving = revision(&format!("{before}x{after}"));
+        assert_eq!(
+            resolve_anchor(&anchor, &original),
+            AnchorResolution::Exact(span)
+        );
+        assert_eq!(
+            resolve_anchor(&anchor, &surviving),
+            AnchorResolution::Unresolved
+        );
+    }
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn projects_distinguishable_repeats_when_the_competing_extent_survives() -> Result<(), String> {
+    let before = "Intro with enough stable context. ";
+    let after = " stable context after the repeated selection.";
+    let original = revision(&format!("{before}needle {after} other needle"));
+    let start = before.chars().count() as u64;
+    let anchor =
+        QuoteAnchor::capture(&original, range(start, start + 6)?).ok_or("missing quote")?;
+    let record = serde_json::to_vec(&anchor).map_err(|error| error.to_string())?;
+    let restored = QuoteAnchor::restore(&original, &record)?;
+    assert!(!restored.unique_quote());
+    assert!(restored.unique_context());
+    let moved = revision(&format!("🙂 {}", original.text()));
+    assert_eq!(
+        resolve_anchor(&restored, &moved),
+        AnchorResolution::Projected(range(start + 2, start + 8)?)
+    );
+    let edited_between = revision(&format!("{before}needle {after} altered needle"));
+    assert_eq!(
+        resolve_anchor(&restored, &edited_between),
+        AnchorResolution::Unresolved
+    );
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn restores_against_reader_prepared_from_observed_acquisition() -> Result<(), String> {
     let html = b"<article>test</article>";
     let points =
         r#"[{"path":[1,0,0],"text":"test","offset":0},{"path":[1,0,0],"text":"test","offset":4}]"#;
-    let result = capture_dom_selection(html, "capture", points)?;
-    let prepared = prepare(
-        Source::new("text/html", html.to_vec(), "capture"),
-        Policy::default(),
+    let mut source = Source::new("text/html; charset=utf-8", html.to_vec(), "capture");
+    source.observed_url = NetworkRef::parse("https://reader.test/article");
+    source.reference =
+        NetworkRef::parse("https://reader.test/thread").map(openpaper_content::Reference::Thread);
+    let prepared = prepare(source, Policy { byte_limit: 4096 });
+    let acquisition = r#"{
+        "mime": "text/html; charset=utf-8", "provenance": "capture", "byte_limit": 4096,
+        "observed_url": "https://reader.test/article",
+        "reference": {"kind": "thread", "url": "https://reader.test/thread"}
+    }"#;
+    let browser = prepare_browser_revision(html.to_vec(), acquisition)?;
+    let result = browser.capture_dom_selection(points)?;
+    assert_eq!(
+        browser.resolve_dom_selection(&prepared, &result)?,
+        r#"{"Exact":["0","4"]}"#
     );
+    let anchor = QuoteAnchor::restore(prepared.reader(), result.as_bytes())?;
+    assert_eq!(anchor.quote(), "test");
+    assert_eq!(
+        resolve_anchor(&anchor, prepared.reader()),
+        AnchorResolution::Exact(range(0, 4)?)
+    );
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn bridge_rejects_invalid_positions_and_returns_original_selector() -> Result<(), String> {
+    let html = b"<article>test</article>";
+    let points =
+        r#"[{"path":[1,0,0],"text":"test","offset":0},{"path":[1,0,0],"text":"test","offset":4}]"#;
+    let acquisition = r#"{"mime":"text/html","provenance":"capture","byte_limit":2000000}"#;
+    let prepared = prepare_browser_revision(html.to_vec(), acquisition)?;
+    let result = prepared.capture_dom_selection(points)?;
     let anchor = QuoteAnchor::restore(prepared.reader(), result.as_bytes())?;
     assert_eq!(anchor.quote(), "test");
     for invalid in [
@@ -147,15 +244,30 @@ fn bridge_rejects_invalid_positions_and_returns_original_selector() -> Result<()
         &points.replace("[1,0,0]", "[1,1,0]"),
         &points.replace(":4", ":0"),
     ] {
-        assert!(capture_dom_selection(html, "capture", invalid).is_err());
+        assert!(prepared.capture_dom_selection(invalid).is_err());
     }
-    assert!(
-        capture_dom_selection(
-            &vec![0; Policy::default().byte_limit + 1],
-            "capture",
-            points
-        )
-        .is_err()
+    assert!(prepared.resolve_dom_selection(&prepared, "{}").is_err());
+    for invalid in [
+        "!".to_owned(),
+        acquisition.replace('}', r#","observed_url":"invalid"}"#),
+        acquisition.replace(
+            '}',
+            r#","reference":{"kind":"thread","url":"file:///tmp"}}"#,
+        ),
+        acquisition.replace('}', r#","reference":{"kind":"video","url":"invalid"}}"#),
+    ] {
+        assert!(prepare_browser_revision(html.to_vec(), &invalid).is_err());
+    }
+    let video_input = acquisition.replace(
+        '}',
+        r#","reference":{"kind":"video","url":"https://reader.test/video"}}"#,
     );
+    assert!(
+        prepare_browser_revision(html.to_vec(), &video_input)?
+            .capture_dom_selection(points)
+            .is_ok()
+    );
+    let limited = prepare_browser_revision(html.to_vec(), &acquisition.replace("2000000", "1"))?;
+    assert!(limited.capture_dom_selection(points).is_err());
     Ok(())
 }
