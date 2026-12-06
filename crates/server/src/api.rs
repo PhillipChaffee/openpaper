@@ -127,6 +127,7 @@ fn resource(db: &Connection, req: &Request<'_>, p: &auth::Principal) -> Result<R
     match req.method {
         "GET" => {
             p.require("read")?;
+            crate::projection::open_direct(db, p, kind, id)?;
             let data: String = db
                 .query_row(
                     "SELECT body FROM objects WHERE owner=?1 AND kind=?2 AND id=?3",
@@ -142,7 +143,18 @@ fn resource(db: &Connection, req: &Request<'_>, p: &auth::Principal) -> Result<R
             if kind == "libraries" {
                 validate_library_write(db, req, &p.owner, id)?;
             }
+            let projection = crate::projection::open_direct(db, p, kind, id)?;
             change(db, req, &p.owner, kind, id)?;
+            if let Some((item, epoch, library)) = projection {
+                crate::projection::direct(
+                    db,
+                    &p.owner,
+                    &epoch,
+                    library,
+                    item,
+                    req.method == "DELETE",
+                )?;
+            }
             Ok(ok(json!({"id":id})))
         }
         _ => Err(Failure(405)),
@@ -201,7 +213,7 @@ fn capabilities(db: &Connection, owner: &str) -> Result<Reply> {
         [owner],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
-    let value = json!({"version":"v1","server":server,"epoch":epoch,"library":library,"protocol":[1,1],"schema":[1,1],"features":["staged_blobs","ordered_mutations","paged_changes"],"max_bytes":uploads::MAX_BYTES,"retention_floor":0});
+    let value = json!({"version":"v1","server":server,"epoch":epoch,"library":library,"protocol":[1,1],"schema":[1,1],"features":["staged_blobs","ordered_mutations","paged_changes",format!("mutation_frame_bytes={}",openpaper_core::wire::WireMessage::MAX_BYTES),format!("blob_payload_bytes={}",uploads::MAX_BYTES),format!("blob_request_bytes={}",crate::http::MAX_BODY),format!("metadata_request_bytes={}",crate::http::METADATA_BYTES)],"max_bytes":openpaper_core::wire::WireMessage::MAX_BYTES,"retention_floor":0});
     let caps: openpaper_core::wire::CapabilitiesV1 =
         serde_json::from_value(value).map_err(|_| Failure(500))?;
     Ok(ok(json!(caps)))

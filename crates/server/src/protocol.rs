@@ -2,16 +2,12 @@
 use crate::{Failure, Reply, Result, auth::Principal, ok};
 use openpaper_core::{
     ids::PayloadHash,
-    library::LibraryState,
-    wire::{
-        ChangeBatchV1, MutationEnvelopeV1, MutationOutcomeV1, Rejection, TerminalResult,
-        WireMessage, WirePayload,
-    },
+    wire::{ChangeBatchV1, MutationEnvelopeV1, WireMessage, WirePayload},
 };
 use rusqlite::{Connection, OptionalExtension as _, params};
 use serde_json::{Value, json};
 
-fn identity(db: &Connection, p: &Principal) -> Result<(String, String, String)> {
+pub(crate) fn identity(db: &Connection, p: &Principal) -> Result<(String, String, String)> {
     Ok(db.query_row(
         "SELECT id,epoch,(SELECT library FROM accounts WHERE id=?1) FROM service WHERE singleton=1",
         [&p.owner],
@@ -95,33 +91,19 @@ pub(crate) fn mutate(db: &Connection, p: &Principal, prepared: &PreparedMutation
     if reused {
         return Ok(conflict("operation_reused", json!({})));
     }
-    let position = high_water(db, p, &epoch)?
-        .checked_add(1)
-        .ok_or(Failure(500))?;
-    let result = apply(db, p, &epoch, m)?;
-    let effect = matches!(result, TerminalResult::Accepted).then_some(&m.command);
-    let outcome = MutationOutcomeV1 {
-        operation: i.operation,
-        payload_hash: m.payload_hash,
-        result,
-    };
-    let record = json!({"position":position,"effect":effect,"outcome":outcome,"versions":[]});
-    if record.to_string().len() + 1025 > WireMessage::MAX_BYTES {
-        return Err(Failure(413));
+    crate::projection::ensure(db, &p.owner, &epoch, i.destination.library)?;
+    let position = crate::projection::position(db, &p.owner, &epoch)?;
+    let state = crate::projection::state(db, &p.owner, &epoch, i.destination.library)?;
+    let applied = if crate::projection::targets_deleted(db, &p.owner, &epoch, &m.command)? {
+        openpaper_sync::reject_deleted(state, m, position)
+    } else {
+        openpaper_sync::apply_operation(state, m, position)
     }
-    db.execute(
-        "INSERT INTO mutation_changes VALUES (?1,?2,?3,?4,?5)",
-        params![
-            p.owner,
-            epoch,
-            position,
-            i.operation.to_string(),
-            record.to_string()
-        ],
-    )?;
+    .map_err(|_| Failure(500))?;
+    crate::projection::commit(db, &p.owner, &epoch, &applied)?;
     db.execute(
         "INSERT INTO mutation_receipts VALUES (?1,?2,?3,?4,?5,?6)",
-        params![p.owner, epoch, p.device, i.sequence, digest, position],
+        params![p.owner, epoch, p.device, i.sequence, digest, position.get()],
     )?;
     db.execute("INSERT INTO mutation_replicas VALUES (?1,?2,?3,?4,?5) ON CONFLICT(owner,epoch,device) DO UPDATE SET sequence=excluded.sequence",params![p.owner,epoch,p.device,i.incarnation.to_string(),i.sequence])?;
     db.execute(
@@ -129,36 +111,7 @@ pub(crate) fn mutate(db: &Connection, p: &Principal, prepared: &PreparedMutation
         params![p.owner, epoch, p.device, i.sequence.saturating_sub(256)],
     )?;
     account_capacity(db, &p.owner)?;
-    Ok(ok(json!(outcome)))
-}
-
-fn apply(
-    db: &Connection,
-    p: &Principal,
-    epoch: &str,
-    m: &MutationEnvelopeV1,
-) -> Result<TerminalResult> {
-    let image: Option<Vec<u8>> = db
-        .query_row(
-            "SELECT image FROM mutation_state WHERE owner=?1 AND epoch=?2",
-            params![p.owner, epoch],
-            |r| r.get(0),
-        )
-        .optional()?;
-    let library = m.identity.destination.library;
-    let mut state = match image {
-        Some(bytes) => LibraryState::restore(library, &bytes).map_err(|_| Failure(500))?,
-        None => LibraryState::new(library),
-    };
-    match state.apply_confirmed_command(&m.command) {
-        Ok(true) => {}
-        Ok(false) => return Ok(TerminalResult::NoOp),
-        Err(openpaper_core::policy::ContractError::Exhausted) => return Err(Failure(500)),
-        Err(_) => return Ok(TerminalResult::PermanentRejection(Rejection::InvalidState)),
-    }
-    let bytes = state.snapshot().map_err(|_| Failure(413))?;
-    db.execute("INSERT INTO mutation_state VALUES (?1,?2,?3) ON CONFLICT(owner,epoch) DO UPDATE SET image=excluded.image",params![p.owner,epoch,bytes])?;
-    Ok(TerminalResult::Accepted)
+    Ok(ok(json!(applied.change.outcome)))
 }
 
 fn high_water(db: &Connection, p: &Principal, epoch: &str) -> Result<u32> {
@@ -190,6 +143,12 @@ pub(crate) fn pull(db: &Connection, p: &Principal, req: &Value) -> Result<Reply>
         .map_or(Some(64), Value::as_u64)
         .filter(|n| (1..=256).contains(n))
         .ok_or(Failure(400))?;
+    crate::projection::ensure(
+        db,
+        &p.owner,
+        &epoch,
+        library.parse().map_err(|_| Failure(500))?,
+    )?;
     let latest = high_water(db, p, &epoch)?;
     let (position, boundary) = match req.get("cursor") {
         None | Some(Value::Null) => (0, latest),

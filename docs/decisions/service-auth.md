@@ -86,3 +86,26 @@ The first page fixes the high-water mark. Persist each page and its opaque
 cursor in the same local transaction. When a page reaches its high-water mark,
 poll again with that cursor to discover newer changes. Foreground polling
 provides the complete stream, including after a disconnect.
+
+The capability `max_bytes` field is the V1 mutation frame limit. The
+`features` entries `mutation_frame_bytes=N`, `metadata_request_bytes=N`,
+`blob_payload_bytes=N` and `blob_request_bytes=N` advertise exact decimal
+byte limits. Blob payload bytes count decoded data, and request bytes include
+the JSON envelope.
+
+A canonical `item:<uuid>` written to the direct item API also introduces
+that item to the ordered library. Existing canonical items are imported once
+per owner and epoch. An item introduced by a typed Add can be fetched by the
+same ID through the direct API. Direct GET retains the JSON document last
+written by a direct client. The change stream conveys typed organization
+through LibraryCommand. It carries no arbitrary metadata or free-form P08
+identifiers. Direct hard deletion removes the resource. Later typed commands
+for that deleted ID receive a durable rejection.
+
+V1 cannot publish a hard-delete effect. A replica that previously observed the
+item can continue to display it after a successful poll. Poll completion
+therefore certifies only the V1 change history. Direct GET remains authoritative
+for hard deletion and opaque metadata. Preserve unsent work pending a compatible
+reconciliation path. An explicit direct recreation can restore the raw row,
+while the deleted-ID guard still rejects ordered operations for that ID in
+the same epoch.

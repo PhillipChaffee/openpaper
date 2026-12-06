@@ -2857,6 +2857,8 @@ dependencies = [
  "hyper",
  "hyper-util",
  "openpaper-core",
+ "openpaper-storage",
+ "openpaper-sync",
  "rusqlite",
  "schemars 0.8.22",
  "serde_json",
@@ -2880,6 +2882,13 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "uuid",
+]
+
+[[package]]
+name = "openpaper-sync"
+version = "0.1.0"
+dependencies = [
+ "openpaper-core",
 ]
 
 [[package]]

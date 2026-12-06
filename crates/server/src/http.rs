@@ -16,7 +16,8 @@ use tokio::{net::TcpListener, sync::Mutex, task::JoinSet, time::timeout};
 
 const CONNECTIONS: usize = 16;
 const DEADLINE: Duration = Duration::from_secs(30);
-const MAX_BODY: usize = 23 * 1024 * 1024;
+pub(crate) const METADATA_BYTES: usize = 256 * 1024;
+pub(crate) const MAX_BODY: usize = 23 * 1024 * 1024;
 type Database = Arc<Mutex<Connection>>;
 
 fn header<'a>(headers: &'a HeaderMap, key: &str) -> Option<&'a str> {
@@ -42,7 +43,7 @@ fn body_limit(path: &str) -> usize {
     } else if path == "/v1/mutations" {
         openpaper_core::wire::WireMessage::MAX_BYTES
     } else {
-        256 * 1024
+        METADATA_BYTES
     }
 }
 async fn dispatch(

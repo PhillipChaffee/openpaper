@@ -82,4 +82,12 @@ CREATE TABLE IF NOT EXISTS pull_cursors (
 CREATE TRIGGER IF NOT EXISTS version_mutation AFTER INSERT ON mutation_changes BEGIN
  INSERT INTO export_versions VALUES (NEW.owner,1) ON CONFLICT(owner) DO UPDATE SET revision=revision+1;
 END;
+CREATE TABLE IF NOT EXISTS projection_imports (
+ owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+ epoch TEXT NOT NULL, PRIMARY KEY(owner,epoch)
+);
+CREATE TABLE IF NOT EXISTS projection_deletions (
+ owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+ epoch TEXT NOT NULL, item TEXT NOT NULL, PRIMARY KEY(owner,epoch,item)
+);
 COMMIT;

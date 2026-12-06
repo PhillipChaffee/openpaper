@@ -2,6 +2,7 @@
 pub mod api;
 pub mod auth;
 pub mod http;
+pub mod projection;
 pub mod protocol;
 pub mod uploads;
 
