@@ -93,19 +93,34 @@ The capability `max_bytes` field is the V1 mutation frame limit. The
 byte limits. Blob payload bytes count decoded data, and request bytes include
 the JSON envelope.
 
-A canonical `item:<uuid>` written to the direct item API also introduces
-that item to the ordered library. Existing canonical items are imported once
-per owner and epoch. An item introduced by a typed Add can be fetched by the
-same ID through the direct API. Direct GET retains the JSON document last
-written by a direct client. The change stream conveys typed organization
-through LibraryCommand. It carries no arbitrary metadata or free-form P08
-identifiers. Direct hard deletion removes the resource. Later typed commands
-for that deleted ID receive a durable rejection.
+Canonical item keys share existence and order with typed commands. A direct
+replacement preserves its complete JSON, while hard deletion removes the
+item from the order. Recreating the key starts a new generation.
 
-V1 cannot publish a hard-delete effect. A replica that previously observed the
-item can continue to display it after a successful poll. Poll completion
-therefore certifies only the V1 change history. Direct GET remains authoritative
-for hard deletion and opaque metadata. Preserve unsent work pending a compatible
-reconciliation path. An explicit direct recreation can restore the raw row,
-while the deleted-ID guard still rejects ordered operations for that ID in
-the same epoch.
+Capabilities advertise `resource_changes_v2` and `generation_mutations_v2`.
+POST the current epoch, optional cursor and optional limit (1–256) to
+`/v2/changes`. Each owner-scoped fixed-boundary page includes complete puts,
+hard deletes and terminal typed outcomes in commit order. V1 finishes any
+compatible fixed boundary. At the first incompatible record it returns HTTP
+426 with the previous cursor, the recovery endpoint and a null restart cursor.
+
+On recovery, stage V2 pages from the beginning, verify the destination and
+epoch, and atomically activate the new image at the fixed boundary. Keep
+original pending request bytes. If archive payloads exceed the account's
+remaining byte allowance the service rotates the history stream, retains
+the current complete documents, lifecycle boundaries and typed outcomes,
+and directs old cursors to recover from that baseline.
+
+POST to `/v2/mutations` with `frame` containing the original UTF-8 mutation
+frame and `generations` mapping each targeted item key to its observed
+generation. Zero denotes a never-created key. Preserve the whole wrapper on
+retry. A delayed command for a removed generation records a terminal Deleted
+outcome. Generation-free V1 commands targeting a recreated key receive 426.
+
+A native client can commit a generation-bound intent using the generations
+it observed. SQLite stores the original frame and the complete V2 wrapper in
+the same transaction as the local edit. Retry an already-authored V1
+operation through V1 to recover a possible prior receipt. A 426 preserves
+that pending intent for reconciliation. Never attach a newly observed
+generation to a pre-existing offline intent. The capability
+`resource_mutation_request_bytes` is the whole wrapper's transport limit.

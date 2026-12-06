@@ -113,10 +113,15 @@ fn document() -> io::Result<Value> {
             schemars::schema_for!(MutationOutcomeV1),
         ),
         ("ChangeBatchV1", schemars::schema_for!(ChangeBatchV1)),
+        (
+            "ResourcePageV2",
+            schemars::schema_for!(openpaper_core::resource_feed::ResourcePageV2),
+        ),
     ] {
         spec["components"]["schemas"][name] = serde_json::to_value(schema)?;
     }
     for name in [
+        "ResourcePageV2",
         "CapabilitiesV1",
         "MutationEnvelopeV1",
         "MutationOutcomeV1",
@@ -298,7 +303,18 @@ fn protocol_paths(paths: &mut Value) {
         op["responses"]["200"]["content"] = json!({"application/json":{"schema":{"$ref":format!("#/components/schemas/{response}")}}});
         op["responses"]["409"] = json!({"description":"Inspect the error code for epoch, replica, sequence, receipt retention or duplicate-operation recovery."});
         op["responses"]["413"] = json!({"$ref":"#/components/responses/Quota"});
-        paths[format!("/v1/{path}")]["post"] = op;
+        op["responses"]["426"] = json!({"description":"Keep the prior cursor and pending bytes. Recover through /v2/changes."});
+        paths[format!("/v1/{path}")]["post"] = op.clone();
+        if path == "mutations" {
+            op["summary"] =
+                json!("Submit original authored bytes with observed resource generations");
+            op["requestBody"]["content"]["application/json"]["schema"] = json!({"type":"object","required":["frame","generations"],"properties":{"frame":{"type":"string"},"generations":{"type":"object","additionalProperties":{"type":"integer","minimum":0}}}});
+        } else {
+            op["summary"] = json!("Pull exact resources and typed outcomes at a fixed boundary");
+            op["responses"]["200"]["content"]["application/json"]["schema"] =
+                json!({"$ref":"#/components/schemas/ResourcePageV2"});
+        }
+        paths[format!("/v2/{path}")]["post"] = op;
     }
 }
 

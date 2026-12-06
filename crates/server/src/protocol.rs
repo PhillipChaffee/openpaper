@@ -18,9 +18,10 @@ pub(crate) fn identity(db: &Connection, p: &Principal) -> Result<(String, String
 pub(crate) struct PreparedMutation {
     envelope: MutationEnvelopeV1,
     digest: String,
+    generations: Option<std::collections::BTreeMap<String, u32>>,
 }
 
-pub(crate) fn prepare(body: &Value, original: Option<&[u8]>) -> Result<PreparedMutation> {
+pub(crate) fn prepare(body: &Value, original: Option<&[u8]>, v2: bool) -> Result<PreparedMutation> {
     for version in [
         body.get("version"),
         body.pointer("/payload/Mutation/version"),
@@ -36,12 +37,23 @@ pub(crate) fn prepare(body: &Value, original: Option<&[u8]>) -> Result<PreparedM
         encoded = serde_json::to_vec(body).map_err(|_| Failure(400))?;
         &encoded
     };
-    let frame = WireMessage::decode(bytes).map_err(|_| Failure(400))?;
+    let generations = if v2 {
+        Some(serde_json::from_value(body["generations"].clone()).map_err(|_| Failure(400))?)
+    } else {
+        None
+    };
+    let frame_bytes = if v2 {
+        body["frame"].as_str().ok_or(Failure(400))?.as_bytes()
+    } else {
+        bytes
+    };
+    let frame = WireMessage::decode(frame_bytes).map_err(|_| Failure(400))?;
     let WirePayload::Mutation(m) = frame.payload else {
         return Err(Failure(400));
     };
     Ok(PreparedMutation {
         envelope: m,
+        generations,
         digest: PayloadHash::of(bytes).to_string(),
     })
 }
@@ -94,7 +106,10 @@ pub(crate) fn mutate(db: &Connection, p: &Principal, prepared: &PreparedMutation
     crate::projection::ensure(db, &p.owner, &epoch, i.destination.library)?;
     let position = crate::projection::position(db, &p.owner, &epoch)?;
     let state = crate::projection::state(db, &p.owner, &epoch, i.destination.library)?;
-    let applied = if crate::projection::targets_deleted(db, &p.owner, &epoch, &m.command)? {
+    let Some(generation_mismatch) = check_generations(db, &p.owner, &epoch, prepared)? else {
+        return Ok(crate::feed::recovery("generation_required", &Value::Null));
+    };
+    let applied = if generation_mismatch {
         openpaper_sync::reject_deleted(state, m, position)
     } else {
         openpaper_sync::apply_operation(state, m, position)
@@ -165,6 +180,18 @@ pub(crate) fn pull(db: &Connection, p: &Principal, req: &Value) -> Result<Reply>
             )
         }
     };
+    let barrier: Option<u32> = db.query_row(
+        "SELECT barrier FROM resource_streams WHERE owner=?1 AND epoch=?2",
+        params![p.owner, epoch],
+        |r| r.get(0),
+    )?;
+    if barrier.is_some_and(|b| position >= b) {
+        return Ok(crate::feed::recovery(
+            "feed_upgrade_required",
+            &req["cursor"],
+        ));
+    }
+    let boundary = barrier.map_or(boundary, |b| b.min(boundary));
     let mut stmt=db.prepare("SELECT record FROM mutation_changes WHERE owner=?1 AND epoch=?2 AND position>?3 AND position<=?4 ORDER BY position LIMIT ?5")?;
     let rows = stmt.query_map(
         params![
@@ -197,6 +224,43 @@ pub(crate) fn pull(db: &Connection, p: &Principal, req: &Value) -> Result<Reply>
     Ok(ok(json!(batch)))
 }
 
+fn check_generations(
+    db: &Connection,
+    owner: &str,
+    epoch: &str,
+    prepared: &PreparedMutation,
+) -> Result<Option<bool>> {
+    let m = &prepared.envelope;
+    let targets = m.command.target_items();
+    if prepared
+        .generations
+        .as_ref()
+        .is_some_and(|g| g.len() != targets.len())
+    {
+        return Err(Failure(400));
+    }
+    let mut generation_mismatch = false;
+    for item in targets {
+        let key = item.to_string();
+        let (generation, live) =
+            crate::feed::head(db, owner, epoch, "items", &key)?.unwrap_or((0, false));
+        if let Some(expected) = &prepared.generations {
+            let seen = expected.get(&key).ok_or(Failure(400))?;
+            generation_mismatch |= *seen != generation
+                || (!live
+                    && !matches!(
+                        m.command,
+                        openpaper_core::library::LibraryCommand::Add { .. }
+                    ));
+        } else if generation > 1 {
+            return Ok(None);
+        } else {
+            generation_mismatch |= !live && generation != 0;
+        }
+    }
+    Ok(Some(generation_mismatch))
+}
+
 pub(crate) fn account_capacity(db: &Connection, owner: &str) -> Result<()> {
     let bytes:i64=db.query_row("SELECT
         (SELECT coalesce(sum(length(CAST(body AS BLOB))),0) FROM objects WHERE owner=?1) +
@@ -206,5 +270,5 @@ pub(crate) fn account_capacity(db: &Connection, owner: &str) -> Result<()> {
     if bytes > 64 * 1024 * 1024 {
         return Err(Failure(413));
     }
-    Ok(())
+    crate::feed::bound_history(db, owner, 64 * 1024 * 1024 - bytes)
 }

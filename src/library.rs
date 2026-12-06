@@ -403,6 +403,27 @@ impl LibraryState {
         Ok(true)
     }
 
+    /// Removes a direct item generation from the confirmed resource projection.
+    ///
+    /// # Errors
+    /// Rejects optimistic replicas and revision exhaustion.
+    pub fn remove_confirmed_item(&mut self, item: ItemId) -> Result<(), ContractError> {
+        if self.binding.is_some() {
+            return Err(ContractError::InvalidState);
+        }
+        if self.items.contains_key(&item) {
+            let next = self
+                .revision
+                .checked_add(1)
+                .ok_or(ContractError::Exhausted)?;
+            self.items.remove(&item);
+            self.order.retain(|id| *id != item);
+            self.versions
+                .retain(|(target, _), _| target != &crate::wire::FieldTarget::Item(item));
+            self.revision = next;
+        }
+        Ok(())
+    }
     fn edit(&mut self, command: &LibraryCommand) -> Result<(), ContractError> {
         match command {
             LibraryCommand::Add { item } => {
@@ -493,5 +514,21 @@ impl LibraryState {
             }
         }
         Ok(())
+    }
+}
+
+impl LibraryCommand {
+    /// Items whose observed generations bind this mutation to a resource lifetime.
+    #[must_use]
+    pub const fn target_items(&self) -> &[ItemId] {
+        match self {
+            Self::Add { item } | Self::AddTag { item, .. } | Self::RemoveTag { item, .. } => {
+                std::slice::from_ref(item)
+            }
+            Self::Move { items, .. }
+            | Self::SetLifecycle { items, .. }
+            | Self::Reorder { items } => items.as_slice(),
+            Self::CreateFolder { .. } | Self::CreateTag { .. } => &[],
+        }
     }
 }

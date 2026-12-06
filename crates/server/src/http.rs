@@ -40,6 +40,8 @@ async fn database<T: Send + 'static>(
 fn body_limit(path: &str) -> usize {
     if path.starts_with("/v1/blobs/") {
         MAX_BODY
+    } else if path == "/v2/mutations" {
+        4 * openpaper_core::wire::WireMessage::MAX_BYTES
     } else if path == "/v1/mutations" {
         openpaper_core::wire::WireMessage::MAX_BYTES
     } else {

@@ -25,10 +25,12 @@ impl Prepared {
                 auth::recovery_owner(db, req)?;
                 Ok(Self::Recovery(auth::password(&req.body)?))
             }
-            ("POST", "/v1/mutations") => {
+            ("POST", "/v1/mutations" | "/v2/mutations") => {
                 auth::authenticate(db, req, now)?.require("write")?;
                 Ok(Self::Mutation(Box::new(crate::protocol::prepare(
-                    &req.body, bytes,
+                    &req.body,
+                    bytes,
+                    req.path == "/v2/mutations",
                 )?)))
             }
             ("PUT", path) if path.starts_with("/v1/blobs/") => {
@@ -60,7 +62,13 @@ pub(crate) fn route(
             let p = auth::authenticate(db, req, now)?;
             p.require("write")?;
             let (kind, id) = resource_id(req.path)?;
+            let (_, epoch, _) = crate::protocol::identity(db, &p)?;
+            crate::feed::ensure(db, &p.owner, &epoch)?;
+            crate::feed::freeze(db, &p.owner, &epoch, kind, id)?;
             store(db, &p.owner, kind, id, &value)?;
+            crate::feed::resource(db, &p.owner, &epoch, kind, id, true)?;
+            crate::feed::barrier(db, &p.owner, &epoch)?;
+            crate::protocol::account_capacity(db, &p.owner)?;
             return Ok(ok(json!({"id":id})));
         }
         Prepared::Ready => {}
@@ -72,6 +80,7 @@ pub(crate) fn route(
     }
     let p = auth::authenticate(db, req, now)?;
     match (req.method, req.path) {
+        ("POST", "/v2/changes") => crate::feed::pull(db, &p, &req.body),
         ("POST", "/v1/changes") => crate::protocol::pull(db, &p, &req.body),
         ("GET", "/v1/capabilities") => capabilities(db, &p.owner),
         ("GET", "/v1/devices") => {
@@ -127,7 +136,7 @@ fn resource(db: &Connection, req: &Request<'_>, p: &auth::Principal) -> Result<R
     match req.method {
         "GET" => {
             p.require("read")?;
-            crate::projection::open_direct(db, p, kind, id)?;
+            crate::projection::open_direct(db, p, kind, id, true)?;
             let data: String = db
                 .query_row(
                     "SELECT body FROM objects WHERE owner=?1 AND kind=?2 AND id=?3",
@@ -143,8 +152,32 @@ fn resource(db: &Connection, req: &Request<'_>, p: &auth::Principal) -> Result<R
             if kind == "libraries" {
                 validate_library_write(db, req, &p.owner, id)?;
             }
-            let projection = crate::projection::open_direct(db, p, kind, id)?;
-            change(db, req, &p.owner, kind, id)?;
+            let (_, current_epoch, _) = crate::protocol::identity(db, p)?;
+            crate::feed::ensure(db, &p.owner, &current_epoch)?;
+            let bare = kind == "items"
+                && id.parse::<openpaper_core::ids::ItemId>().is_ok()
+                && req.method == "PUT"
+                && req.body == json!({"id":id})
+                && crate::feed::head(db, &p.owner, &current_epoch, kind, id)?.is_none();
+            if !bare {
+                crate::feed::barrier(db, &p.owner, &current_epoch)?;
+            }
+            crate::feed::freeze(db, &p.owner, &current_epoch, kind, id)?;
+            if req.method == "DELETE" {
+                change(db, req, &p.owner, kind, id)?;
+            }
+            let projection = crate::projection::open_direct(db, p, kind, id, false)?;
+            if req.method == "PUT" {
+                change(db, req, &p.owner, kind, id)?;
+            }
+            crate::feed::resource(
+                db,
+                &p.owner,
+                &current_epoch,
+                kind,
+                id,
+                req.method != "DELETE",
+            )?;
             if let Some((item, epoch, library)) = projection {
                 crate::projection::direct(
                     db,
@@ -155,6 +188,7 @@ fn resource(db: &Connection, req: &Request<'_>, p: &auth::Principal) -> Result<R
                     req.method == "DELETE",
                 )?;
             }
+            crate::protocol::account_capacity(db, &p.owner)?;
             Ok(ok(json!({"id":id})))
         }
         _ => Err(Failure(405)),
@@ -205,7 +239,7 @@ fn store(db: &Connection, owner: &str, kind: &str, id: &str, serialized: &str) -
     if changed == 0 {
         return Err(Failure(409));
     }
-    crate::protocol::account_capacity(db, owner)
+    Ok(())
 }
 fn capabilities(db: &Connection, owner: &str) -> Result<Reply> {
     let (server, epoch, library): (String, String, String) = db.query_row(
@@ -213,7 +247,7 @@ fn capabilities(db: &Connection, owner: &str) -> Result<Reply> {
         [owner],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
-    let value = json!({"version":"v1","server":server,"epoch":epoch,"library":library,"protocol":[1,1],"schema":[1,1],"features":["staged_blobs","ordered_mutations","paged_changes",format!("mutation_frame_bytes={}",openpaper_core::wire::WireMessage::MAX_BYTES),format!("blob_payload_bytes={}",uploads::MAX_BYTES),format!("blob_request_bytes={}",crate::http::MAX_BODY),format!("metadata_request_bytes={}",crate::http::METADATA_BYTES)],"max_bytes":openpaper_core::wire::WireMessage::MAX_BYTES,"retention_floor":0});
+    let value = json!({"version":"v1","server":server,"epoch":epoch,"library":library,"protocol":[1,1],"schema":[1,1],"features":["staged_blobs","ordered_mutations","paged_changes","resource_changes_v2","generation_mutations_v2",format!("resource_mutation_request_bytes={}",4*openpaper_core::wire::WireMessage::MAX_BYTES),format!("mutation_frame_bytes={}",openpaper_core::wire::WireMessage::MAX_BYTES),format!("blob_payload_bytes={}",uploads::MAX_BYTES),format!("blob_request_bytes={}",crate::http::MAX_BODY),format!("metadata_request_bytes={}",crate::http::METADATA_BYTES)],"max_bytes":openpaper_core::wire::WireMessage::MAX_BYTES,"retention_floor":0});
     let caps: openpaper_core::wire::CapabilitiesV1 =
         serde_json::from_value(value).map_err(|_| Failure(500))?;
     Ok(ok(json!(caps)))

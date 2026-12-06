@@ -9,5 +9,6 @@ pub mod document;
 pub mod ids;
 pub mod library;
 pub mod policy;
+pub mod resource_feed;
 pub mod wire;
 pub use ids::{ScalarOffset, ScalarRange};

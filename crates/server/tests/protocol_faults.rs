@@ -344,8 +344,15 @@ fn direct_and_typed_item_existence_use_the_same_log() -> Result<(), Box<dyn Erro
         200
     );
     let poll = json!({"epoch":format!("incarnation:{ID}")});
-    let changes = send(&mut db, "/v1/changes", &poll);
-    assert_eq!(changes.body["changes"][0]["effect"]["command"], "Add");
+    assert_eq!(send(&mut db, "/v1/changes", &poll).status, 426);
+    let changes = send(&mut db, "/v2/changes", &poll);
+    assert!(
+        changes.body["events"]
+            .as_array()
+            .ok_or("events absent")?
+            .iter()
+            .any(|event| event["record"]["effect"]["command"] == "Add")
+    );
     let mut edit = frames[3].clone();
     edit["payload"]["Mutation"]["identity"]["sequence"] = json!(1);
     assert_eq!(
@@ -366,6 +373,9 @@ fn capabilities_bound_the_mutation_frame() -> Result<(), Box<dyn Error>> {
     let caps = request(&mut db, "GET", "/v1/capabilities", &Value::Null, TOKEN);
     for feature in [
         "mutation_frame_bytes=1048576",
+        "resource_mutation_request_bytes=4194304",
+        "resource_changes_v2",
+        "generation_mutations_v2",
         "metadata_request_bytes=262144",
         "blob_payload_bytes=16777216",
         "blob_request_bytes=24117248",
@@ -477,6 +487,16 @@ fn retained_rejection_and_cursor_scope() -> Result<(), Box<dyn Error>> {
         request(&mut db, "POST", "/v1/changes", &poll, "other-test").status,
         404
     );
+    let baseline = json!({"epoch":poll["epoch"]});
+    let own = send(&mut db, "/v2/changes", &baseline);
+    let foreign = json!({"epoch":poll["epoch"],"cursor":own.body["cursor"]});
+    assert_eq!(
+        request(&mut db, "POST", "/v2/changes", &foreign, "other-test").status,
+        404
+    );
+    let other = request(&mut db, "POST", "/v2/changes", &baseline, "other-test");
+    assert_eq!(other.body["events"], json!([]));
+    assert_eq!(other.body["destination"]["account"], owner);
     let next_epoch = format!("incarnation:{second}");
     db.execute("UPDATE service SET epoch=?1", [&next_epoch])?;
     assert_eq!(
@@ -501,17 +521,13 @@ fn import_existing_items_once_and_rollback_failed_direct_publication() -> Result
     let mut db = Connection::open(database.path())?;
     initialize(&db)?;
     let poll = json!({"epoch":format!("incarnation:{ID}")});
-    let first = send(&mut db, "/v1/changes", &poll);
-    assert_eq!(
-        first.body["changes"]
-            .as_array()
-            .ok_or("changes absent")?
-            .len(),
-        1
-    );
-    assert_eq!(
-        first.body["changes"][0]["effect"],
-        frames[0]["payload"]["Mutation"]["command"]
+    assert_eq!(send(&mut db, "/v1/changes", &poll).status, 426);
+    let first = send(&mut db, "/v2/changes", &poll);
+    let events = first.body["events"].as_array().ok_or("events absent")?;
+    assert!(
+        events
+            .iter()
+            .any(|event| event["record"]["effect"] == frames[0]["payload"]["Mutation"]["command"])
     );
     assert_eq!(
         request(
@@ -525,7 +541,7 @@ fn import_existing_items_once_and_rollback_failed_direct_publication() -> Result
         json!({"opaque":42})
     );
     initialize(&db)?;
-    assert_eq!(send(&mut db, "/v1/changes", &poll).body, first.body);
+    assert_eq!(send(&mut db, "/v2/changes", &poll).body, first.body);
     let fresh = "item:550e8400-e29b-41d4-a716-000000000008";
     let path = format!("/v1/items/{fresh}");
     db.execute_batch("CREATE TRIGGER interrupt_direct BEFORE INSERT ON mutation_changes BEGIN SELECT RAISE(ABORT,'fault'); END;")?;
@@ -537,13 +553,16 @@ fn import_existing_items_once_and_rollback_failed_direct_publication() -> Result
         request(&mut db, "GET", &path, &Value::Null, TOKEN).status,
         404
     );
-    assert_eq!(send(&mut db, "/v1/changes", &poll).body, first.body);
+    assert_eq!(send(&mut db, "/v2/changes", &poll).body, first.body);
     db.execute_batch("DROP TRIGGER interrupt_direct")?;
     assert_eq!(
         request(&mut db, "PUT", &path, &json!({"html":"untouched"}), TOKEN).status,
         200
     );
-    assert_eq!(send(&mut db, "/v1/changes", &poll).body["high_water"], 2);
+    assert_eq!(
+        send(&mut db, "/v2/changes", &poll).body["high_water"],
+        first.body["high_water"].as_u64().unwrap_or(0) + 2
+    );
     Ok(())
 }
 
@@ -602,3 +621,6 @@ fn replica(id: &openpaper_core::wire::MutationIdentity) -> openpaper_core::wire:
         last_sequence: 0,
     }
 }
+
+#[path = "protocol_faults/resource_feed.rs"]
+mod resource_feed;

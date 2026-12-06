@@ -62,6 +62,11 @@ pub(crate) fn publish(
     }
     if let Some(LibraryCommand::Add { item }) = &record.effect {
         item_row(db, owner, *item)?;
+        if !crate::feed::head(db, owner, epoch, "items", &item.to_string())?
+            .is_some_and(|(_, live)| live)
+        {
+            crate::feed::resource(db, owner, epoch, "items", &item.to_string(), true)?;
+        }
     }
     db.execute(
         "INSERT INTO mutation_changes VALUES (?1,?2,?3,?4,?5)",
@@ -73,7 +78,7 @@ pub(crate) fn publish(
             body
         ],
     )?;
-    Ok(())
+    crate::feed::typed(db, owner, epoch, record.position.get())
 }
 
 pub(crate) fn commit(
@@ -110,9 +115,42 @@ fn introduce(
     Ok(applied.state)
 }
 
+pub(crate) fn repair_legacy_deleted(db: &Connection, owner: &str, epoch: &str) -> Result<()> {
+    let mut q=db.prepare("SELECT d.item,EXISTS(SELECT 1 FROM objects WHERE owner=d.owner AND kind='items' AND id=d.item) FROM projection_deletions d WHERE d.owner=?1 AND d.epoch=?2 ORDER BY d.item")?;
+    let rows = q
+        .query_map(params![owner, epoch], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let library: String =
+        db.query_row("SELECT library FROM accounts WHERE id=?1", [owner], |r| {
+            r.get(0)
+        })?;
+    let mut image = state(db, owner, epoch, library.parse().map_err(|_| Failure(500))?)?;
+    for (id, live) in rows {
+        let item = id.parse().map_err(|_| Failure(500))?;
+        image
+            .remove_confirmed_item(item)
+            .map_err(|_| Failure(500))?;
+        if live {
+            image = introduce(db, owner, epoch, item, image)?;
+        }
+    }
+    save(db, owner, epoch, &image)
+}
+
 /// Imports existing typed IDs once per owner and epoch. The caller holds the
 /// immediate transaction across import, publication and the migration marker.
 pub(crate) fn ensure(db: &Connection, owner: &str, epoch: &str, library: LibraryId) -> Result<()> {
+    import(db, owner, epoch, library)?;
+    crate::protocol::account_capacity(db, owner)
+}
+
+fn import(db: &Connection, owner: &str, epoch: &str, library: LibraryId) -> Result<()> {
+    crate::feed::ensure(db, owner, epoch)?;
     if db.execute(
         "INSERT OR IGNORE INTO projection_imports VALUES (?1,?2)",
         params![owner, epoch],
@@ -123,6 +161,10 @@ pub(crate) fn ensure(db: &Connection, owner: &str, epoch: &str, library: Library
     let mut library_state = state(db, owner, epoch, library)?;
     for item in library_state.order() {
         item_row(db, owner, *item)?;
+        let key = item.to_string();
+        if crate::feed::head(db, owner, epoch, "items", &key)?.is_none() {
+            crate::feed::resource(db, owner, epoch, "items", &key, true)?;
+        }
     }
     let mut query =
         db.prepare("SELECT id FROM objects WHERE owner=?1 AND kind='items' ORDER BY id")?;
@@ -146,6 +188,7 @@ pub(crate) fn open_direct(
     p: &crate::auth::Principal,
     kind: &str,
     id: &str,
+    read: bool,
 ) -> Result<Option<(ItemId, String, LibraryId)>> {
     if kind != "items" {
         return Ok(None);
@@ -157,7 +200,10 @@ pub(crate) fn open_direct(
     let Ok(library) = library.parse() else {
         return Ok(None);
     };
-    ensure(db, &p.owner, &epoch, library)?;
+    import(db, &p.owner, &epoch, library)?;
+    if read {
+        crate::protocol::account_capacity(db, &p.owner)?;
+    }
     Ok(Some((item, epoch, library)))
 }
 
@@ -170,6 +216,11 @@ pub(crate) fn direct(
     deleted: bool,
 ) -> Result<()> {
     if deleted {
+        let mut current = state(db, owner, epoch, library)?;
+        current
+            .remove_confirmed_item(item)
+            .map_err(|_| Failure(500))?;
+        save(db, owner, epoch, &current)?;
         db.execute(
             "INSERT OR IGNORE INTO projection_deletions VALUES (?1,?2,?3)",
             params![owner, epoch, item.to_string()],
@@ -182,33 +233,5 @@ pub(crate) fn direct(
             save(db, owner, epoch, &next)?;
         }
     }
-    crate::protocol::account_capacity(db, owner)
-}
-
-pub(crate) fn targets_deleted(
-    db: &Connection,
-    owner: &str,
-    epoch: &str,
-    cmd: &LibraryCommand,
-) -> Result<bool> {
-    let items = match cmd {
-        LibraryCommand::Add { item }
-        | LibraryCommand::AddTag { item, .. }
-        | LibraryCommand::RemoveTag { item, .. } => std::slice::from_ref(item),
-        LibraryCommand::Move { items, .. }
-        | LibraryCommand::SetLifecycle { items, .. }
-        | LibraryCommand::Reorder { items } => items.as_slice(),
-        LibraryCommand::CreateFolder { .. } | LibraryCommand::CreateTag { .. } => return Ok(false),
-    };
-    let mut q = db.prepare_cached(
-        "SELECT EXISTS(SELECT 1 FROM projection_deletions WHERE owner=?1 AND epoch=?2 AND item=?3)",
-    )?;
-    for item in items {
-        if q.query_row(params![owner, epoch, item.to_string()], |r| {
-            r.get::<_, bool>(0)
-        })? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    Ok(())
 }

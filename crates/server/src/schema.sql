@@ -90,4 +90,25 @@ CREATE TABLE IF NOT EXISTS projection_deletions (
  owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
  epoch TEXT NOT NULL, item TEXT NOT NULL, PRIMARY KEY(owner,epoch,item)
 );
+CREATE TABLE IF NOT EXISTS resource_streams (
+ owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, epoch TEXT NOT NULL,
+ stream TEXT NOT NULL, barrier INTEGER, PRIMARY KEY(owner,epoch)
+);
+CREATE TABLE IF NOT EXISTS resource_events (
+ owner TEXT NOT NULL, epoch TEXT NOT NULL, position INTEGER NOT NULL,
+ action TEXT NOT NULL, kind TEXT, id TEXT, generation INTEGER, body TEXT, typed_position INTEGER,
+ PRIMARY KEY(owner,epoch,position),
+ FOREIGN KEY(owner,epoch) REFERENCES resource_streams(owner,epoch) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS resource_heads (
+ owner TEXT NOT NULL, epoch TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL,
+ generation INTEGER NOT NULL, live INTEGER NOT NULL, position INTEGER NOT NULL,
+ PRIMARY KEY(owner,epoch,kind,id),
+ FOREIGN KEY(owner,epoch) REFERENCES resource_streams(owner,epoch) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS resource_cursors (
+ owner TEXT NOT NULL, epoch TEXT NOT NULL, stream TEXT NOT NULL, position INTEGER NOT NULL, high_water INTEGER NOT NULL,
+ token TEXT NOT NULL UNIQUE, PRIMARY KEY(owner,epoch,stream,position,high_water),
+ FOREIGN KEY(owner,epoch) REFERENCES resource_streams(owner,epoch) ON DELETE CASCADE
+);
 COMMIT;

@@ -466,6 +466,74 @@
           }
         ]
       },
+      "ResourcePageV2": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "description": "Snapshot-bounded page. Start is the previously committed position.",
+        "properties": {
+          "cursor": {
+            "description": "Successor cursor, committed with the page.",
+            "type": "string"
+          },
+          "destination": {
+            "allOf": [
+              {
+                "$ref": "#/x-wire-definitions/ConnectedDestination"
+              }
+            ],
+            "description": "Authenticated service, account and library."
+          },
+          "epoch": {
+            "allOf": [
+              {
+                "$ref": "#/x-wire-definitions/IncarnationId"
+              }
+            ],
+            "description": "Server epoch."
+          },
+          "events": {
+            "description": "Consecutive changes.",
+            "items": {
+              "$ref": "#/x-wire-definitions/ResourceEvent"
+            },
+            "type": "array"
+          },
+          "high_water": {
+            "description": "Inclusive high-water boundary.",
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "start": {
+            "description": "Exclusive start position.",
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "stream": {
+            "description": "Generation of the retained history.",
+            "type": "string"
+          },
+          "version": {
+            "description": "Format version, exactly two.",
+            "format": "uint8",
+            "minimum": 0.0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cursor",
+          "destination",
+          "epoch",
+          "events",
+          "high_water",
+          "start",
+          "stream",
+          "version"
+        ],
+        "title": "ResourcePageV2",
+        "type": "object"
+      },
       "UnsupportedVersion": {
         "allOf": [
           {
@@ -1034,7 +1102,7 @@
             "$ref": "#/components/responses/Quota"
           },
           "426": {
-            "$ref": "#/components/responses/UnsupportedVersion"
+            "description": "Keep the prior cursor and pending bytes. Recover through /v2/changes."
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
@@ -1721,7 +1789,7 @@
             "$ref": "#/components/responses/Quota"
           },
           "426": {
-            "$ref": "#/components/responses/UnsupportedVersion"
+            "description": "Keep the prior cursor and pending bytes. Recover through /v2/changes."
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
@@ -2105,6 +2173,150 @@
         },
         "security": [],
         "summary": "Redeem one public-client authorization code"
+      }
+    },
+    "/v2/changes": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          },
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "description": "Pull request with current epoch, optional cursor and limit",
+                "properties": {
+                  "cursor": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "epoch": {
+                    "type": "string"
+                  },
+                  "limit": {
+                    "maximum": 256,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "epoch"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResourcePageV2"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "409": {
+            "description": "Inspect the error code for epoch, replica, sequence, receipt retention or duplicate-operation recovery."
+          },
+          "413": {
+            "$ref": "#/components/responses/Quota"
+          },
+          "426": {
+            "description": "Keep the prior cursor and pending bytes. Recover through /v2/changes."
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Pull exact resources and typed outcomes at a fixed boundary",
+        "x-required-scope": "read"
+      }
+    },
+    "/v2/mutations": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          },
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "frame": {
+                    "type": "string"
+                  },
+                  "generations": {
+                    "additionalProperties": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "frame",
+                  "generations"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MutationOutcomeV1"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "409": {
+            "description": "Inspect the error code for epoch, replica, sequence, receipt retention or duplicate-operation recovery."
+          },
+          "413": {
+            "$ref": "#/components/responses/Quota"
+          },
+          "426": {
+            "description": "Keep the prior cursor and pending bytes. Recover through /v2/changes."
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Submit original authored bytes with observed resource generations",
+        "x-required-scope": "write"
       }
     }
   },
@@ -2811,6 +3023,118 @@
           "type": "string"
         }
       ]
+    },
+    "ResourceEvent": {
+      "description": "One event in the combined resource and mutation order.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Complete replacement of the named generation.",
+          "properties": {
+            "action": {
+              "enum": [
+                "put"
+              ],
+              "type": "string"
+            },
+            "body": {
+              "description": "Complete JSON value."
+            },
+            "generation": {
+              "description": "Creation generation, starting at one.",
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "id": {
+              "description": "Exact external identifier.",
+              "type": "string"
+            },
+            "kind": {
+              "description": "Direct endpoint collection.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "body",
+            "generation",
+            "id",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Hard removal of the named generation.",
+          "properties": {
+            "action": {
+              "enum": [
+                "delete"
+              ],
+              "type": "string"
+            },
+            "generation": {
+              "description": "Generation removed.",
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "id": {
+              "description": "Exact external identifier.",
+              "type": "string"
+            },
+            "kind": {
+              "description": "Direct endpoint collection.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "generation",
+            "id",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Terminal mutation outcome and confirmed effect.",
+          "properties": {
+            "action": {
+              "enum": [
+                "typed"
+              ],
+              "type": "string"
+            },
+            "record": {
+              "allOf": [
+                {
+                  "$ref": "#/x-wire-definitions/ChangeRecord"
+                }
+              ],
+              "description": "Frozen V1 record committed by the service."
+            }
+          },
+          "required": [
+            "action",
+            "record"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
+        "position": {
+          "description": "Contiguous position in this feed.",
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "position"
+      ],
+      "type": "object"
     },
     "RevisionId": {
       "pattern": "^[0-9a-f]{64}$",
