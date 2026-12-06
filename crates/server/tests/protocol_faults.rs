@@ -627,3 +627,6 @@ mod resource_feed;
 
 #[path = "protocol_faults/native_authoring.rs"]
 mod native_authoring;
+
+#[path = "protocol_faults/sqlite_faults.rs"]
+mod sqlite_faults;

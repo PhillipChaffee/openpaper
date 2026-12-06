@@ -164,11 +164,15 @@ fn full_database_rolls_back_capture_and_remains_retryable() -> Result<(), Box<dy
 }
 fn inventory(db: &Connection) -> Result<String, StoreError> {
     Ok(db.query_row(
-        "SELECT printf('%d/%d/%d/%d/%d/%d/%d/%d',
+        "SELECT printf('%d/%d/%d/%d/%d/%d/%d/%d/%d/%d/%d/%d/%d/%d/%d/%d',
             (SELECT count(*) FROM bindings),(SELECT total(sequence) FROM bindings),
             (SELECT count(*) FROM commands),(SELECT total(pending) FROM commands),
             (SELECT count(*) FROM captures),(SELECT count(*) FROM capture_blobs),
-            (SELECT total(revision) FROM optimistic),(SELECT total(position) FROM cursors))",
+            (SELECT total(revision) FROM optimistic),(SELECT total(position) FROM cursors),
+            (SELECT count(*) FROM resource_requests),(SELECT count(*) FROM resource_documents),
+            (SELECT count(*) FROM resource_checkpoints),(SELECT count(*) FROM resource_outcomes),
+            (SELECT count(*) FROM resource_images),(SELECT count(*) FROM resource_active),
+            (SELECT count(*) FROM resource_outbox_projections),(SELECT count(*) FROM resource_retired))",
         [],
         |row| row.get(0),
     )?)
@@ -347,3 +351,5 @@ fn stale_prepared_edit_cannot_overwrite_another_native_host() -> Result<(), Box<
 mod capture_pages;
 
 mod local_cas;
+
+mod resource_faults;
