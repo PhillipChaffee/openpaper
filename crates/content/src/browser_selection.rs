@@ -54,6 +54,10 @@ fn network_ref(url: &str) -> Result<NetworkRef, String> {
     NetworkRef::parse(url).ok_or_else(|| "Invalid acquisition URL".into())
 }
 
+fn json_result<T>(result: serde_json::Result<T>) -> Result<T, String> {
+    result.map_err(|error| error.to_string())
+}
+
 /// Prepares the immutable reader revision used for browser selection capture.
 ///
 /// Acquisition JSON contains `mime`, `provenance`, and `byte_limit`, along with optional
@@ -67,7 +71,7 @@ pub fn prepare_browser_revision(
     bytes: Vec<u8>,
     acquisition: &str,
 ) -> Result<PreparedRevision, String> {
-    let acquisition: Acquisition = serde_json::from_str(acquisition).map_err(|e| e.to_string())?;
+    let acquisition: Acquisition = json_result(serde_json::from_str(acquisition))?;
     let mut source = Source::new(&acquisition.mime, bytes, &acquisition.provenance);
     source.observed_url = acquisition
         .observed_url
@@ -98,13 +102,12 @@ impl PreparedRevision {
     /// Rejects invalid JSON, absent source maps, stale or ambiguous paths, split surrogate
     /// pairs and empty selections.
     pub fn capture_dom_selection(&self, endpoints: &str) -> Result<String, String> {
-        let [start, end]: [Endpoint<'_>; 2] =
-            serde_json::from_str(endpoints).map_err(|e| e.to_string())?;
+        let [start, end]: [Endpoint<'_>; 2] = json_result(serde_json::from_str(endpoints))?;
         let root = self.root_path.as_deref().ok_or("Missing captured root")?;
         let range = map_dom_range(self, start.point(root)?, end.point(root)?)
             .map_err(|_| "Unresolved source range")?;
         let anchor = QuoteAnchor::capture(self.reader(), range).ok_or("Empty source range")?;
-        serde_json::to_string(&anchor).map_err(|e| e.to_string())
+        json_result(serde_json::to_string(&anchor))
     }
 
     /// Checks a JSON selector against its original revision and resolves it on this revision.
@@ -115,6 +118,7 @@ impl PreparedRevision {
     /// Rejects malformed selectors and selectors that disagree with their original revision.
     pub fn resolve_dom_selection(&self, original: &Self, selector: &str) -> Result<String, String> {
         let anchor = QuoteAnchor::restore(original.reader(), selector.as_bytes())?;
-        serde_json::to_string(&resolve_anchor(&anchor, self.reader())).map_err(|e| e.to_string())
+        let resolution = resolve_anchor(&anchor, self.reader());
+        json_result(serde_json::to_string(&resolution))
     }
 }
