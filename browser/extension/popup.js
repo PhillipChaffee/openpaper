@@ -7,26 +7,36 @@ const buttons = [...document.querySelectorAll("button")];
 try {
   const { db, library } = await openLibrary();
   const show = async (requested) => {
-    const receipts = (await replay(db)).map(
+    const pending = [];
+    const receipts = (await replay(db, (id) => pending.push(id))).map(
       (bytes) => JSON.parse(new TextDecoder().decode(bytes)).payload.Receipt,
     );
-    const receipt = requested
-      ? receipts.find((value) => value.capture === requested)
-      : receipts.at(-1);
+    const history = document.createDocumentFragment();
+    for (const receipt of receipts) {
+      const entry = document.createElement("li");
+      entry.textContent = receipt.item + " · " + receipt.destination.Local;
+      history.append(entry);
+    }
+    document.querySelector("#receipts").replaceChildren(history);
+    const receipt = receipts.find((value) => value.capture === requested);
     output.textContent = receipt
       ? "Saved in extension library " +
         receipt.destination.Local +
         " · " +
         receipt.item
       : "Destination " + library;
+    if (pending.length)
+      output.textContent += " · Queued for retry: " + pending.join(", ");
   };
   const save = async (collect) => {
     buttons.forEach((button) => {
       button.disabled = true;
     });
     try {
-      const file = document.querySelector("#attachment").files[0];
+      const picker = document.querySelector("#attachment");
+      const file = picker.files[0];
       const id = await stagePage(db, library, { ...(await collect()), file });
+      if (picker.files[0] === file) picker.value = "";
       output.textContent = "Queued in extension storage";
       await show(id);
     } catch (error) {

@@ -1,4 +1,5 @@
 // Exercise the packaged capture modules on a loopback origin without extension privileges.
+import { verifyPopup } from "./popup.mjs";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -30,6 +31,11 @@ const server = createServer(async (req, res) => {
   if (!name) {
     res.setHeader("Content-Type", "text/html;charset=utf-8");
     res.end(fixture);
+    return;
+  }
+  if (name === "popup.html") {
+    res.setHeader("Content-Type", "text/html;charset=utf-8");
+    res.end(await readFile(new URL(name, app)));
     return;
   }
   if (!/^[a-z_-]+\.(?:js|wasm)$/.test(name)) {
@@ -77,6 +83,19 @@ try {
     { quote: "Public text 😀", range: ["0", "13"] },
   ]);
   assert.equal(saved.source.url, new URL("/", url).href);
+  assert.equal(
+    await page.evaluate(async () => {
+      const { readActivePage } = await import("./extension-page.js");
+      document.designMode = "on";
+      try {
+        readActivePage();
+        return false;
+      } catch (error) {
+        return error.message.includes("Editable document");
+      }
+    }),
+    true,
+  );
   let previous;
   for (let restart = 0; restart < 2; restart++) {
     await context.close();
@@ -94,10 +113,11 @@ try {
     if (previous) assert.deepEqual(receipt, previous);
     previous = receipt;
   }
+  await verifyPopup(page, url, previous);
   console.log(
     "Chromium",
     context.browser().version(),
-    "packaged modules: visible-text capture and receipt across two browser restarts",
+    "packaged modules: capture across two restarts, editable-document exclusion, popup recovery, receipt history and attachment lifecycle",
   );
 } finally {
   await context?.close();

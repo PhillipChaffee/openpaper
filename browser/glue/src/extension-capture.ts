@@ -9,6 +9,7 @@ import { capture } from "./web";
 
 const queue = ["extension-outbox"];
 const chunkSize = 65536;
+const maxWireLength = 0xffff_ffff;
 type Draft = {
   destination: { Local: string };
   begin: Uint8Array;
@@ -86,6 +87,8 @@ export async function stagePage(
   const { text, file } = page;
   const selections = structuredClone(page.selections ?? []);
   const blob = new Blob([text ?? url.href], { type: "text/plain" });
+  if (blob.size > maxWireLength || (file && file.size > maxWireLength))
+    throw new RangeError("Source exceeds the V1 capture length limit");
   const primary = await describe(blob);
   const attachment = file ? await describe(file) : undefined;
   const manifest: Wire["CaptureEnvelopeV1"] = {
@@ -119,11 +122,37 @@ export async function stagePage(
 }
 
 /**
+ * Publish one pending draft or recover its persisted acknowledgement.
+ * @param db - Extension-owned database.
+ * @param id - Capture key from the outbox.
+ * @returns Immutable named receipt bytes.
+ */
+async function resumePage(db: IDBDatabase, id: string) {
+  const scope = [...queue, id];
+  const { generation, values } = await readCheckpoint(db, scope, ["pending"]);
+  const pending = values[0] as Draft | Uint8Array;
+  if (pending instanceof Uint8Array) {
+    return pending;
+  }
+  const intake = await capture(db, pending);
+  if (!intake.receipt) throw new Error("Local library receipt missing");
+  await commitRows(db, scope, {
+    expected: generation,
+    rows: [["pending", intake.receipt]],
+  });
+  return intake.receipt;
+}
+
+/**
  * Replay staged captures against the destination recorded before publication.
  * @param db - Extension-owned database.
+ * @param failed - Reports a request that remains pending for a later retry.
  * @returns The named receipts available after replay.
  */
-export async function resumePages(db: IDBDatabase) {
+export async function resumePages(
+  db: IDBDatabase,
+  failed?: (id: string, error: unknown) => void,
+) {
   const keys = await new Promise<IDBValidKey[]>((resolve, reject) => {
     const transaction = db.transaction("rows");
     const read = transaction
@@ -144,20 +173,11 @@ export async function resumePages(db: IDBDatabase) {
       key[2] !== "pending"
     )
       continue;
-    const scope = [...queue, key[1]];
-    const { generation, values } = await readCheckpoint(db, scope, ["pending"]);
-    const pending = values[0] as Draft | Uint8Array;
-    if (pending instanceof Uint8Array) {
-      receipts.push(pending);
-      continue;
+    try {
+      receipts.push(await resumePage(db, key[1]));
+    } catch (error) {
+      failed?.(key[1], error);
     }
-    const intake = await capture(db, pending);
-    if (!intake.receipt) throw new Error("Local library receipt missing");
-    await commitRows(db, scope, {
-      expected: generation,
-      rows: [["pending", intake.receipt]],
-    });
-    receipts.push(intake.receipt);
   }
   return receipts;
 }

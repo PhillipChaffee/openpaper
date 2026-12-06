@@ -46,3 +46,8 @@ it("reads visible prose and maps UTF-16 selections to Unicode scalar offsets", (
   vi.stubGlobal("window", { getSelection: () => null });
   expect(readActivePage().selections).toEqual([]);
 });
+
+it("rejects document-wide editing before traversing text or its selection", () => {
+  vi.stubGlobal("document", { designMode: "on" });
+  expect(readActivePage).toThrow("Editable document");
+});

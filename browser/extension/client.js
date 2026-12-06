@@ -3,9 +3,9 @@ import { initializeStore } from "./web.js";
 
 import { resumePages } from "./extension-capture.js";
 
-export function replay(db) {
+export function replay(db, failed) {
   return navigator.locks.request("openpaper-extension-replay", () =>
-    resumePages(db),
+    resumePages(db, failed),
   );
 }
 

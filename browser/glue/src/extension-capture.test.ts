@@ -2,7 +2,7 @@ import "fake-indexeddb/auto";
 import { expect, it } from "vitest";
 import { browserStoreBinary } from "../../../tests/platform/web-offline/wasm.mjs";
 import { resumePages, stagePage } from "./extension-capture";
-import { openStore, readRow } from "./storage";
+import { commitRows, openStore, readRow } from "./storage";
 import { capture, initializeStore } from "./web";
 
 await initializeStore({ module_or_path: browserStoreBinary() });
@@ -117,5 +117,54 @@ it("rejects an unreadable selected attachment before publishing a draft", async 
     stagePage(db, library, { url: address, file: new Revoked(["private"]) }),
   ).rejects.toThrow("Revoked");
   expect(await resumePages(db)).toEqual([]);
+  db.close();
+});
+
+it("rejects a file that cannot fit a V1 descriptor before reading any source bytes", async () => {
+  class TooLarge extends Blob {
+    override get size() {
+      return 0x1_0000_0000;
+    }
+    override slice(): Blob {
+      throw new Error("Unexpected read");
+    }
+  }
+  const db = await open("oversized");
+  await expect(
+    stagePage(db, library, { url: address, file: new TooLarge() }),
+  ).rejects.toThrow("length limit");
+  expect(await resumePages(db)).toEqual([]);
+  db.close();
+});
+
+it("keeps retry failures separate from previously confirmed and newly staged receipts", async () => {
+  const db = await open("independent-replay");
+  const old = await stagePage(db, library, { url: address });
+  const [original] = await resumePages(db);
+  const broken = "capture:00000000-0000-0000-0000-000000000001";
+  await commitRows(db, ["extension-outbox", broken], {
+    expected: 0,
+    rows: [
+      ["pending", { begin: new Uint8Array(), destination: { Local: library } }],
+    ],
+  });
+  const fresh = await stagePage(db, library, { url: address });
+  for (let run = 0; run < 2; run++) {
+    const failed: string[] = [];
+    const receipts = await resumePages(db, (id) => {
+      failed.push(id);
+    });
+    expect(failed).toEqual([broken]);
+    expect(receipts).toContainEqual(original);
+    const ids = receipts.map(
+      (bytes) =>
+        (
+          JSON.parse(new TextDecoder().decode(bytes)) as {
+            payload: { Receipt: { capture: string } };
+          }
+        ).payload.Receipt.capture,
+    );
+    expect(ids.sort()).toEqual([old, fresh].sort());
+  }
   db.close();
 });

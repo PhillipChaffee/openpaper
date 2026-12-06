@@ -4,6 +4,8 @@
  * @returns Captured top-frame source and its selections.
  */
 export function readActivePage() {
+  if (document.designMode === "on")
+    throw new Error("Editable document: use Save URL.");
   const url = location.origin + location.pathname;
   const root = document.querySelector("article, main") ?? document.body;
   const selection = window.getSelection();
