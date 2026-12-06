@@ -101,6 +101,7 @@ pub(crate) fn mutate(db: &Connection, p: &Principal, bytes: &[u8]) -> Result<Rep
         "DELETE FROM mutation_receipts WHERE owner=?1 AND epoch=?2 AND device=?3 AND sequence<=?4",
         params![p.owner, epoch, p.device, i.sequence.saturating_sub(256)],
     )?;
+    account_capacity(db, &p.owner)?;
     Ok(ok(json!(outcome)))
 }
 
@@ -208,4 +209,16 @@ pub(crate) fn pull(db: &Connection, p: &Principal, req: &Value) -> Result<Reply>
     let token:String=db.query_row("INSERT INTO pull_cursors VALUES (?1,?2,?3,?4,?5) ON CONFLICT(owner,epoch,position,high_water) DO UPDATE SET position=excluded.position RETURNING token",params![p.owner,epoch,next,boundary,uuid::Uuid::new_v4().to_string()],|r|r.get(0))?;
     let batch:ChangeBatchV1=serde_json::from_value(json!({"version":"v1","library":library,"epoch":epoch,"cursor":token,"high_water":boundary,"changes":changes})).map_err(|_|Failure(500))?;
     Ok(ok(json!(batch)))
+}
+
+pub(crate) fn account_capacity(db: &Connection, owner: &str) -> Result<()> {
+    let bytes:i64=db.query_row("SELECT
+        (SELECT coalesce(sum(length(CAST(body AS BLOB))),0) FROM objects WHERE owner=?1) +
+        (SELECT coalesce(sum(length(image)),0) FROM mutation_state WHERE owner=?1) +
+        (SELECT coalesce(sum(length(CAST(record AS BLOB))),0) FROM mutation_changes WHERE owner=?1)",
+        [owner], |r|r.get(0))?;
+    if bytes > 64 * 1024 * 1024 {
+        return Err(Failure(413));
+    }
+    Ok(())
 }

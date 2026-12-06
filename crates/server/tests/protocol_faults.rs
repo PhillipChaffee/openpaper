@@ -142,7 +142,7 @@ fn concurrent_duplicate_workers_converge_after_reopen() -> Result<(), Box<dyn Er
         Ok::<_, Box<dyn Error>>(())
     })?;
     let mut db = Connection::open(path.path())?;
-    let mut seed = 0x19660513u32;
+    let mut seed = 0x1966_0513_u32;
     for _ in 0..48 {
         seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         let index = usize::try_from(seed >> 28)? % frames.len();
@@ -185,5 +185,51 @@ fn compacted_receipts_preserve_watermark_and_changes() -> Result<(), Box<dyn Err
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
     assert_eq!(counts, (256, 258));
+    Ok(())
+}
+
+#[test]
+fn wrong_destination_replica_or_epoch_never_advances() -> Result<(), Box<dyn Error>> {
+    let mut db = Connection::open_in_memory()?;
+    let frames = fixture(&db)?;
+    let mut wrong = frames[0].clone();
+    wrong["payload"]["Mutation"]["identity"]["destination"]["account"] =
+        json!("account:550e8400-e29b-41d4-a716-000000000099");
+    assert_eq!(send(&mut db, "/v1/mutations", &wrong).status, 403);
+    let mut wrong = frames[0].clone();
+    wrong["payload"]["Mutation"]["identity"]["epoch"] =
+        json!("incarnation:550e8400-e29b-41d4-a716-000000000099");
+    assert_eq!(
+        send(&mut db, "/v1/mutations", &wrong).body["current_epoch"],
+        format!("incarnation:{ID}")
+    );
+    assert_eq!(send(&mut db, "/v1/mutations", &frames[0]).status, 200);
+    let mut wrong = frames[1].clone();
+    wrong["payload"]["Mutation"]["identity"]["incarnation"] =
+        json!("incarnation:550e8400-e29b-41d4-a716-000000000099");
+    assert_eq!(
+        send(&mut db, "/v1/mutations", &wrong).body["error"],
+        "incarnation_mismatch"
+    );
+    wrong = frames[1].clone();
+    wrong["payload"]["Mutation"]["identity"]["operation"] =
+        frames[0]["payload"]["Mutation"]["identity"]["operation"].clone();
+    assert_eq!(
+        send(&mut db, "/v1/mutations", &wrong).body["error"],
+        "operation_reused"
+    );
+    let req = json!({"epoch":format!("incarnation:{ID}"),"cursor":"unknown"});
+    assert_eq!(send(&mut db, "/v1/changes", &req).status, 404);
+    assert_eq!(
+        send(
+            &mut db,
+            "/v1/changes",
+            &json!({"epoch":format!("incarnation:{ID}"),"limit":0})
+        )
+        .status,
+        400
+    );
+    assert_eq!(send(&mut db, "/v1/changes", &Value::Null).status, 409);
+    assert_eq!(send(&mut db, "/v1/mutations", &frames[1]).status, 200);
     Ok(())
 }

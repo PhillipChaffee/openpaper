@@ -36,6 +36,15 @@ async fn database<T: Send + 'static>(
         .await
         .map_err(|_| Failure(500))
 }
+fn body_limit(path: &str) -> usize {
+    if path.starts_with("/v1/blobs/") {
+        MAX_BODY
+    } else if path == "/v1/mutations" {
+        openpaper_core::wire::WireMessage::MAX_BYTES
+    } else {
+        256 * 1024
+    }
+}
 async fn dispatch(
     db: Database,
     incoming: HttpRequest<Incoming>,
@@ -47,13 +56,7 @@ async fn dispatch(
     let route = parts.uri.to_string();
     let admission_peer = peer.clone();
     let now = database(&db, move |db| admit(db, &admission_peer, &route)).await??;
-    let limit = if parts.uri.path().starts_with("/v1/blobs/") {
-        MAX_BODY
-    } else if parts.uri.path() == "/v1/mutations" {
-        openpaper_core::wire::WireMessage::MAX_BYTES
-    } else {
-        256 * 1024
-    };
+    let limit = body_limit(parts.uri.path());
     if header(&parts.headers, "content-length")
         .and_then(|v| v.parse::<usize>().ok())
         .is_some_and(|len| len > limit)

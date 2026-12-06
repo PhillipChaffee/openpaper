@@ -168,12 +168,6 @@ fn change(db: &Connection, req: &Request<'_>, owner: &str, kind: &str, id: &str)
     Ok(())
 }
 fn store(db: &Connection, owner: &str, kind: &str, id: &str, serialized: &str) -> Result<()> {
-    let other_bytes:i64=db.query_row("SELECT COALESCE(SUM(length(CAST(body AS BLOB))),0) FROM objects WHERE owner=?1 AND (kind!=?2 OR id!=?3)",params![owner,kind,id],|r|r.get(0))?;
-    if other_bytes.saturating_add(i64::try_from(serialized.len()).map_err(|_| Failure(413))?)
-        > 64 * 1024 * 1024
-    {
-        return Err(Failure(413));
-    }
     let changed=db.execute(
         "INSERT INTO objects VALUES (?1,?2,?3,?4) ON CONFLICT(owner,kind,id)
          DO UPDATE SET body=excluded.body WHERE excluded.kind!='blobs' OR excluded.body=objects.body",
@@ -182,7 +176,7 @@ fn store(db: &Connection, owner: &str, kind: &str, id: &str, serialized: &str) -
     if changed == 0 {
         return Err(Failure(409));
     }
-    Ok(())
+    crate::protocol::account_capacity(db, owner)
 }
 fn capabilities(db: &Connection, owner: &str) -> Result<Reply> {
     let (server, epoch, library): (String, String, String) = db.query_row(

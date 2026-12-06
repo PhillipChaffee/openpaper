@@ -2,7 +2,7 @@
 pub mod api;
 pub mod auth;
 pub mod http;
-mod protocol;
+pub mod protocol;
 pub mod uploads;
 
 use rusqlite::{Connection, Transaction, TransactionBehavior};

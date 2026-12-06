@@ -233,6 +233,16 @@ fn paths() -> Value {
         paths[format!("/v1/{path}")][method] = op;
     }
     resources(&mut paths);
+    protocol_paths(&mut paths);
+    for (path, methods) in paths.as_object_mut().into_iter().flatten() {
+        if path.contains("{id}") {
+            methods["parameters"] = json!([{"name":"id","in":"path","required":true,"schema":{"type":"string","maxLength":128}}]);
+        }
+    }
+    paths
+}
+
+fn protocol_paths(paths: &mut Value) {
     for (path, scope, summary, request, response) in [
         (
             "mutations",
@@ -265,12 +275,6 @@ fn paths() -> Value {
         op["responses"]["413"] = json!({"$ref":"#/components/responses/Quota"});
         paths[format!("/v1/{path}")]["post"] = op;
     }
-    for (path, methods) in paths.as_object_mut().into_iter().flatten() {
-        if path.contains("{id}") {
-            methods["parameters"] = json!([{"name":"id","in":"path","required":true,"schema":{"type":"string","maxLength":128}}]);
-        }
-    }
-    paths
 }
 
 #[test]
