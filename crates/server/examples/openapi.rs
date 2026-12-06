@@ -308,7 +308,7 @@ fn protocol_paths(paths: &mut Value) {
         if path == "mutations" {
             op["summary"] =
                 json!("Submit original authored bytes with observed resource generations");
-            op["requestBody"]["content"]["application/json"]["schema"] = json!({"type":"object","required":["frame","generations"],"properties":{"frame":{"type":"string"},"generations":{"type":"object","additionalProperties":{"type":"integer","minimum":0}}}});
+            op["requestBody"]["content"]["application/json"]["schema"] = json!({"type":"object","required":["frame","generations"],"properties":{"frame":{"type":"string"},"generations":{"type":"object","additionalProperties":{"type":"integer","minimum":0}},"recreate":{"type":"boolean","default":false,"description":"An Add explicitly targeting an observed deleted generation."}}});
         } else {
             op["summary"] = json!("Pull exact resources and typed outcomes at a fixed boundary");
             op["responses"]["200"]["content"]["application/json"]["schema"] =

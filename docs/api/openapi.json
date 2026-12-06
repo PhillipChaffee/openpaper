@@ -2276,6 +2276,11 @@
                       "type": "integer"
                     },
                     "type": "object"
+                  },
+                  "recreate": {
+                    "default": false,
+                    "description": "An Add explicitly targeting an observed deleted generation.",
+                    "type": "boolean"
                   }
                 },
                 "required": [

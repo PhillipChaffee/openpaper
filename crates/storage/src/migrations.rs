@@ -35,6 +35,7 @@ pub(super) fn open(connection: &mut Connection) -> Result<(), StoreError> {
     }
     tx.execute_batch("CREATE INDEX IF NOT EXISTS captures_by_library ON captures(library)")?;
     tx.execute_batch(include_str!("../migrations/resource_feed.sql"))?;
+    super::resource_overlay::upgrade(&tx)?;
     tx.commit()?;
     Ok(())
 }

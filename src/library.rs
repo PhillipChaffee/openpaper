@@ -119,7 +119,7 @@ impl CommandReceipt {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Item {
     lifecycle: Lifecycle,
     folder: Option<FolderId>,
@@ -400,6 +400,35 @@ impl LibraryState {
             return Ok(false);
         }
         self.apply(command, None)?;
+        Ok(true)
+    }
+
+    /// Installs the confirmed state plus applicable local intents in the
+    /// authoring image. Keeps the owning binding, sequence and authored receipts.
+    ///
+    /// # Errors
+    /// Rejects a foreign base, a bound projection source or revision exhaustion.
+    pub fn adopt_resource_projection(&mut self, mut image: Self) -> Result<bool, ContractError> {
+        if self.library != image.library || self.binding.is_none() || image.binding.is_some() {
+            return Err(ContractError::ForeignLibrary);
+        }
+        if self.items == image.items
+            && self.folders == image.folders
+            && self.tags == image.tags
+            && self.spent_memberships == image.spent_memberships
+            && self.order == image.order
+            && self.versions == image.versions
+        {
+            return Ok(false);
+        }
+        image.revision = self
+            .revision
+            .checked_add(1)
+            .ok_or(ContractError::Exhausted)?;
+        image.binding = self.binding.take();
+        image.operations = std::mem::take(&mut self.operations);
+        image.external_receipts = self.external_receipts;
+        *self = image;
         Ok(true)
     }
 

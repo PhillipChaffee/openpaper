@@ -22,6 +22,40 @@ impl Store {
         identity: openpaper_core::wire::MutationIdentity,
         generations: std::collections::BTreeMap<String, u32>,
     ) -> Result<openpaper_core::library::CommandReceipt, StoreError> {
+        self.commit_generation_intent(owner, command, identity, generations, false)
+    }
+
+    /// Recreates a key after the caller observed its specific tombstone.
+    ///
+    /// # Errors
+    /// Rejects a missing or changed local tombstone, foreign binding or altered retry.
+    pub fn recreate_resource_item(
+        &self,
+        owner: ReplicaBinding,
+        item: openpaper_core::ids::ItemId,
+        identity: openpaper_core::wire::MutationIdentity,
+        observed: u32,
+    ) -> Result<openpaper_core::library::CommandReceipt, StoreError> {
+        if observed == 0 {
+            return Err(ContractError::InvalidState.into());
+        }
+        self.commit_generation_intent(
+            owner,
+            openpaper_core::library::LibraryCommand::Add { item },
+            identity,
+            std::collections::BTreeMap::from([(item.to_string(), observed)]),
+            true,
+        )
+    }
+
+    fn commit_generation_intent(
+        &self,
+        owner: ReplicaBinding,
+        command: openpaper_core::library::LibraryCommand,
+        identity: openpaper_core::wire::MutationIdentity,
+        generations: std::collections::BTreeMap<String, u32>,
+        recreate: bool,
+    ) -> Result<openpaper_core::library::CommandReceipt, StoreError> {
         let targets = command.target_items();
         if targets.len() != generations.len()
             || targets
@@ -39,8 +73,11 @@ impl Store {
                 .ok_or(ContractError::InvalidState)?;
             let frame =
                 std::str::from_utf8(original.bytes()).map_err(|_| ContractError::InvalidState)?;
-            let bytes =
-                serde_json::to_vec(&serde_json::json!({"frame":frame,"generations":generations}))?;
+            let mut wrapper = serde_json::json!({"frame":frame,"generations":generations});
+            if recreate {
+                wrapper["recreate"] = true.into();
+            }
+            let bytes = serde_json::to_vec(&wrapper)?;
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             require_owner(&tx, &owner)?;
             let local = owner.local.to_string();
@@ -58,6 +95,9 @@ impl Store {
                     return Err(ContractError::ChangedPayload.into());
                 }
             } else {
+                if recreate {
+                    require_tombstone(&tx, &local, &generations)?;
+                }
                 tx.execute(
                     "INSERT INTO resource_requests VALUES (?1,?2,?3)",
                     params![local, operation, bytes],
@@ -203,9 +243,26 @@ impl Store {
                     tx.execute(&format!("DELETE FROM {table} WHERE library=?1 AND stream<>?2"),params![local,page.stream])?;
                 }
             }
+            let active:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM resource_active WHERE library=?1 AND stream=?2)",params![local,page.stream],|r|r.get(0))?;
+            if active{super::resource_overlay::refresh(&tx,owner.local,&page.stream,state)?;}
             Ok(tx.commit()?)
         })
     }
+}
+
+fn require_tombstone(
+    db: &Connection,
+    local: &str,
+    generations: &std::collections::BTreeMap<String, u32>,
+) -> Result<(), StoreError> {
+    let (item, generation) = generations
+        .first_key_value()
+        .ok_or(ContractError::InvalidState)?;
+    let deleted:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM resource_documents JOIN resource_active USING(library,stream) WHERE library=?1 AND kind='items' AND id=?2 AND generation=?3 AND body IS NULL)",params![local,item,generation],|r|r.get(0))?;
+    if !deleted {
+        return Err(ContractError::InvalidState.into());
+    }
+    Ok(())
 }
 
 type Checkpoint = (String, String, u32, u32);

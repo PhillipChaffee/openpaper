@@ -64,3 +64,21 @@ pub struct ResourcePageV2 {
     /// Consecutive changes.
     pub events: Vec<ResourceEvent>,
 }
+
+/// Interprets an authored item's generation and its explicit creation precondition.
+#[must_use]
+pub const fn generation_matches(
+    observed: u32,
+    actual: u32,
+    live: bool,
+    add: bool,
+    recreate: bool,
+) -> bool {
+    if observed != actual {
+        return false;
+    }
+    if recreate {
+        return add && !live && actual != 0;
+    }
+    live || (add && actual == 0)
+}

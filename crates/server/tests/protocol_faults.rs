@@ -624,3 +624,6 @@ fn replica(id: &openpaper_core::wire::MutationIdentity) -> openpaper_core::wire:
 
 #[path = "protocol_faults/resource_feed.rs"]
 mod resource_feed;
+
+#[path = "protocol_faults/native_authoring.rs"]
+mod native_authoring;

@@ -18,6 +18,7 @@ pub(crate) fn identity(db: &Connection, p: &Principal) -> Result<(String, String
 pub(crate) struct PreparedMutation {
     envelope: MutationEnvelopeV1,
     digest: String,
+    recreate: bool,
     generations: Option<std::collections::BTreeMap<String, u32>>,
 }
 
@@ -51,7 +52,23 @@ pub(crate) fn prepare(body: &Value, original: Option<&[u8]>, v2: bool) -> Result
     let WirePayload::Mutation(m) = frame.payload else {
         return Err(Failure(400));
     };
+    let recreate = if v2 {
+        body.get("recreate")
+            .map_or(Some(false), Value::as_bool)
+            .ok_or(Failure(400))?
+    } else {
+        false
+    };
+    if recreate
+        && !matches!(
+            m.command,
+            openpaper_core::library::LibraryCommand::Add { .. }
+        )
+    {
+        return Err(Failure(400));
+    }
     Ok(PreparedMutation {
+        recreate,
         envelope: m,
         generations,
         digest: PayloadHash::of(bytes).to_string(),
@@ -246,12 +263,16 @@ fn check_generations(
             crate::feed::head(db, owner, epoch, "items", &key)?.unwrap_or((0, false));
         if let Some(expected) = &prepared.generations {
             let seen = expected.get(&key).ok_or(Failure(400))?;
-            generation_mismatch |= *seen != generation
-                || (!live
-                    && !matches!(
-                        m.command,
-                        openpaper_core::library::LibraryCommand::Add { .. }
-                    ));
+            generation_mismatch |= !openpaper_core::resource_feed::generation_matches(
+                *seen,
+                generation,
+                live,
+                matches!(
+                    m.command,
+                    openpaper_core::library::LibraryCommand::Add { .. }
+                ),
+                prepared.recreate,
+            );
         } else if generation > 1 {
             return Ok(None);
         } else {

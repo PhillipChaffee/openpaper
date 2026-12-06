@@ -124,3 +124,17 @@ operation through V1 to recover a possible prior receipt. A 426 preserves
 that pending intent for reconciliation. Never attach a newly observed
 generation to a pre-existing offline intent. The capability
 `resource_mutation_request_bytes` is the whole wrapper's transport limit.
+
+V2 Add distinguishes an unused key, a live key and an observed tombstone.
+An ordinary Add can create an unused key or find its existing live
+generation. A delayed Add targeting a generation deleted before delivery
+gets a terminal Deleted receipt. To recreate, send Add with `recreate: true`
+and the generation of the observed tombstone. This precondition is valid
+only while that tombstone remains current. The flag is part of the frozen
+request and defaults to false.
+
+On activation, native pull updates the normal authoring image in the same
+transaction as the confirmed page and cursor. It reapplies compatible local
+work to the confirmed state in authoring order. A changed target generation
+can remove an optimistic effect from the view while its original outbox
+bytes remain available for receipt recovery or reconciliation.

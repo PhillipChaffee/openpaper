@@ -3,6 +3,7 @@ use crate::StoreError;
 mod capture_pages;
 mod local_cas;
 mod resource_feed;
+mod resource_overlay;
 pub use capture_pages::{CaptureMetadata, CapturePages, OriginalAvailability};
 pub use local_cas::{LocalOperationId, LocalReceipt, ReceiptCapacity};
 #[path = "migrations.rs"]

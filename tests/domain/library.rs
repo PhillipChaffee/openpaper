@@ -280,3 +280,64 @@ fn hard_deletion_removes_only_confirmed_items_and_rejects_bound_edits() -> Resul
     assert_eq!(state.order(), &[second]);
     Ok(())
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn authored_generation_distinguishes_missing_live_and_deleted() {
+    use openpaper_core::resource_feed::generation_matches;
+    for (observed, actual, live, add, recreate, expected) in [
+        (0, 0, false, true, false, true),
+        (0, 0, false, false, false, false),
+        (0, 0, false, true, true, false),
+        (1, 1, true, true, false, true),
+        (1, 1, true, false, false, true),
+        (1, 1, true, true, true, false),
+        (1, 1, false, true, false, false),
+        (1, 1, false, true, true, true),
+        (1, 1, false, false, true, false),
+        (1, 2, true, true, false, false),
+        (1, 2, false, true, true, false),
+    ] {
+        assert_eq!(
+            generation_matches(observed, actual, live, add, recreate),
+            expected
+        );
+    }
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn authoring_refresh_preserves_binding_and_revision_checks() -> Result {
+    let identity = identity()?;
+    let binding = ReplicaBinding {
+        local: local()?,
+        remote: identity.destination,
+        epoch: identity.epoch,
+        device: identity.device,
+        incarnation: identity.incarnation,
+        last_sequence: 0,
+    };
+    let mut working = LibraryState::new(local()?);
+    let mut remote = LibraryState::new(local()?);
+    assert!(working.adopt_resource_projection(remote.clone()).is_err());
+    working.bind(binding.clone())?;
+    assert!(!working.adopt_resource_projection(remote.clone())?);
+    let first = item(1)?;
+    remote.apply_confirmed_command(&Command::Add { item: first })?;
+    assert!(working.adopt_resource_projection(remote.clone())?);
+    assert_eq!(working.revision(), 1);
+    assert!(!working.adopt_resource_projection(remote.clone())?);
+    assert_eq!(working.order(), &[first]);
+    assert_eq!(working.binding(), Some(&binding));
+    assert!(
+        working
+            .adopt_resource_projection(LibraryState::new(
+                "library:550e8400-e29b-41d4-a716-446655440099".parse()?
+            ))
+            .is_err()
+    );
+    remote.bind(binding)?;
+    assert!(working.adopt_resource_projection(remote).is_err());
+    assert_eq!(working.revision(), 1);
+    Ok(())
+}
