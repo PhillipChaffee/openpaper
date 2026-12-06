@@ -19,12 +19,40 @@ fn identity(db: &Connection, p: &Principal) -> Result<(String, String, String)> 
     )?)
 }
 
-pub(crate) fn mutate(db: &Connection, p: &Principal, bytes: &[u8]) -> Result<Reply> {
-    p.require("write")?;
+pub(crate) struct PreparedMutation {
+    envelope: MutationEnvelopeV1,
+    digest: String,
+}
+
+pub(crate) fn prepare(body: &Value, original: Option<&[u8]>) -> Result<PreparedMutation> {
+    for version in [
+        body.get("version"),
+        body.pointer("/payload/Mutation/version"),
+    ] {
+        if version.and_then(Value::as_str).is_some_and(|v| v != "v1") {
+            return Err(Failure(426));
+        }
+    }
+    let encoded;
+    let bytes = if let Some(original) = original {
+        original
+    } else {
+        encoded = serde_json::to_vec(body).map_err(|_| Failure(400))?;
+        &encoded
+    };
     let frame = WireMessage::decode(bytes).map_err(|_| Failure(400))?;
     let WirePayload::Mutation(m) = frame.payload else {
         return Err(Failure(400));
     };
+    Ok(PreparedMutation {
+        envelope: m,
+        digest: PayloadHash::of(bytes).to_string(),
+    })
+}
+
+pub(crate) fn mutate(db: &Connection, p: &Principal, prepared: &PreparedMutation) -> Result<Reply> {
+    let m = &prepared.envelope;
+    let digest = &prepared.digest;
     let i = &m.identity;
     let (server, epoch, library) = identity(db, p)?;
     if i.destination.server.to_string() != server
@@ -46,11 +74,10 @@ pub(crate) fn mutate(db: &Connection, p: &Principal, bytes: &[u8]) -> Result<Rep
     } else {
         0
     };
-    let digest = PayloadHash::of(bytes).to_string();
     if i.sequence <= last {
         let prior:Option<(String,String)>=db.query_row("SELECT r.digest,c.record FROM mutation_receipts r JOIN mutation_changes c USING(owner,epoch,position) WHERE r.owner=?1 AND r.epoch=?2 AND r.device=?3 AND r.sequence=?4",params![p.owner,epoch,p.device,i.sequence],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
         return match prior {
-            Some((old, record)) if old == digest => {
+            Some((old, record)) if &old == digest => {
                 let change: Value = serde_json::from_str(&record).map_err(|_| Failure(500))?;
                 Ok(ok(change["outcome"].clone()))
             }
@@ -71,7 +98,7 @@ pub(crate) fn mutate(db: &Connection, p: &Principal, bytes: &[u8]) -> Result<Rep
     let position = high_water(db, p, &epoch)?
         .checked_add(1)
         .ok_or(Failure(500))?;
-    let result = apply(db, p, &epoch, &m)?;
+    let result = apply(db, p, &epoch, m)?;
     let effect = matches!(result, TerminalResult::Accepted).then_some(&m.command);
     let outcome = MutationOutcomeV1 {
         operation: i.operation,

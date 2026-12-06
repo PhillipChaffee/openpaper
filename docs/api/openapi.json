@@ -203,6 +203,69 @@
         "title": "CapabilitiesV1",
         "type": "object"
       },
+      "ChangeBatchV1": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "description": "Fields checked when building or decoding the V1 record.",
+        "properties": {
+          "changes": {
+            "allOf": [
+              {
+                "$ref": "#/x-wire-definitions/ListChangeRecordMax4096"
+              }
+            ],
+            "description": "Ordered immutable change records."
+          },
+          "cursor": {
+            "allOf": [
+              {
+                "$ref": "#/x-wire-definitions/Text512"
+              }
+            ],
+            "description": "Opaque owner-bound server cursor."
+          },
+          "epoch": {
+            "allOf": [
+              {
+                "$ref": "#/x-wire-definitions/IncarnationId"
+              }
+            ],
+            "description": "Server epoch."
+          },
+          "high_water": {
+            "description": "Fixed high-water mark.",
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "library": {
+            "allOf": [
+              {
+                "$ref": "#/x-wire-definitions/LibraryId"
+              }
+            ],
+            "description": "Owning library."
+          },
+          "version": {
+            "allOf": [
+              {
+                "$ref": "#/x-wire-definitions/SchemaVersion"
+              }
+            ],
+            "description": "Protocol version."
+          }
+        },
+        "required": [
+          "changes",
+          "cursor",
+          "epoch",
+          "high_water",
+          "library",
+          "version"
+        ],
+        "title": "ChangeBatchV1",
+        "type": "object"
+      },
       "Conflict": {
         "allOf": [
           {
@@ -283,6 +346,91 @@
             ]
           }
         ]
+      },
+      "MutationEnvelopeV1": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "description": "Fields checked when building or decoding the V1 record.",
+        "properties": {
+          "command": {
+            "allOf": [
+              {
+                "$ref": "#/x-wire-definitions/LibraryCommand"
+              }
+            ],
+            "description": "Entity and requested operation."
+          },
+          "identity": {
+            "allOf": [
+              {
+                "$ref": "#/x-wire-definitions/MutationIdentity"
+              }
+            ],
+            "description": "Replica and authoring context."
+          },
+          "payload_hash": {
+            "allOf": [
+              {
+                "$ref": "#/x-wire-definitions/PayloadHash"
+              }
+            ],
+            "description": "SHA-256 of the canonical Serde JSON command bytes, independent of the frame digest."
+          },
+          "version": {
+            "allOf": [
+              {
+                "$ref": "#/x-wire-definitions/SchemaVersion"
+              }
+            ],
+            "description": "Protocol version."
+          }
+        },
+        "required": [
+          "command",
+          "identity",
+          "payload_hash",
+          "version"
+        ],
+        "title": "MutationEnvelopeV1",
+        "type": "object"
+      },
+      "MutationOutcomeV1": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "description": "Terminal result for a submitted operation.",
+        "properties": {
+          "operation": {
+            "allOf": [
+              {
+                "$ref": "#/x-wire-definitions/OperationId"
+              }
+            ],
+            "description": "Operation that received this terminal result."
+          },
+          "payload_hash": {
+            "allOf": [
+              {
+                "$ref": "#/x-wire-definitions/PayloadHash"
+              }
+            ],
+            "description": "Digest of the originally submitted command."
+          },
+          "result": {
+            "allOf": [
+              {
+                "$ref": "#/x-wire-definitions/TerminalResult"
+              }
+            ],
+            "description": "Terminal result committed with the operation."
+          }
+        },
+        "required": [
+          "operation",
+          "payload_hash",
+          "result"
+        ],
+        "title": "MutationOutcomeV1",
+        "type": "object"
       },
       "Quota": {
         "allOf": [
@@ -873,8 +1021,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "description": "ChangeBatchV1",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ChangeBatchV1"
                 }
               }
             },
@@ -1527,7 +1674,25 @@
           "content": {
             "application/json": {
               "schema": {
+                "additionalProperties": false,
                 "description": "WireMessage containing MutationEnvelopeV1",
+                "properties": {
+                  "payload": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "Mutation": {
+                        "$ref": "#/components/schemas/MutationEnvelopeV1"
+                      }
+                    },
+                    "required": [
+                      "Mutation"
+                    ],
+                    "type": "object"
+                  },
+                  "version": {
+                    "const": "v1"
+                  }
+                },
                 "required": [
                   "version",
                   "payload"
@@ -1543,8 +1708,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "description": "MutationOutcomeV1",
-                  "type": "object"
+                  "$ref": "#/components/schemas/MutationOutcomeV1"
                 }
               }
             },
@@ -1953,13 +2117,549 @@
     }
   ],
   "x-wire-definitions": {
+    "AccountId": {
+      "pattern": "^account:(?!00000000-0000-0000-0000-000000000000$|ffffffff-ffff-ffff-ffff-ffffffffffff$)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "ChangeRecord": {
+      "additionalProperties": false,
+      "description": "Immutable server-ordered record committed alongside a terminal receipt.",
+      "properties": {
+        "effect": {
+          "anyOf": [
+            {
+              "$ref": "#/x-wire-definitions/LibraryCommand"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Effective edit if this operation changed confirmed state."
+        },
+        "outcome": {
+          "allOf": [
+            {
+              "$ref": "#/x-wire-definitions/MutationOutcomeV1"
+            }
+          ],
+          "description": "Persisted terminal result identifying the operation."
+        },
+        "position": {
+          "description": "Position in the named library epoch.",
+          "format": "uint32",
+          "minimum": 1.0,
+          "type": "integer"
+        },
+        "versions": {
+          "allOf": [
+            {
+              "$ref": "#/x-wire-definitions/ListFieldRevisionMax4096"
+            }
+          ],
+          "description": "Resulting field versions."
+        }
+      },
+      "required": [
+        "outcome",
+        "position",
+        "versions"
+      ],
+      "type": "object"
+    },
+    "ConnectedDestination": {
+      "additionalProperties": false,
+      "description": "Fixed connected address selected at capture time.",
+      "properties": {
+        "account": {
+          "allOf": [
+            {
+              "$ref": "#/x-wire-definitions/AccountId"
+            }
+          ],
+          "description": "Selected account namespace, to be checked against authenticated context."
+        },
+        "library": {
+          "allOf": [
+            {
+              "$ref": "#/x-wire-definitions/LibraryId"
+            }
+          ],
+          "description": "Library within the selected account."
+        },
+        "server": {
+          "allOf": [
+            {
+              "$ref": "#/x-wire-definitions/ServerId"
+            }
+          ],
+          "description": "Connected service namespace."
+        }
+      },
+      "required": [
+        "account",
+        "library",
+        "server"
+      ],
+      "type": "object"
+    },
+    "DeviceId": {
+      "pattern": "^device:(?!00000000-0000-0000-0000-000000000000$|ffffffff-ffff-ffff-ffff-ffffffffffff$)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "Field": {
+      "description": "Independently versioned library field.",
+      "oneOf": [
+        {
+          "description": "Inbox, archive, or trash.",
+          "enum": [
+            "Lifecycle"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Folder membership.",
+          "enum": [
+            "Folder"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Tag membership.",
+          "enum": [
+            "Tags"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Library item ordering.",
+          "enum": [
+            "ManualOrder"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "FieldRevision": {
+      "additionalProperties": false,
+      "description": "A field and its last confirmed server revision.",
+      "properties": {
+        "field": {
+          "allOf": [
+            {
+              "$ref": "#/x-wire-definitions/Field"
+            }
+          ],
+          "description": "Field being compared."
+        },
+        "revision": {
+          "description": "Confirmed field revision.",
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "target": {
+          "allOf": [
+            {
+              "$ref": "#/x-wire-definitions/FieldTarget"
+            }
+          ],
+          "description": "Entity whose confirmed field version was observed."
+        }
+      },
+      "required": [
+        "field",
+        "revision",
+        "target"
+      ],
+      "type": "object"
+    },
+    "FieldTarget": {
+      "description": "Entity whose field revision is the basis of a command.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Field on an individual item.",
+          "properties": {
+            "Item": {
+              "$ref": "#/x-wire-definitions/ItemId"
+            }
+          },
+          "required": [
+            "Item"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Library-wide field such as manual order.",
+          "properties": {
+            "Library": {
+              "$ref": "#/x-wire-definitions/LibraryId"
+            }
+          },
+          "required": [
+            "Library"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Folder-level revision.",
+          "properties": {
+            "Folder": {
+              "$ref": "#/x-wire-definitions/FolderId"
+            }
+          },
+          "required": [
+            "Folder"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Tag-level revision.",
+          "properties": {
+            "Tag": {
+              "$ref": "#/x-wire-definitions/TagId"
+            }
+          },
+          "required": [
+            "Tag"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "FolderId": {
+      "pattern": "^folder:(?!00000000-0000-0000-0000-000000000000$|ffffffff-ffff-ffff-ffff-ffffffffffff$)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$",
+      "type": "string"
+    },
     "IncarnationId": {
       "pattern": "^incarnation:(?!00000000-0000-0000-0000-000000000000$|ffffffff-ffff-ffff-ffff-ffffffffffff$)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$",
       "type": "string"
     },
+    "ItemId": {
+      "pattern": "^item:(?!00000000-0000-0000-0000-000000000000$|ffffffff-ffff-ffff-ffff-ffffffffffff$)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "LibraryCommand": {
+      "description": "An atomic edit. Bulk targets must all exist and occur exactly once.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Introduces a new inbox item.",
+          "properties": {
+            "command": {
+              "enum": [
+                "Add"
+              ],
+              "type": "string"
+            },
+            "item": {
+              "allOf": [
+                {
+                  "$ref": "#/x-wire-definitions/ItemId"
+                }
+              ],
+              "description": "Item being introduced."
+            }
+          },
+          "required": [
+            "command",
+            "item"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Creates a folder.",
+          "properties": {
+            "command": {
+              "enum": [
+                "CreateFolder"
+              ],
+              "type": "string"
+            },
+            "folder": {
+              "allOf": [
+                {
+                  "$ref": "#/x-wire-definitions/FolderId"
+                }
+              ],
+              "description": "Target folder identity."
+            }
+          },
+          "required": [
+            "command",
+            "folder"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Creates a tag.",
+          "properties": {
+            "command": {
+              "enum": [
+                "CreateTag"
+              ],
+              "type": "string"
+            },
+            "tag": {
+              "allOf": [
+                {
+                  "$ref": "#/x-wire-definitions/TagId"
+                }
+              ],
+              "description": "Target tag identity."
+            }
+          },
+          "required": [
+            "command",
+            "tag"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Sets the lifecycle of the target items.",
+          "properties": {
+            "command": {
+              "enum": [
+                "SetLifecycle"
+              ],
+              "type": "string"
+            },
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/x-wire-definitions/ListItemIdMax4096"
+                }
+              ],
+              "description": "Ordered target item identities."
+            },
+            "lifecycle": {
+              "allOf": [
+                {
+                  "$ref": "#/x-wire-definitions/Lifecycle"
+                }
+              ],
+              "description": "Requested lifecycle."
+            }
+          },
+          "required": [
+            "command",
+            "items",
+            "lifecycle"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Moves the target items into a folder or the library root.",
+          "properties": {
+            "command": {
+              "enum": [
+                "Move"
+              ],
+              "type": "string"
+            },
+            "folder": {
+              "anyOf": [
+                {
+                  "$ref": "#/x-wire-definitions/FolderId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Target folder identity."
+            },
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/x-wire-definitions/ListItemIdMax4096"
+                }
+              ],
+              "description": "Ordered target item identities."
+            }
+          },
+          "required": [
+            "command",
+            "items"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Adds one independently identifiable tag membership.",
+          "properties": {
+            "command": {
+              "enum": [
+                "AddTag"
+              ],
+              "type": "string"
+            },
+            "item": {
+              "allOf": [
+                {
+                  "$ref": "#/x-wire-definitions/ItemId"
+                }
+              ],
+              "description": "Item being tagged."
+            },
+            "membership": {
+              "allOf": [
+                {
+                  "$ref": "#/x-wire-definitions/MembershipId"
+                }
+              ],
+              "description": "Unique identity for this addition."
+            },
+            "tag": {
+              "allOf": [
+                {
+                  "$ref": "#/x-wire-definitions/TagId"
+                }
+              ],
+              "description": "Existing tag."
+            }
+          },
+          "required": [
+            "command",
+            "item",
+            "membership",
+            "tag"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Removes just the additions observed by the author.",
+          "properties": {
+            "command": {
+              "enum": [
+                "RemoveTag"
+              ],
+              "type": "string"
+            },
+            "item": {
+              "allOf": [
+                {
+                  "$ref": "#/x-wire-definitions/ItemId"
+                }
+              ],
+              "description": "Item being edited."
+            },
+            "observed": {
+              "allOf": [
+                {
+                  "$ref": "#/x-wire-definitions/ListMembershipIdMax4096"
+                }
+              ],
+              "description": "Observed tag additions to remove."
+            },
+            "tag": {
+              "allOf": [
+                {
+                  "$ref": "#/x-wire-definitions/TagId"
+                }
+              ],
+              "description": "Existing tag."
+            }
+          },
+          "required": [
+            "command",
+            "item",
+            "observed",
+            "tag"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Replaces the manual library order with a complete permutation.",
+          "properties": {
+            "command": {
+              "enum": [
+                "Reorder"
+              ],
+              "type": "string"
+            },
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/x-wire-definitions/ListItemIdMax4096"
+                }
+              ],
+              "description": "Ordered target item identities."
+            }
+          },
+          "required": [
+            "command",
+            "items"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "LibraryId": {
       "pattern": "^library:(?!00000000-0000-0000-0000-000000000000$|ffffffff-ffff-ffff-ffff-ffffffffffff$)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$",
       "type": "string"
+    },
+    "Lifecycle": {
+      "description": "Item location within the library lifecycle.",
+      "oneOf": [
+        {
+          "description": "Available in the reading inbox.",
+          "enum": [
+            "Inbox"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Filed in the archive.",
+          "enum": [
+            "Archived"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Retained in the trash.",
+          "enum": [
+            "Trashed"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "ListChangeRecordMax4096": {
+      "items": {
+        "$ref": "#/x-wire-definitions/ChangeRecord"
+      },
+      "maxItems": 4096,
+      "type": "array"
+    },
+    "ListFieldRevisionMax4096": {
+      "items": {
+        "$ref": "#/x-wire-definitions/FieldRevision"
+      },
+      "maxItems": 4096,
+      "type": "array"
+    },
+    "ListItemIdMax4096": {
+      "items": {
+        "$ref": "#/x-wire-definitions/ItemId"
+      },
+      "maxItems": 4096,
+      "type": "array"
+    },
+    "ListMembershipIdMax4096": {
+      "items": {
+        "$ref": "#/x-wire-definitions/MembershipId"
+      },
+      "maxItems": 4096,
+      "type": "array"
     },
     "ListText128Max256": {
       "items": {
@@ -1967,6 +2667,154 @@
       },
       "maxItems": 256,
       "type": "array"
+    },
+    "MembershipId": {
+      "pattern": "^membership:(?!00000000-0000-0000-0000-000000000000$|ffffffff-ffff-ffff-ffff-ffffffffffff$)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "MutationIdentity": {
+      "additionalProperties": false,
+      "description": "Connected replica identity and explicit reconciliation context.",
+      "properties": {
+        "base": {
+          "allOf": [
+            {
+              "$ref": "#/x-wire-definitions/ListFieldRevisionMax4096"
+            }
+          ],
+          "description": "Confirmed base field versions."
+        },
+        "destination": {
+          "allOf": [
+            {
+              "$ref": "#/x-wire-definitions/ConnectedDestination"
+            }
+          ],
+          "description": "Complete address chosen during reconciliation."
+        },
+        "device": {
+          "allOf": [
+            {
+              "$ref": "#/x-wire-definitions/DeviceId"
+            }
+          ],
+          "description": "Device identifier."
+        },
+        "epoch": {
+          "allOf": [
+            {
+              "$ref": "#/x-wire-definitions/IncarnationId"
+            }
+          ],
+          "description": "Server epoch."
+        },
+        "incarnation": {
+          "allOf": [
+            {
+              "$ref": "#/x-wire-definitions/IncarnationId"
+            }
+          ],
+          "description": "Replica incarnation."
+        },
+        "operation": {
+          "allOf": [
+            {
+              "$ref": "#/x-wire-definitions/OperationId"
+            }
+          ],
+          "description": "Stable operation identity."
+        },
+        "sequence": {
+          "description": "Contiguous positive sequence.",
+          "format": "uint32",
+          "minimum": 1.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "base",
+        "destination",
+        "device",
+        "epoch",
+        "incarnation",
+        "operation",
+        "sequence"
+      ],
+      "type": "object"
+    },
+    "MutationOutcomeV1": {
+      "additionalProperties": false,
+      "description": "Terminal result for a submitted operation.",
+      "properties": {
+        "operation": {
+          "allOf": [
+            {
+              "$ref": "#/x-wire-definitions/OperationId"
+            }
+          ],
+          "description": "Operation that received this terminal result."
+        },
+        "payload_hash": {
+          "allOf": [
+            {
+              "$ref": "#/x-wire-definitions/PayloadHash"
+            }
+          ],
+          "description": "Digest of the originally submitted command."
+        },
+        "result": {
+          "allOf": [
+            {
+              "$ref": "#/x-wire-definitions/TerminalResult"
+            }
+          ],
+          "description": "Terminal result committed with the operation."
+        }
+      },
+      "required": [
+        "operation",
+        "payload_hash",
+        "result"
+      ],
+      "type": "object"
+    },
+    "OperationId": {
+      "pattern": "^operation:(?!00000000-0000-0000-0000-000000000000$|ffffffff-ffff-ffff-ffff-ffffffffffff$)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "PayloadHash": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "Rejection": {
+      "description": "Reasons a particular mutation cannot be accepted as authored.",
+      "oneOf": [
+        {
+          "description": "The operation attempted to change a tombstoned entity.",
+          "enum": [
+            "Deleted"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "The submitted operation was structurally valid but disallowed for the entity.",
+          "enum": [
+            "InvalidState"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "A previously used identifier carried different bytes.",
+          "enum": [
+            "ChangedPayload"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "RevisionId": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
     },
     "SchemaVersion": {
       "description": "Version marker with exactly one accepted representation.",
@@ -1984,8 +2832,61 @@
       "pattern": "^server:(?!00000000-0000-0000-0000-000000000000$|ffffffff-ffff-ffff-ffff-ffffffffffff$)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$",
       "type": "string"
     },
+    "TagId": {
+      "pattern": "^tag:(?!00000000-0000-0000-0000-000000000000$|ffffffff-ffff-ffff-ffff-ffffffffffff$)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "TerminalResult": {
+      "description": "Classification of a durably recorded operation result.",
+      "oneOf": [
+        {
+          "description": "Applied as authored.",
+          "enum": [
+            "Accepted"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Already satisfied.",
+          "enum": [
+            "NoOp"
+          ],
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Preserved conflicting authored content.",
+          "properties": {
+            "PreservedConflict": {
+              "$ref": "#/x-wire-definitions/RevisionId"
+            }
+          },
+          "required": [
+            "PreservedConflict"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Terminal rejection with a machine-readable reason.",
+          "properties": {
+            "PermanentRejection": {
+              "$ref": "#/x-wire-definitions/Rejection"
+            }
+          },
+          "required": [
+            "PermanentRejection"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "Text128": {
       "maxLength": 128,
+      "type": "string"
+    },
+    "Text512": {
+      "maxLength": 512,
       "type": "string"
     }
   }

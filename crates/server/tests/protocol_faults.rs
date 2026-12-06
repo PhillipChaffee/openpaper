@@ -192,6 +192,11 @@ fn compacted_receipts_preserve_watermark_and_changes() -> Result<(), Box<dyn Err
 fn wrong_destination_replica_or_epoch_never_advances() -> Result<(), Box<dyn Error>> {
     let mut db = Connection::open_in_memory()?;
     let frames = fixture(&db)?;
+    let mut future = frames[0].clone();
+    future["payload"]["Mutation"]["version"] = json!("v2");
+    let version = send(&mut db, "/v1/mutations", &future);
+    assert_eq!(version.status, 426);
+    assert_eq!(version.body["protocol"], json!([1, 1]));
     let mut wrong = frames[0].clone();
     wrong["payload"]["Mutation"]["identity"]["destination"]["account"] =
         json!("account:550e8400-e29b-41d4-a716-000000000099");

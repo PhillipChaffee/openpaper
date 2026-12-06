@@ -157,22 +157,9 @@ fn admitted(
         if req.version != "1" || req.schema != "1" {
             return Err(Failure(426));
         }
-        let prepared = api::Prepared::new(db, req, now)?;
+        let prepared = api::Prepared::new(db, req, now, body_bytes)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let now = current_time()?;
-        let reply = if (req.method, req.path) == ("POST", "/v1/mutations") {
-            let principal = auth::authenticate(&tx, req, now)?;
-            let encoded;
-            let bytes = if let Some(bytes) = body_bytes {
-                bytes
-            } else {
-                encoded = serde_json::to_vec(&req.body).map_err(|_| Failure(400))?;
-                &encoded
-            };
-            protocol::mutate(&tx, &principal, bytes)?
-        } else {
-            api::route(&tx, req, single, redirect, now, prepared)?
-        };
+        let reply = api::route(&tx, req, single, redirect, current_time()?, prepared)?;
         tx.commit()?;
         Ok(reply)
     })();

@@ -1,4 +1,5 @@
 //! Emits the public `OpenAPI` contract.
+use openpaper_core::wire::{ChangeBatchV1, MutationEnvelopeV1, MutationOutcomeV1};
 use serde_json::{Value, json};
 use std::io::{self, Write as _};
 
@@ -102,10 +103,33 @@ fn document() -> io::Result<Value> {
     let mut spec = spec;
     error_contract(&mut spec);
     // Move schemars definitions to the document root to retain their reference targets.
-    let caps = &mut spec["components"]["schemas"]["CapabilitiesV1"];
-    let definitions = caps.as_object_mut().and_then(|m| m.remove("definitions"));
-    if let Some(defs) = definitions {
-        spec["x-wire-definitions"] = defs;
+    for (name, schema) in [
+        (
+            "MutationEnvelopeV1",
+            schemars::schema_for!(MutationEnvelopeV1),
+        ),
+        (
+            "MutationOutcomeV1",
+            schemars::schema_for!(MutationOutcomeV1),
+        ),
+        ("ChangeBatchV1", schemars::schema_for!(ChangeBatchV1)),
+    ] {
+        spec["components"]["schemas"][name] = serde_json::to_value(schema)?;
+    }
+    for name in [
+        "CapabilitiesV1",
+        "MutationEnvelopeV1",
+        "MutationOutcomeV1",
+        "ChangeBatchV1",
+    ] {
+        let schema = &mut spec["components"]["schemas"][name];
+        if let Some(Value::Object(defs)) =
+            schema.as_object_mut().and_then(|m| m.remove("definitions"))
+        {
+            for (key, definition) in defs {
+                spec["x-wire-definitions"][key] = definition;
+            }
+        }
     }
     let normalized =
         serde_json::to_string(&spec)?.replace("#/definitions/", "#/x-wire-definitions/");
@@ -266,11 +290,12 @@ fn protocol_paths(paths: &mut Value) {
             input["properties"] = json!({"epoch":{"type":"string"},"cursor":{"type":["string","null"]},"limit":{"type":"integer","minimum":1,"maximum":256}});
         } else {
             input["required"] = json!(["version", "payload"]);
+            input["additionalProperties"] = json!(false);
+            input["properties"] = json!({"version":{"const":"v1"},"payload":{"type":"object","required":["Mutation"],"additionalProperties":false,"properties":{"Mutation":{"$ref":"#/components/schemas/MutationEnvelopeV1"}}}});
         }
         op["requestBody"] =
             json!({"required":true,"content":{"application/json":{"schema":input}}});
-        op["responses"]["200"]["content"] =
-            json!({"application/json":{"schema":{"type":"object","description":response}}});
+        op["responses"]["200"]["content"] = json!({"application/json":{"schema":{"$ref":format!("#/components/schemas/{response}")}}});
         op["responses"]["409"] = json!({"description":"Inspect the error code for epoch, replica, sequence, receipt retention or duplicate-operation recovery."});
         op["responses"]["413"] = json!({"$ref":"#/components/responses/Quota"});
         paths[format!("/v1/{path}")]["post"] = op;

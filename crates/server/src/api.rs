@@ -8,16 +8,28 @@ pub(crate) enum Prepared {
     Login((String, String)),
     Recovery((String, String)),
     Upload(String),
+    Mutation(Box<crate::protocol::PreparedMutation>),
     Ready,
 }
 impl Prepared {
-    pub(crate) fn new(db: &Connection, req: &Request<'_>, now: i64) -> Result<Self> {
+    pub(crate) fn new(
+        db: &Connection,
+        req: &Request<'_>,
+        now: i64,
+        bytes: Option<&[u8]>,
+    ) -> Result<Self> {
         match (req.method, req.path) {
             ("POST", "/v1/register") => Ok(Self::Register(auth::password(&req.body)?)),
             ("POST", "/v1/login") => Ok(Self::Login(auth::verify(db, req)?)),
             ("POST", "/v1/recovery") => {
                 auth::recovery_owner(db, req)?;
                 Ok(Self::Recovery(auth::password(&req.body)?))
+            }
+            ("POST", "/v1/mutations") => {
+                auth::authenticate(db, req, now)?.require("write")?;
+                Ok(Self::Mutation(Box::new(crate::protocol::prepare(
+                    &req.body, bytes,
+                )?)))
             }
             ("PUT", path) if path.starts_with("/v1/blobs/") => {
                 auth::authenticate(db, req, now)?.require("write")?;
@@ -39,6 +51,11 @@ pub(crate) fn route(
         Prepared::Register(credentials) => return auth::register(db, req, single, credentials),
         Prepared::Login(identity) => return auth::login(db, identity, now),
         Prepared::Recovery(credentials) => return auth::recover(db, req, credentials),
+        Prepared::Mutation(mutation) => {
+            let p = auth::authenticate(db, req, now)?;
+            p.require("write")?;
+            return crate::protocol::mutate(db, &p, &mutation);
+        }
         Prepared::Upload(value) => {
             let p = auth::authenticate(db, req, now)?;
             p.require("write")?;
@@ -282,7 +299,7 @@ mod tests {
             schema: "1",
             body: json!({"data":"","sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}),
         };
-        let Ok(prepared) = Prepared::new(&db, &req, 1) else {
+        let Ok(prepared) = Prepared::new(&db, &req, 1, None) else {
             return Err(rusqlite::Error::InvalidQuery);
         };
         db.execute("DELETE FROM devices WHERE owner='owner'", [])?;

@@ -89,3 +89,37 @@ fn scoped_ids_and_exact_retries() -> Result<(), openpaper_core::ids::InvalidId> 
     assert_ne!(original.hash(), PayloadHash::of(b"abc "));
     Ok(())
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn confirmed_commands_distinguish_already_satisfied_edits() -> Result<(), Box<dyn std::error::Error>>
+{
+    use openpaper_core::{
+        library::{LibraryCommand, LibraryState},
+        policy::ContractError,
+        wire::{WireMessage, WirePayload},
+    };
+    let mut state = LibraryState::new("library:550e8400-e29b-41d4-a716-446655440000".parse()?);
+    for frame in include_str!("fixtures/wire/valid.ndjson").lines() {
+        if let WirePayload::Mutation(mutation) = WireMessage::decode(frame.as_bytes())?.payload {
+            let was_already_ordered = matches!(mutation.command, LibraryCommand::Reorder { .. });
+            assert_eq!(
+                state.apply_confirmed_command(&mutation.command)?,
+                !was_already_ordered
+            );
+            let revision = state.revision();
+            assert!(!state.apply_confirmed_command(&mutation.command)?);
+            assert_eq!(state.revision(), revision);
+        }
+    }
+    let item = "item:550e8400-e29b-41d4-a716-446655440000".parse()?;
+    let missing = "folder:550e8400-e29b-41d4-a716-000000000005".parse()?;
+    assert_eq!(
+        state.apply_confirmed_command(&LibraryCommand::Move {
+            items: vec![item],
+            folder: Some(missing)
+        }),
+        Err(ContractError::UnknownEntity)
+    );
+    Ok(())
+}
