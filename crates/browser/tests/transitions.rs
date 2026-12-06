@@ -65,9 +65,21 @@ fn captures_require_named_bytes_and_keep_begin_digest() -> Result {
     assert_eq!(plan.capture(), manifest["capture"]);
     assert_ne!(plan.hash(), manifest["payload"]["blob"]);
     assert!(plan.finish(&item).is_err());
-    assert!(plan.verify(b"wrong").is_err());
-    assert_eq!(plan.verify(b"abc")?, manifest["payload"]["blob"]);
-    assert!(plan.verify(b"abc").is_err());
+    assert!(plan.start_blob(u64::MAX).is_err());
+    assert!(plan.start_blob(5).is_err());
+    assert!(plan.update_blob(b"abc").is_err());
+    assert!(plan.finish_blob().is_err());
+    plan.start_blob(3)?;
+    assert!(plan.update_blob(b"a").is_err());
+    assert!(plan.finish_blob().is_err());
+    plan.start_blob(3)?;
+    plan.update_blob(b"bad")?;
+    assert!(plan.finish_blob().is_err());
+    plan.start_blob(3)?;
+    plan.update_blob(b"abc")?;
+    assert!(plan.update_blob(b"").is_err());
+    assert_eq!(plan.finish_blob()?, manifest["payload"]["blob"]);
+    assert!(plan.start_blob(3).is_err());
     let receipt: Value =
         serde_json::from_slice(&plan.finish(&item)?.ok_or("missing local receipt")?)?;
     assert_eq!(receipt["payload"]["Receipt"]["payload_hash"], plan.hash());
@@ -83,8 +95,51 @@ fn captures_require_named_bytes_and_keep_begin_digest() -> Result {
         json!([missing["payload"]["Capture"]["Begin"]["payload"]]);
     remote["payload"]["Capture"]["Begin"]["destination"] = connected.clone();
     let mut queued = CapturePlan::new(remote.to_string().as_bytes(), &connected.to_string())?;
-    queued.verify(b"abc")?;
+    queued.start_blob(3)?;
+    queued.update_blob(b"abc")?;
+    queued.finish_blob()?;
     assert!(queued.finish(&item)?.is_none());
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn capture_verifies_remaining_lengths_and_bounds_each_segment() -> Result {
+    let (begin, manifest) = frame("/payload/Capture/Begin")?;
+    let mut frame: Value = serde_json::from_str(&begin)?;
+    let capture = &mut frame["payload"]["Capture"]["Begin"];
+    let destination = manifest["destination"].to_string();
+    let mut other = capture["payload"].clone();
+    other["blob"] = json!(openpaper_core::ids::BlobId::of(b"xyz").to_string());
+    other["chunk_size"] = json!(2);
+    capture["attachments"] = json!([other]);
+    let mut plan = CapturePlan::new(frame.to_string().as_bytes(), &destination)?;
+    assert_eq!(plan.start_blob(3)?, 2);
+    plan.update_blob(b"xy")?;
+    plan.update_blob(b"z")?;
+    assert_eq!(plan.finish_blob()?, other["blob"]);
+    assert_eq!(plan.start_blob(3)?, 3);
+    plan.update_blob(b"abc")?;
+    assert_eq!(plan.finish_blob()?, manifest["payload"]["blob"]);
+
+    let capture = &mut frame["payload"]["Capture"]["Begin"];
+    capture["payload"]["length"] = json!(4);
+    let mut corrupt = CapturePlan::new(frame.to_string().as_bytes(), &destination)?;
+    corrupt.start_blob(3)?;
+    corrupt.update_blob(b"ab")?;
+    corrupt.update_blob(b"c")?;
+    assert!(corrupt.finish_blob().is_err());
+
+    let payload = &mut frame["payload"]["Capture"]["Begin"]["payload"];
+    payload["length"] = json!(0);
+    payload["chunk_size"] = json!(u32::MAX);
+    payload["blob"] = json!(openpaper_core::ids::BlobId::of(b"").to_string());
+    let mut empty = CapturePlan::new(frame.to_string().as_bytes(), &destination)?;
+    assert_eq!(empty.start_blob(0)?, 65536);
+    assert_eq!(
+        empty.finish_blob()?,
+        openpaper_core::ids::BlobId::of(b"").to_string()
+    );
     Ok(())
 }
 
@@ -141,7 +196,7 @@ fn malformed_images_frames_and_descriptors_are_rejected() -> Result {
     malformed["payload"]["Capture"]["Begin"]["payload"]["length"] = json!(4);
     assert!(
         CapturePlan::new(malformed.to_string().as_bytes(), &destination)?
-            .verify(b"abc")
+            .start_blob(3)
             .is_err()
     );
     assert!(prepare_edit("", 0, &[], 0, &[]).is_err());

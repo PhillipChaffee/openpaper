@@ -1,13 +1,24 @@
 //! Validates browser-captured source bytes without fetching the source address.
 use openpaper_core::{
-    ids::{BlobId, ItemId, PayloadHash},
+    ids::{ItemId, PayloadHash},
     policy::SchemaVersion,
     wire::{
         AttachmentStatus, CaptureEnvelopeV1, CaptureMessageV1, CaptureReceiptV1, Destination,
         WireMessage, WirePayload,
     },
 };
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
+
+const MAX_READ: u32 = 64 * 1024;
+
+#[derive(Debug)]
+struct BlobRead {
+    hash: Sha256,
+    length: u32,
+    remaining: u32,
+    chunk: u32,
+}
 use wasm_bindgen::prelude::*;
 
 /// Verified capture manifest with the original request digest and complete blob set.
@@ -16,7 +27,8 @@ use wasm_bindgen::prelude::*;
 pub struct CapturePlan {
     manifest: CaptureEnvelopeV1,
     hash: PayloadHash,
-    missing: HashMap<BlobId, u32>,
+    missing: HashMap<String, (u32, u32)>,
+    reading: Option<BlobRead>,
 }
 
 #[wasm_bindgen]
@@ -43,12 +55,18 @@ impl CapturePlan {
         let missing = std::iter::once(&manifest.payload)
             .chain(manifest.attachments.as_ref())
             .filter(|asset| asset.status != AttachmentStatus::Missing)
-            .map(|asset| (asset.blob, asset.length))
+            .map(|asset| {
+                (
+                    asset.blob.to_string(),
+                    (asset.length, asset.chunk_size.get()),
+                )
+            })
             .collect();
         Ok(Self {
             manifest,
             hash: PayloadHash::of(begin),
             missing,
+            reading: None,
         })
     }
 
@@ -64,18 +82,59 @@ impl CapturePlan {
         self.manifest.capture.to_string()
     }
 
-    /// Verify one immutable attachment and return its content address.
+    /// Start an immutable blob of a declared length and return the maximum read size.
     ///
     /// # Errors
-    /// Rejects unlisted, mismatched and repeated blobs.
-    pub fn verify(&mut self, bytes: &[u8]) -> Result<String, String> {
-        let digest = BlobId::of(bytes);
-        let length = self.missing.get(&digest).ok_or("Unexpected capture blob")?;
-        if bytes.len() as u64 != u64::from(*length) {
+    /// Rejects sizes absent from the remaining manifest before any bytes are read.
+    pub fn start_blob(&mut self, size: u64) -> Result<u32, String> {
+        let length = u32::try_from(size).map_err(|_| "Unexpected capture length")?;
+        let chunk = self
+            .missing
+            .values()
+            .filter_map(|&(len, limit)| (len == length).then_some(limit))
+            .min()
+            .ok_or("Unexpected capture length")?
+            .min(MAX_READ);
+        self.reading = Some(BlobRead {
+            hash: Sha256::new(),
+            length,
+            remaining: length,
+            chunk,
+        });
+        Ok(chunk)
+    }
+
+    /// Hash the next bounded segment in source order.
+    ///
+    /// # Errors
+    /// Rejects missing, truncated or oversized segments.
+    pub fn update_blob(&mut self, bytes: &[u8]) -> Result<(), String> {
+        let read = self.reading.as_mut().ok_or("No capture blob in progress")?;
+        let expected = read.remaining.min(read.chunk);
+        if expected == 0 || bytes.len() as u64 != u64::from(expected) {
+            return Err("Unexpected capture segment length".into());
+        }
+        read.hash.update(bytes);
+        read.remaining -= expected;
+        Ok(())
+    }
+
+    /// Match a complete streamed blob against the outstanding descriptors.
+    ///
+    /// # Errors
+    /// Rejects incomplete, foreign, mismatched and repeated blobs.
+    pub fn finish_blob(&mut self) -> Result<String, String> {
+        let read = self.reading.take().ok_or("No capture blob in progress")?;
+        if read.remaining != 0 {
+            return Err("Capture blob incomplete".into());
+        }
+        let digest = format!("{:x}", read.hash.finalize());
+        let descriptor = self.missing.get(&digest).ok_or("Unexpected capture blob")?;
+        if descriptor.0 != read.length {
             return Err("Mismatched capture blob".into());
         }
         self.missing.remove(&digest);
-        Ok(digest.to_string())
+        Ok(digest)
     }
 
     /// Build a local intake receipt, or return no receipt for a queued remote capture.

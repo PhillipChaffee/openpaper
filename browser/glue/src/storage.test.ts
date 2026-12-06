@@ -139,6 +139,74 @@ it("restores exact operation receipts, binds cursor publication and freezes capt
   db.close();
 });
 
+it("snapshots caller-owned edit, page and capture inputs at entry", async () => {
+  const db = await openStore("frozen-inputs", () => {});
+  const edit = structuredClone(command);
+  const pendingEdit = applyEdit(db, edit);
+  edit.identity.operation = "invalid";
+  edit.binding.remote.server = "invalid";
+  expect((await pendingEdit).replay).toBe(false);
+  expect(
+    await readRow(db, ["library", library], "outbox/" + id.operation),
+  ).toMatchObject({
+    destination: id.destination,
+  });
+  const page = {
+    binding: structuredClone(binding),
+    expectedCursor: null,
+    frame: bytes(changes.text),
+  };
+  const pendingPage = applyPage(db, page);
+  page.binding.remote.library = "invalid";
+  page.frame.fill(0);
+  expect((await pendingPage).revision).toBe(1);
+  db.close();
+
+  const inbox = await openStore("frozen-capture", () => {});
+  const destination = { Local: library };
+  const input = {
+    destination,
+    begin: bytes(begin.text),
+    item,
+    blobs: [new Blob(["abc"])],
+  };
+  const pendingCapture = capture(inbox, input);
+  destination.Local = "invalid";
+  input.begin.fill(0);
+  input.blobs.length = 0;
+  expect((await pendingCapture).status).toBe("local-intake");
+  expect(await readRow(inbox, ["library", library], "state")).toBeDefined();
+  inbox.close();
+});
+
+it("rejects undeclared lengths before reading and hashes bounded slices", async () => {
+  const db = await openStore("capture-chunks", () => {});
+  const manifest = structuredClone(captureManifest);
+  manifest.payload.chunk_size = 2;
+  const input = {
+    destination: manifest.destination,
+    item,
+    begin: bytes(
+      JSON.stringify({
+        version: "v1",
+        payload: { Capture: { Begin: manifest } },
+      }),
+    ),
+    blobs: [new Blob(["abcd"])],
+  };
+  const reads = vi.spyOn(Blob.prototype, "arrayBuffer");
+  try {
+    await expect(capture(db, input)).rejects.toThrow("length");
+    expect(reads).not.toHaveBeenCalled();
+    input.blobs = [new Blob(["abc"])];
+    expect((await capture(db, input)).status).toBe("local-intake");
+    expect(reads.mock.contexts).toMatchObject([{ size: 2 }, { size: 1 }]);
+  } finally {
+    reads.mockRestore();
+    db.close();
+  }
+});
+
 it("reports browser retention grants and the local-only data risk", async () => {
   expect((await storageCapability({})).persistent).toBe(false);
   expect(

@@ -34,7 +34,11 @@ export function registerAppCache(
   manifest: AppManifest,
 ) {
   const urls = assetUrls(worker.registration.scope, manifest);
-  const cacheName = "openpaper-shell/" + manifest.version;
+  const prefix =
+    "openpaper-scoped-shell/" +
+    encodeURIComponent(worker.registration.scope) +
+    "/";
+  const cacheName = prefix + manifest.version;
   worker.addEventListener("install", (event) => {
     event.waitUntil(
       (async () => {
@@ -70,10 +74,7 @@ export function registerAppCache(
         const names = await worker.caches.keys();
         await Promise.all(
           names
-            .filter(
-              (name) =>
-                name.startsWith("openpaper-shell/") && name !== cacheName,
-            )
+            .filter((name) => name.startsWith(prefix) && name !== cacheName)
             .map((name) => worker.caches.delete(name)),
         );
       })(),

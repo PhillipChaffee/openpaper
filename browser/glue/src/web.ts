@@ -41,7 +41,7 @@ export async function applyEdit(
     identity: Mutation["identity"] | null;
   },
 ) {
-  const { library, binding, command, identity } = request;
+  const { library, binding, command, identity } = structuredClone(request);
   const scope = ["library", library];
   const receiptKey = "receipt/" + (identity?.operation ?? "");
   const { generation, values } = await readCheckpoint(db, scope, [
@@ -125,7 +125,9 @@ export async function applyPage(
     frame: Uint8Array;
   },
 ) {
-  const { binding, expectedCursor, frame } = request;
+  const binding = structuredClone(request.binding);
+  const expectedCursor = request.expectedCursor;
+  const frame = new Uint8Array(request.frame);
   const scope = [
     "confirmed",
     binding.local,
@@ -226,6 +228,21 @@ function localIntakeRows(
 }
 
 /**
+ * Verify one immutable blob outside the publication transaction.
+ * @param plan - Rust verifier for the original manifest.
+ * @param blob - Source bytes owned by this capture.
+ * @returns Verified blob record for the publication transaction.
+ */
+async function verifyBlob(plan: CapturePlan, blob: Blob) {
+  const chunk = plan.start_blob(BigInt(blob.size));
+  for (let start = 0; start < blob.size; start += chunk) {
+    const slice = blob.slice(start, start + chunk);
+    plan.update_blob(new Uint8Array(await slice.arrayBuffer()));
+  }
+  return ["blob/" + plan.finish_blob(), blob] as [string, Blob];
+}
+
+/**
  * Commit verified source blobs and the local intake or connected queue record together.
  * @param db - Open authoritative database.
  * @param request - Inputs for the proposed transition.
@@ -244,8 +261,10 @@ export async function capture(
     blobs: readonly Blob[];
   },
 ) {
-  const { destination, begin, item, blobs } = request;
-  const frozen = begin.slice();
+  const destination = structuredClone(request.destination);
+  const blobs = structuredClone(request.blobs);
+  const item = request.item;
+  const frozen = new Uint8Array(request.begin);
   const plan = new CapturePlan(frozen, JSON.stringify(destination));
   try {
     const scope = captureScope(destination);
@@ -267,9 +286,7 @@ export async function capture(
     }
     const rows: [string, unknown][] = [];
     for (const blob of blobs) {
-      const bytes = new Uint8Array(await blob.arrayBuffer());
-      const key = plan.verify(bytes);
-      rows.push(["blob/" + key, blob]);
+      rows.push(await verifyBlob(plan, blob));
     }
     const receipt = plan.finish(item);
     const intake: Intake = receipt

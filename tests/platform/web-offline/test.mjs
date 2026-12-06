@@ -85,7 +85,7 @@ export async function run(engine, expect) {
     const asset =
       req.url === "/reader/sw.js"
         ? ["text/javascript", worker.replace(originalVersion, version)]
-        : assets.get(req.url);
+        : assets.get(req.url.replace(/^\/sibling\//u, "/reader/"));
     if (!asset) {
       res.writeHead(404).end();
       return;
@@ -111,6 +111,8 @@ export async function run(engine, expect) {
         : {},
     );
     const origin = "http://127.0.0.1:" + server.address().port;
+    const prefix =
+      "openpaper-scoped-shell/" + encodeURIComponent(origin + "/reader/") + "/";
     const context = browser;
     const page = await context.newPage();
     await page.goto(origin);
@@ -208,6 +210,17 @@ export async function run(engine, expect) {
     }, edit);
     assert.deepEqual(saved, ["1", "1"]);
     await context.setOffline(false);
+    const sibling = await context.newPage();
+    await sibling.goto(origin + "/sibling/");
+    await sibling.evaluate(async () =>
+      navigator.serviceWorker.ready.then(() => true),
+    );
+    await sibling.reload();
+    const siblingCache =
+      "openpaper-scoped-shell/" +
+      encodeURIComponent(origin + "/sibling/") +
+      "/" +
+      originalVersion;
     version = "f".repeat(64);
     await page.evaluate(async () => {
       const r = await navigator.serviceWorker.ready;
@@ -217,18 +230,29 @@ export async function run(engine, expect) {
       Boolean((await navigator.serviceWorker.ready).waiting),
     );
     assert.deepEqual(await page.evaluate(() => caches.keys()), [
-      "openpaper-shell/" + originalVersion,
-      "openpaper-shell/" + version,
+      prefix + originalVersion,
+      siblingCache,
+      prefix + version,
     ]);
     await page.close();
     const fresh = await context.newPage();
     await fresh.goto(origin);
     await expect
       .poll(async () => fresh.evaluate(() => caches.keys()), { timeout: 15000 })
-      .toEqual(["openpaper-shell/" + version]);
+      .toEqual([siblingCache, prefix + version]);
     assert.deepEqual(await fresh.evaluate(() => caches.keys()), [
-      "openpaper-shell/" + version,
+      siblingCache,
+      prefix + version,
     ]);
+    await context.setOffline(true);
+    await sibling.reload();
+    await sibling.locator("article").waitFor();
+    assert.equal(await sibling.locator("article img").count(), 100);
+    await sibling
+      .locator("article img")
+      .evaluateAll((images) =>
+        Promise.all(images.map((image) => image.decode())),
+      );
     await fresh.goto(origin + "/reader/");
     await fresh.locator("article").waitFor();
 

@@ -3,6 +3,7 @@ import { expect, it, vi } from "vitest";
 import { registerAppCache } from "./service-worker";
 
 const scope = "https://reader.test/app/";
+const prefix = "openpaper-scoped-shell/" + encodeURIComponent(scope) + "/";
 const manifest = {
   version: "new",
   assets: [{ path: "shell.js", integrity: integrity }],
@@ -23,8 +24,12 @@ const harness = () => {
       open: () => Promise.resolve({ addAll, match }),
       keys: () =>
         Promise.resolve([
-          "openpaper-shell/new",
-          "openpaper-shell/old",
+          prefix + "new",
+          prefix + "old",
+          "openpaper-scoped-shell/" +
+            encodeURIComponent(scope + "nested/") +
+            "/old",
+          "openpaper-shell/legacy",
           "other",
         ]),
       delete: remove,
@@ -75,7 +80,7 @@ it("installs immutable public resources and clears the obsolete shell after acti
     h.dispatch("fetch", new Request(scope + "shell.js")),
   ).rejects.toThrow("unavailable");
   await h.dispatch("activate");
-  expect(h.remove.mock.calls).toEqual([["openpaper-shell/old"]]);
+  expect(h.remove.mock.calls).toEqual([[prefix + "old"]]);
 });
 
 it.each(["https://elsewhere.test/", "shell.js?query", "shell.js#fragment"])(
