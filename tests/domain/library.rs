@@ -341,3 +341,38 @@ fn authoring_refresh_preserves_binding_and_revision_checks() -> Result {
     assert_eq!(working.revision(), 1);
     Ok(())
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn authoring_refresh_tracks_remote_folders_tags_and_complete_order() -> Result {
+    let identity = identity()?;
+    let binding = ReplicaBinding {
+        local: local()?,
+        remote: identity.destination,
+        epoch: identity.epoch,
+        device: identity.device,
+        incarnation: identity.incarnation,
+        last_sequence: 0,
+    };
+    let mut local_state = LibraryState::new(local()?);
+    local_state.bind(binding)?;
+    let mut confirmed = LibraryState::new(local()?);
+    let folder = "folder:550e8400-e29b-41d4-a716-446655440010".parse()?;
+    let tag = "tag:550e8400-e29b-41d4-a716-446655440011".parse()?;
+    for command in [
+        Command::CreateFolder { folder },
+        Command::CreateTag { tag },
+        Command::Add { item: item(1)? },
+        Command::Add { item: item(2)? },
+        Command::Reorder {
+            items: vec![item(2)?, item(1)?],
+        },
+    ] {
+        confirmed.apply_confirmed_command(&command)?;
+        assert!(local_state.adopt_resource_projection(confirmed.clone())?);
+        assert!(!local_state.adopt_resource_projection(confirmed.clone())?);
+    }
+    assert_eq!(local_state.revision(), 5);
+    assert_eq!(local_state.order(), &[item(2)?, item(1)?]);
+    Ok(())
+}
