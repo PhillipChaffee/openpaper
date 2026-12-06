@@ -21,7 +21,11 @@ fn protocol_rows(db: &Connection) -> rusqlite::Result<Vec<Vec<Vec<SqlValue>>>> {
     Ok(snapshot)
 }
 
-pub(super) fn retry_with_sqlite_faults(
+/// Verifies rollback at each SQL authorization step before returning the successful retry.
+///
+/// # Errors
+/// Returns an error if the store cannot be inspected or the retry never completes.
+pub fn retry_with_sqlite_faults(
     db: &mut Connection,
     method: &str,
     path: &str,
