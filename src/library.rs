@@ -119,7 +119,7 @@ impl CommandReceipt {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Item {
     lifecycle: Lifecycle,
     folder: Option<FolderId>,
@@ -346,6 +346,113 @@ impl LibraryState {
         Ok(())
     }
 
+    /// Applies one server command to the unbound confirmed library. Returns whether
+    /// it changed materialized state. Repeated creation of an existing entity is
+    /// already satisfied. Invalid bulk edits leave the projection untouched.
+    ///
+    /// # Errors
+    /// Returns an error for invalid targets, a bound replica or revision exhaustion.
+    pub fn apply_confirmed_command(
+        &mut self,
+        command: &LibraryCommand,
+    ) -> Result<bool, ContractError> {
+        if self.binding.is_some() {
+            return Err(ContractError::InvalidState);
+        }
+        let satisfied = match command {
+            LibraryCommand::Add { item } => self.items.contains_key(item),
+            LibraryCommand::CreateFolder { folder } => self.folders.contains(folder),
+            LibraryCommand::CreateTag { tag } => self.tags.contains(tag),
+            LibraryCommand::AddTag {
+                item,
+                tag,
+                membership,
+            } => self
+                .items
+                .get(item)
+                .and_then(|entry| entry.memberships.get(tag))
+                .is_some_and(|ids| ids.contains(membership)),
+            LibraryCommand::RemoveTag {
+                item,
+                tag,
+                observed,
+            } => self
+                .tagged_item(*item, *tag)?
+                .memberships
+                .get(tag)
+                .is_none_or(|ids| observed.as_ref().iter().all(|id| !ids.contains(id))),
+            LibraryCommand::Move { items, folder } => {
+                self.validate_targets(items)?;
+                if folder.is_some_and(|id| !self.folders.contains(&id)) {
+                    return Err(ContractError::UnknownEntity);
+                }
+                items.iter().all(|id| self.folder(*id) == *folder)
+            }
+            LibraryCommand::SetLifecycle { items, lifecycle } => {
+                self.validate_targets(items)?;
+                items
+                    .iter()
+                    .all(|id| self.lifecycle(*id) == Some(*lifecycle))
+            }
+            LibraryCommand::Reorder { items } => !items.is_empty() && items == &self.order,
+        };
+        if satisfied {
+            return Ok(false);
+        }
+        self.apply(command, None)?;
+        Ok(true)
+    }
+
+    /// Installs the confirmed state plus applicable local intents in the
+    /// authoring image. Keeps the owning binding, sequence and authored receipts.
+    ///
+    /// # Errors
+    /// Rejects a foreign base, a bound projection source or revision exhaustion.
+    pub fn adopt_resource_projection(&mut self, mut image: Self) -> Result<bool, ContractError> {
+        if self.library != image.library || self.binding.is_none() || image.binding.is_some() {
+            return Err(ContractError::ForeignLibrary);
+        }
+        if self.items == image.items
+            && self.folders == image.folders
+            && self.tags == image.tags
+            && self.spent_memberships == image.spent_memberships
+            && self.order == image.order
+            && self.versions == image.versions
+        {
+            return Ok(false);
+        }
+        image.revision = self
+            .revision
+            .checked_add(1)
+            .ok_or(ContractError::Exhausted)?;
+        image.binding = self.binding.take();
+        image.operations = std::mem::take(&mut self.operations);
+        image.external_receipts = self.external_receipts;
+        *self = image;
+        Ok(true)
+    }
+
+    /// Removes a direct item generation from the confirmed resource projection.
+    ///
+    /// # Errors
+    /// Rejects optimistic replicas and revision exhaustion.
+    pub fn remove_confirmed_item(&mut self, item: ItemId) -> Result<(), ContractError> {
+        if self.binding.is_some() {
+            return Err(ContractError::InvalidState);
+        }
+        if self.items.contains_key(&item) {
+            let next = self
+                .revision
+                .checked_add(1)
+                .ok_or(ContractError::Exhausted)?;
+            self.items.remove(&item);
+            self.order.retain(|id| *id != item);
+            self.versions
+                .retain(|(target, _), _| target != &crate::wire::FieldTarget::Item(item));
+            self.revision = next;
+        }
+        Ok(())
+    }
     fn edit(&mut self, command: &LibraryCommand) -> Result<(), ContractError> {
         match command {
             LibraryCommand::Add { item } => {
@@ -436,5 +543,21 @@ impl LibraryState {
             }
         }
         Ok(())
+    }
+}
+
+impl LibraryCommand {
+    /// Items whose observed generations bind this mutation to a resource lifetime.
+    #[must_use]
+    pub const fn target_items(&self) -> &[ItemId] {
+        match self {
+            Self::Add { item } | Self::AddTag { item, .. } | Self::RemoveTag { item, .. } => {
+                std::slice::from_ref(item)
+            }
+            Self::Move { items, .. }
+            | Self::SetLifecycle { items, .. }
+            | Self::Reorder { items } => items.as_slice(),
+            Self::CreateFolder { .. } | Self::CreateTag { .. } => &[],
+        }
     }
 }

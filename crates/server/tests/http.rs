@@ -168,3 +168,55 @@ impl Running {
         Ok(())
     }
 }
+
+#[test]
+fn mutation_retries_bind_original_http_bytes() -> Result<(), Box<dyn Error>> {
+    let server = Running::start(0)?;
+    let port = server.port;
+    let account = r#"{"username":"mutation-http","password":"synthetic passphrase"}"#;
+    let content = "Content-Type: application/json\r\n";
+    let payload = |reply: &str| -> Result<serde_json::Value, Box<dyn Error>> {
+        Ok(serde_json::from_str(
+            reply.split_once("\r\n\r\n").ok_or("body absent")?.1,
+        )?)
+    };
+    let registered = payload(&send(port, "POST", "/v1/register", content, account)?)?;
+    let login = send(port, "POST", "/v1/login", content, account)?;
+    let session = login
+        .lines()
+        .find_map(|line| line.strip_prefix("Set-Cookie: "))
+        .and_then(|cookie| cookie.split(';').next())
+        .ok_or("cookie absent")?;
+    let login = payload(&login)?;
+    let headers = format!(
+        "{content}Cookie: {session}\r\nX-CSRF-Token: {}\r\n",
+        login["csrf"].as_str().ok_or("csrf absent")?
+    );
+    let caps = payload(&send(port, "GET", "/v1/capabilities", &headers, "")?)?;
+    let encoded = include_str!("../../../tests/fixtures/wire/valid.ndjson")
+        .lines()
+        .find(|line| line.contains("\"Mutation\""))
+        .ok_or("mutation absent")?;
+    let mut frame: serde_json::Value = serde_json::from_str(encoded)?;
+    let identity = &mut frame["payload"]["Mutation"]["identity"];
+    identity["destination"] = serde_json::json!({"server":caps["server"],"account":registered["owner"],"library":caps["library"]});
+    identity["epoch"] = caps["epoch"].clone();
+    identity["device"] = login["device"].clone();
+    let authored = serde_json::to_string_pretty(&frame)?;
+    let first = payload(&send(port, "POST", "/v1/mutations", &headers, &authored)?)?;
+    assert_eq!(first["result"], "Accepted");
+    assert_eq!(
+        payload(&send(port, "POST", "/v1/mutations", &headers, &authored)?)?,
+        first
+    );
+    let changed = payload(&send(
+        port,
+        "POST",
+        "/v1/mutations",
+        &headers,
+        &frame.to_string(),
+    )?)?;
+    assert_eq!(changed["error"], "changed_payload");
+    server.stop()?;
+    Ok(())
+}

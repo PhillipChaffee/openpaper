@@ -969,3 +969,6 @@ fn export_and_deletion_storage_faults_leave_the_snapshot_recoverable() -> rusqli
 
 #[path = "authorization/legacy.rs"]
 mod legacy;
+
+#[path = "authorization/credential_recovery.rs"]
+mod credential_recovery;

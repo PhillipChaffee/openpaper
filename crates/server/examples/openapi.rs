@@ -1,4 +1,5 @@
 //! Emits the public `OpenAPI` contract.
+use openpaper_core::wire::{ChangeBatchV1, MutationEnvelopeV1, MutationOutcomeV1};
 use serde_json::{Value, json};
 use std::io::{self, Write as _};
 
@@ -102,10 +103,38 @@ fn document() -> io::Result<Value> {
     let mut spec = spec;
     error_contract(&mut spec);
     // Move schemars definitions to the document root to retain their reference targets.
-    let caps = &mut spec["components"]["schemas"]["CapabilitiesV1"];
-    let definitions = caps.as_object_mut().and_then(|m| m.remove("definitions"));
-    if let Some(defs) = definitions {
-        spec["x-wire-definitions"] = defs;
+    for (name, schema) in [
+        (
+            "MutationEnvelopeV1",
+            schemars::schema_for!(MutationEnvelopeV1),
+        ),
+        (
+            "MutationOutcomeV1",
+            schemars::schema_for!(MutationOutcomeV1),
+        ),
+        ("ChangeBatchV1", schemars::schema_for!(ChangeBatchV1)),
+        (
+            "ResourcePageV2",
+            schemars::schema_for!(openpaper_core::resource_feed::ResourcePageV2),
+        ),
+    ] {
+        spec["components"]["schemas"][name] = serde_json::to_value(schema)?;
+    }
+    for name in [
+        "ResourcePageV2",
+        "CapabilitiesV1",
+        "MutationEnvelopeV1",
+        "MutationOutcomeV1",
+        "ChangeBatchV1",
+    ] {
+        let schema = &mut spec["components"]["schemas"][name];
+        if let Some(Value::Object(defs)) =
+            schema.as_object_mut().and_then(|m| m.remove("definitions"))
+        {
+            for (key, definition) in defs {
+                spec["x-wire-definitions"][key] = definition;
+            }
+        }
     }
     let normalized =
         serde_json::to_string(&spec)?.replace("#/definitions/", "#/x-wire-definitions/");
@@ -233,12 +262,60 @@ fn paths() -> Value {
         paths[format!("/v1/{path}")][method] = op;
     }
     resources(&mut paths);
+    protocol_paths(&mut paths);
     for (path, methods) in paths.as_object_mut().into_iter().flatten() {
         if path.contains("{id}") {
             methods["parameters"] = json!([{"name":"id","in":"path","required":true,"schema":{"type":"string","maxLength":128}}]);
         }
     }
     paths
+}
+
+fn protocol_paths(paths: &mut Value) {
+    for (path, scope, summary, request, response) in [
+        (
+            "mutations",
+            "write",
+            "Submit an exact V1 mutation frame",
+            "WireMessage containing MutationEnvelopeV1",
+            "MutationOutcomeV1",
+        ),
+        (
+            "changes",
+            "read",
+            "Pull a page of ordered changes",
+            "Pull request with current epoch, optional cursor and limit",
+            "ChangeBatchV1",
+        ),
+    ] {
+        let mut op = operation(summary, "post", scope);
+        let mut input = json!({"type":"object","description":request});
+        if path == "changes" {
+            input["required"] = json!(["epoch"]);
+            input["properties"] = json!({"epoch":{"type":"string"},"cursor":{"type":["string","null"]},"limit":{"type":"integer","minimum":1,"maximum":256}});
+        } else {
+            input["required"] = json!(["version", "payload"]);
+            input["additionalProperties"] = json!(false);
+            input["properties"] = json!({"version":{"const":"v1"},"payload":{"type":"object","required":["Mutation"],"additionalProperties":false,"properties":{"Mutation":{"$ref":"#/components/schemas/MutationEnvelopeV1"}}}});
+        }
+        op["requestBody"] =
+            json!({"required":true,"content":{"application/json":{"schema":input}}});
+        op["responses"]["200"]["content"] = json!({"application/json":{"schema":{"$ref":format!("#/components/schemas/{response}")}}});
+        op["responses"]["409"] = json!({"description":"Inspect the error code for epoch, replica, sequence, receipt retention or duplicate-operation recovery."});
+        op["responses"]["413"] = json!({"$ref":"#/components/responses/Quota"});
+        op["responses"]["426"] = json!({"description":"Keep the prior cursor and pending bytes. Recover through /v2/changes."});
+        paths[format!("/v1/{path}")]["post"] = op.clone();
+        if path == "mutations" {
+            op["summary"] =
+                json!("Submit original authored bytes with observed resource generations");
+            op["requestBody"]["content"]["application/json"]["schema"] = json!({"type":"object","required":["frame","generations"],"properties":{"frame":{"type":"string"},"generations":{"type":"object","additionalProperties":{"type":"integer","minimum":0}},"recreate":{"type":"boolean","default":false,"description":"An Add explicitly targeting an observed deleted generation."}}});
+        } else {
+            op["summary"] = json!("Pull exact resources and typed outcomes at a fixed boundary");
+            op["responses"]["200"]["content"]["application/json"]["schema"] =
+                json!({"$ref":"#/components/schemas/ResourcePageV2"});
+        }
+        paths[format!("/v2/{path}")]["post"] = op;
+    }
 }
 
 #[test]

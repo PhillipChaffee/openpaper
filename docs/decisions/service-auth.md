@@ -66,3 +66,76 @@ expired. Set and disclose backup retention in the host's deployment policy.
 
 Regenerate the HTTP contract with
 `cargo run -p openpaper-server --example openapi > docs/api/openapi.json`.
+
+## Ordered synchronization
+
+Submit the original outbox frame to `POST /v1/mutations` with write scope.
+Each device binds its first contiguous sequence to its replica incarnation.
+The transaction rechecks the authenticated device, the destination and epoch,
+then stores the terminal result alongside its materialized effect and ordered
+change. Retry the original bytes after a lost response. A gap returns HTTP
+409 with `expected_sequence`. A changed retry or a reused operation ID also
+returns HTTP 409. The server retains exact retry receipts for the most recent
+256 sequences per device. Older sequences return `receipt_compacted` and the
+committed watermark. Pull the immutable log to recover those terminal results.
+Capture IDs belong to a separate namespace.
+
+With read scope, send the current epoch and optionally a cursor and page limit
+to `POST /v1/changes`. The default limit is 64 records and the maximum is 256.
+The first page fixes the high-water mark. Persist each page and its opaque
+cursor in the same local transaction. When a page reaches its high-water mark,
+poll again with that cursor to discover newer changes. Foreground polling
+provides the complete stream, including after a disconnect.
+
+The capability `max_bytes` field is the V1 mutation frame limit. The
+`features` entries `mutation_frame_bytes=N`, `metadata_request_bytes=N`,
+`blob_payload_bytes=N` and `blob_request_bytes=N` advertise exact decimal
+byte limits. Blob payload bytes count decoded data, and request bytes include
+the JSON envelope.
+
+Canonical item keys share existence and order with typed commands. A direct
+replacement preserves its complete JSON, while hard deletion removes the
+item from the order. Recreating the key starts a new generation.
+
+Capabilities advertise `resource_changes_v2` and `generation_mutations_v2`.
+POST the current epoch, optional cursor and optional limit (1–256) to
+`/v2/changes`. Each owner-scoped fixed-boundary page includes complete puts,
+hard deletes and terminal typed outcomes in commit order. V1 finishes any
+compatible fixed boundary. At the first incompatible record it returns HTTP
+426 with the previous cursor, the recovery endpoint and a null restart cursor.
+
+On recovery, stage V2 pages from the beginning, verify the destination and
+epoch, and atomically activate the new image at the fixed boundary. Keep
+original pending request bytes. If archive payloads exceed the account's
+remaining byte allowance the service rotates the history stream, retains
+the current complete documents, lifecycle boundaries and typed outcomes,
+and directs old cursors to recover from that baseline.
+
+POST to `/v2/mutations` with `frame` containing the original UTF-8 mutation
+frame and `generations` mapping each targeted item key to its observed
+generation. Zero denotes a never-created key. Preserve the whole wrapper on
+retry. A delayed command for a removed generation records a terminal Deleted
+outcome. Generation-free V1 commands targeting a recreated key receive 426.
+
+A native client can commit a generation-bound intent using the generations
+it observed. SQLite stores the original frame and the complete V2 wrapper in
+the same transaction as the local edit. Retry an already-authored V1
+operation through V1 to recover a possible prior receipt. A 426 preserves
+that pending intent for reconciliation. Never attach a newly observed
+generation to a pre-existing offline intent. The capability
+`resource_mutation_request_bytes` is the whole wrapper's transport limit.
+
+V2 Add distinguishes an unused key, a live key and an observed tombstone.
+An ordinary Add can create an unused key or find its existing live
+generation. A delayed Add targeting a generation deleted before delivery
+gets a terminal Deleted receipt. To recreate, send Add with `recreate: true`
+and the generation of the observed tombstone. This precondition is valid
+only while that tombstone remains current. The flag is part of the frozen
+request and defaults to false.
+
+On activation, native pull updates the normal authoring image in the same
+transaction as the confirmed page and cursor. Binding records a reconciled local baseline. Pull replays
+pending connected commands in authoring order until their operations appear
+in the confirmed stream. Completed local history stays in the command ledger. A changed target generation
+can remove an optimistic effect from the view while its original outbox
+bytes remain available for receipt recovery or reconciliation.

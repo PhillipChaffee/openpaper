@@ -242,3 +242,137 @@ fn reconciled_bindings_enforce_sequence_and_namespace() -> Result {
     assert_eq!(state.apply(&command, Some(identity)), Ok(receipt));
     Ok(())
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn hard_deletion_removes_only_confirmed_items_and_rejects_bound_edits() -> Result {
+    let first = item(1)?;
+    let second = item(2)?;
+    let mut state = LibraryState::new(local()?);
+    for id in [first, second] {
+        let command = Command::Add { item: id };
+        assert_eq!(command.target_items(), &[id]);
+        state.apply_confirmed_command(&command)?;
+    }
+    state.remove_confirmed_item(first)?;
+    let after = state.snapshot()?;
+    assert_eq!(state.order(), &[second]);
+    assert!(state.lifecycle(first).is_none());
+    state.remove_confirmed_item(first)?;
+    assert_eq!(state.snapshot()?, after);
+    let command = Command::Reorder {
+        items: vec![second],
+    };
+    assert_eq!(command.target_items(), &[second]);
+    let identity = identity()?;
+    state.bind(ReplicaBinding {
+        local: local()?,
+        remote: identity.destination,
+        epoch: identity.epoch,
+        device: identity.device,
+        incarnation: identity.incarnation,
+        last_sequence: 0,
+    })?;
+    assert_eq!(
+        state.remove_confirmed_item(second),
+        Err(ContractError::InvalidState)
+    );
+    assert_eq!(state.order(), &[second]);
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn authored_generation_distinguishes_missing_live_and_deleted() {
+    use openpaper_core::resource_feed::generation_matches;
+    for (observed, actual, live, add, recreate, expected) in [
+        (0, 0, false, true, false, true),
+        (0, 0, false, false, false, false),
+        (0, 0, false, true, true, false),
+        (1, 1, true, true, false, true),
+        (1, 1, true, false, false, true),
+        (1, 1, true, true, true, false),
+        (1, 1, false, true, false, false),
+        (1, 1, false, true, true, true),
+        (1, 1, false, false, true, false),
+        (1, 2, true, true, false, false),
+        (1, 2, false, true, true, false),
+    ] {
+        assert_eq!(
+            generation_matches(observed, actual, live, add, recreate),
+            expected
+        );
+    }
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn authoring_refresh_preserves_binding_and_revision_checks() -> Result {
+    let identity = identity()?;
+    let binding = ReplicaBinding {
+        local: local()?,
+        remote: identity.destination,
+        epoch: identity.epoch,
+        device: identity.device,
+        incarnation: identity.incarnation,
+        last_sequence: 0,
+    };
+    let mut working = LibraryState::new(local()?);
+    let mut remote = LibraryState::new(local()?);
+    assert!(working.adopt_resource_projection(remote.clone()).is_err());
+    working.bind(binding.clone())?;
+    assert!(!working.adopt_resource_projection(remote.clone())?);
+    let first = item(1)?;
+    remote.apply_confirmed_command(&Command::Add { item: first })?;
+    assert!(working.adopt_resource_projection(remote.clone())?);
+    assert_eq!(working.revision(), 1);
+    assert!(!working.adopt_resource_projection(remote.clone())?);
+    assert_eq!(working.order(), &[first]);
+    assert_eq!(working.binding(), Some(&binding));
+    assert!(
+        working
+            .adopt_resource_projection(LibraryState::new(
+                "library:550e8400-e29b-41d4-a716-446655440099".parse()?
+            ))
+            .is_err()
+    );
+    remote.bind(binding)?;
+    assert!(working.adopt_resource_projection(remote).is_err());
+    assert_eq!(working.revision(), 1);
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn authoring_refresh_tracks_remote_folders_tags_and_complete_order() -> Result {
+    let identity = identity()?;
+    let binding = ReplicaBinding {
+        local: local()?,
+        remote: identity.destination,
+        epoch: identity.epoch,
+        device: identity.device,
+        incarnation: identity.incarnation,
+        last_sequence: 0,
+    };
+    let mut local_state = LibraryState::new(local()?);
+    local_state.bind(binding)?;
+    let mut confirmed = LibraryState::new(local()?);
+    let folder = "folder:550e8400-e29b-41d4-a716-446655440010".parse()?;
+    let tag = "tag:550e8400-e29b-41d4-a716-446655440011".parse()?;
+    for command in [
+        Command::CreateFolder { folder },
+        Command::CreateTag { tag },
+        Command::Add { item: item(1)? },
+        Command::Add { item: item(2)? },
+        Command::Reorder {
+            items: vec![item(2)?, item(1)?],
+        },
+    ] {
+        confirmed.apply_confirmed_command(&command)?;
+        assert!(local_state.adopt_resource_projection(confirmed.clone())?);
+        assert!(!local_state.adopt_resource_projection(confirmed.clone())?);
+    }
+    assert_eq!(local_state.revision(), 5);
+    assert_eq!(local_state.order(), &[item(2)?, item(1)?]);
+    Ok(())
+}

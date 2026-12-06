@@ -16,7 +16,8 @@ use tokio::{net::TcpListener, sync::Mutex, task::JoinSet, time::timeout};
 
 const CONNECTIONS: usize = 16;
 const DEADLINE: Duration = Duration::from_secs(30);
-const MAX_BODY: usize = 23 * 1024 * 1024;
+pub(crate) const METADATA_BYTES: usize = 256 * 1024;
+pub(crate) const MAX_BODY: usize = 23 * 1024 * 1024;
 type Database = Arc<Mutex<Connection>>;
 
 fn header<'a>(headers: &'a HeaderMap, key: &str) -> Option<&'a str> {
@@ -36,6 +37,17 @@ async fn database<T: Send + 'static>(
         .await
         .map_err(|_| Failure(500))
 }
+fn body_limit(path: &str) -> usize {
+    if path.starts_with("/v1/blobs/") {
+        MAX_BODY
+    } else if path == "/v2/mutations" {
+        4 * openpaper_core::wire::WireMessage::MAX_BYTES
+    } else if path == "/v1/mutations" {
+        openpaper_core::wire::WireMessage::MAX_BYTES
+    } else {
+        METADATA_BYTES
+    }
+}
 async fn dispatch(
     db: Database,
     incoming: HttpRequest<Incoming>,
@@ -47,11 +59,7 @@ async fn dispatch(
     let route = parts.uri.to_string();
     let admission_peer = peer.clone();
     let now = database(&db, move |db| admit(db, &admission_peer, &route)).await??;
-    let limit = if parts.uri.path().starts_with("/v1/blobs/") {
-        MAX_BODY
-    } else {
-        256 * 1024
-    };
+    let limit = body_limit(parts.uri.path());
     if header(&parts.headers, "content-length")
         .and_then(|v| v.parse::<usize>().ok())
         .is_some_and(|len| len > limit)
@@ -108,6 +116,7 @@ async fn dispatch(
             single,
             &redirect,
             now,
+            Some(&bytes),
         )
     })
     .await

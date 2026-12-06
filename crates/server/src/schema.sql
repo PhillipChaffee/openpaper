@@ -51,4 +51,64 @@ INSERT OR IGNORE INTO objects SELECT id,'libraries',library,json_object('id',lib
 UPDATE objects SET body=json_set(body,'$.id',id)
  WHERE kind='libraries' AND json_valid(body) AND json_type(body)='object'
  AND json_extract(body,'$.id') IS NOT id AND EXISTS(SELECT 1 FROM accounts WHERE accounts.id=owner AND accounts.library=objects.id);
+CREATE TABLE IF NOT EXISTS mutation_replicas (
+ owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+ epoch TEXT NOT NULL, device TEXT NOT NULL, incarnation TEXT NOT NULL,
+ sequence INTEGER NOT NULL CHECK(sequence BETWEEN 0 AND 4294967295),
+ PRIMARY KEY(owner,epoch,device)
+);
+CREATE TABLE IF NOT EXISTS mutation_changes (
+ owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+ epoch TEXT NOT NULL, position INTEGER NOT NULL CHECK(position BETWEEN 1 AND 4294967295),
+ operation TEXT NOT NULL, record TEXT NOT NULL,
+ PRIMARY KEY(owner,epoch,position), UNIQUE(owner,epoch,operation)
+);
+CREATE TABLE IF NOT EXISTS mutation_receipts (
+ owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+ epoch TEXT NOT NULL, device TEXT NOT NULL, sequence INTEGER NOT NULL,
+ digest TEXT NOT NULL, position INTEGER NOT NULL,
+ PRIMARY KEY(owner,epoch,device,sequence),
+ FOREIGN KEY(owner,epoch,position) REFERENCES mutation_changes(owner,epoch,position)
+);
+CREATE TABLE IF NOT EXISTS mutation_state (
+ owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+ epoch TEXT NOT NULL, image BLOB NOT NULL, PRIMARY KEY(owner,epoch)
+);
+CREATE TABLE IF NOT EXISTS pull_cursors (
+ owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+ epoch TEXT NOT NULL, position INTEGER NOT NULL, high_water INTEGER NOT NULL,
+ token TEXT NOT NULL UNIQUE, PRIMARY KEY(owner,epoch,position,high_water)
+);
+CREATE TRIGGER IF NOT EXISTS version_mutation AFTER INSERT ON mutation_changes BEGIN
+ INSERT INTO export_versions VALUES (NEW.owner,1) ON CONFLICT(owner) DO UPDATE SET revision=revision+1;
+END;
+CREATE TABLE IF NOT EXISTS projection_imports (
+ owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+ epoch TEXT NOT NULL, PRIMARY KEY(owner,epoch)
+);
+CREATE TABLE IF NOT EXISTS projection_deletions (
+ owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+ epoch TEXT NOT NULL, item TEXT NOT NULL, PRIMARY KEY(owner,epoch,item)
+);
+CREATE TABLE IF NOT EXISTS resource_streams (
+ owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, epoch TEXT NOT NULL,
+ stream TEXT NOT NULL, barrier INTEGER, PRIMARY KEY(owner,epoch)
+);
+CREATE TABLE IF NOT EXISTS resource_events (
+ owner TEXT NOT NULL, epoch TEXT NOT NULL, position INTEGER NOT NULL,
+ action TEXT NOT NULL, kind TEXT, id TEXT, generation INTEGER, body TEXT, typed_position INTEGER,
+ PRIMARY KEY(owner,epoch,position),
+ FOREIGN KEY(owner,epoch) REFERENCES resource_streams(owner,epoch) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS resource_heads (
+ owner TEXT NOT NULL, epoch TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL,
+ generation INTEGER NOT NULL, live INTEGER NOT NULL, position INTEGER NOT NULL,
+ PRIMARY KEY(owner,epoch,kind,id),
+ FOREIGN KEY(owner,epoch) REFERENCES resource_streams(owner,epoch) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS resource_cursors (
+ owner TEXT NOT NULL, epoch TEXT NOT NULL, stream TEXT NOT NULL, position INTEGER NOT NULL, high_water INTEGER NOT NULL,
+ token TEXT NOT NULL UNIQUE, PRIMARY KEY(owner,epoch,stream,position,high_water),
+ FOREIGN KEY(owner,epoch) REFERENCES resource_streams(owner,epoch) ON DELETE CASCADE
+);
 COMMIT;
