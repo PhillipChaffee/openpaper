@@ -168,6 +168,12 @@ fn exercise(root: &Path) -> TestResult<()> {
         )
         .is_err()
     );
+    let readers = (0..16)
+        .map(|_| store.capture_pages(owner))
+        .collect::<Result<Vec<_>, _>>()?;
+    let busy = list().err().ok_or("expected snapshot capacity error")?;
+    assert!(busy.to_string().contains("capture snapshot limit"));
+    drop(readers);
     seed(&store, false)?;
     let entries = list()?;
     let untitled = entries

@@ -262,3 +262,83 @@ fn interrupted_publication_and_note_update_roll_back_and_remain_retriable() -> R
     assert_eq!(save("edited")?.notes, [(note, range, "edited".into())]);
     Ok(())
 }
+
+#[test]
+fn missing_source_or_revision_storage_never_creates_an_empty_reader() -> Result<()> {
+    use openpaper_storage::StoreError;
+    let dir = tempfile::tempdir()?;
+    let store = Store::open(dir.path())?;
+    let (owner, id, payload) =
+        capture_assets_typed(&store, "BrowserSnapshot", b"abcd", &[], "text/plain")?;
+    let item = store
+        .capture(owner, id)?
+        .ok_or("missing capture")?
+        .receipt
+        .item;
+    let path = dir.path().join(payload.blob.to_string());
+    let removed = dir.path().join("saved-source");
+    std::fs::rename(&path, &removed)?;
+    assert!(
+        matches!(store.open_captured_snapshot(owner,id,item),Err(StoreError::File(error)) if error.kind()==std::io::ErrorKind::NotFound)
+    );
+    std::fs::rename(removed, path)?;
+    let db = rusqlite::Connection::open(dir.path().join("openpaper.sqlite"))?;
+    let count: i64 = db.query_row("SELECT count(*) FROM reader_revisions", [], |r| r.get(0))?;
+    assert_eq!(count, 0);
+    db.execute_batch("ALTER TABLE reader_revisions RENAME TO saved_revisions")?;
+    assert!(matches!(
+        store.open_captured_snapshot(owner, id, item),
+        Err(StoreError::Database(_))
+    ));
+    db.execute_batch("ALTER TABLE saved_revisions RENAME TO reader_revisions")?;
+    assert_eq!(
+        store.open_captured_snapshot(owner, id, item)?.reader.text(),
+        "abcd"
+    );
+    Ok(())
+}
+
+#[test]
+fn unreadable_receipt_blocks_reader_and_acquisition_operations() -> Result<()> {
+    use openpaper_storage::StoreError;
+    let dir = tempfile::tempdir()?;
+    let store = Store::open(dir.path())?;
+    let (owner, id, _) =
+        capture_assets_typed(&store, "BrowserSnapshot", b"abcd", &[], "text/plain")?;
+    let item = store
+        .capture(owner, id)?
+        .ok_or("missing capture")?
+        .receipt
+        .item;
+    let revision = store
+        .open_captured_snapshot(owner, id, item)?
+        .reader
+        .identity();
+    let db = rusqlite::Connection::open(dir.path().join("openpaper.sqlite"))?;
+    db.execute("UPDATE captures SET receipt=X'ff'", [])?;
+    let note = "annotation:550e8400-e29b-41d4-a716-446655440009".parse()?;
+    let range = ScalarRange::new(ScalarOffset::new(0), ScalarOffset::new(1)).ok_or("range")?;
+    assert!(matches!(
+        store.acquisition_status(owner, id),
+        Err(StoreError::Json(_))
+    ));
+    assert!(matches!(
+        store.defer_acquisition(owner, id, AcquisitionStatus::Retry),
+        Err(StoreError::Json(_))
+    ));
+    assert!(matches!(
+        store.save_reader_note(owner, id, revision, note, range, "attempt".into()),
+        Err(StoreError::Json(_))
+    ));
+    assert!(matches!(
+        store.save_snapshot_note(owner, (id, item), revision, note, range, "attempt".into()),
+        Err(StoreError::Json(_))
+    ));
+    assert!(matches!(
+        store.open_captured_snapshot(owner, id, item),
+        Err(StoreError::Json(_))
+    ));
+    let count: i64 = db.query_row("SELECT count(*) FROM reader_notes", [], |r| r.get(0))?;
+    assert_eq!(count, 0);
+    Ok(())
+}
