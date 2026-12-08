@@ -282,7 +282,11 @@ fn service_startup_only_persists_a_valid_replica_lease_interval() -> Result<(), 
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt as _;
-        assert!(!run(std::ffi::OsStr::from_bytes(&[0xff]))?.status.success());
+        let rejected = run(std::ffi::OsStr::from_bytes(&[0xff]))?;
+        assert!(!rejected.status.success());
+        assert!(
+            String::from_utf8(rejected.stderr)?.contains("invalid OPENPAPER_DEVICE_LEASE_SECONDS")
+        );
         assert_eq!(seconds()?, 17);
     }
     db.execute_batch("CREATE TRIGGER stop_policy BEFORE UPDATE ON sync_lease_policy BEGIN SELECT RAISE(ABORT,'lease policy unavailable'); END")?;
