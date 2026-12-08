@@ -1,3 +1,4 @@
+import { bindReadingPosition } from "./reading-position.js";
 // Native commands return plain text and immutable revision identities.
 export function mountLibrary(entries, invoke) {
   const main = document.createElement("main");
@@ -45,7 +46,10 @@ function showArticle(entry, article, invoke) {
   back.onclick = async () => {
     try {
       const entries = await invoke("saved_articles");
-      if (main.isConnected) mountLibrary(entries, invoke);
+      if (main.isConnected) {
+        closePosition();
+        mountLibrary(entries, invoke);
+      }
     } catch (error) {
       status.textContent = String(error);
     }
@@ -154,13 +158,19 @@ function showArticle(entry, article, invoke) {
         key: entry.key,
         note: draft,
       });
-      if (main.isConnected) showArticle(entry, result, invoke);
+      if (main.isConnected) {
+        closePosition();
+        showArticle(entry, result, invoke);
+      }
     } catch (error) {
       status.textContent = String(error);
       update();
     }
   };
-  main.append(back, title, quality, text, label, save, status, notes);
+  const size = document.createElement("button");
+  size.textContent = "Large type";
+  main.append(back, size, title, quality, text, label, save, status, notes);
   document.body.replaceChildren(main);
-  text.focus();
+  const closePosition = bindReadingPosition(text, size, entry.key, article.revision, scalars, status);
+  text.focus({ preventScroll: true });
 }
