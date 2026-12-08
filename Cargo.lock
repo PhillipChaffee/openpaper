@@ -2881,6 +2881,7 @@ name = "openpaper-native"
 version = "0.1.0"
 dependencies = [
  "openpaper-core",
+ "openpaper-search",
  "openpaper-storage",
  "serde",
  "serde_json",

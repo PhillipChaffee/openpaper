@@ -384,3 +384,35 @@ fn legacy_large_revision_and_ordinary_match_survive_upgrade_and_rebuild()
     std::fs::remove_file(path)?;
     Ok(())
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn interrupted_library_index_initialization_retries_without_disturbing_other_library()
+-> Result<(), Box<dyn Error>> {
+    use openpaper_search::native::NativeIndex;
+    let path = std::env::temp_dir().join(format!("openpaper-index-init-{}.db", std::process::id()));
+    let first = "library:11111111-1111-4111-8111-111111111111".parse()?;
+    let second = "library:11111111-1111-4111-8111-111111111112".parse()?;
+    let mut index = NativeIndex::open(&path, first)?;
+    let doc = document(1, "", "needle", false)?;
+    let version = index.index_revision(&index.generation()?, false, &[doc], &[])?;
+    let db = rusqlite::Connection::open(&path)?;
+    for table in ["generations", "incarnations"] {
+        db.execute_batch(&format!(
+            "CREATE TRIGGER interrupted BEFORE INSERT ON {table} BEGIN SELECT RAISE(ABORT,'interrupted'); END;"
+        ))?;
+        let err = NativeIndex::open(&path, second)
+            .err()
+            .ok_or("library initialization must fail")?;
+        assert_eq!(err.to_string(), "interrupted");
+        db.execute_batch("DROP TRIGGER interrupted")?;
+    }
+    let mut recovered = NativeIndex::open(&path, second)?;
+    let query = Query::parse("needle", Field::Body, None)?;
+    assert!(recovered.query(&query, None, 1)?.hits.is_empty());
+    assert_eq!(index.generation()?, version);
+    assert_eq!(index.query(&query, None, 1)?.hits.len(), 1);
+    drop((db, recovered, index));
+    std::fs::remove_file(path)?;
+    Ok(())
+}

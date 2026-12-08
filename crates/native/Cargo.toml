@@ -15,6 +15,7 @@ custom-protocol = ["tauri/custom-protocol"]
 [dependencies]
 serde_json = "=1.0.157"
 openpaper-core = { path = "../.." }
+openpaper-search = { path = "../search" }
 openpaper-storage = { path = "../storage" }
 tauri = { version = "=2.13.0", features = [] }
 serde = { version = "1", features = ["derive"] }

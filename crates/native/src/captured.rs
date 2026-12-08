@@ -145,6 +145,34 @@ fn bound<R: tauri::Runtime>(app: &tauri::AppHandle<R>, key: &ArticleKey) -> Resu
     Ok(store)
 }
 
+/// Returns body occurrences for the currently registered local snapshot.
+#[tauri::command]
+async fn search_passages<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    key: ArticleKey,
+    text: String,
+) -> Result<Option<openpaper_search::Hit>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let query = openpaper_search::Query::parse(&text, openpaper_search::Field::Body, None)
+            .map_err(|e| e.to_string())?;
+        let view = bound(&app, &key)?
+            .open_captured_snapshot(key.library, key.capture, key.item)
+            .map_err(|e| e.to_string())?;
+        let document = openpaper_search::Document {
+            item: key.item,
+            revision: view.reader.identity(),
+            title: String::new(),
+            body: view.reader.text().to_owned(),
+            notes: Vec::new(),
+            archived: false,
+        };
+        let indexed = openpaper_search::compile(&document).map_err(|e| e.to_string())?;
+        Ok(openpaper_search::matches(&indexed, &query))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 async fn open_captured_article<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
@@ -215,6 +243,7 @@ fn with_reader_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri:
     builder.invoke_handler(tauri::generate_handler![
         super::host_capabilities,
         saved_articles,
+        search_passages,
         open_captured_article,
         save_passage_note
     ])
