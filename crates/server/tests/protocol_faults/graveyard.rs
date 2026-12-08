@@ -411,3 +411,6 @@ fn cached_historical_deletions_are_private_to_the_recovering_stream() -> Result<
     assert_eq!(pull_baseline(&mut db, &owner)?, first);
     Ok(())
 }
+
+#[path = "graveyard_rollback.rs"]
+mod rollback;
