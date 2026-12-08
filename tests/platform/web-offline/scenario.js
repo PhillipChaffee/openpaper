@@ -182,6 +182,146 @@ export async function checkWasm() {
   check(stored.bytes.length > 0 && stored.hash.length === 64);
   db.close();
   local.close();
+  await checkAccountSwitch(mutation, binding, changes);
+}
+
+// Remote library and operation IDs can collide across accounts. Each local
+// replica has its own LibraryId, binding, optimistic image and pending request.
+async function checkAccountSwitch(mutation, bindingA, changes) {
+  const { openStore, readRow } = await import("/storage.js");
+  const { applyEdit, applyPage, selectReplica } = await import("/web.js");
+  const second = "22222222-2222-4222-8222-222222222222";
+  const bindingB = {
+    ...bindingA,
+    local: "library:" + second,
+    remote: { ...bindingA.remote, account: "account:" + second },
+  };
+  const edit = (binding, item, last_sequence = 0) => ({
+    library: binding.local,
+    binding: { ...binding, last_sequence },
+    command: { command: "Add", item },
+    identity: { ...mutation.identity, destination: binding.remote },
+  });
+  const a = edit(bindingA, mutation.command.item);
+  const b = edit(bindingB, "item:" + second);
+  const pendingKey = "outbox/" + a.identity.operation;
+  const open = () => openStore("account-switch", () => {});
+  const row = (db, binding, key) =>
+    readRow(db, ["library", binding.local], key);
+  const assert = (value, message) => {
+    if (!value) throw Error(message);
+  };
+  const cachePage = async (db, binding, cursor, expectedCursor) => {
+    const frame = JSON.parse(changes);
+    frame.payload.Changes.cursor = cursor;
+    const record = await row(db, binding, pendingKey);
+    const {
+      payload: { Mutation: accepted },
+    } = JSON.parse(new TextDecoder().decode(record.bytes));
+    const change = frame.payload.Changes.changes[0];
+    change.effect = accepted.command;
+    change.outcome.payload_hash = accepted.payload_hash;
+    return applyPage(db, {
+      binding,
+      expectedCursor,
+      frame: new TextEncoder().encode(JSON.stringify(frame)),
+    });
+  };
+  let db = await open();
+  try {
+    await applyEdit(db, a);
+    await cachePage(db, bindingA, "cursor-A", null);
+    const before = await row(db, bindingA, pendingKey);
+    const imageA = await row(db, bindingA, "state");
+    db.close();
+    db = await open();
+    assert(!(await row(db, bindingB, "state")), "B inherited A's cache");
+    assert(!(await row(db, bindingB, pendingKey)), "B inherited A's edit");
+    await applyEdit(db, b);
+    await cachePage(db, bindingB, "cursor-B", null);
+    const pendingB = await row(db, bindingB, pendingKey);
+    const decoder = new TextDecoder();
+    const request = (record) =>
+      JSON.parse(decoder.decode(record.bytes)).payload.Mutation;
+    const frozenB = request(pendingB);
+    assert(
+      frozenB.identity.destination.account === bindingB.remote.account &&
+        frozenB.command.item === b.command.item,
+      "Wrong B request",
+    );
+    db.close();
+    db = await open();
+    const select = (local, destination) =>
+      selectReplica(db, { local, destination }, a.identity.operation);
+    const activeB = await select(bindingB.local, bindingB.remote);
+    let staleRejected = false;
+    try {
+      await select(bindingA.local, bindingB.remote);
+    } catch (error) {
+      staleRejected =
+        error.message === "Replica does not belong to the selected destination";
+    }
+    assert(staleRejected, "B session accepted stale A selection");
+    let staleWriteRejected = false;
+    try {
+      await applyEdit(db, { ...a, binding: activeB.binding });
+    } catch {
+      staleWriteRejected = true;
+    }
+    assert(staleWriteRejected, "Stale A edit used the active B binding");
+    const activeA = await select(bindingA.local, bindingA.remote);
+    assert(
+      activeA.cursor === "cursor-A" && activeB.cursor === "cursor-B",
+      "Foreign confirmed cursor",
+    );
+    // OPC1 snapshots contain a four-byte type and 64-byte digest before the JSON.
+    const confirmedItems = (selected) =>
+      JSON.parse(decoder.decode(selected.state.bytes.subarray(68))).items.map(
+        (item) => item.id,
+      );
+    assert(
+      JSON.stringify(confirmedItems(activeA)) ===
+        JSON.stringify([a.command.item]),
+      "Foreign A projection",
+    );
+    assert(
+      JSON.stringify(confirmedItems(activeB)) ===
+        JSON.stringify([b.command.item]),
+      "Foreign B projection",
+    );
+    assert(
+      request(activeB.pending).command.item === b.command.item,
+      "Selector returned foreign B intent",
+    );
+    const restored = activeA.pending;
+    const frozenA = request(restored);
+    assert(
+      frozenA.identity.destination.account === bindingA.remote.account &&
+        frozenA.command.item === a.command.item,
+      "Wrong A request after switch",
+    );
+    assert(
+      decoder.decode(before.bytes) === decoder.decode(restored.bytes) &&
+        before.hash === restored.hash,
+      "A's frozen edit changed",
+    );
+    const reopened = await row(db, bindingA, "state");
+    assert(
+      reopened.revision === imageA.revision &&
+        reopened.bytes.toString() === imageA.bytes.toString(),
+      "A's cached image changed",
+    );
+    const retry = await applyEdit(
+      db,
+      edit(activeA.binding, a.command.item, activeA.binding.last_sequence),
+    );
+    assert(
+      retry.replay && retry.revision === 1n,
+      "A edit duplicated after reopen",
+    );
+  } finally {
+    db.close();
+  }
 }
 
 export async function checkLargeCapture() {

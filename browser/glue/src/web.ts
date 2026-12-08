@@ -1,6 +1,11 @@
 /// <reference lib="dom" />
 
-import { commitRows, openStore, readCheckpoint } from "./storage";
+import {
+  commitRows,
+  openStore,
+  readCheckpoint,
+  storageCapability,
+} from "./storage";
 import initializeStore, {
   CapturePlan,
   prepare_edit,
@@ -8,7 +13,7 @@ import initializeStore, {
 } from "../../../target/browser-store/openpaper_browser";
 import type { Wire } from "./generated/wire";
 
-export { initializeStore };
+export { initializeStore, storageCapability };
 
 type Mutation = Wire["MutationEnvelopeV1"];
 type Binding = {
@@ -23,6 +28,75 @@ const initialRevision = 0n;
 type Image = { revision: bigint; bytes: Uint8Array };
 
 /**
+ * Name the confirmed replica independently of the optimistic local state.
+ * @param binding - Complete identity of the replicated projection.
+ * @returns Ordered namespace components for its checkpoint.
+ */
+function confirmedScope(binding: Binding) {
+  return [
+    "confirmed",
+    binding.local,
+    binding.remote.server,
+    binding.remote.account,
+    binding.remote.library,
+    binding.epoch,
+    binding.device,
+    binding.incarnation,
+  ];
+}
+
+/**
+ * Reopen an existing replica for the independently selected account and library.
+ * @param db - Open authoritative database.
+ * @param selection - Target chosen by the active remote session.
+ * @param selection.local - Selected local replica.
+ * @param selection.destination - Destination of the active remote session.
+ * @param operation - Pending operation to recover in this replica.
+ * @returns The durable binding, pending write and confirmed projection.
+ */
+export async function selectReplica(
+  db: IDBDatabase,
+  selection: { local: string; destination: Binding["remote"] },
+  operation: string,
+) {
+  const {
+    local,
+    destination: { server, account, library },
+  } = selection;
+  const {
+    generation,
+    values: [saved, pending],
+  } = await readCheckpoint(
+    db,
+    ["library", local],
+    ["binding", "outbox/" + operation],
+  );
+  if (typeof saved !== "string") throw new Error("No connected replica");
+  const binding = JSON.parse(saved) as Binding | null;
+  if (
+    !binding ||
+    binding.local !== local ||
+    binding.remote.server !== server ||
+    binding.remote.account !== account ||
+    binding.remote.library !== library
+  ) {
+    throw new Error("Replica does not belong to the selected destination");
+  }
+  const {
+    values: [state, cursor],
+  } = await readCheckpoint(db, confirmedScope(binding), ["state", "cursor"]);
+  return { binding, pending, state, cursor, generation };
+}
+
+type EditRequest = {
+  library: string;
+  binding: Binding | null;
+  command: Mutation["command"];
+  identity: Mutation["identity"] | null;
+  expectedGeneration?: number;
+};
+
+/**
  * Apply a command against the caller-selected library and replica binding.
  * @param db - Open authoritative database.
  * @param request - Inputs for the proposed transition.
@@ -30,24 +104,20 @@ type Image = { revision: bigint; bytes: Uint8Array };
  * @param request.binding - Replica configuration at the selected checkpoint.
  * @param request.command - Validated library operation.
  * @param request.identity - Connected operation identity when bound.
+ * @param request.expectedGeneration - Prior selected checkpoint for UI actions.
  * @returns Persisted revision and retry status.
  */
-export async function applyEdit(
-  db: IDBDatabase,
-  request: {
-    library: string;
-    binding: Binding | null;
-    command: Mutation["command"];
-    identity: Mutation["identity"] | null;
-  },
-) {
-  const { library, binding, command, identity } = structuredClone(request);
+export async function applyEdit(db: IDBDatabase, request: EditRequest) {
+  const { library, binding, command, identity, expectedGeneration } =
+    structuredClone(request);
   const scope = ["library", library];
   const receiptKey = "receipt/" + (identity?.operation ?? "");
   const { generation, values } = await readCheckpoint(db, scope, [
     "state",
     receiptKey,
   ]);
+  if (expectedGeneration !== undefined && expectedGeneration !== generation)
+    throw new Error("Selected replica changed; select it again.");
   const state = values[0] as Image | undefined;
   const prior = values[1] as Image | undefined;
   const edit = prepare_edit(
@@ -92,23 +162,6 @@ export async function applyEdit(
 }
 
 /**
- * Request persistent storage and describe local-only data retention.
- * @param manager - Browser storage capability interface.
- * @returns Retention message and persistence grant.
- */
-export async function storageCapability(
-  manager: Partial<Pick<StorageManager, "persist">>,
-) {
-  const persistent = (await manager.persist?.()) ?? false;
-  return {
-    persistent,
-    message: persistent
-      ? "Persistent storage granted. Removing browser data deletes local-only work."
-      : "Browser eviction or data removal can delete local-only work.",
-  };
-}
-
-/**
  * Advance the cursor and confirmed projection together for the chosen replica.
  * @param db - Open authoritative database.
  * @param request - Inputs for the proposed transition.
@@ -128,16 +181,7 @@ export async function applyPage(
   const binding = structuredClone(request.binding);
   const expectedCursor = request.expectedCursor;
   const frame = new Uint8Array(request.frame);
-  const scope = [
-    "confirmed",
-    binding.local,
-    binding.remote.server,
-    binding.remote.account,
-    binding.remote.library,
-    binding.epoch,
-    binding.device,
-    binding.incarnation,
-  ];
+  const scope = confirmedScope(binding);
   const { generation, values } = await readCheckpoint(db, scope, [
     "state",
     "cursor",
@@ -313,13 +357,16 @@ export async function capture(
   }
 }
 
-/** Boot the packaged adapter and expose storage grant and transport availability. */
+/**
+ * Boot the packaged adapter and expose storage grant and transport availability.
+ * @returns The open reader database.
+ */
 export async function bootOffline() {
   const status = document.querySelector<HTMLOutputElement>("#storage-status");
   const button = document.querySelector<HTMLButtonElement>("#keep-storage");
   if (!status || !button) throw new Error("Missing storage controls");
   await initializeStore();
-  await openStore("openpaper", () => {
+  const db = await openStore("openpaper", () => {
     status.value = "Close the older reader to finish upgrading storage.";
   });
   button.onclick = async () => {
@@ -327,4 +374,5 @@ export async function bootOffline() {
     status.value = capability.message;
   };
   await navigator.serviceWorker.register("./sw.js", { type: "module" });
+  return db;
 }

@@ -141,3 +141,20 @@ export function readCheckpoint(
     };
   });
 }
+
+/**
+ * Request persistent storage and describe local-only data retention.
+ * @param manager - Browser storage capability interface.
+ * @returns Retention message and persistence grant.
+ */
+export async function storageCapability(
+  manager: Partial<Pick<StorageManager, "persist">>,
+) {
+  const persistent = (await manager.persist?.()) ?? false;
+  return {
+    persistent,
+    message: persistent
+      ? "Persistent storage granted. Removing browser data deletes local-only work."
+      : "Browser eviction or data removal can delete local-only work.",
+  };
+}
