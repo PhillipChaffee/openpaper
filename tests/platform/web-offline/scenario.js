@@ -182,6 +182,117 @@ export async function checkWasm() {
   check(stored.bytes.length > 0 && stored.hash.length === 64);
   db.close();
   local.close();
+  await checkAccountSwitch(mutation, binding, changes);
+}
+
+// Remote library and operation IDs can collide across accounts. Each local
+// replica has its own LibraryId, binding, optimistic image and pending request.
+async function checkAccountSwitch(mutation, bindingA, changes) {
+  const { openStore, readRow } = await import("/storage.js");
+  const { applyEdit, applyPage } = await import("/web.js");
+  const second = "22222222-2222-4222-8222-222222222222";
+  const bindingB = {
+    ...bindingA,
+    local: "library:" + second,
+    remote: { ...bindingA.remote, account: "account:" + second },
+  };
+  const edit = (binding, item, last_sequence = 0) => ({
+    library: binding.local,
+    binding: { ...binding, last_sequence },
+    command: { command: "Add", item },
+    identity: { ...mutation.identity, destination: binding.remote },
+  });
+  const a = edit(bindingA, mutation.command.item);
+  const b = edit(bindingB, "item:" + second);
+  const pendingKey = "outbox/" + a.identity.operation;
+  const open = () => openStore("account-switch", () => {});
+  const row = (db, binding, key) =>
+    readRow(db, ["library", binding.local], key);
+  const assert = (value, message) => {
+    if (!value) throw Error(message);
+  };
+  const cachePage = (db, binding, cursor, expectedCursor) => {
+    const frame = JSON.parse(changes);
+    frame.payload.Changes.cursor = cursor;
+    return applyPage(db, {
+      binding,
+      expectedCursor,
+      frame: new TextEncoder().encode(JSON.stringify(frame)),
+    });
+  };
+  let db = await open();
+  try {
+    await applyEdit(db, a);
+    await cachePage(db, bindingA, "cursor-A", null);
+    const before = await row(db, bindingA, pendingKey);
+    const imageA = await row(db, bindingA, "state");
+    db.close();
+    db = await open();
+    assert(!(await row(db, bindingB, "state")), "B inherited A's cache");
+    assert(!(await row(db, bindingB, pendingKey)), "B inherited A's edit");
+    await applyEdit(db, b);
+    await cachePage(db, bindingB, "cursor-B", null);
+    const pendingB = await row(db, bindingB, pendingKey);
+    const decoder = new TextDecoder();
+    const request = (record) =>
+      JSON.parse(decoder.decode(record.bytes)).payload.Mutation;
+    const frozenB = request(pendingB);
+    assert(
+      frozenB.identity.destination.account === bindingB.remote.account &&
+        frozenB.command.item === b.command.item,
+      "Wrong B request",
+    );
+    db.close();
+    db = await open();
+    const confirmedCursor = (binding) =>
+      readRow(
+        db,
+        [
+          "confirmed",
+          binding.local,
+          binding.remote.server,
+          binding.remote.account,
+          binding.remote.library,
+          binding.epoch,
+          binding.device,
+          binding.incarnation,
+        ],
+        "cursor",
+      );
+    assert(
+      (await confirmedCursor(bindingA)) === "cursor-A",
+      "Wrong A cursor after reopen",
+    );
+    assert(
+      (await confirmedCursor(bindingB)) === "cursor-B",
+      "Wrong B cursor after reopen",
+    );
+    const restored = await row(db, bindingA, pendingKey);
+    const frozenA = request(restored);
+    assert(
+      frozenA.identity.destination.account === bindingA.remote.account &&
+        frozenA.command.item === a.command.item,
+      "Wrong A request after switch",
+    );
+    assert(
+      decoder.decode(before.bytes) === decoder.decode(restored.bytes) &&
+        before.hash === restored.hash,
+      "A's frozen edit changed",
+    );
+    const reopened = await row(db, bindingA, "state");
+    assert(
+      reopened.revision === imageA.revision &&
+        reopened.bytes.toString() === imageA.bytes.toString(),
+      "A's cached image changed",
+    );
+    const retry = await applyEdit(db, edit(bindingA, a.command.item, 1));
+    assert(
+      retry.replay && retry.revision === 1n,
+      "A edit duplicated after reopen",
+    );
+  } finally {
+    db.close();
+  }
 }
 
 export async function checkLargeCapture() {
