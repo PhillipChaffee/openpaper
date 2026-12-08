@@ -16,16 +16,7 @@ const fn host_capabilities() -> HostCapabilities {
     }
 }
 
-/// Creates a host with the same command surface for desktop and mobile.
-#[must_use]
-pub fn host() -> tauri::Builder<tauri::Wry> {
-    tauri::Builder::default().invoke_handler(tauri::generate_handler![
-        host_capabilities,
-        captured::saved_articles,
-        captured::open_captured_article,
-        captured::save_passage_note
-    ])
-}
+pub use captured::host;
 
 /// Loads the configured asset bundle and command permissions.
 #[must_use]

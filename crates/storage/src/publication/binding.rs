@@ -1,4 +1,8 @@
-use super::*;
+use super::{
+    AnnotationId, BlobId, CaptureId, CaptureReceiptV1, ContractError, LibraryId, OfflineReader,
+    OptionalExtension, ReaderRevision, RevisionId, ScalarRange, Store, StoreError, params,
+    published_inputs,
+};
 
 pub(super) fn verify_receipt(
     db: &rusqlite::Connection,
@@ -93,7 +97,7 @@ impl Store {
         let (record, manifest) = self
             .capture_record(owner, capture)?
             .ok_or(ContractError::UnknownEntity)?;
-        if record.receipt.item != item || !crate::acquisition::local_snapshot(&manifest, owner) {
+        if record.receipt.item != item || !crate::local_snapshot(&manifest, owner) {
             return Err(ContractError::UnknownEntity.into());
         }
         self.write_note(owner, record.receipt.clone(), revision, note, range, body)?;

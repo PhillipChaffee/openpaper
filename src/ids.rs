@@ -166,6 +166,14 @@ digest_id!(RevisionId, "Content address of an immutable revision.");
 digest_id!(BlobId, "Content address of a stored blob.");
 digest_id!(PayloadHash, "SHA-256 of an exact encoded payload.");
 
+impl BlobId {
+    /// Wraps the final SHA-256 digest of an incrementally hashed blob.
+    #[must_use]
+    pub const fn from_digest(digest: [u8; 32]) -> Self {
+        Self(digest)
+    }
+}
+
 /// Position in a UTF-8 byte sequence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Utf8Offset(pub u64);

@@ -13,7 +13,9 @@ struct Registration {
     database_id: [u64; 2],
 }
 
-fn registered(app: &tauri::AppHandle) -> Result<(Registration, Store), String> {
+fn registered<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+) -> Result<(Registration, Store), String> {
     let path = app
         .path()
         .config_dir()
@@ -55,20 +57,21 @@ fn verify_database(_: &Registration) -> Result<(), String> {
     Err("Desktop capture registration is unavailable on this platform".into())
 }
 
-#[derive(Clone, Deserialize, Serialize)]
-pub(crate) struct ArticleKey {
+#[derive(Clone, Copy, Deserialize, Serialize)]
+struct ArticleKey {
     library: LibraryId,
-    store: [u8; 16],
+    #[serde(rename = "store")]
+    store_id: [u8; 16],
     capture: CaptureId,
     item: ItemId,
 }
 #[derive(Serialize)]
-pub(crate) struct Entry {
+struct Entry {
     key: ArticleKey,
     title: String,
 }
 #[derive(Serialize)]
-pub(crate) struct Article {
+struct Article {
     revision: RevisionId,
     text: String,
     source: Option<String>,
@@ -94,8 +97,14 @@ fn article(view: OfflineReader) -> Article {
 }
 
 #[tauri::command]
-pub(crate) fn saved_articles(app: tauri::AppHandle) -> Result<Vec<Entry>, String> {
-    let (registration, store) = registered(&app)?;
+async fn saved_articles<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> Result<Vec<Entry>, String> {
+    tauri::async_runtime::spawn_blocking(move || list(&app))
+        .await
+        .map_err(|err| err.to_string())?
+}
+
+fn list<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<Vec<Entry>, String> {
+    let (registration, store) = registered(app)?;
     let mut pages = store
         .capture_pages(registration.library)
         .map_err(|e| e.to_string())?;
@@ -118,7 +127,7 @@ pub(crate) fn saved_articles(app: tauri::AppHandle) -> Result<Vec<Entry>, String
                         .map_or_else(|| receipt.item.to_string(), |s| s.as_ref().to_owned()),
                     key: ArticleKey {
                         library: registration.library,
-                        store: registration.store_id,
+                        store_id: registration.store_id,
                         capture: receipt.capture,
                         item: receipt.item,
                     },
@@ -128,27 +137,31 @@ pub(crate) fn saved_articles(app: tauri::AppHandle) -> Result<Vec<Entry>, String
     }
 }
 
-fn bound(app: &tauri::AppHandle, key: &ArticleKey) -> Result<Store, String> {
+fn bound<R: tauri::Runtime>(app: &tauri::AppHandle<R>, key: &ArticleKey) -> Result<Store, String> {
     let (r, store) = registered(app)?;
-    if r.library != key.library || r.store_id != key.store {
+    if r.library != key.library || r.store_id != key.store_id {
         return Err("Selected library changed".into());
     }
     Ok(store)
 }
 
 #[tauri::command]
-pub(crate) fn open_captured_article(
-    app: tauri::AppHandle,
+async fn open_captured_article<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     key: ArticleKey,
 ) -> Result<Article, String> {
-    bound(&app, &key)?
-        .open_captured_snapshot(key.library, key.capture, key.item)
-        .map(article)
-        .map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        bound(&app, &key)?
+            .open_captured_snapshot(key.library, key.capture, key.item)
+            .map(article)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 #[derive(Deserialize)]
-pub(crate) struct PassageNote {
+struct PassageNote {
     revision: RevisionId,
     id: AnnotationId,
     range: ScalarRange,
@@ -156,12 +169,22 @@ pub(crate) struct PassageNote {
 }
 
 #[tauri::command]
-pub(crate) fn save_passage_note(
-    app: tauri::AppHandle,
+async fn save_passage_note<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     key: ArticleKey,
     note: PassageNote,
 ) -> Result<Article, String> {
-    let store = bound(&app, &key)?;
+    tauri::async_runtime::spawn_blocking(move || save(&app, key, note))
+        .await
+        .map_err(|err| err.to_string())?
+}
+
+fn save<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    key: ArticleKey,
+    note: PassageNote,
+) -> Result<Article, String> {
+    let store = bound(app, &key)?;
     let endpoints: [openpaper_core::ids::ScalarOffset; 2] = note.range.into();
     if endpoints[0] == endpoints[1] {
         return Err("Select a passage before saving a note".into());
@@ -180,4 +203,15 @@ pub(crate) fn save_passage_note(
         )
         .map(article)
         .map_err(|e| e.to_string())
+}
+
+/// Creates a host with the same command surface for desktop and mobile.
+#[must_use]
+pub fn host() -> tauri::Builder<tauri::Wry> {
+    tauri::Builder::default().invoke_handler(tauri::generate_handler![
+        super::host_capabilities,
+        saved_articles,
+        open_captured_article,
+        save_passage_note
+    ])
 }

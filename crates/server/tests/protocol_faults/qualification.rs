@@ -62,7 +62,7 @@ fn blob_pages_resume_after_the_last_returned_resource() -> Result<(), Box<dyn Er
     let mut db = Connection::open_in_memory()?;
     fixture(&db)?;
     let data = vec![7_u8; 9 * 1024 * 1024];
-    let blob = json!({"data":base64::engine::general_purpose::STANDARD.encode(&data),"sha256":format!("{:x}",Sha256::digest(&data))});
+    let blob = json!({"data":base64::engine::general_purpose::STANDARD.encode(&data),"sha256":openpaper_core::ids::BlobId::of(&data).to_string()});
     for path in ["/v1/blobs/a", "/v1/blobs/b"] {
         assert_eq!(request(&mut db, "PUT", path, &blob, TOKEN).status, 200);
     }

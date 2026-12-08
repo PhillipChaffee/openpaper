@@ -57,25 +57,12 @@ fn only_local_supported_snapshots_are_listed_opened_and_annotated() -> Result<()
     })?;
 
     let expected = store.commit_capture(library, frame, &staged, item, Some(identity))?;
-    let connected = expected.capture;
     assert!(
         store
-            .open_captured_snapshot(library, connected, item)
+            .open_captured_snapshot(library, expected.capture, item)
             .is_err()
     );
-    let rows = store.capture_pages(library)?.next_page()?;
-    let eligible: Vec<_> = rows
-        .iter()
-        .filter_map(|row| match row {
-            CaptureMetadata::Committed {
-                receipt,
-                local_text_snapshot: true,
-                ..
-            } => Some(receipt.capture),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(eligible, [supported.capture]);
+    assert_eq!(eligible_articles(&store, library)?, [supported.capture]);
     assert!(
         store
             .open_captured_snapshot(library, unsupported.capture, unsupported.item)
@@ -93,7 +80,7 @@ fn only_local_supported_snapshots_are_listed_opened_and_annotated() -> Result<()
         store
             .save_snapshot_note(
                 library,
-                (connected, item),
+                (expected.capture, item),
                 revision,
                 note,
                 range,
@@ -116,6 +103,21 @@ fn only_local_supported_snapshots_are_listed_opened_and_annotated() -> Result<()
         1
     );
     Ok(())
+}
+
+fn eligible_articles(store: &Store, library: LibraryId) -> Result<Vec<CaptureId>, StoreError> {
+    let rows = store.capture_pages(library)?.next_page()?;
+    Ok(rows
+        .iter()
+        .filter_map(|row| match row {
+            CaptureMetadata::Committed {
+                receipt,
+                local_text_snapshot: true,
+                ..
+            } => Some(receipt.capture),
+            _ => None,
+        })
+        .collect())
 }
 
 #[test]
@@ -197,20 +199,26 @@ fn race_at_write(publish: bool, change: &str) -> Result<(), Box<dyn Error>> {
         openpaper_core::ScalarOffset::new(1),
     )
     .ok_or("range")?;
-    let job = std::thread::spawn(move || match revision {
-        None => store
-            .open_captured_snapshot(owner, capture, item)
-            .map(|_| ()),
-        Some(r) => store
-            .save_snapshot_note(
-                owner,
-                (capture, item),
-                r,
-                note,
-                range,
-                "never persisted".into(),
-            )
-            .map(|_| ()),
+    let job = std::thread::spawn(move || {
+        revision.map_or_else(
+            || {
+                store
+                    .open_captured_snapshot(owner, capture, item)
+                    .map(|_| ())
+            },
+            |r| {
+                store
+                    .save_snapshot_note(
+                        owner,
+                        (capture, item),
+                        r,
+                        note,
+                        range,
+                        "never persisted".into(),
+                    )
+                    .map(|_| ())
+            },
+        )
     });
     waiting.recv_timeout(std::time::Duration::from_secs(5))?;
     tx.execute_batch(change)?;

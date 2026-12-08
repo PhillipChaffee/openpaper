@@ -96,7 +96,7 @@ fn transfer(
         hash.update(&buffer[..count]);
         target.write_all(&buffer[..count])?;
     }
-    if total != u64::from(length) || format!("{:x}", hash.finalize()) != blob.to_string() {
+    if total != u64::from(length) || BlobId::from_digest(hash.finalize().into()) != blob {
         return Err(StoreError::InvalidBlob);
     }
     Ok(())

@@ -36,7 +36,7 @@ fn checksum(kind: [u8; 4], body: &[u8]) -> String {
         .chain_update(kind)
         .chain_update(body)
         .finalize();
-    format!("{digest:x}")
+    crate::ids::BlobId::from_digest(digest.into()).to_string()
 }
 
 pub(super) fn encode<T: Serialize>(

@@ -18,7 +18,7 @@ wasm-bindgen = "=0.2.129"
 [dependencies]
 schemars = "=0.8.22"
 serde = { version = "=1.0.229", features = ["derive"] }
-sha2 = "=0.10.9"
+sha2 = "=0.11.3"
 uuid = "=1.29.3"
 serde_json = "=1.0.157"
 
@@ -28,7 +28,7 @@ wasm-bindgen-test = "=0.3.79"
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 csv = "=1.4.0"
 serde_json = "=1.0.157"
-sha2 = "=0.10.9"
+sha2 = "=0.11.3"
 
 # >>> full-lint managed (./gates sync rewrites this block; add a line with "# exception: <reason>" to extend it)
 [workspace.lints.rust]

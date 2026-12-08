@@ -239,7 +239,7 @@ fn validate(
     let state = CaptureState::from_name(state)?;
     Some(CaptureMetadata::Committed {
         receipt,
-        local_text_snapshot: crate::acquisition::local_snapshot(manifest, library),
+        local_text_snapshot: crate::local_snapshot(manifest, library),
         title: manifest.title.clone(),
         state,
         availability: OriginalAvailability::Unknown,

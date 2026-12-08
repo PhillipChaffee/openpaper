@@ -125,3 +125,12 @@ pub use publication::{
 };
 
 mod acquisition;
+
+fn local_snapshot(
+    manifest: &openpaper_core::wire::CaptureEnvelopeV1,
+    owner: openpaper_core::ids::LibraryId,
+) -> bool {
+    manifest.destination == openpaper_core::wire::Destination::Local(owner)
+        && manifest.kind == openpaper_core::wire::AcquisitionKind::BrowserSnapshot
+        && manifest.payload.mime.as_ref() == "text/plain"
+}

@@ -148,7 +148,8 @@ impl CapturePlan {
         if read.remaining != 0 {
             return Err("Capture blob incomplete".into());
         }
-        let digest = format!("{:x}", read.hash.finalize());
+        let digest =
+            openpaper_core::ids::BlobId::from_digest(read.hash.finalize().into()).to_string();
         let descriptor = self.missing.get(&digest).ok_or("Unexpected capture blob")?;
         if descriptor.0 != read.length {
             return Err("Mismatched capture blob".into());

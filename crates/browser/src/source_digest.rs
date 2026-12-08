@@ -31,6 +31,6 @@ impl SourceDigest {
     /// Consume the digest and return a lowercase hexadecimal SHA-256 blob ID.
     #[must_use]
     pub fn finish(self) -> String {
-        format!("{:x}", self.0.finalize())
+        openpaper_core::ids::BlobId::from_digest(self.0.finalize().into()).to_string()
     }
 }

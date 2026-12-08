@@ -2,7 +2,6 @@
 
 use csv::StringRecord;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::{error::Error, fs, path::Path};
 
@@ -62,7 +61,10 @@ fn valid_fixture(root: &Path, path: &Path, category: &str, record: &Value) -> Re
     {
         return Ok(false);
     }
-    Ok(format!("{:x}", Sha256::digest(fs::read(root.join(path))?)) == record["sha256"])
+    Ok(
+        openpaper_core::ids::BlobId::of(&fs::read(root.join(path))?).to_string()
+            == record["sha256"],
+    )
 }
 
 fn corpus(records: &[Value], rights: &[StringRecord]) -> Result<bool> {

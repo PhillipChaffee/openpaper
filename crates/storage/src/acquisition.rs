@@ -19,15 +19,6 @@ use std::{
 use url::Url;
 mod http;
 
-pub(crate) fn local_snapshot(
-    manifest: &openpaper_core::wire::CaptureEnvelopeV1,
-    owner: LibraryId,
-) -> bool {
-    manifest.destination == openpaper_core::wire::Destination::Local(owner)
-        && manifest.kind == AcquisitionKind::BrowserSnapshot
-        && manifest.payload.mime.as_ref() == "text/plain"
-}
-
 struct Response {
     status: u16,
     header_bytes: u64,
@@ -263,7 +254,7 @@ impl Store {
         if record.receipt.item != item {
             return Err(ContractError::UnknownEntity.into());
         }
-        if !local_snapshot(&manifest, owner) {
+        if !crate::local_snapshot(&manifest, owner) {
             return Err(ContractError::InvalidPayload.into());
         }
         let prior: Option<String> = self.query(move |db| {
