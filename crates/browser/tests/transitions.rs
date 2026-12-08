@@ -224,3 +224,40 @@ fn source_digest_hashes_only_bounded_segments_in_order() -> Result {
     );
     Ok(())
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn native_acknowledgement_must_match_the_frozen_begin() -> Result {
+    let (begin, manifest) = frame("/payload/Capture/Begin")?;
+    let plan = CapturePlan::new(begin.as_bytes(), &manifest["destination"].to_string())?;
+    let (encoded_receipt, _) = frame("/payload/Receipt")?;
+    plan.verify_receipt(encoded_receipt.as_bytes())?;
+    assert!(plan.verify_receipt(b"{").is_err());
+    assert_eq!(
+        plan.verify_receipt(begin.as_bytes()).unwrap_err(),
+        "Expected capture receipt"
+    );
+
+    let receipt: Value = serde_json::from_str(&encoded_receipt)?;
+    for (field, replacement) in [
+        (
+            "capture",
+            json!("capture:22222222-2222-4222-8222-222222222222"),
+        ),
+        (
+            "destination",
+            json!({"Local":"library:22222222-2222-4222-8222-222222222222"}),
+        ),
+        ("payload_hash", json!("1".repeat(64))),
+    ] {
+        let mut other = receipt.clone();
+        other["payload"]["Receipt"][field] = replacement;
+        assert_eq!(
+            plan.verify_receipt(other.to_string().as_bytes())
+                .unwrap_err(),
+            "Desktop receipt does not match the frozen capture",
+            "{field}"
+        );
+    }
+    Ok(())
+}
