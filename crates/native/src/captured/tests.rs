@@ -136,10 +136,7 @@ fn exercise(root: &Path) -> TestResult<()> {
         assert!(open(&changed).is_err());
     }
     let reader = open(&key)?;
-    check_search(&window, &key, &reader)?;
-    assert_eq!(reader["text"], "abc");
-    assert_eq!(reader["extraction"], "Ready");
-    assert_eq!(reader["source"], "https://example.test/orchid");
+    check_opened_reader(&window, &key, &reader)?;
     let note = json!({"revision":reader["revision"],"id":"annotation:550e8400-e29b-41d4-a716-446655440008","range":["1","2"],"body":"petal"});
     let save = |note: &Value| invoke(&window, "save_passage_note", json!({"key":key,"note":note}));
     for (name, bad) in [
@@ -190,7 +187,7 @@ fn exercise(root: &Path) -> TestResult<()> {
     Ok(())
 }
 
-fn check_search(
+fn check_opened_reader(
     window: &tauri::WebviewWindow<MockRuntime>,
     key: &Value,
     reader: &Value,
@@ -206,5 +203,8 @@ fn check_search(
     let mut other = key.clone();
     other["store"] = json!(vec![0u8; 16]);
     assert!(search(&other, "ABC").is_err());
+    assert_eq!(reader["text"], "abc");
+    assert_eq!(reader["extraction"], "Ready");
+    assert_eq!(reader["source"], "https://example.test/orchid");
     Ok(())
 }
