@@ -56,7 +56,7 @@ pub(crate) fn route(
         Prepared::Mutation(mutation) => {
             let p = auth::authenticate(db, req, now)?;
             p.require("write")?;
-            return crate::protocol::mutate(db, &p, &mutation);
+            return crate::protocol::mutate(db, &p, &mutation, now);
         }
         Prepared::Upload(value) => {
             let p = auth::authenticate(db, req, now)?;
@@ -80,8 +80,8 @@ pub(crate) fn route(
     }
     let p = auth::authenticate(db, req, now)?;
     match (req.method, req.path) {
-        ("POST", "/v2/changes") => crate::feed::pull(db, &p, &req.body),
-        ("POST", "/v1/changes") => crate::protocol::pull(db, &p, &req.body),
+        ("POST", "/v2/changes") => crate::feed::pull(db, &p, &req.body, now),
+        ("POST", "/v1/changes") => crate::protocol::pull(db, &p, &req.body, now),
         ("GET", "/v1/capabilities") => capabilities(db, &p.owner),
         ("GET", "/v1/devices") => {
             p.require("all")?;

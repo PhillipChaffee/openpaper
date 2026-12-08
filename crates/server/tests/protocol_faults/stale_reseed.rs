@@ -166,3 +166,58 @@ fn offline_edit_and_lost_rejection_survive_two_history_reseeds() -> Result<(), B
     );
     Ok(())
 }
+
+#[test]
+fn expired_device_recovers_real_snapshot_and_preserves_unsubmitted_intent()
+-> Result<(), Box<dyn Error>> {
+    let mut db = Connection::open_in_memory()?;
+    let frames = fixture(&db)?;
+    let mutation: MutationEnvelopeV1 =
+        serde_json::from_value(frames[0]["payload"]["Mutation"].clone())?;
+    let owner = replica(&mutation.identity);
+    let poll = json!({"epoch":owner.epoch});
+    assert_eq!(send(&mut db, "/v2/changes", &poll).status, 200);
+    let dir = tempfile::tempdir()?;
+    let store = Store::open(dir.path())?;
+    store.bind(&owner)?;
+    store.commit_intent(owner.local, mutation.command, Some(mutation.identity))?;
+    let pending = store.pending_requests(owner.clone(), 1)?;
+    let bytes = pending.first().ok_or("no pending edit")?.bytes();
+    let body: Value = serde_json::from_slice(bytes)?;
+    // The persisted contact predates the configured lease and the credential remains valid.
+    assert_eq!(db.execute("UPDATE sync_leases SET last_seen=0", [])?, 1);
+    let denied = send(&mut db, "/v1/mutations", &body);
+    assert_eq!(denied.body["error"], "device_lease_expired");
+    assert_eq!(denied.body["pending"], "preserve_original_bytes");
+    let resource = pull_baseline(&mut db, &owner)?;
+    store.apply_resource_page(owner.clone(), None, resource)?;
+    let page = send(&mut db, "/v1/changes", &poll);
+    store.apply_changes_and_cursor(owner.clone(), None, serde_json::from_value(page.body)?)?;
+    let confirmed = store.confirmed_state(owner.clone())?;
+    let plan = openpaper_sync::reconcile(&confirmed, &pending)?;
+    assert_eq!(plan.pending.len(), 1);
+    assert_eq!(plan.pending[0].request.bytes(), bytes);
+    assert!(plan.snapshot.state().order().is_empty());
+    assert_eq!(store.pending_requests(owner, 1)?, pending);
+    assert_eq!(send(&mut db, "/v1/mutations", &body).body, denied.body);
+    Ok(())
+}
+
+#[test]
+fn expired_device_can_retrieve_original_receipt_without_reactivating_writes()
+-> Result<(), Box<dyn Error>> {
+    let mut db = Connection::open_in_memory()?;
+    let frames = fixture(&db)?;
+    let original = send(&mut db, "/v1/mutations", &frames[0]);
+    assert_eq!(original.status, 200);
+    assert_eq!(db.execute("UPDATE sync_leases SET last_seen=0", [])?, 1);
+    assert_eq!(
+        send(&mut db, "/v1/mutations", &frames[0]).body,
+        original.body
+    );
+    assert_eq!(
+        send(&mut db, "/v1/mutations", &frames[1]).body["error"],
+        "device_lease_expired"
+    );
+    Ok(())
+}

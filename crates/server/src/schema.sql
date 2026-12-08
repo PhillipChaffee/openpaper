@@ -51,6 +51,16 @@ INSERT OR IGNORE INTO objects SELECT id,'libraries',library,json_object('id',lib
 UPDATE objects SET body=json_set(body,'$.id',id)
  WHERE kind='libraries' AND json_valid(body) AND json_type(body)='object'
  AND json_extract(body,'$.id') IS NOT id AND EXISTS(SELECT 1 FROM accounts WHERE accounts.id=owner AND accounts.library=objects.id);
+CREATE TABLE IF NOT EXISTS sync_lease_policy (
+ singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+ seconds INTEGER NOT NULL CHECK(seconds BETWEEN 1 AND 4294967295)
+);
+INSERT OR IGNORE INTO sync_lease_policy VALUES (1,7776000);
+CREATE TABLE IF NOT EXISTS sync_leases (
+ owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+ epoch TEXT NOT NULL, device TEXT NOT NULL, last_seen INTEGER NOT NULL,
+ expired INTEGER NOT NULL CHECK(expired IN (0,1)), PRIMARY KEY(owner,epoch,device)
+);
 CREATE TABLE IF NOT EXISTS mutation_replicas (
  owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
  epoch TEXT NOT NULL, device TEXT NOT NULL, incarnation TEXT NOT NULL,

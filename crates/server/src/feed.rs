@@ -131,7 +131,7 @@ pub(crate) fn recovery(error: &str, cursor: &Value) -> Reply {
     }
 }
 
-pub(crate) fn pull(db: &Connection, p: &Principal, req: &Value) -> Result<Reply> {
+pub(crate) fn pull(db: &Connection, p: &Principal, req: &Value, now: i64) -> Result<Reply> {
     p.require("read")?;
     let (server, epoch, library) = crate::protocol::identity(db, p)?;
     if req["epoch"].as_str() != Some(&epoch) {
@@ -223,5 +223,6 @@ pub(crate) fn pull(db: &Connection, p: &Principal, req: &Value) -> Result<Reply>
         cursor,
         events,
     };
+    crate::lease::contact(db, p, &epoch, now)?;
     Ok(ok(json!(page)))
 }

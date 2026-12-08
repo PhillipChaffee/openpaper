@@ -3,6 +3,7 @@ pub mod api;
 pub mod auth;
 pub mod feed;
 pub mod http;
+pub mod lease;
 pub mod projection;
 pub mod protocol;
 pub mod uploads;
