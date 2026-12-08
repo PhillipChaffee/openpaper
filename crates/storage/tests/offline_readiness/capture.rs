@@ -218,3 +218,47 @@ fn mismatched_saved_receipts_are_damaged_in_the_list_and_never_publish_a_reader(
     assert_eq!(writes, 0);
     Ok(())
 }
+
+#[test]
+fn interrupted_publication_and_note_update_roll_back_and_remain_retriable() -> Result<()> {
+    use openpaper_storage::StoreError;
+    let dir = tempfile::tempdir()?;
+    let store = Store::open(dir.path())?;
+    let (owner, id, _) =
+        capture_assets_typed(&store, "BrowserSnapshot", b"abcd", &[], "text/plain")?;
+    let item = store
+        .capture(owner, id)?
+        .ok_or("missing capture")?
+        .receipt
+        .item;
+    let db = rusqlite::Connection::open(dir.path().join("openpaper.sqlite"))?;
+    db.execute_batch("CREATE TRIGGER stop_publication BEFORE INSERT ON acquisition_status BEGIN SELECT RAISE(ABORT,'interrupted write'); END")?;
+    assert!(matches!(
+        store.open_captured_snapshot(owner, id, item),
+        Err(StoreError::Database(_))
+    ));
+    let count: i64 = db.query_row("SELECT count(*) FROM reader_revisions", [], |row| {
+        row.get(0)
+    })?;
+    assert_eq!(count, 0);
+    db.execute_batch("DROP TRIGGER stop_publication")?;
+    let revision = store
+        .open_captured_snapshot(owner, id, item)?
+        .reader
+        .identity();
+    let range = ScalarRange::new(ScalarOffset::new(0), ScalarOffset::new(2)).ok_or("range")?;
+    let note = "annotation:550e8400-e29b-41d4-a716-446655440009".parse()?;
+    let save = |body: &str| {
+        store.save_snapshot_note(owner, (id, item), revision, note, range, body.into())
+    };
+    save("original")?;
+    db.execute_batch("CREATE TRIGGER stop_note BEFORE UPDATE ON reader_notes BEGIN SELECT RAISE(ABORT,'interrupted edit'); END")?;
+    assert!(matches!(save("edited"), Err(StoreError::Database(_))));
+    assert_eq!(
+        store.open_captured_snapshot(owner, id, item)?.notes,
+        [(note, range, "original".into())]
+    );
+    db.execute_batch("DROP TRIGGER stop_note")?;
+    assert_eq!(save("edited")?.notes, [(note, range, "edited".into())]);
+    Ok(())
+}
