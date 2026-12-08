@@ -203,6 +203,12 @@ fn check_opened_reader(
     let mut other = key.clone();
     other["store"] = json!(vec![0u8; 16]);
     assert!(search(&other, "ABC").is_err());
+    let mut missing = key.clone();
+    missing["capture"] = json!("capture:550e8400-e29b-41d4-a716-446655440099");
+    assert!(search(&missing, "ABC").is_err());
+    for incomplete in [json!({"key":key}), json!({"text":"ABC"})] {
+        assert!(invoke(window, "search_passages", incomplete).is_err());
+    }
     assert_eq!(reader["text"], "abc");
     assert_eq!(reader["extraction"], "Ready");
     assert_eq!(reader["source"], "https://example.test/orchid");
