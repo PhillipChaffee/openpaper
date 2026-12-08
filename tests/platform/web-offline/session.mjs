@@ -61,7 +61,19 @@ const browser = await chromium.launch({
   args: ["--no-sandbox"],
 });
 try {
-  const page = await browser.newPage();
+  const unbooted = await browser.newContext({ javaScriptEnabled: false });
+  const inert = await unbooted.newPage();
+  await inert.goto(origin);
+  await expect(inert.locator("#session-login")).toHaveAttribute(
+    "method",
+    "post",
+  );
+  await expect(inert.getByLabel("Password")).toBeDisabled();
+  await expect(inert.getByLabel("Username")).toBeDisabled();
+  await expect(inert.getByRole("button", { name: "Sign in" })).toBeDisabled();
+  await unbooted.close();
+  const context = await browser.newContext({ serviceWorkers: "block" });
+  const page = await context.newPage();
   const evidence = {};
   const make = async () => {
     const username = "test-" + randomUUID();
@@ -107,8 +119,38 @@ try {
   );
   await page.reload();
   await expect(pending).toHaveText(original);
+  const savedA = await page.evaluate(() =>
+    localStorage.getItem("openpaper.saved-session"),
+  );
   await logout();
-  await login(b);
+  const sibling = await page.context().newPage();
+  await sibling.goto(origin);
+  await expect(sibling.locator("#session-status")).toHaveText("Signed out.");
+  await page.evaluate(
+    (oldIdentity) =>
+      localStorage.setItem("openpaper.saved-session", oldIdentity),
+    savedA,
+  );
+  await page
+    .context()
+    .route("**/v1/session", (route) => route.abort("internetdisconnected"));
+  await page.getByLabel("Username").fill(b.username);
+  await page.getByLabel("Password").fill(b.password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  for (const tab of [page, sibling]) {
+    await expect(tab.locator("#session-status")).toHaveText(
+      "Service unavailable.",
+    );
+    await expect(tab.locator("#saved-account")).toHaveCount(0);
+  }
+  assert.equal(
+    await page.evaluate(() => localStorage.getItem("openpaper.saved-session")),
+    "null",
+  );
+  await page.context().unroute("**/v1/session");
+  await sibling.close();
+  await page.reload();
+  await expect(status).toHaveText("Signed in as " + b.owner);
   await expect(picker.locator("option")).toHaveCount(2);
   assert.equal(await picker.locator('option[value="' + old + '"]').count(), 0);
   await expect(pending).toHaveText("No pending edits for " + b.owner + ".");

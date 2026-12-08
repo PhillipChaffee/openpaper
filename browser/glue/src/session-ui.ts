@@ -38,11 +38,12 @@ async function readIdentity() {
     return { identity: await currentSession(), offline: false };
   } catch (error) {
     if (!(error instanceof TypeError)) throw error;
+    const cached = JSON.parse(
+      localStorage.getItem(cacheKey) ?? "null",
+    ) as SessionIdentity | null;
     return {
       offline: true,
-      identity: JSON.parse(
-        localStorage.getItem(cacheKey) ?? "null",
-      ) as SessionIdentity | null,
+      identity: cached && csrfFor(cached) ? cached : null,
     };
   }
 }
@@ -150,6 +151,7 @@ export async function mountSession(db: IDBDatabase) {
   let revision = 0;
   const refresh = async () => {
     const now = ++revision;
+    const grant = localStorage.getItem(sessionKey);
     view.replaceChildren();
     active = null;
     logout.hidden = true;
@@ -161,7 +163,7 @@ export async function mountSession(db: IDBDatabase) {
       return;
     }
     const { identity, offline } = current;
-    if (now !== revision) return;
+    if (now !== revision || grant !== localStorage.getItem(sessionKey)) return;
     active = identity ?? null;
     if (!offline && identity !== undefined) {
       localStorage.setItem(cacheKey, JSON.stringify(active));
@@ -192,13 +194,13 @@ export async function mountSession(db: IDBDatabase) {
     view.replaceChildren();
     try {
       await signOut(active);
-      localStorage.removeItem(cacheKey);
       await refresh();
     } catch (error) {
       await refresh();
       status.value = String(error);
     }
   };
+  name.disabled = secret.disabled = submit.disabled = false;
   subscribe(refresh);
   await refresh();
 }

@@ -68,9 +68,11 @@ function controls() {
     setItem: (k: string, v: string) => memory.set(k, v),
     removeItem: (k: string) => memory.delete(k),
   });
+  const grant = (device: string) =>
+    memory.set(sessionKey, JSON.stringify({ csrf: "synthetic", device }));
   const change = (key: string) =>
     events.dispatchEvent(Object.assign(new Event("storage"), { key }));
-  return { form, submit, logout, secret, status, map, change, memory };
+  return { form, submit, logout, secret, status, map, change, memory, grant };
 }
 it("signs in and out, hides old account contents, and handles rejected credentials and CSRF", async () => {
   const ui = controls();
@@ -130,6 +132,13 @@ it("reacts to another tab, preserves the verified offline selection and suppress
     await mountSession(db);
     expect(ui.status.value).toContain("unconfigured");
     ui.memory.set(cacheKey, JSON.stringify(identity));
+    ui.grant("other");
+    f.mockRejectedValueOnce(new TypeError("Offline"));
+    ui.change(sessionKey);
+    await vi.waitFor(() => {
+      expect(ui.status.value).toBe("Service unavailable.");
+    });
+    ui.grant(identity.device);
     f.mockRejectedValueOnce(new TypeError("Offline"));
     ui.change(sessionKey);
     await vi.waitFor(() => {

@@ -121,6 +121,8 @@ export async function signIn(username: string, password: string) {
     body: JSON.stringify({ username, password }),
   });
   if (!response.ok) throw Error("Sign-in failed.");
+  localStorage.setItem(cacheKey, "null");
+  localStorage.setItem(sessionKey, "null");
   const grant = (await response.json()) as Grant;
   if (
     typeof grant.csrf !== "string" ||
@@ -159,6 +161,7 @@ export async function signOut(identity: SessionIdentity) {
   });
   if (!response.ok && response.status !== unauthorized)
     throw Error("Sign-out failed.");
+  localStorage.setItem(cacheKey, "null");
   localStorage.setItem(sessionKey, "null");
 }
 
