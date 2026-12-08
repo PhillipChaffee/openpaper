@@ -636,3 +636,6 @@ mod receipt_overlay;
 
 #[path = "protocol_faults/stale_reseed.rs"]
 mod stale_reseed;
+
+#[path = "protocol_faults/reseed_ack.rs"]
+mod reseed_ack;

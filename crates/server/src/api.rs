@@ -48,6 +48,7 @@ pub(crate) fn route(
     redirect: &str,
     now: i64,
     prepared: Prepared,
+    incarnation: Option<&str>,
 ) -> Result<Reply> {
     match prepared {
         Prepared::Register(credentials) => return auth::register(db, req, single, credentials),
@@ -63,12 +64,16 @@ pub(crate) fn route(
             p.require("write")?;
             let (kind, id) = resource_id(req.path)?;
             let (_, epoch, _) = crate::protocol::identity(db, &p)?;
+            if let Some(reply) = crate::lease::direct_fence(db, &p, &epoch, now, incarnation)? {
+                return Ok(reply);
+            }
             crate::feed::ensure(db, &p.owner, &epoch)?;
             crate::feed::freeze(db, &p.owner, &epoch, kind, id)?;
             store(db, &p.owner, kind, id, &value)?;
             crate::feed::resource(db, &p.owner, &epoch, kind, id, true)?;
             crate::feed::barrier(db, &p.owner, &epoch)?;
             crate::protocol::account_capacity(db, &p.owner)?;
+            crate::lease::contact(db, &p, &epoch, now)?;
             return Ok(ok(json!({"id":id})));
         }
         Prepared::Ready => {}
@@ -80,6 +85,8 @@ pub(crate) fn route(
     }
     let p = auth::authenticate(db, req, now)?;
     match (req.method, req.path) {
+        ("POST", "/v2/reseed/page") => crate::reseed::page(db, &p, &req.body, now),
+        ("POST", "/v2/reseed/ack") => crate::reseed::ack(db, &p, &req.body, now),
         ("POST", "/v2/changes") => crate::feed::pull(db, &p, &req.body, now),
         ("POST", "/v1/changes") => crate::protocol::pull(db, &p, &req.body, now),
         ("GET", "/v1/capabilities") => capabilities(db, &p.owner),
@@ -103,7 +110,7 @@ pub(crate) fn route(
         }
         ("GET" | "POST", "/v1/account/export") => export(db, req, &p, now),
         ("DELETE", "/v1/account") => delete_account(db, req, &p, now),
-        _ => resource(db, req, &p),
+        _ => resource(db, req, &p, now, incarnation),
     }
 }
 fn revoke(db: &Connection, owner: &str, device: &str) -> Result<()> {
@@ -119,7 +126,13 @@ fn revoke(db: &Connection, owner: &str, device: &str) -> Result<()> {
 fn decode(data: &str) -> Result<Value> {
     serde_json::from_str(data).map_err(|_| Failure(500))
 }
-fn resource(db: &Connection, req: &Request<'_>, p: &auth::Principal) -> Result<Reply> {
+fn resource(
+    db: &Connection,
+    req: &Request<'_>,
+    p: &auth::Principal,
+    now: i64,
+    incarnation: Option<&str>,
+) -> Result<Reply> {
     let (kind, id) = resource_id(req.path)?;
     if kind == "devices" && req.method == "DELETE" {
         p.require("all")?;
@@ -153,6 +166,11 @@ fn resource(db: &Connection, req: &Request<'_>, p: &auth::Principal) -> Result<R
                 validate_library_write(db, req, &p.owner, id)?;
             }
             let (_, current_epoch, _) = crate::protocol::identity(db, p)?;
+            if let Some(reply) =
+                crate::lease::direct_fence(db, p, &current_epoch, now, incarnation)?
+            {
+                return Ok(reply);
+            }
             crate::feed::ensure(db, &p.owner, &current_epoch)?;
             let bare = kind == "items"
                 && id.parse::<openpaper_core::ids::ItemId>().is_ok()
@@ -189,6 +207,7 @@ fn resource(db: &Connection, req: &Request<'_>, p: &auth::Principal) -> Result<R
                 )?;
             }
             crate::protocol::account_capacity(db, &p.owner)?;
+            crate::lease::contact(db, p, &current_epoch, now)?;
             Ok(ok(json!({"id":id})))
         }
         _ => Err(Failure(405)),

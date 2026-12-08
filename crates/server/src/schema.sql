@@ -61,6 +61,17 @@ CREATE TABLE IF NOT EXISTS sync_leases (
  epoch TEXT NOT NULL, device TEXT NOT NULL, last_seen INTEGER NOT NULL,
  expired INTEGER NOT NULL CHECK(expired IN (0,1)), PRIMARY KEY(owner,epoch,device)
 );
+CREATE TABLE IF NOT EXISTS sync_reseeds (
+ owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+ epoch TEXT NOT NULL, device TEXT NOT NULL, session TEXT NOT NULL,
+ stream TEXT NOT NULL, cursor TEXT NOT NULL, position INTEGER NOT NULL, boundary INTEGER NOT NULL,
+ incarnation TEXT, watermark INTEGER, PRIMARY KEY(owner,epoch,device)
+);
+CREATE TABLE IF NOT EXISTS sync_write_fences (
+ owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+ epoch TEXT NOT NULL, device TEXT NOT NULL, incarnation TEXT NOT NULL,
+ PRIMARY KEY(owner,epoch,device)
+);
 CREATE TABLE IF NOT EXISTS mutation_replicas (
  owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
  epoch TEXT NOT NULL, device TEXT NOT NULL, incarnation TEXT NOT NULL,

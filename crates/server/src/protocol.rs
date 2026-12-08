@@ -96,14 +96,9 @@ pub(crate) fn mutate(
         return Ok(conflict("epoch_mismatch", json!({"current_epoch":epoch})));
     }
     let replica:Option<(String,u32)>=db.query_row("SELECT incarnation,sequence FROM mutation_replicas WHERE owner=?1 AND epoch=?2 AND device=?3",params![p.owner,epoch,p.device],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
-    let last = if let Some((incarnation, last)) = replica {
-        if incarnation != i.incarnation.to_string() {
-            return Ok(conflict("incarnation_mismatch", json!({})));
-        }
-        last
-    } else {
-        0
-    };
+    let (last, current_incarnation) = replica.map_or((0, true), |(incarnation, sequence)| {
+        (sequence, incarnation == i.incarnation.to_string())
+    });
     if i.sequence <= last {
         let prior:Option<(String,String)>=db.query_row("SELECT r.digest,c.record FROM mutation_receipts r JOIN mutation_changes c USING(owner,epoch,position) WHERE r.owner=?1 AND r.epoch=?2 AND r.device=?3 AND r.sequence=?4",params![p.owner,epoch,p.device,i.sequence],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
         return match prior {
@@ -112,9 +107,13 @@ pub(crate) fn mutate(
                 crate::lease::contact(db, p, &epoch, now)?;
                 Ok(ok(change["outcome"].clone()))
             }
+            _ if !current_incarnation => Ok(conflict("incarnation_mismatch", json!({}))),
             Some(_) => Ok(conflict("changed_payload", json!({}))),
             None => Ok(conflict("receipt_compacted", json!({"watermark":last}))),
         };
+    }
+    if !current_incarnation {
+        return Ok(conflict("incarnation_mismatch", json!({})));
     }
     if i.sequence != last + 1 {
         return Ok(conflict(
@@ -127,7 +126,7 @@ pub(crate) fn mutate(
         return Ok(conflict("operation_reused", json!({})));
     }
     if crate::lease::expired(db, p, &epoch, now)? {
-        return Ok(crate::feed::recovery("device_lease_expired", &Value::Null));
+        return Ok(crate::lease::recovery());
     }
     crate::projection::ensure(db, &p.owner, &epoch, i.destination.library)?;
     let position = crate::projection::position(db, &p.owner, &epoch)?;

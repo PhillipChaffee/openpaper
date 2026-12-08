@@ -6,6 +6,7 @@ pub mod http;
 pub mod lease;
 pub mod projection;
 pub mod protocol;
+mod reseed;
 pub mod uploads;
 
 use rusqlite::{Connection, Transaction, TransactionBehavior};
@@ -88,8 +89,20 @@ const fn ok(body: Value) -> Reply {
 /// Single-user mode allows the first account only. Clients supply a registered
 /// public redirect URI configured by the operator.
 pub fn handle(db: &mut Connection, req: &Request<'_>, single: bool, redirect: &str) -> Reply {
+    handle_with_replica(db, req, single, redirect, None)
+}
+
+/// Handles an authenticated request with the optional Openpaper-Replica header.
+/// Recovered direct-write clients send the incarnation returned by their reseed acknowledgement.
+pub fn handle_with_replica(
+    db: &mut Connection,
+    req: &Request<'_>,
+    single: bool,
+    redirect: &str,
+    incarnation: Option<&str>,
+) -> Reply {
     match admit(db, req.peer, req.path) {
-        Ok(now) => admitted(db, req, single, redirect, now, None),
+        Ok(now) => admitted(db, req, single, redirect, now, None, incarnation),
         Err(e) => e.reply(),
     }
 }
@@ -155,6 +168,7 @@ fn admitted(
     redirect: &str,
     now: i64,
     body_bytes: Option<&[u8]>,
+    incarnation: Option<&str>,
 ) -> Reply {
     let result = (|| {
         if (req.version != "1" && !(req.version == "2" && req.path.starts_with("/v2/")))
@@ -164,7 +178,15 @@ fn admitted(
         }
         let prepared = api::Prepared::new(db, req, now, body_bytes)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let reply = api::route(&tx, req, single, redirect, current_time()?, prepared)?;
+        let reply = api::route(
+            &tx,
+            req,
+            single,
+            redirect,
+            current_time()?,
+            prepared,
+            incarnation,
+        )?;
         tx.commit()?;
         Ok(reply)
     })();
