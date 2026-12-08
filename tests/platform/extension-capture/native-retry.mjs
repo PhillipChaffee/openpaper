@@ -34,13 +34,17 @@ export async function verifyNativeRetry(page) {
       }
       window.browser = {
         permissions: {
+          contains: async () => localStorage.nativeGrant === "yes",
           request: async () => {
             trace.grants++;
+            if (allow) localStorage.nativeGrant = "yes";
             return allow;
           },
         },
         runtime: {
           connectNative() {
+            if (localStorage.nativeGrant !== "yes")
+              throw new Error("nativeMessaging permission required");
             trace.ports++;
             const port = {
               onMessage: event(),
@@ -248,6 +252,63 @@ export async function verifyNativeRetry(page) {
         [destination],
       );
     }
+    const revoked = await fresh.evaluate(async (library) => {
+      const { openLibrary } = await import("./client.js"),
+        { stagePage } = await import("./extension-capture.js"),
+        { db } = await openLibrary();
+      try {
+        const id = await stagePage(
+          db,
+          { desktop: library },
+          { url: "https://example.org/revoked" },
+        );
+        localStorage.removeItem("nativeGrant");
+        return id;
+      } finally {
+        db.close();
+      }
+    }, library);
+    await fresh.reload();
+    await fresh.waitForFunction(() => !document.querySelector("#retry").hidden);
+    assert.equal(await fresh.evaluate(() => window.trace.grants), 0);
+    await retry.click();
+    await fresh.waitForFunction(
+      () => !document.querySelector("#retry").disabled,
+    );
+    assert.equal(
+      await fresh.evaluate(() => window.trace.grants),
+      1,
+      "manual retry must request the missing grant",
+    );
+    assert.ok((await status.textContent()).includes(revoked));
+    assert.ok((await status.textContent()).includes(library));
+    assert.equal(await retry.isVisible(), true);
+    assert.equal(await save.isDisabled(), true);
+    await fresh.evaluate(() => {
+      window.allow = true;
+      window.drop = false;
+    });
+    await retry.click();
+    await fresh.waitForFunction(
+      () => !document.querySelector("#page").disabled,
+    );
+    assert.deepEqual(await fresh.evaluate(() => window.trace.commits), [
+      revoked,
+    ]);
+    assert.deepEqual(await fresh.evaluate(() => window.trace.destinations), [
+      library,
+    ]);
+    assert.equal(await fresh.locator("#receipts li").count(), 4);
+    await fresh.evaluate(() => localStorage.removeItem("nativeGrant"));
+    await address.fill("https://example.org/local-only");
+    await desktop.fill("");
+    await save.click();
+    await fresh.waitForFunction(() =>
+      document
+        .querySelector("output")
+        .textContent.includes("Saved in extension library"),
+    );
+    assert.equal(await fresh.evaluate(() => window.trace.grants), 2);
   } finally {
     await ctx.close();
   }

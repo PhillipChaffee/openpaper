@@ -8,6 +8,11 @@ const buttons = [...document.querySelectorAll("#page, form button")];
 const retry = document.querySelector("#retry");
 let staged;
 let desktopDestination;
+let needsNativeGrant = false;
+const nativePermission = { permissions: ["nativeMessaging"] };
+api?.permissions?.onRemoved?.addListener(({ permissions }) => {
+  if (permissions?.includes("nativeMessaging")) needsNativeGrant = true;
+});
 const enableSave = (enabled) => {
   buttons.forEach((button) => {
     button.disabled = !enabled;
@@ -65,6 +70,7 @@ try {
     if (desktops.length) {
       const active =
         desktops.find((draft) => draft.id === requested) ?? desktops[0];
+      needsNativeGrant = !(await api.permissions.contains(nativePermission));
       staged = active.id;
       desktopDestination = active.library;
       throw new Error(
@@ -84,9 +90,23 @@ try {
           pending.join(", "),
       );
   };
-  const recover = async () => {
+  const recover = async (userInitiated = false) => {
     retry.disabled = true;
     try {
+      if (
+        userInitiated &&
+        staged &&
+        desktopDestination &&
+        needsNativeGrant &&
+        !(await api.permissions.request(nativePermission))
+      ) {
+        throw new Error(
+          "Desktop host access was declined for " +
+            desktopDestination +
+            ". Allow access to retry this capture.",
+        );
+      }
+      if (userInitiated) needsNativeGrant = false;
       await withLibrary((db, library) => show(db, library, staged));
       staged = undefined;
       retry.hidden = true;
@@ -106,7 +126,7 @@ try {
       String(error);
     retry.hidden = false;
   };
-  retry.onclick = recover;
+  retry.onclick = () => recover(true);
   const save = async (collect) => {
     if (staged || !retry.hidden) return;
     buttons.forEach((button) => {
@@ -117,10 +137,7 @@ try {
       const file = picker.files[0];
       const desktop = document.querySelector("#desktop").value.trim();
       desktopDestination = desktop;
-      if (
-        desktop &&
-        !(await api.permissions.request({ permissions: ["nativeMessaging"] }))
-      )
+      if (desktop && !(await api.permissions.request(nativePermission)))
         throw new Error(
           "Desktop host access was declined. Allow it to save to the desktop, or clear the desktop library ID to save in the extension.",
         );
