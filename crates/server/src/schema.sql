@@ -132,6 +132,10 @@ CREATE TABLE IF NOT EXISTS resource_heads (
  PRIMARY KEY(owner,epoch,kind,id),
  FOREIGN KEY(owner,epoch) REFERENCES resource_streams(owner,epoch) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS resource_replay_bounds (
+ owner TEXT NOT NULL, epoch TEXT NOT NULL, high_water INTEGER NOT NULL, PRIMARY KEY(owner,epoch),
+ FOREIGN KEY(owner,epoch) REFERENCES resource_streams(owner,epoch) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS resource_cursors (
  owner TEXT NOT NULL, epoch TEXT NOT NULL, stream TEXT NOT NULL, position INTEGER NOT NULL, high_water INTEGER NOT NULL,
  token TEXT NOT NULL UNIQUE, PRIMARY KEY(owner,epoch,stream,position,high_water),

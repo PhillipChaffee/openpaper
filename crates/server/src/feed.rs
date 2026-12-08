@@ -94,33 +94,8 @@ pub(crate) fn ensure(db: &Connection, owner: &str, epoch: &str) -> Result<()> {
     Ok(())
 }
 
-// A fresh replica may start at any generation, but subsequent generations must be consecutive.
-// Only trim a prefix, and keep the final deletion in it to clear the old item and its fields.
-// Non-Add typed edits can observe the exact item set or order, so preserve their deletion boundaries.
-fn compact_deletions(db: &Connection, owner: &str) -> Result<()> {
-    db.execute(
-        "WITH history AS (
-            SELECT e.epoch,e.position,e.kind,e.id,e.action, sum(CASE
-                WHEN e.action <> 'typed' THEN 0
-                WHEN NOT coalesce(json_valid(m.record),0) THEN 1
-                WHEN json_type(m.record,'$.effect') = 'null'
-                  OR json_extract(m.record,'$.effect.command') = 'Add' THEN 0
-                ELSE 1 END) OVER (PARTITION BY e.epoch ORDER BY e.position) AS phase
-            FROM resource_events e LEFT JOIN mutation_changes m
-              ON (m.owner,m.epoch,m.position) = (e.owner,e.epoch,e.typed_position)
-            WHERE e.owner=?1
-        ), deletions AS (
-            SELECT epoch,position,phase,
-              min(phase) OVER (PARTITION BY epoch,kind,id) AS first_phase,
-              max(position) OVER (PARTITION BY epoch,kind,id,phase) AS last_position
-            FROM history WHERE action='delete'
-        )
-        DELETE FROM resource_events WHERE owner=?1 AND (epoch,position) IN
-          (SELECT epoch,position FROM deletions WHERE phase=first_phase AND position<last_position)",
-        [owner],
-    )?;
-    Ok(())
-}
+#[path = "feed_graveyard.rs"]
+mod graveyard;
 
 /// Starts a fresh recoverable baseline if historical documents exceed the remaining capacity.
 pub(crate) fn bound_history(db: &Connection, owner: &str, available: i64) -> Result<()> {
@@ -137,14 +112,24 @@ pub(crate) fn bound_history(db: &Connection, owner: &str, available: i64) -> Res
         "DELETE FROM resource_events WHERE owner=?1 AND body IS NOT NULL",
         [owner],
     )?;
-    compact_deletions(db, owner)?;
-    db.execute("INSERT INTO resource_positions SELECT epoch,position,row_number() OVER(PARTITION BY epoch ORDER BY position) FROM resource_events WHERE owner=?1",[owner])?;
+    graveyard::compact(db, owner)?;
+    db.execute("INSERT INTO resource_positions
+        SELECT epoch,old,fresh FROM (SELECT epoch,old,real,row_number() OVER (PARTITION BY epoch ORDER BY old,real DESC,id) AS fresh FROM (
+          SELECT epoch,position AS old,1 AS real,'' AS id FROM resource_events WHERE owner=?1
+          UNION ALL SELECT epoch,anchor,0,id FROM replay_deletes)) WHERE real",[owner])?;
     db.execute(
         "UPDATE resource_events SET position=-position WHERE owner=?1",
         [owner],
     )?;
     db.execute("UPDATE resource_events AS e SET position=(SELECT fresh FROM resource_positions WHERE epoch=e.epoch AND old=-e.position) WHERE owner=?1",[owner])?;
     db.execute("UPDATE resource_heads AS h SET position=(SELECT fresh FROM resource_positions WHERE epoch=h.epoch AND old=h.position) WHERE owner=?1",[owner])?;
+    db.execute("DELETE FROM resource_replay_bounds WHERE owner=?1", [owner])?;
+    db.execute(
+        "INSERT INTO resource_replay_bounds SELECT ?1,epoch,max(position) FROM resource_events
+        WHERE owner=?1 AND epoch IN (SELECT epoch FROM replay_deletes) GROUP BY epoch",
+        [owner],
+    )?;
+    db.execute("DELETE FROM replay_deletes", [])?;
     db.execute(
         "UPDATE resource_streams SET stream=?2 WHERE owner=?1",
         params![owner, crate::identifier("stream")],
@@ -198,7 +183,11 @@ pub(crate) fn pull(db: &Connection, p: &Principal, req: &Value, now: i64) -> Res
         }
         (start, if start == high { latest } else { high })
     };
-    let mut query=db.prepare("SELECT e.position,e.action,e.kind,e.id,e.generation,coalesce(e.body,o.body),m.record FROM resource_events e LEFT JOIN objects o ON o.owner=e.owner AND o.kind=e.kind AND o.id=e.id LEFT JOIN mutation_changes m ON m.owner=e.owner AND m.epoch=e.epoch AND m.position=e.typed_position WHERE e.owner=?1 AND e.epoch=?2 AND e.position>?3 AND e.position<=?4 ORDER BY e.position LIMIT ?5")?;
+    graveyard::window(db, &p.owner, &epoch, start, limit)?;
+    let mut query=db.prepare("SELECT e.position,e.action,e.kind,e.id,e.generation,coalesce(e.body,o.body),m.record FROM (
+        SELECT * FROM resource_events WHERE owner=?1 AND epoch=?2 AND position>?3 AND position<=?4
+        UNION ALL SELECT ?1,epoch,position,'delete','items',id,generation,NULL,NULL FROM replay_deletes
+        ) e LEFT JOIN objects o ON o.owner=e.owner AND o.kind=e.kind AND o.id=e.id LEFT JOIN mutation_changes m ON m.owner=e.owner AND m.epoch=e.epoch AND m.position=e.typed_position WHERE e.owner=?1 AND e.epoch=?2 AND e.position>?3 AND e.position<=?4 ORDER BY e.position LIMIT ?5")?;
     let mut rows = query.query(params![
         p.owner,
         epoch,
