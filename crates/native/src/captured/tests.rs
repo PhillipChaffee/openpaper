@@ -46,7 +46,7 @@ fn invoke(
     Ok(response.deserialize()?)
 }
 
-fn seed(store: &Store) -> TestResult<LibraryId> {
+fn seed(store: &Store, titled: bool) -> TestResult<LibraryId> {
     let fixture = include_str!("../../../../tests/fixtures/wire/valid.ndjson")
         .lines()
         .next()
@@ -56,6 +56,11 @@ fn seed(store: &Store) -> TestResult<LibraryId> {
     begin["kind"] = "BrowserSnapshot".into();
     begin["observed_url"] = "https://example.test/orchid".into();
     begin["selections"] = json!([]);
+    if !titled {
+        begin["title"] = Value::Null;
+        begin["observed_url"] = Value::Null;
+        begin["capture"] = "capture:550e8400-e29b-41d4-a716-446655440009".into();
+    }
     let raw = EncodedRequest::new(serde_json::to_vec(&value)?);
     let WirePayload::Capture(CaptureMessageV1::Begin(frame)) =
         WireMessage::decode(raw.bytes())?.payload
@@ -65,7 +70,12 @@ fn seed(store: &Store) -> TestResult<LibraryId> {
     let openpaper_core::wire::Destination::Local(owner) = frame.destination else {
         return Err("expected local".into());
     };
-    let item = "item:550e8400-e29b-41d4-a716-446655440008".parse()?;
+    let item = if titled {
+        "item:550e8400-e29b-41d4-a716-446655440008"
+    } else {
+        "item:550e8400-e29b-41d4-a716-446655440009"
+    }
+    .parse()?;
     store.commit_capture(
         owner,
         raw,
@@ -93,7 +103,7 @@ fn exercise(root: &Path) -> TestResult<()> {
     fs::create_dir(&db_path)?;
     let store = Store::open(&db_path)?;
     let identity = store.identity()?;
-    let owner = seed(&store)?;
+    let owner = seed(&store, true)?;
     let meta = db_path.join("openpaper.sqlite").metadata()?;
     let registration = json!({"library":owner,"store":db_path,"store_id":identity,"database_id":[meta.dev(),meta.ino()]});
     for (name, bad) in [
@@ -144,6 +154,31 @@ fn exercise(root: &Path) -> TestResult<()> {
     }
     let saved = save(&note)?;
     assert_eq!(saved["notes"][0], json!([note["id"], ["1", "2"], "petal"]));
+    assert_eq!(open(&key)?, saved);
+    assert!(invoke(&window, "open_captured_article", json!({})).is_err());
+    assert!(invoke(&window, "save_passage_note", json!({"note":note})).is_err());
+    assert!(invoke(&window, "save_passage_note", json!({"key":key})).is_err());
+    let mut foreign = key.clone();
+    foreign["store"] = json!(vec![0u8; 16]);
+    assert!(
+        invoke(
+            &window,
+            "save_passage_note",
+            json!({"key":foreign,"note":note})
+        )
+        .is_err()
+    );
+    seed(&store, false)?;
+    let entries = list()?;
+    let untitled = entries
+        .as_array()
+        .ok_or("not an entry list")?
+        .iter()
+        .find(|entry| entry["title"] == entry["key"]["item"])
+        .ok_or("missing fallback title")?;
+    let other = open(&untitled["key"])?;
+    assert_eq!(other["source"], Value::Null);
+    assert_eq!(other["notes"], json!([]));
     assert_eq!(open(&key)?, saved);
     Ok(())
 }
