@@ -6,7 +6,7 @@ pub mod http;
 pub mod lease;
 pub mod projection;
 pub mod protocol;
-mod reseed;
+pub mod reseed;
 pub mod uploads;
 
 use rusqlite::{Connection, Transaction, TransactionBehavior};

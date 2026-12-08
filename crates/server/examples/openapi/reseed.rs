@@ -3,7 +3,7 @@ use super::{body, operation};
 use serde_json::{Value, json};
 
 /// Registers recovery paths and the direct-write incarnation header.
-pub fn install(spec: &mut Value) {
+pub(crate) fn install(spec: &mut Value) {
     spec["components"]["parameters"]["replica"] = json!({"name":"Openpaper-Replica","in":"header",
         "description":"Current device incarnation on direct writes after reseed acknowledgement.",
         "schema":{"type":"string"}});

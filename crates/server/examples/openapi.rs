@@ -1,6 +1,6 @@
 //! Emits the public `OpenAPI` contract.
 #[path = "openapi/reseed.rs"]
-mod reseed;
+pub mod reseed;
 use openpaper_core::wire::{ChangeBatchV1, MutationEnvelopeV1, MutationOutcomeV1};
 use serde_json::{Value, json};
 use std::io::{self, Write as _};
