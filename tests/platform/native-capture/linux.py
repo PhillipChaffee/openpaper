@@ -4,7 +4,10 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import concurrent.futures
+from contextlib import closing
 import sqlite3
+import threading
 import struct
 import subprocess
 import sys
@@ -19,6 +22,12 @@ BEGIN = next(line for line in (ROOT / "tests/fixtures/wire/valid.ndjson").read_b
 MANIFEST = json.loads(BEGIN)["payload"]["Capture"]["Begin"]
 
 
+def clone_database(path):
+    source = Path(os.environ["OPENPAPER_TEST_DATABASE"]).as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(source, uri=True)) as template, closing(sqlite3.connect(path)) as copy:
+        template.backup(copy)
+
+
 def request(kind, data):
     return json.dumps({"version": "v1", "payload": {"Capture": {kind: data}}}).encode()
 
@@ -30,7 +39,64 @@ def send(process, body):
     return json.loads(process.stdout.read(length))
 
 
+def simultaneous_commit(ports, capture):
+    barrier = threading.Barrier(len(ports))
+    def commit(port):
+        barrier.wait(timeout=8)
+        return send(port, request("Commit", capture))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(ports)) as pool:
+        return list(pool.map(commit, ports))
+
+
 class LinuxReceiver(unittest.TestCase):
+    def test_missing_or_relocated_destination_is_never_created(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = {**os.environ, "HOME": tmp, "XDG_CONFIG_HOME": tmp}
+            store = root / "store"
+            store.mkdir()
+            database = store / "openpaper.sqlite"
+            manifest = root / ".mozilla/native-messaging-hosts/org.openpaper.capture.json"
+            ext = "capture@example.test"
+            command = [sys.executable, str(INSTALL), "--browser", "firefox", "--extension", ext,
+                       "--store", str(store), "--library", MANIFEST["destination"]["Local"]]
+            def install():
+                return subprocess.run([*command, "install", "--binary", str(BINARY)], env=env,
+                                      capture_output=True, check=False)
+            self.assertNotEqual(install().returncode, 0)
+            self.assertFalse(database.exists())
+            self.assertFalse(manifest.exists())
+            with sqlite3.connect(database) as db:
+                db.execute("create table unrelated (n integer)")
+            self.assertNotEqual(install().returncode, 0)
+            database.unlink()
+            clone_database(database)
+            self.assertEqual(install().returncode, 0)
+            binary = json.loads(manifest.read_bytes())["path"]
+            def rejected():
+                result = subprocess.run([binary, str(manifest), ext], env=env, input=b"",
+                                        capture_output=True, check=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(result.stdout)
+            database.rename(root / "relocated.sqlite")
+            rejected()
+            self.assertFalse(database.exists())
+            clone_database(database)
+            rejected()
+            self.assertNotEqual(install().returncode, 0)
+            database.unlink()
+            (root / "relocated.sqlite").rename(database)
+            result = subprocess.run([binary, str(manifest), ext], env=env, input=b"",
+                                    capture_output=True, check=False)
+            self.assertEqual(result.returncode, 0)
+            settings = Path(binary).with_name("registration.json")
+            legacy = json.loads(settings.read_bytes())
+            del legacy["database_id"]
+            settings.write_text(json.dumps(legacy, indent=2) + "\n")
+            self.assertNotEqual(install().returncode, 0)
+            subprocess.run([*command, "uninstall"], env=env, check=True)
+            self.assertFalse(manifest.exists())
+
     def test_durable_named_receipt(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -41,6 +107,8 @@ class LinuxReceiver(unittest.TestCase):
                 with self.subTest(browser=browser):
                     store = root / browser
                     store.mkdir()
+                    database = store / "openpaper.sqlite"
+                    clone_database(database)
                     install = [sys.executable, str(INSTALL), "--browser", browser,
                                "--extension", extension, "--library", MANIFEST["destination"]["Local"],
                                "--store", str(store)]
@@ -55,7 +123,7 @@ class LinuxReceiver(unittest.TestCase):
                     foreign = subprocess.run([binary, *caller[:-1], "other"], input=b"", env=env,
                                              capture_output=True, check=False)
                     self.assertNotEqual(foreign.returncode, 0)
-                    self.assertFalse((store / "openpaper.sqlite").exists())
+                    self.assertTrue(database.is_file())
                     for damaged in (b"\x01", struct.pack("=I", 0), struct.pack("=I", 1_048_577)):
                         malformed = subprocess.run([binary, *caller], input=damaged, capture_output=True,
                                                    env=env, check=False)
@@ -84,10 +152,18 @@ class LinuxReceiver(unittest.TestCase):
                         self.assertEqual(receipt["payload_hash"], hashlib.sha256(BEGIN).hexdigest())
                         proc.kill()
                         self.assertEqual(send(matching, request("Status", capture)), saved)
-                        self.assertEqual(send(conflicting, request("Status", capture))["status"], "changed-payload")
+                        for operation in ("Status", "Status", "Commit", "Commit"):
+                            self.assertEqual(send(conflicting, request(operation, capture)),
+                                             {"version": "v1", "status": "changed-payload"})
                         fresh = BEGIN.replace(b"capture:550", b"capture:551")
                         for other in (matching, conflicting):
                             self.assertEqual(send(other, fresh)["status"], "pending")
+                            self.assertEqual(send(other, request("Chunk", {**chunk, "capture": capture.replace("550", "551", 1)}))["status"], "pending")
+                        receipts = simultaneous_commit((matching, conflicting), capture.replace("550", "551", 1))
+                        self.assertIn("Receipt", receipts[0]["payload"])
+                        self.assertEqual(receipts[0], receipts[1])
+                        self.assertEqual(send(conflicting, request("Status", capture))["status"], "changed-payload")
+                        for other in (matching, conflicting):
                             other.stdin.close()
                     with launch() as proc:
                         self.assertEqual(send(proc, request("Status", capture)), saved)
@@ -95,9 +171,30 @@ class LinuxReceiver(unittest.TestCase):
                         self.assertEqual(send(proc, request("Commit", capture)), saved)
                         self.assertEqual(send(proc, BEGIN + b" ")["status"], "changed-payload")
                         proc.stdin.close()
+                    race_id = capture.replace("550", "552", 1)
+                    first = BEGIN.replace(b"capture:550", b"capture:552")
+                    with launch() as left, launch() as right:
+                        ports = [left, right]
+                        intents = [first, first + b" "]
+                        for port, intent in zip(ports, intents):
+                            self.assertEqual(send(port, intent)["status"], "pending")
+                            self.assertEqual(send(port, request("Chunk", {**chunk, "capture": race_id}))["status"], "pending")
+                        results = simultaneous_commit(ports, race_id)
+                        winners = [i for i, result in enumerate(results) if "payload" in result]
+                        self.assertEqual(len(winners), 1)
+                        winner, = winners
+                        loser = 1 - winner
+                        self.assertEqual(results[winner]["payload"]["Receipt"]["payload_hash"],
+                                         hashlib.sha256(intents[winner]).hexdigest())
+                        self.assertEqual(results[loser]["status"], "changed-payload")
+                        for operation in ["Status", "Commit"]:
+                            self.assertEqual(send(ports[loser], request(operation, race_id))["status"], "changed-payload")
+                            self.assertEqual(send(ports[winner], request(operation, race_id)), results[winner])
+                        for port in ports:
+                            port.stdin.close()
                     with sqlite3.connect(store / "openpaper.sqlite") as db:
-                        self.assertEqual(db.execute("select count(*) from captures").fetchone(), (1,))
-                        self.assertEqual(db.execute("select count(*) from commands").fetchone(), (1,))
+                        self.assertEqual(db.execute("select count(*) from captures").fetchone(), (3,))
+                        self.assertEqual(db.execute("select count(*) from commands").fetchone(), (3,))
                     self.assertEqual((store / chunk["blob"]).read_bytes(), b"abc")
                     subprocess.run([*install, "uninstall"], env=env, check=True)
                     self.assertFalse(manifest.exists())

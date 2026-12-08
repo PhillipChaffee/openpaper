@@ -10,7 +10,9 @@ python3 packaging/native-host/linux.py install --browser firefox \
   --binary target/release/openpaper-capture-host
 ```
 
-Use `chrome` for Chrome. Pass an absolute store directory. The installer checks
+Use `chrome` for Chrome. Pass an absolute directory containing the initialized Openpaper database. Registration binds
+to its Linux device and inode. If the database is moved or restored as a new file,
+remove the old registration and register the intended restored database. The installer checks
 the registration before replacing the executable. Run `uninstall` with the same
 browser, extension, library and store to remove the binding and retain the library.
 
@@ -25,3 +27,6 @@ capture needs its original Begin and chunks replayed.
 Other replies have `version` set to `v1` and `status` set to `pending`,
 `unknown`, `wrong-destination`, `changed-payload`, `invalid-request` or
 `store-error`. Corrupt or incomplete framing closes the port.
+
+A port that observes a conflicting committed Begin keeps rejecting that capture ID.
+After 64 distinct committed-ID conflicts, reconnect before sending further captures.

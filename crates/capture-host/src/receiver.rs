@@ -110,6 +110,7 @@ pub struct Receiver<'store> {
     store: &'store Store,
     library: LibraryId,
     transfer: Option<Transfer>,
+    rejected: Vec<CaptureId>,
 }
 
 impl std::fmt::Debug for Receiver<'_> {
@@ -128,6 +129,7 @@ impl<'store> Receiver<'store> {
             store,
             library,
             transfer: None,
+            rejected: Vec::new(),
         }
     }
 
@@ -136,6 +138,10 @@ impl<'store> Receiver<'store> {
         capture: CaptureId,
         proposed: Option<&[u8]>,
     ) -> Result<Option<CaptureReceiptV1>, StoreError> {
+        // Bound conflict tracking per port. At capacity the sender must reconnect.
+        if self.rejected.len() >= 64 || self.rejected.contains(&capture) {
+            return Err(ContractError::ChangedPayload.into());
+        }
         let Some(saved) = self.store.capture(self.library, capture)? else {
             return Ok(None);
         };
@@ -145,11 +151,13 @@ impl<'store> Receiver<'store> {
         if saved.receipt.destination != Destination::Local(self.library) {
             return Err(ContractError::ForeignLibrary.into());
         }
-        if let Some(transfer) = active {
-            saved.original.check_retry(transfer.begin.bytes())?;
-        }
-        if let Some(bytes) = proposed {
-            saved.original.check_retry(bytes)?;
+        if active
+            .as_ref()
+            .is_some_and(|transfer| saved.original.bytes() != transfer.begin.bytes())
+            || proposed.is_some_and(|bytes| saved.original.bytes() != bytes)
+        {
+            self.rejected.push(capture);
+            return Err(ContractError::ChangedPayload.into());
         }
         Ok(Some(saved.receipt))
     }
