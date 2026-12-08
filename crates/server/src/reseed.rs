@@ -30,7 +30,7 @@ pub fn page(db: &Connection, p: &Principal, body: &Value, now: i64) -> Result<Re
             |r| r.get(0),
         )?;
         if !valid {
-            return Err(Failure(409));
+            return replay_page(db, p, &epoch, session, cursor, now);
         }
         session.to_owned()
     } else {
@@ -53,7 +53,49 @@ pub fn page(db: &Connection, p: &Principal, body: &Value, now: i64) -> Result<Re
          VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
         params![p.owner, epoch, p.device, session, page.stream, page.cursor, position, page.high_water],
     )?;
+    if let Some(cursor) = body["cursor"].as_str() {
+        db.execute(
+            "INSERT INTO sync_reseed_replays VALUES (?1,?2,?3,?4,?5)",
+            params![
+                p.owner,
+                epoch,
+                p.device,
+                cursor,
+                body["limit"].as_u64().unwrap_or(64)
+            ],
+        )?;
+    }
     Ok(ok(json!({"session":session,"page":page})))
+}
+
+/// Rebuilds the last response from fixed-boundary history, retaining one cursor
+/// and limit per device instead of duplicating potentially large resource bodies.
+fn replay_page(
+    db: &Connection,
+    p: &Principal,
+    epoch: &str,
+    session: &str,
+    cursor: &str,
+    now: i64,
+) -> Result<Reply> {
+    let (limit, expected): (u32,String) = db.query_row(
+        "SELECT page_limit,cursor FROM sync_reseed_replays JOIN sync_reseeds USING(owner,epoch,device)
+         WHERE owner=?1 AND epoch=?2 AND device=?3 AND session=?4 AND input_cursor=?5 AND incarnation IS NULL",
+        params![p.owner,epoch,p.device,session,cursor], |r| Ok((r.get(0)?,r.get(1)?)),
+    ).optional()?.ok_or(Failure(409))?;
+    let response = crate::feed::pull(
+        db,
+        p,
+        &json!({"epoch":epoch,"cursor":cursor,"limit":limit}),
+        now,
+    )?;
+    if response.status != 200 {
+        return Ok(response);
+    }
+    if response.body["cursor"].as_str() != Some(&expected) {
+        return Err(Failure(409));
+    }
+    Ok(ok(json!({"session":session,"page":response.body})))
 }
 
 struct Checkpoint {

@@ -179,3 +179,50 @@ fn acknowledgement_rejects_another_device_epoch_and_advanced_boundary() -> Resul
     );
     Ok(())
 }
+
+#[test]
+fn lost_middle_page_replays_then_acknowledges_the_same_baseline() -> Result<(), Box<dyn Error>> {
+    let mut db = Connection::open_in_memory()?;
+    let frames = fixture(&db)?;
+    let epoch = frames[0]["payload"]["Mutation"]["identity"]["epoch"].clone();
+    for n in 0..4 {
+        assert_eq!(
+            direct(
+                &mut db,
+                &format!("/v1/items/key-{n}"),
+                "PUT",
+                &json!({"n":n}),
+                None
+            )
+            .status,
+            200
+        );
+    }
+    expire(&db)?;
+    let start = send(
+        &mut db,
+        "/v2/reseed/page",
+        &json!({"epoch":epoch,"limit":1}),
+    );
+    assert_eq!(start.status, 200);
+    let session = start.body["session"].clone();
+    let request =
+        json!({"epoch":epoch,"session":session,"cursor":start.body["page"]["cursor"],"limit":1});
+    let lost = send(&mut db, "/v2/reseed/page", &request);
+    assert_eq!(lost.status, 200);
+    let replay = send(&mut db, "/v2/reseed/page", &request);
+    assert_eq!(replay.status, 200, "{}", replay.body);
+    assert_eq!(replay.body, lost.body);
+    let next =
+        json!({"epoch":epoch,"session":session,"cursor":replay.body["page"]["cursor"],"limit":256});
+    let final_page = send(&mut db, "/v2/reseed/page", &next);
+    assert_eq!(final_page.status, 200);
+    assert_eq!(
+        send(&mut db, "/v2/reseed/page", &next).body,
+        final_page.body
+    );
+    assert_eq!(send(&mut db, "/v2/reseed/page", &request).status, 409);
+    let ack = json!({"epoch":epoch,"session":session,"cursor":final_page.body["page"]["cursor"]});
+    assert_eq!(send(&mut db, "/v2/reseed/ack", &ack).status, 200);
+    Ok(())
+}

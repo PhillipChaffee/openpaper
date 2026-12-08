@@ -67,6 +67,11 @@ CREATE TABLE IF NOT EXISTS sync_reseeds (
  stream TEXT NOT NULL, cursor TEXT NOT NULL, position INTEGER NOT NULL, boundary INTEGER NOT NULL,
  incarnation TEXT, watermark INTEGER, PRIMARY KEY(owner,epoch,device)
 );
+CREATE TABLE IF NOT EXISTS sync_reseed_replays (
+ owner TEXT NOT NULL, epoch TEXT NOT NULL, device TEXT NOT NULL, input_cursor TEXT NOT NULL,
+ page_limit INTEGER NOT NULL CHECK(page_limit BETWEEN 1 AND 256), PRIMARY KEY(owner,epoch,device),
+ FOREIGN KEY(owner,epoch,device) REFERENCES sync_reseeds(owner,epoch,device) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS sync_write_fences (
  owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
  epoch TEXT NOT NULL, device TEXT NOT NULL, incarnation TEXT NOT NULL,
