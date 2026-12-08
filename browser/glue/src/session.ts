@@ -1,0 +1,177 @@
+import { commitRows, readCheckpoint } from "./storage";
+import { valid_replica } from "./account-actions";
+
+export type SessionIdentity = {
+  server: string;
+  account: string;
+  library: string;
+  device: string;
+  epoch: string;
+};
+type Grant = { csrf: string; device: string };
+const unauthorized = 401;
+const unconfigured = 404;
+export const cacheKey = "openpaper.saved-session";
+export const sessionKey = "openpaper.web-session";
+
+/**
+ * Contact the same-origin Openpaper session endpoint. Refuse redirects carrying form data.
+ * @param path - Fixed API route.
+ * @param options - Same-origin method, body and CSRF metadata.
+ * @returns Uncached HTTP response.
+ */
+function call(path: string, options: RequestInit = {}) {
+  return fetch("/v1/" + path, {
+    credentials: "same-origin",
+    cache: "no-store",
+    redirect: "error",
+    ...options,
+  });
+}
+
+/**
+ * Resolve the active identity exclusively from its HttpOnly cookie.
+ * @returns Authenticated session, signed-out state, or absent service.
+ */
+export async function currentSession() {
+  const response = await call("session");
+  if (response.status === unauthorized) return null;
+  if (response.status === unconfigured) return undefined;
+  if (!response.ok) throw Error("Could not verify the server session.");
+  const identity = (await response.json()) as SessionIdentity;
+  const local = identity.library;
+  if (!valid_replica(local, JSON.stringify(makeBinding(local, identity))))
+    throw Error("Invalid session identity.");
+  return identity;
+}
+
+/**
+ * Construct a typed local binding for a server-issued login device.
+ * @param local - Independently named local replica.
+ * @param identity - Authenticated service identity.
+ * @returns Binding for local authoring.
+ */
+function makeBinding(local: string, identity: SessionIdentity) {
+  return {
+    local,
+    remote: {
+      server: identity.server,
+      account: identity.account,
+      library: identity.library,
+    },
+    device: identity.device,
+    epoch: identity.epoch,
+    incarnation: identity.device.replace(/^device:/u, "incarnation:"),
+    last_sequence: 0,
+  };
+}
+
+/**
+ * Reopen this login device's replica, preserving every other device and its outbox.
+ * @param db - Browser database.
+ * @param identity - Verified server identity.
+ * @returns Active replica key.
+ */
+export async function sessionReplica(
+  db: IDBDatabase,
+  identity: SessionIdentity,
+) {
+  const local = identity.device.replace(/^device:/u, "library:");
+  const binding = makeBinding(local, identity);
+  const scope = ["library", local];
+  const read = () => readCheckpoint(db, scope, ["binding"]);
+  let checkpoint = await read();
+  if (!checkpoint.generation) {
+    try {
+      await commitRows(db, scope, {
+        expected: 0,
+        rows: [["binding", JSON.stringify(binding)]],
+      });
+      return local;
+    } catch (error) {
+      checkpoint = await read();
+      if (!checkpoint.generation) throw error;
+    }
+  }
+  const saved = checkpoint.values[0];
+  if (typeof saved !== "string" || !valid_replica(local, saved))
+    throw Error("Local replica identity conflict.");
+  const value = JSON.parse(saved) as typeof binding;
+  if (
+    value.remote.server !== identity.server ||
+    value.remote.account !== identity.account ||
+    value.remote.library !== identity.library ||
+    value.epoch !== identity.epoch ||
+    value.device !== identity.device ||
+    value.incarnation !== binding.incarnation
+  )
+    throw Error("Local replica identity conflict.");
+  return local;
+}
+
+/**
+ * Exchange supplied credentials for the browser-managed HttpOnly session.
+ * @param username - User-entered account name.
+ * @param password - User-entered password.
+ */
+export async function signIn(username: string, password: string) {
+  const response = await call("login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username, password }),
+  });
+  if (!response.ok) throw Error("Sign-in failed.");
+  localStorage.setItem(cacheKey, "null");
+  localStorage.setItem(sessionKey, "null");
+  const grant = (await response.json()) as Grant;
+  if (
+    typeof grant.csrf !== "string" ||
+    !grant.csrf ||
+    typeof grant.device !== "string"
+  )
+    throw Error("Invalid login response.");
+  localStorage.setItem(
+    sessionKey,
+    JSON.stringify({ csrf: grant.csrf, device: grant.device }),
+  );
+}
+
+/**
+ * Read the anti-CSRF token only when it belongs to the current cookie device.
+ * @param identity - Verified cookie session.
+ * @returns The device's anti-CSRF token when locally available.
+ */
+export function csrfFor(identity: SessionIdentity) {
+  const grant = JSON.parse(
+    localStorage.getItem(sessionKey) ?? "null",
+  ) as Grant | null;
+  return grant?.device === identity.device ? grant.csrf : undefined;
+}
+
+/**
+ * Revoke the verified login device with its server-issued anti-CSRF token.
+ * @param identity - Currently verified session identity.
+ */
+export async function signOut(identity: SessionIdentity) {
+  const csrf = csrfFor(identity);
+  if (!csrf) throw Error("Sign in again to end this session.");
+  const response = await call("logout", {
+    method: "POST",
+    headers: { "X-CSRF-Token": csrf },
+  });
+  if (!response.ok && response.status !== unauthorized)
+    throw Error("Sign-out failed.");
+  localStorage.setItem(cacheKey, "null");
+  localStorage.setItem(sessionKey, "null");
+}
+
+/**
+ * Check whether this profile has previously used the service.
+ * @returns Whether a session grant or explicit logout has been recorded.
+ */
+export function knownService() {
+  return (
+    localStorage.getItem(cacheKey) !== null ||
+    localStorage.getItem(sessionKey) !== null
+  );
+}

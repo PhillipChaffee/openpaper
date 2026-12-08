@@ -1,0 +1,69 @@
+[package]
+name = "openpaper-core"
+version = "0.1.0"
+edition = "2024"
+description = "Portable document and annotation contracts for Openpaper"
+license = "MIT"
+repository = "https://github.com/PhillipChaffee/openpaper"
+readme = "README.md"
+keywords = ["annotation", "reader"]
+categories = ["data-structures"]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.129"
+
+[dependencies]
+schemars = "=0.8.22"
+serde = { version = "=1.0.229", features = ["derive"] }
+sha2 = "=0.11.3"
+uuid = "=1.29.3"
+serde_json = "=1.0.157"
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "=0.3.79"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+csv = "=1.4.0"
+serde_json = "=1.0.157"
+sha2 = "=0.11.3"
+
+# >>> full-lint managed (./gates sync rewrites this block; add a line with "# exception: <reason>" to extend it)
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+trivial_casts = "warn"
+trivial_numeric_casts = "warn"
+unused_qualifications = "warn"
+
+[workspace.lints.rustdoc]
+all = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+cargo = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+todo = "warn"
+unimplemented = "warn"
+dbg_macro = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+allow_attributes_without_reason = "warn"
+doc_paragraphs_missing_punctuation = "warn"
+# <<< full-lint managed
+
+[lints]
+workspace = true
+
+[workspace]
+members = ["crates/capture-host", "crates/ui", "crates/native", "crates/content", "crates/storage", "crates/server", "crates/search", "crates/browser", "crates/sync"]
+default-members = [".", "crates/capture-host", "crates/ui", "crates/native", "crates/content", "crates/storage", "crates/server", "crates/search", "crates/browser", "crates/sync"]
+resolver = "3"
