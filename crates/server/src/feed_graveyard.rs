@@ -11,6 +11,24 @@ struct Item {
     last_touch: Option<u32>,
 }
 
+impl Item {
+    // A successful V2 Add starts one numbered generation. Older imported Adds precede
+    // generation one and have no V2 deletion to reconstruct.
+    fn observe(&mut self, position: u32, added: bool) -> Option<(u32, u32)> {
+        if self.generation == 0 {
+            return None;
+        }
+        let anchor = *self.last_touch.get_or_insert(position);
+        if !added {
+            return None;
+        }
+        let generation = self.generation;
+        self.generation -= 1;
+        self.last_touch = None;
+        (generation < self.latest).then_some((anchor, generation))
+    }
+}
+
 type Deletions = BTreeMap<u32, Vec<(String, u32)>>;
 
 fn prepare(db: &Connection) -> Result<()> {
@@ -54,29 +72,16 @@ fn derive(db: &Connection, owner: &str, epoch: &str, end: u32) -> Result<Deletio
         let cmd: LibraryCommand = serde_json::from_str(&body).map_err(|_| Failure(500))?;
         let added = matches!(cmd, LibraryCommand::Add { .. });
         only_adds &= added;
+        let position = row.get(0)?;
         for id in cmd.target_items() {
             let key = id.to_string();
-            let Some(item) = items.get_mut(&key) else {
-                continue;
-            };
-            // Migration replays legacy Adds before the first numbered V2 generation.
-            // Only the bounded, authoritative head generation can authorize a V2 reset.
-            if item.generation == 0 {
-                continue;
-            }
-            let anchor = *item.last_touch.get_or_insert(row.get(0)?);
-            if added {
-                // A successful Add starts exactly one generation. Its last typed reference
-                // includes any Reorder naming it. Before the next Add, any Reorder omitting
-                // it must follow deletion, so replay may remove it just after this anchor.
-                if item.generation < item.latest {
-                    deletions
-                        .entry(anchor)
-                        .or_default()
-                        .push((key, item.generation));
-                }
-                item.generation -= 1;
-                item.last_touch = None;
+            // The final reference includes any Reorder naming this incarnation.
+            // A subsequent Reorder omitting it can safely replay after its deletion.
+            if let Some((anchor, generation)) = items
+                .get_mut(&key)
+                .and_then(|item| item.observe(position, added))
+            {
+                deletions.entry(anchor).or_default().push((key, generation));
             }
         }
     }

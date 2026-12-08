@@ -354,3 +354,60 @@ fn migration_with_more_legacy_adds_than_numbered_generations_rotates_and_reseeds
     }
     Ok(())
 }
+
+#[test]
+fn cached_historical_deletions_are_private_to_the_recovering_stream() -> Result<(), Box<dyn Error>>
+{
+    let mut db = Connection::open_in_memory()?;
+    let (owner, _) = mixed_history(&mut db)?;
+    assert_eq!(
+        request(&mut db, "PUT", PRESSURE_PATH, &pressure('z'), TOKEN).status,
+        200
+    );
+    let first = pull_baseline(&mut db, &owner)?;
+    assert_eq!(deleted_generations(&first, &format!("item:{ID}")).len(), 5);
+
+    let other = "550e8400-e29b-41d4-a716-446655440099";
+    let account = format!("account:{other}");
+    let device = format!("device:{other}");
+    let token = "synthetic-second-graveyard";
+    db.execute(
+        "INSERT INTO accounts VALUES (?1,?2,'owner-b','s','v','recovery-b')",
+        params![account, format!("library:{other}")],
+    )?;
+    db.execute(
+        "INSERT INTO devices VALUES (?1,?2)",
+        params![account, device],
+    )?;
+    db.execute(
+        "INSERT INTO grants VALUES (?1,?2,?3,'personal','read write',9223372036854775807,NULL,0)",
+        params![
+            URL_SAFE_NO_PAD.encode(Sha256::digest(token)),
+            account,
+            device
+        ],
+    )?;
+    for n in 0..20 {
+        let path = format!("/v1/items/other-{n}");
+        assert_eq!(
+            request(&mut db, "PUT", &path, &json!({"index":n}), token).status,
+            200
+        );
+    }
+    let reply = request(
+        &mut db,
+        "POST",
+        "/v2/changes",
+        &json!({"epoch":owner.epoch}),
+        token,
+    );
+    let foreign: ResourcePageV2 = serde_json::from_value(reply.body)?;
+    assert_ne!(first.stream, foreign.stream);
+    assert_eq!(foreign.destination.account.to_string(), account);
+    assert_eq!(foreign.events.len(), 20);
+    for event in foreign.events {
+        assert!(matches!(event.change,ResourceChange::Put{id,..} if id.starts_with("other-")));
+    }
+    assert_eq!(pull_baseline(&mut db, &owner)?, first);
+    Ok(())
+}
