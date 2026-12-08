@@ -5,10 +5,23 @@ import { stagePage } from "./extension-capture.js";
 const output = document.querySelector("output");
 const buttons = [...document.querySelectorAll("button")];
 try {
-  const { db, library } = await openLibrary();
-  const show = async (requested) => {
+  const withLibrary = async (action) => {
+    const { db, library } = await openLibrary();
+    try {
+      return await action(db, library);
+    } finally {
+      db.close();
+    }
+  };
+  const show = async (db, library, requested) => {
     const pending = [];
-    const receipts = (await replay(db, (id) => pending.push(id))).map(
+    let quotaBlocked = false;
+    const receipts = (
+      await replay(db, (id, error) => {
+        pending.push(id);
+        if (error?.name === "QuotaExceededError") quotaBlocked = true;
+      })
+    ).map(
       (bytes) => JSON.parse(new TextDecoder().decode(bytes)).payload.Receipt,
     );
     const history = document.createDocumentFragment();
@@ -27,6 +40,9 @@ try {
       : "Destination " + library;
     if (pending.length)
       output.textContent += " · Queued for retry: " + pending.join(", ");
+    if (quotaBlocked)
+      output.textContent +=
+        " · Browser storage is full. Free device storage, then reopen Openpaper to retry the queued capture.";
   };
   const save = async (collect) => {
     buttons.forEach((button) => {
@@ -35,12 +51,18 @@ try {
     try {
       const picker = document.querySelector("#attachment");
       const file = picker.files[0];
-      const id = await stagePage(db, library, { ...(await collect()), file });
-      if (picker.files[0] === file) picker.value = "";
-      output.textContent = "Queued in extension storage";
-      await show(id);
+      const page = await collect();
+      await withLibrary(async (db, library) => {
+        const id = await stagePage(db, library, { ...page, file });
+        if (picker.files[0] === file) picker.value = "";
+        output.textContent = "Queued in extension storage";
+        await show(db, library, id);
+      });
     } catch (error) {
-      output.textContent = String(error);
+      output.textContent =
+        error?.name === "QuotaExceededError"
+          ? "Browser storage is full. Choose a smaller attachment or free device storage, then save again."
+          : String(error);
     } finally {
       buttons.forEach((button) => {
         button.disabled = false;
@@ -50,10 +72,22 @@ try {
   document.querySelector("#page").onclick = () =>
     save(async () => {
       const [tab] = await api.tabs.query({ active: true, currentWindow: true });
-      const [frame] = await api.scripting.executeScript({
-        target: { tabId: tab.id },
-        func: readActivePage,
-      });
+      const [frame] = await api.scripting
+        .executeScript({
+          target: { tabId: tab.id },
+          func: readActivePage,
+        })
+        .catch((error) => {
+          if (
+            /missing host permission|cannot access contents of/i.test(
+              error.message,
+            )
+          )
+            throw new Error(
+              "Page access is unavailable. Open Openpaper from the toolbar on this page and try again, or enter its address and choose Save URL.",
+            );
+          throw error;
+        });
       if (!frame?.result)
         throw new Error(
           "Page unavailable. Use Save URL for an HTTP or HTTPS address.",
@@ -64,7 +98,7 @@ try {
     event.preventDefault();
     void save(() => ({ url: document.querySelector("input[type=url]").value }));
   };
-  await show();
+  await withLibrary(show);
   buttons.forEach((button) => {
     button.disabled = false;
   });

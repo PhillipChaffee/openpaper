@@ -1,4 +1,5 @@
 // Exercise the packaged popup on the fixture origin with one permanently failing draft.
+import { verifyQuotaRetry } from "./remediation.mjs";
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { URL } from "node:url";
@@ -84,4 +85,5 @@ export async function verifyPopup(page, url, previous) {
   });
   assert.equal(lengths["https://example.org/first"], 1);
   assert.equal(lengths["https://example.org/second"], 0);
+  await verifyQuotaRetry(page);
 }
