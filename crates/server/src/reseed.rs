@@ -61,7 +61,7 @@ pub fn page(db: &Connection, p: &Principal, body: &Value, now: i64) -> Result<Re
                 epoch,
                 p.device,
                 cursor,
-                body["limit"].as_u64().unwrap_or(64)
+                body["limit"].as_i64().unwrap_or(64)
             ],
         )?;
     }
