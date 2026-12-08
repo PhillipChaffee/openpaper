@@ -185,7 +185,7 @@ fn decodes_entities_and_maps_original_bytes_and_parsed_scalars_separately() {
 #[cfg_attr(not(target_arch = "wasm32"), test)]
 fn resolves_relative_assets_and_ignores_excluded_article_ancestors() -> Result<(), String> {
     use openpaper_content::NetworkRef;
-    let html = "<nav><article>decoy</article></nav><article><img src='../a' alt='A'><img alt=''><span lang='ar'><a href='file:///x'>B</a></span><span dir='rtl'>C</span></article>";
+    let html = "<nav><article>decoy</article></nav><aside role='doc-footnote'><article>supplement</article></aside><article><img src='../a' alt='A'><img alt=''><span lang='ar'><a href='file:///x'>B</a></span><span dir='rtl'>C</span></article>";
     let mut src = Source::new(
         "text/html; profile=article; charset=utf-8",
         html.as_bytes().to_vec(),
@@ -200,5 +200,37 @@ fn resolves_relative_assets_and_ignores_excluded_article_ancestors() -> Result<(
         Policy::default(),
     );
     assert!(frames.nodes().is_empty());
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn preserves_visible_html_footnotes_and_their_scalar_origin() -> Result<(), String> {
+    use openpaper_content::Origin;
+    use openpaper_core::ScalarOffset;
+
+    let html = concat!(
+        "<article><p>水<a role='doc-noteref' href='#n'>①</a></p>",
+        "<aside>Sidebar</aside><aside role='doc-footnote' hidden>Hidden</aside>",
+        "<aside id='n' role='doc-footnote'>🙂e&#x301;<script>discard</script></aside>",
+        "<span>After</span><div hidden><aside role='doc-footnote'>Ancestor hidden</aside></div></article>",
+    );
+    let source = Source::new("text/html", html.as_bytes().to_vec(), "fixture");
+    let prepared = prepare(source, Policy::default());
+    assert_eq!(prepared.reader().text(), "水①\n🙂e\u{301}\nAfter");
+    assert_eq!(
+        prepared.reader().identity().to_string(),
+        "699e2037c0a4a8373246173e013badfe0b2667649746306119282680ea445ff4"
+    );
+    let mapping = prepared
+        .source_map()
+        .iter()
+        .find(|mapping| mapping.origins == [Origin::ParsedText(vec![3, 0])])
+        .ok_or("missing parsed source location for footnote")?;
+    let range = mapping.canonical_scalars[0];
+    assert_eq!(
+        <[ScalarOffset; 2]>::from(range).map(ScalarOffset::get),
+        [3, 6]
+    );
     Ok(())
 }
