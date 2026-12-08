@@ -14,7 +14,11 @@ struct Item {
 type Deletions = BTreeMap<u32, Vec<(String, u32)>>;
 
 fn prepare(db: &Connection) -> Result<()> {
-    db.execute_batch("CREATE TEMP TABLE IF NOT EXISTS replay_deletes(epoch TEXT,anchor INTEGER,id TEXT,generation INTEGER,position INTEGER); DELETE FROM replay_deletes;")?;
+    db.execute_batch(
+        "CREATE TEMP TABLE IF NOT EXISTS replay_deletes(epoch TEXT,anchor INTEGER,id TEXT,generation INTEGER,position INTEGER);
+         CREATE INDEX IF NOT EXISTS temp.replay_page ON replay_deletes(epoch,position);
+         CREATE TEMP TABLE IF NOT EXISTS replay_cache(owner TEXT,epoch TEXT,stream TEXT);"
+    )?;
     Ok(())
 }
 
@@ -55,6 +59,11 @@ fn derive(db: &Connection, owner: &str, epoch: &str, end: u32) -> Result<Deletio
             let Some(item) = items.get_mut(&key) else {
                 continue;
             };
+            // Migration replays legacy Adds before the first numbered V2 generation.
+            // Only the bounded, authoritative head generation can authorize a V2 reset.
+            if item.generation == 0 {
+                continue;
+            }
             let anchor = *item.last_touch.get_or_insert(row.get(0)?);
             if added {
                 // A successful Add starts exactly one generation. Its last typed reference
@@ -66,7 +75,7 @@ fn derive(db: &Connection, owner: &str, epoch: &str, end: u32) -> Result<Deletio
                         .or_default()
                         .push((key, item.generation));
                 }
-                item.generation = item.generation.checked_sub(1).ok_or(Failure(500))?;
+                item.generation -= 1;
                 item.last_touch = None;
             }
         }
@@ -81,16 +90,14 @@ fn derive(db: &Connection, owner: &str, epoch: &str, end: u32) -> Result<Deletio
     Ok(deletions)
 }
 
-fn stage(db: &Connection, epoch: &str, deletions: Deletions, first: u32, last: u32) -> Result<()> {
+fn stage(db: &Connection, epoch: &str, deletions: Deletions) -> Result<()> {
     let mut insert = db.prepare("INSERT INTO replay_deletes VALUES (?1,?2,?3,?4,?5)")?;
     for (anchor, group) in deletions {
         for (index, (key, generation)) in group.into_iter().enumerate() {
             let position = anchor
                 .checked_add(u32::try_from(index + 1).map_err(|_| Failure(500))?)
                 .ok_or(Failure(500))?;
-            if (first..=last).contains(&position) {
-                insert.execute(params![epoch, anchor, key, generation, position])?;
-            }
+            insert.execute(params![epoch, anchor, key, generation, position])?;
         }
     }
     Ok(())
@@ -98,6 +105,7 @@ fn stage(db: &Connection, epoch: &str, deletions: Deletions, first: u32, last: u
 
 pub(super) fn compact(db: &Connection, owner: &str) -> Result<()> {
     prepare(db)?;
+    db.execute_batch("DELETE FROM replay_cache; DELETE FROM replay_deletes;")?;
     db.execute("DELETE FROM resource_events AS e WHERE e.owner=?1 AND e.action='delete' AND NOT EXISTS (SELECT 1 FROM resource_heads h WHERE (h.owner,h.epoch,h.kind,h.id,h.position)=(e.owner,e.epoch,e.kind,e.id,e.position))",[owner])?;
     let mut epochs = db
         .prepare("SELECT epoch,max(position) FROM resource_events WHERE owner=?1 GROUP BY epoch")?;
@@ -105,7 +113,7 @@ pub(super) fn compact(db: &Connection, owner: &str) -> Result<()> {
         Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?))
     })? {
         let (epoch, end) = row?;
-        stage(db, &epoch, derive(db, owner, &epoch, end)?, 0, u32::MAX)?;
+        stage(db, &epoch, derive(db, owner, &epoch, end)?)?;
     }
     Ok(())
 }
@@ -114,10 +122,21 @@ pub(super) fn window(
     db: &Connection,
     owner: &str,
     epoch: &str,
+    stream: &str,
     start: u32,
     limit: u64,
 ) -> Result<()> {
     prepare(db)?;
+    // At most one temporary plan per connection. The immutable typed journal is
+    // already bounded by the account quota. Repeated pages use the position index.
+    let cached: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM replay_cache WHERE owner=?1 AND epoch=?2 AND stream=?3)",
+        params![owner, epoch, stream],
+        |row| row.get(0),
+    )?;
+    if cached {
+        return Ok(());
+    }
     let end: Option<u32> = db
         .query_row(
             "SELECT high_water FROM resource_replay_bounds WHERE owner=?1 AND epoch=?2",
@@ -133,12 +152,11 @@ pub(super) fn window(
         if physical == last - start {
             return Ok(());
         }
-        stage(
-            db,
-            epoch,
-            derive(db, owner, epoch, end)?,
-            start.saturating_add(1),
-            last,
+        db.execute_batch("DELETE FROM replay_cache; DELETE FROM replay_deletes;")?;
+        stage(db, epoch, derive(db, owner, epoch, end)?)?;
+        db.execute(
+            "INSERT INTO replay_cache VALUES (?1,?2,?3)",
+            params![owner, epoch, stream],
         )?;
     }
     Ok(())

@@ -22,6 +22,56 @@ use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use std::error::Error;
 
+use rusqlite::{
+    hooks::{AuthContext, Authorization},
+    types::Value as SqlValue,
+};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+fn protocol_rows(db: &Connection) -> rusqlite::Result<Vec<Vec<Vec<SqlValue>>>> {
+    let mut tables = db.prepare(
+        "SELECT name FROM sqlite_schema
+         WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name<>'limits' ORDER BY name",
+    )?;
+    let mut snapshot = Vec::new();
+    for name in tables.query_map([], |r| r.get::<_, String>(0))? {
+        let mut statement = db.prepare(&format!("SELECT * FROM {} ORDER BY rowid", name?))?;
+        let columns = statement.column_count();
+        let rows = statement.query_map([], |r| (0..columns).map(|i| r.get(i)).collect())?;
+        snapshot.push(rows.collect::<rusqlite::Result<_>>()?);
+    }
+    Ok(snapshot)
+}
+
+fn retry_with_sqlite_faults(
+    db: &mut Connection,
+    method: &str,
+    path: &str,
+    body: &Value,
+) -> Result<Reply, Box<dyn Error>> {
+    let before = protocol_rows(db)?;
+    // Each attempt interrupts one later SQLite authorization step. Admission
+    // has its own transaction and request count outside the protocol state.
+    for stop in 0..2048 {
+        db.execute("DELETE FROM limits", [])?;
+        let seen = AtomicUsize::new(0);
+        db.authorizer(Some(move |_: AuthContext<'_>| {
+            if seen.fetch_add(1, Ordering::Relaxed) == stop {
+                Authorization::Deny
+            } else {
+                Authorization::Allow
+            }
+        }))?;
+        let reply = request(db, method, path, body, TOKEN);
+        db.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
+        if reply.status == 200 {
+            return Ok(reply);
+        }
+        assert_eq!(protocol_rows(db)?, before, "{method} {path} at {stop}");
+    }
+    Err(format!("{method} {path} never succeeded").into())
+}
+
 const ID: &str = "550e8400-e29b-41d4-a716-446655440000";
 const TOKEN: &str = "synthetic-fault-test";
 

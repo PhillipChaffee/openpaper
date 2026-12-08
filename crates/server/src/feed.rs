@@ -183,17 +183,20 @@ pub(crate) fn pull(db: &Connection, p: &Principal, req: &Value, now: i64) -> Res
         }
         (start, if start == high { latest } else { high })
     };
-    graveyard::window(db, &p.owner, &epoch, start, limit)?;
+    graveyard::window(db, &p.owner, &epoch, &stream, start, limit)?;
     let mut query=db.prepare("SELECT e.position,e.action,e.kind,e.id,e.generation,coalesce(e.body,o.body),m.record FROM (
-        SELECT * FROM resource_events WHERE owner=?1 AND epoch=?2 AND position>?3 AND position<=?4
-        UNION ALL SELECT ?1,epoch,position,'delete','items',id,generation,NULL,NULL FROM replay_deletes
+        SELECT * FROM resource_events WHERE owner=?1 AND epoch=?2 AND position>?3 AND position<=min(?4,?3+?5)
+        UNION ALL SELECT ?1,d.epoch,d.position,'delete','items',d.id,d.generation,NULL,NULL
+        FROM replay_deletes d JOIN replay_cache c ON c.epoch=d.epoch
+        WHERE c.owner=?1 AND c.epoch=?2 AND c.stream=?6 AND d.position>?3 AND d.position<=min(?4,?3+?5)
         ) e LEFT JOIN objects o ON o.owner=e.owner AND o.kind=e.kind AND o.id=e.id LEFT JOIN mutation_changes m ON m.owner=e.owner AND m.epoch=e.epoch AND m.position=e.typed_position WHERE e.owner=?1 AND e.epoch=?2 AND e.position>?3 AND e.position<=?4 ORDER BY e.position LIMIT ?5")?;
     let mut rows = query.query(params![
         p.owner,
         epoch,
         start,
         boundary,
-        i64::try_from(limit).map_err(|_| Failure(400))?
+        i64::try_from(limit).map_err(|_| Failure(400))?,
+        stream
     ])?;
     let mut events = Vec::new();
     let mut size = 0;
