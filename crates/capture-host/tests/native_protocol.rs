@@ -8,7 +8,13 @@ fn gui_closed_receiver_returns_the_original_durable_receipt() -> std::io::Result
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/platform/native-capture/linux.py");
     let template = tempfile::tempdir()?;
     drop(openpaper_storage::Store::open(template.path()).map_err(std::io::Error::other)?);
+    let second = tempfile::tempdir()?;
+    drop(openpaper_storage::Store::open(second.path()).map_err(std::io::Error::other)?);
     let status = Command::new("python3")
+        .env(
+            "OPENPAPER_TEST_SECOND_DATABASE",
+            second.path().join("openpaper.sqlite"),
+        )
         .arg(script)
         .env(
             "OPENPAPER_TEST_DATABASE",
@@ -80,12 +86,13 @@ fn local_session_rejects_connected_receipts_in_same_database()
         "item:550e8400-e29b-41d4-a716-446655440002".parse()?,
         Some(identity),
     )?;
+    let store_id = store.identity()?;
     drop(store);
     let binary = directory.path().join("host");
     fs::copy(env!("CARGO_BIN_EXE_openpaper-capture-host"), &binary)?;
     let origin = "chrome-extension://abcdefghijklmnopabcdefghijklmnop/";
     let db_file = fs::metadata(directory.path().join("openpaper.sqlite"))?;
-    let settings = serde_json::json!({"database_id":[db_file.dev(),db_file.ino()],"browser":"chrome","store":directory.path(),"caller":origin,"library":local,"manifest":directory.path().join("manifest.json")});
+    let settings = serde_json::json!({"store_id":store_id,"database_id":[db_file.dev(),db_file.ino()],"browser":"chrome","store":directory.path(),"caller":origin,"library":local,"manifest":directory.path().join("manifest.json")});
     fs::write(
         directory.path().join("registration.json"),
         serde_json::to_vec(&settings)?,
@@ -133,5 +140,33 @@ fn existing_only_open_preserves_absent_and_uninitialized_databases() -> std::io:
     assert!(Store::open_existing(directory.path()).is_err());
     assert_eq!(db.metadata()?.len(), 0);
     assert!(!directory.path().join("openpaper.sqlite-wal").exists());
+    Ok(())
+}
+
+#[test]
+fn concurrent_store_migrations_persist_one_independent_identity()
+-> Result<(), Box<dyn std::error::Error>> {
+    use openpaper_storage::Store;
+    use std::{sync::Barrier, thread};
+    let directory = tempfile::tempdir()?;
+    let barrier = Barrier::new(2);
+    let open = || {
+        barrier.wait();
+        Store::open(directory.path())?.identity()
+    };
+    let first = thread::scope(|scope| {
+        let other = scope.spawn(open);
+        let identity = open()?;
+        let concurrent = other.join().map_err(|_| "store worker panicked")??;
+        assert_eq!(concurrent, identity);
+        Ok::<_, Box<dyn std::error::Error>>(identity)
+    })?;
+    assert_eq!(
+        Store::open_registered(directory.path(), first)?.identity()?,
+        first
+    );
+    let second = tempfile::tempdir()?;
+    assert_ne!(Store::open(second.path())?.identity()?, first);
+    assert!(Store::open_registered(second.path(), first).is_err());
     Ok(())
 }

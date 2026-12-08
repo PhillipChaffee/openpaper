@@ -21,6 +21,7 @@ type Job = Box<dyn FnOnce(&mut Connection) + Send>;
 pub struct Store {
     pub(crate) root: PathBuf,
     jobs: SyncSender<Job>,
+    registered: Option<[u8; 16]>,
 }
 
 impl Store {
@@ -29,7 +30,7 @@ impl Store {
     /// # Errors
     /// Returns filesystem, migration or worker initialization failures.
     pub fn open(root: &Path) -> Result<Self, StoreError> {
-        Self::open_database(root, true)
+        Self::open_database(root, true, None)
     }
 
     /// Opens a previously initialized Openpaper database without creating a replacement.
@@ -37,10 +38,30 @@ impl Store {
     /// # Errors
     /// Rejects missing files, uninitialized or foreign schemas, and ordinary store failures.
     pub fn open_existing(root: &Path) -> Result<Self, StoreError> {
-        Self::open_database(root, false)
+        Self::open_database(root, false, None)
     }
 
-    fn open_database(root: &Path, initialize: bool) -> Result<Self, StoreError> {
+    /// Opens the initialized database bound to a native receiver registration.
+    ///
+    /// # Errors
+    /// Rejects a different or missing stored identity before migrating or serving capture requests.
+    pub fn open_registered(root: &Path, identity: [u8; 16]) -> Result<Self, StoreError> {
+        Self::open_database(root, false, Some(identity))
+    }
+
+    /// Returns the immutable identity from this handle's SQLite connection.
+    ///
+    /// # Errors
+    /// Returns an error for a missing or malformed identity or a failed database query.
+    pub fn identity(&self) -> Result<[u8; 16], StoreError> {
+        self.query(|db| migrations::identity(db))
+    }
+
+    fn open_database(
+        root: &Path,
+        initialize: bool,
+        registered: Option<[u8; 16]>,
+    ) -> Result<Self, StoreError> {
         let root = root.canonicalize()?;
         let db = root.join("openpaper.sqlite");
         let (jobs, queue) = sync_channel::<Job>(16);
@@ -63,7 +84,7 @@ impl Store {
                         db.prepare("SELECT capture,library,manifest,digest,receipt,state FROM captures LIMIT 0")?;
                         db.prepare("SELECT library,revision,command,receipt FROM commands LIMIT 0")?;
                     }
-                    migrations::open(&mut db)?;
+                    migrations::open(&mut db, registered)?;
                     Ok(db)
                 });
                 match connection {
@@ -80,7 +101,11 @@ impl Store {
                 }
             })?;
         initialized.recv().map_err(|_| StoreError::Worker)??;
-        Ok(Self { root, jobs })
+        Ok(Self {
+            root,
+            jobs,
+            registered,
+        })
     }
 
     pub(crate) fn query<T: Send + 'static>(
@@ -94,6 +119,21 @@ impl Store {
             }))
             .map_err(|_| StoreError::Worker)?;
         result.recv().map_err(|_| StoreError::Worker)?
+    }
+
+    fn capture_query<T: Send + 'static>(
+        &self,
+        job: impl FnOnce(&Connection) -> Result<T, StoreError> + Send + 'static,
+    ) -> Result<T, StoreError> {
+        let registered = self.registered;
+        self.query(move |db| {
+            if registered.is_none() {
+                return job(db);
+            }
+            let tx = db.transaction()?;
+            migrations::verify_identity(&tx, registered)?;
+            job(&tx)
+        })
     }
 
     /// Reads the active journal mode, synchronization level and foreign-key setting.
@@ -467,7 +507,7 @@ impl Store {
         if envelope.destination != destination {
             return Err(ContractError::ForeignLibrary.into());
         }
-        let existing = self.query({
+        let existing = self.capture_query({
             let envelope = envelope.clone();
             let raw = raw.clone();
             let incoming = identity.clone();
@@ -509,9 +549,11 @@ impl Store {
             destination,
         };
         let receipt_json = serde_json::to_vec(&receipt)?;
+        let registered = self.registered;
         self.query(move |db| {
             let edit = Prepared::new(db, library, &LibraryCommand::Add { item }, identity);
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            migrations::verify_identity(&tx, registered)?;
             if let Some(saved) = previous_capture(
                 &tx,
                 &envelope,
@@ -896,7 +938,7 @@ impl Store {
         library: LibraryId,
         capture: CaptureId,
     ) -> Result<Option<(CaptureRecord, Manifest)>, StoreError> {
-        let saved = self.query(move |db| {
+        let saved = self.capture_query(move |db| {
             Ok(db.query_row(
                 "SELECT manifest,digest,receipt,state,local_bindings FROM captures WHERE library=?1 AND capture=?2",
                 params![library.to_string(),capture.to_string()],

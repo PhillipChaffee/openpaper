@@ -11,7 +11,11 @@ python3 packaging/native-host/linux.py install --browser firefox \
 ```
 
 Use `chrome` for Chrome. Pass an absolute directory containing the initialized Openpaper database. Registration binds
-to its Linux device and inode. If the database is moved or restored as a new file,
+to its Linux device and inode and to a 128-bit identity stored in SQLite.
+New and upgraded P07 stores assign this identity once. Registration can enroll
+an older initialized store under the same SQLite write lock. The installer
+uses the bundled P07 identity migration when enrolling an older store. Uninstall
+a registration created before logical store IDs and enroll the intended store again. If the database is moved or restored as a new file,
 remove the old registration and register the intended restored database. The installer checks
 the registration before replacing the executable. Run `uninstall` with the same
 browser, extension, library and store to remove the binding and retain the library.
