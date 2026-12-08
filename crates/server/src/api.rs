@@ -82,6 +82,15 @@ pub(crate) fn route(
     match (req.method, req.path) {
         ("POST", "/v2/changes") => crate::feed::pull(db, &p, &req.body),
         ("POST", "/v1/changes") => crate::protocol::pull(db, &p, &req.body),
+        ("GET", "/v1/session") => {
+            if !req.cookie {
+                return Err(Failure(403));
+            }
+            let (server, epoch, library) = crate::protocol::identity(db, &p)?;
+            Ok(ok(
+                json!({"server":server,"account":p.owner,"library":library,"epoch":epoch,"device":p.device}),
+            ))
+        }
         ("GET", "/v1/capabilities") => capabilities(db, &p.owner),
         ("GET", "/v1/devices") => {
             p.require("all")?;

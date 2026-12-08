@@ -7,7 +7,7 @@ import {
 } from "./account-actions";
 import { readRow } from "./storage";
 
-type Controls = {
+export type Controls = {
   picker: HTMLSelectElement;
   status: HTMLOutputElement;
   items: HTMLElement;
@@ -71,9 +71,14 @@ async function selectedView(db: IDBDatabase, choice: Choice) {
  * Discover complete replica bindings, independently skipping damaged records.
  * @param db - Reader database.
  * @param picker - Saved account selector.
+ * @param allowed - Destination permitted by the verified session.
  * @returns Valid replica choices.
  */
-async function discover(db: IDBDatabase, picker: HTMLSelectElement) {
+async function discover(
+  db: IDBDatabase,
+  picker: HTMLSelectElement,
+  allowed?: Choice["destination"],
+) {
   const ids = await keys(
     db.transaction("revisions").objectStore("revisions"),
     IDBKeyRange.bound(["library"], ["library", []]),
@@ -88,6 +93,13 @@ async function discover(db: IDBDatabase, picker: HTMLSelectElement) {
       remote: Choice["destination"];
     };
     const destination = binding.remote;
+    if (
+      allowed &&
+      (allowed.account !== destination.account ||
+        allowed.server !== destination.server ||
+        allowed.library !== destination.library)
+    )
+      continue;
     choices.set(local, { local, destination });
     picker.add(
       new Option(
@@ -108,10 +120,15 @@ async function discover(db: IDBDatabase, picker: HTMLSelectElement) {
  * Show confirmed contents and queue new edits under the selected local replica.
  * @param db - Reader database.
  * @param controls - Account selection, visible contents and local edit controls.
+ * @param active - Authenticated destination and its current authoring replica.
  */
-export async function mountAccountPicker(db: IDBDatabase, controls: Controls) {
+export async function mountAccountPicker(
+  db: IDBDatabase,
+  controls: Controls,
+  active?: Choice,
+) {
   const { picker, status, items, create } = controls;
-  const choices = await discover(db, picker);
+  const choices = await discover(db, picker, active?.destination);
   picker.disabled = !choices.size;
   let generation = 0;
   const refresh = async () => {
@@ -127,6 +144,7 @@ export async function mountAccountPicker(db: IDBDatabase, controls: Controls) {
       if (current !== generation) return;
       items.textContent = confirmedLibraryItems(view.replica).join("\n");
       status.value = view.status;
+      if (active && active.local !== choice.local) return;
       create.disabled = false;
       create.onclick = async () => {
         create.disabled = true;
@@ -143,4 +161,8 @@ export async function mountAccountPicker(db: IDBDatabase, controls: Controls) {
     }
   };
   picker.onchange = refresh;
+  if (active) {
+    picker.value = active.local;
+    await refresh();
+  }
 }

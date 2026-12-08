@@ -186,3 +186,55 @@ it("shows the pending edit only for the account selected in the reader", async (
     db.close();
   }
 });
+
+it("scopes authenticated choices to the server, account and library and fences previous devices", async () => {
+  const db = await openStore("picker-scope", () => {});
+  const view = makeControls();
+  vi.stubGlobal(
+    "Option",
+    class {
+      constructor(
+        public text: string,
+        public value: string,
+      ) {}
+    },
+  );
+  try {
+    await seed(db);
+    const another = "33333333-3333-4333-8333-333333333333";
+    for (const [index, kind] of (
+      ["server", "account", "library"] as const
+    ).entries()) {
+      const local = "library:" + another.replace(/.$/, String(index));
+      const other = {
+        ...replica,
+        local,
+        remote: { ...remote, [kind]: kind + ":" + another },
+      };
+      await commitRows(db, ["library", local], {
+        expected: 0,
+        rows: [["binding", JSON.stringify(other)]],
+      });
+    }
+    await mountAccountPicker(
+      db,
+      {
+        picker: view.picker as unknown as HTMLSelectElement,
+        status: view.status as HTMLOutputElement,
+        items: view.items as HTMLElement,
+        create: view.create as unknown as HTMLButtonElement,
+      },
+      { local: empty, destination: remote },
+    );
+    expect([...view.added.keys()].sort()).toEqual([empty, library].sort());
+    expect(view.picker.value).toBe(empty);
+    expect(view.create.disabled).toBe(false);
+    view.picker.value = library;
+    await view.picker.onchange();
+    expect(view.create.disabled).toBe(true);
+    expect(view.status.value).toContain(operation);
+  } finally {
+    vi.unstubAllGlobals();
+    db.close();
+  }
+});

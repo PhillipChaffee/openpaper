@@ -41,6 +41,32 @@ fn session_cookie_headers_and_input_boundaries() -> Result<(), Box<dyn Error>> {
     let body: serde_json::Value =
         serde_json::from_str(reply.split_once("\r\n\r\n").ok_or("body absent")?.1)?;
     let csrf = body["csrf"].as_str().ok_or("csrf absent")?;
+    assert!(send(port, "GET", "/v1/session", "", "")?.starts_with("HTTP/1.1 401"));
+    let info = send(
+        port,
+        "GET",
+        "/v1/session",
+        &format!("Cookie: {session}\r\n"),
+        "",
+    )?;
+    let identity: serde_json::Value =
+        serde_json::from_str(info.split_once("\r\n\r\n").ok_or("identity absent")?.1)?;
+    assert_eq!(identity["device"], body["device"]);
+    assert!(
+        identity["account"]
+            .as_str()
+            .is_some_and(|id| id.starts_with("account:"))
+    );
+    assert!(
+        send(
+            port,
+            "POST",
+            "/v1/logout",
+            &format!("Cookie: {session}\r\n"),
+            ""
+        )?
+        .starts_with("HTTP/1.1 403")
+    );
     assert!(
         send(
             port,

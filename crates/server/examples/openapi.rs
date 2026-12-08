@@ -4,6 +4,13 @@ use serde_json::{Value, json};
 use std::io::{self, Write as _};
 
 const ROUTES: &[(&str, &str, &str, &str, &str)] = &[
+    (
+        "get",
+        "session",
+        "Inspect the active web session",
+        "",
+        "server account library epoch device",
+    ),
     ("get", "devices", "List owned devices", "", "devices"),
     (
         "post",
