@@ -12,7 +12,9 @@ python3 packaging/native-host/linux.py install --browser firefox \
 
 Use `chrome` for Chrome. Pass an absolute directory containing the initialized Openpaper database. Registration binds
 to its Linux device and inode and to a 128-bit identity stored in SQLite.
-New and upgraded P07 stores assign this identity once. Registration can enroll
+The Linux host keeps a directory descriptor open and uses procfs to stage, verify
+and publish files inside that directory throughout the connection. A moved
+database aborts publication. New and upgraded P07 stores assign this identity once. Registration can enroll
 an older initialized store under the same SQLite write lock. The installer
 uses the bundled P07 identity migration when enrolling an older store. Uninstall
 a registration created before logical store IDs and enroll the intended store again. If the database is moved or restored as a new file,

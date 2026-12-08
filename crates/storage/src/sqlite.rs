@@ -44,6 +44,7 @@ fn open_connection(
 pub struct Store {
     pub(crate) root: PathBuf,
     jobs: SyncSender<Job>,
+    pub(crate) blob_directory: std::sync::Arc<crate::BlobDirectory>,
     registered: Option<[u8; 16]>,
 }
 
@@ -64,10 +65,11 @@ impl Store {
         Self::open_database(root, false, None)
     }
 
-    /// Opens the initialized database bound to a native receiver registration.
+    /// Opens the database bound to a receiver registration and pins its blob directory on Linux.
     ///
     /// # Errors
-    /// Rejects a different or missing stored identity before migrating or serving capture requests.
+    /// Rejects unavailable descriptor paths and a different or missing stored identity.
+    /// Registered blob operations require Linux descriptor-backed directory access.
     pub fn open_registered(root: &Path, identity: [u8; 16]) -> Result<Self, StoreError> {
         Self::open_database(root, false, Some(identity))
     }
@@ -86,6 +88,8 @@ impl Store {
         registered: Option<[u8; 16]>,
     ) -> Result<Self, StoreError> {
         let root = root.canonicalize()?;
+        let blob_directory =
+            std::sync::Arc::new(crate::BlobDirectory::open(&root, registered.is_some())?);
         let db = root.join("openpaper.sqlite");
         let (jobs, queue) = sync_channel::<Job>(16);
         let (ready, initialized) = sync_channel(1);
@@ -104,9 +108,11 @@ impl Store {
                 }
             })?;
         initialized.recv().map_err(|_| StoreError::Worker)??;
+        blob_directory.verify_binding(&root)?;
         Ok(Self {
             root,
             jobs,
+            blob_directory,
             registered,
         })
     }
@@ -857,7 +863,7 @@ impl Store {
         capture: CaptureId,
         blob: openpaper_core::ids::BlobId,
     ) -> Result<std::fs::File, StoreError> {
-        let length = self.query(move |db| {
+        let length = self.capture_query(move |db| {
             Ok(db
                 .query_row(
                     "SELECT b.length FROM capture_blobs b JOIN captures c ON c.capture=b.capture
@@ -875,7 +881,7 @@ impl Store {
             blob,
             length,
         }
-        .open(&self.root)
+        .open(self)
     }
 
     /// Reads the next durable outbox frames in local authoring order for this replica.

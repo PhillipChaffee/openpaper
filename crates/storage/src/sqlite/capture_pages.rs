@@ -122,6 +122,7 @@ impl Store {
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )?;
         db.execute_batch("BEGIN")?;
+        super::migrations::verify_identity(&db, self.registered)?;
         let remote = binding(&db, library)?.map(|(_, owner)| owner.remote);
         let deadline = Instant::now() + lifetime;
         let (requests, receiver) = sync_channel::<Reply>(0);

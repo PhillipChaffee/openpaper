@@ -14,10 +14,21 @@ pub(super) fn verify_identity(
     connection: &Connection,
     expected: Option<[u8; 16]>,
 ) -> Result<(), StoreError> {
-    if let Some(expected) = expected
-        && identity(connection)? != expected
-    {
-        return Err(openpaper_core::policy::ContractError::ForeignLibrary.into());
+    if let Some(expected) = expected {
+        #[cfg(target_os = "linux")]
+        {
+            let mut moved = 0;
+            connection.file_control(
+                Some(rusqlite::MAIN_DB),
+                rusqlite::FileControl::HasMoved(&mut moved),
+            )?;
+            if moved != 0 {
+                return Err(StoreError::InvalidBlob);
+            }
+        }
+        if identity(connection)? != expected {
+            return Err(openpaper_core::policy::ContractError::ForeignLibrary.into());
+        }
     }
     Ok(())
 }
