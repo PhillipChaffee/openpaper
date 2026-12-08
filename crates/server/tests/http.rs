@@ -246,3 +246,46 @@ fn mutation_retries_bind_original_http_bytes() -> Result<(), Box<dyn Error>> {
     server.stop()?;
     Ok(())
 }
+
+#[test]
+fn service_startup_only_persists_a_valid_replica_lease_interval() -> Result<(), Box<dyn Error>> {
+    // An occupied listener lets the real entry point finish after validating its configuration.
+    let directory = tempfile::tempdir()?;
+    let database = directory.path().join("service.db");
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
+    let port = listener.local_addr()?.port().to_string();
+    let run = |value: &std::ffi::OsStr| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_openpaper-server"))
+            .env("OPENPAPER_DATABASE", &database)
+            .env("OPENPAPER_PORT", &port)
+            .env("OPENPAPER_MODE", "multi")
+            .env("OPENPAPER_DEVICE_LEASE_SECONDS", value)
+            .output()
+    };
+    assert!(!run("17".as_ref())?.status.success());
+    let db = rusqlite::Connection::open(&database)?;
+    let seconds = || {
+        db.query_row(
+            "SELECT seconds FROM sync_lease_policy WHERE singleton=1",
+            [],
+            |r| r.get::<_, u32>(0),
+        )
+    };
+    assert_eq!(seconds()?, 17);
+    for invalid in ["0", "-1", "4294967296", "tomorrow"] {
+        assert!(!run(invalid.as_ref())?.status.success());
+        assert_eq!(seconds()?, 17);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt as _;
+        assert!(!run(std::ffi::OsStr::from_bytes(&[0xff]))?.status.success());
+        assert_eq!(seconds()?, 17);
+    }
+    db.execute_batch("CREATE TRIGGER stop_policy BEFORE UPDATE ON sync_lease_policy BEGIN SELECT RAISE(ABORT,'lease policy unavailable'); END")?;
+    let rejected = run("29".as_ref())?;
+    assert!(!rejected.status.success());
+    assert!(String::from_utf8(rejected.stderr)?.contains("lease policy unavailable"));
+    assert_eq!(seconds()?, 17);
+    Ok(())
+}

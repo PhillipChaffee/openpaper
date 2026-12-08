@@ -226,3 +226,113 @@ fn lost_middle_page_replays_then_acknowledges_the_same_baseline() -> Result<(), 
     assert_eq!(send(&mut db, "/v2/reseed/ack", &ack).status, 200);
     Ok(())
 }
+
+#[test]
+fn recovery_requires_both_scopes_a_stale_lease_and_the_issued_checkpoint()
+-> Result<(), Box<dyn Error>> {
+    let mut db = Connection::open_in_memory()?;
+    let frames = fixture(&db)?;
+    let epoch = &frames[0]["payload"]["Mutation"]["identity"]["epoch"];
+    let page = "/v2/reseed/page";
+    let ack = "/v2/reseed/ack";
+    let poll = json!({"epoch": epoch});
+    assert_eq!(send(&mut db, "/v2/changes", &poll).status, 200);
+    assert_eq!(send(&mut db, page, &poll).status, 409);
+    expire(&db)?;
+    for scope in ["read", "write"] {
+        db.execute("UPDATE grants SET scope=?1", [scope])?;
+        for route in [page, ack] {
+            assert_eq!(send(&mut db, route, &poll).status, 403);
+        }
+    }
+    db.execute("UPDATE grants SET scope='read write'", [])?;
+    for route in [page, ack] {
+        assert_eq!(send(&mut db, route, &json!({})).status, 400);
+    }
+    assert_eq!(
+        send(&mut db, page, &json!({"epoch":epoch,"cursor":"unissued"})).status,
+        409
+    );
+    assert_eq!(
+        send(
+            &mut db,
+            page,
+            &json!({"epoch":epoch,"session":null,"cursor":"unissued"})
+        )
+        .status,
+        400
+    );
+    assert_eq!(
+        send(&mut db, page, &json!({"epoch":epoch,"session":"unissued"})).status,
+        400
+    );
+    assert_eq!(
+        send(&mut db, page, &json!({"epoch":epoch,"limit":0})).status,
+        400
+    );
+    let issued = send(&mut db, page, &poll);
+    assert_eq!(issued.status, 200);
+    let session = &issued.body["session"];
+    assert_eq!(send(&mut db, ack, &poll).status, 400);
+    assert_eq!(
+        send(&mut db, ack, &json!({"epoch":epoch,"session":session})).status,
+        400
+    );
+    let checkpoint =
+        json!({"epoch":epoch,"session":session,"cursor":issued.body["page"]["cursor"]});
+    assert_eq!(send(&mut db, ack, &checkpoint).status, 200);
+    expire(&db)?;
+    let stale = send(&mut db, ack, &checkpoint);
+    assert_eq!(stale.status, 409);
+    assert_eq!(stale.body["error"], "device_lease_expired");
+    Ok(())
+}
+
+#[test]
+fn failed_acknowledgement_keeps_the_original_checkpoint_and_write_fence()
+-> Result<(), Box<dyn Error>> {
+    let mut db = Connection::open_in_memory()?;
+    let frames = fixture(&db)?;
+    let epoch = &frames[0]["payload"]["Mutation"]["identity"]["epoch"];
+    let poll = json!({"epoch":epoch});
+    assert_eq!(send(&mut db, "/v2/changes", &poll).status, 200);
+    expire(&db)?;
+    let page = send(&mut db, "/v2/reseed/page", &poll);
+    assert_eq!(page.status, 200);
+    let checkpoint =
+        json!({"epoch":epoch,"session":page.body["session"],"cursor":page.body["page"]["cursor"]});
+    for step in [
+        "INSERT ON mutation_replicas",
+        "UPDATE ON sync_reseeds",
+        "INSERT ON sync_write_fences",
+        "UPDATE ON sync_leases WHEN NEW.expired=0 AND OLD.expired=1",
+    ] {
+        db.execute_batch(&format!("CREATE TRIGGER interrupted_ack BEFORE {step} BEGIN SELECT RAISE(ABORT,'interrupted recovery'); END"))?;
+        assert_eq!(
+            send(&mut db, "/v2/reseed/ack", &checkpoint).status,
+            500,
+            "{step}"
+        );
+        db.execute_batch("DROP TRIGGER interrupted_ack")?;
+        let pending: bool = db.query_row(
+            "SELECT incarnation IS NULL AND watermark IS NULL FROM sync_reseeds",
+            [],
+            |r| r.get(0),
+        )?;
+        assert!(pending);
+        let fences: u32 =
+            db.query_row("SELECT count(*) FROM sync_write_fences", [], |r| r.get(0))?;
+        assert_eq!(fences, 0);
+        assert_eq!(
+            direct(&mut db, ITEM, "PUT", &json!({"before":"recovery"}), None).body["error"],
+            "device_lease_expired"
+        );
+    }
+    let accepted = send(&mut db, "/v2/reseed/ack", &checkpoint);
+    assert_eq!(accepted.status, 200);
+    assert_eq!(
+        send(&mut db, "/v2/reseed/ack", &checkpoint).body,
+        accepted.body
+    );
+    Ok(())
+}
