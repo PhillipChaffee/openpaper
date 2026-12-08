@@ -31,15 +31,17 @@ for (const name of names) {
 const modules = [
   "storage.js",
   "web.js",
+  "account-picker.js",
   "openpaper_browser.js",
   "openpaper_browser_bg.wasm",
 ];
-for (const name of modules.slice(2))
+for (const name of modules.slice(3))
   await cp(new URL("target/browser-store/" + name, root), new URL(name, app));
-for (const name of ["storage", "web"]) {
+for (const name of ["storage", "web", "account-picker"]) {
   const text = stripTypeScriptTypes(
     await readFile(new URL("src/" + name + ".ts", import.meta.url), "utf8"),
   )
+    .replace('"./web"', '"./web.js"')
     .replace('"./storage"', '"./storage.js"')
     .replace(
       '"../../../target/browser-store/openpaper_browser"',
@@ -52,12 +54,12 @@ await writeFile(
   index,
   (await readFile(index, "utf8")).replace(
     "</body>",
-    '<aside><button id="keep-storage">Keep offline data</button> <output id="storage-status">Browser eviction or data removal can delete local-only work.</output> <span>Server transport unconfigured.</span></aside><script type="module" src="./offline.js"></script>\n</body>',
+    '<aside><button id="keep-storage">Keep offline data</button> <output id="storage-status">Browser eviction or data removal can delete local-only work.</output> <label>Saved account and library <select id="saved-account" disabled><option value="">Choose a saved account</option></select></label> <output id="replica-status" aria-live="polite"></output> <span>Server transport unconfigured.</span></aside><script type="module" src="./offline.js"></script>\n</body>',
   ),
 );
 await writeFile(
   new URL("offline.js", app),
-  'import {bootOffline} from "./web.js"; await bootOffline();\n',
+  'import {bootOffline} from "./web.js"; import {mountAccountPicker} from "./account-picker.js"; const db = await bootOffline(); await mountAccountPicker(db, {picker: document.querySelector("#saved-account"), status: document.querySelector("#replica-status")});\n',
 );
 const digest = (data) => createHash("sha256").update(data).digest("base64");
 const assets = await Promise.all(

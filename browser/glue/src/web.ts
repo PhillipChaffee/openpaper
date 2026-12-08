@@ -364,13 +364,16 @@ export async function capture(
   }
 }
 
-/** Boot the packaged adapter and expose storage grant and transport availability. */
+/**
+ * Boot the packaged adapter and expose storage grant and transport availability.
+ * @returns The open reader database.
+ */
 export async function bootOffline() {
   const status = document.querySelector<HTMLOutputElement>("#storage-status");
   const button = document.querySelector<HTMLButtonElement>("#keep-storage");
   if (!status || !button) throw new Error("Missing storage controls");
   await initializeStore();
-  await openStore("openpaper", () => {
+  const db = await openStore("openpaper", () => {
     status.value = "Close the older reader to finish upgrading storage.";
   });
   button.onclick = async () => {
@@ -378,4 +381,5 @@ export async function bootOffline() {
     status.value = capability.message;
   };
   await navigator.serviceWorker.register("./sw.js", { type: "module" });
+  return db;
 }

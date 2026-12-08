@@ -209,6 +209,60 @@ export async function run(engine, expect) {
       }
     }, edit);
     assert.deepEqual(saved, ["1", "1"]);
+    const accounts = await page.evaluate(async (mutation) => {
+      const { openStore } = await import("./storage.js");
+      const { applyEdit } = await import("./web.js");
+      const db = await openStore("openpaper", () => {});
+      try {
+        const replicas = [];
+        for (const n of ["2", "3"]) {
+          const uuid = n.repeat(8) + "-2222-4222-8222-" + n.repeat(12);
+          const local = "library:" + uuid;
+          const remote = {
+            ...mutation.identity.destination,
+            account: "account:" + uuid,
+          };
+          const identity = {
+            ...mutation.identity,
+            destination: remote,
+            operation: "operation:" + uuid,
+          };
+          const binding = {
+            local,
+            remote,
+            device: identity.device,
+            epoch: identity.epoch,
+            incarnation: identity.incarnation,
+            last_sequence: 0,
+          };
+          await applyEdit(db, {
+            library: local,
+            binding,
+            identity,
+            command: mutation.command,
+          });
+          replicas.push({
+            local,
+            account: remote.account,
+            operation: identity.operation,
+          });
+        }
+        return replicas;
+      } finally {
+        db.close();
+      }
+    }, edit);
+    await page.reload();
+    const picker = page.getByRole("combobox", {
+      name: "Saved account and library",
+    });
+    await expect(picker).toBeEnabled();
+    for (const selected of [accounts[0], accounts[1], accounts[0]]) {
+      await picker.selectOption(selected.local);
+      await expect(page.locator("#replica-status")).toHaveText(
+        "Pending edit " + selected.operation + " for " + selected.account + ".",
+      );
+    }
     await context.setOffline(false);
     const sibling = await context.newPage();
     await sibling.goto(origin + "/sibling/");
