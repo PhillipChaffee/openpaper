@@ -136,6 +136,18 @@ fn exercise(root: &Path) -> TestResult<()> {
         assert!(open(&changed).is_err());
     }
     let reader = open(&key)?;
+    let search = |key: &Value, text: &str| {
+        invoke(&window, "search_passages", json!({"key":key,"text":text}))
+    };
+    let hit = search(&key, "ABC")?;
+    assert_eq!(hit["item"], key["item"]);
+    assert_eq!(hit["revision"], reader["revision"]);
+    assert_eq!(hit["ranges"][0]["range"], json!(["0", "3"]));
+    assert!(search(&key, "absent")?.is_null());
+    assert!(search(&key, "").is_err());
+    let mut other = key.clone();
+    other["store"] = json!(vec![0u8; 16]);
+    assert!(search(&other, "ABC").is_err());
     assert_eq!(reader["text"], "abc");
     assert_eq!(reader["extraction"], "Ready");
     assert_eq!(reader["source"], "https://example.test/orchid");
