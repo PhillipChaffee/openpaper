@@ -336,3 +336,55 @@ fn failed_acknowledgement_keeps_the_original_checkpoint_and_write_fence()
     );
     Ok(())
 }
+
+#[test]
+fn interrupted_page_recording_retries_the_original_cursor_and_rebases_after_rotation()
+-> Result<(), Box<dyn Error>> {
+    let mut db = Connection::open_in_memory()?;
+    let frames = fixture(&db)?;
+    let epoch = &frames[0]["payload"]["Mutation"]["identity"]["epoch"];
+    for n in 0..4 {
+        assert_eq!(
+            direct(
+                &mut db,
+                &format!("/v1/items/page-{n}"),
+                "PUT",
+                &json!({"n":n}),
+                None
+            )
+            .status,
+            200
+        );
+    }
+    expire(&db)?;
+    let page = "/v2/reseed/page";
+    let start = json!({"epoch":epoch,"limit":1});
+    db.execute_batch("CREATE TRIGGER stop_start BEFORE INSERT ON sync_reseeds BEGIN SELECT RAISE(ABORT,'missing checkpoint'); END")?;
+    assert_eq!(send(&mut db, page, &start).status, 500);
+    db.execute_batch("DROP TRIGGER stop_start")?;
+    let first = send(&mut db, page, &start);
+    assert_eq!(first.status, 200);
+    let continuation = json!({"epoch":epoch,"session":first.body["session"],"cursor":first.body["page"]["cursor"],"limit":1});
+    db.execute_batch("CREATE TRIGGER stop_page BEFORE INSERT ON sync_reseed_replays BEGIN SELECT RAISE(ABORT,'missing replay cursor'); END")?;
+    assert_eq!(send(&mut db, page, &continuation).status, 500);
+    db.execute_batch("DROP TRIGGER stop_page")?;
+    let second = send(&mut db, page, &continuation);
+    assert_eq!(second.status, 200);
+    assert_eq!(send(&mut db, page, &continuation).body, second.body);
+    let next = json!({"epoch":epoch,"session":first.body["session"],"cursor":second.body["page"]["cursor"],"limit":1});
+    // Replace only the stream identity: both the replay and the live continuation must restart.
+    db.execute(
+        "UPDATE resource_streams SET stream=?1",
+        ["stream:550e8400-e29b-41d4-a716-446655440099"],
+    )?;
+    for input in [&continuation, &next] {
+        let rebased = send(&mut db, page, input);
+        assert_eq!(rebased.status, 409);
+        assert_eq!(rebased.body["error"], "resource_history_rebased");
+        assert_eq!(rebased.body["previous_cursor"], input["cursor"]);
+    }
+    let fresh = send(&mut db, page, &start);
+    assert_eq!(fresh.status, 200);
+    assert_ne!(fresh.body["session"], first.body["session"]);
+    Ok(())
+}
