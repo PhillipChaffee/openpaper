@@ -180,7 +180,26 @@ fn expired_device_recovers_real_snapshot_and_preserves_unsubmitted_intent()
     let dir = tempfile::tempdir()?;
     let store = Store::open(dir.path())?;
     store.bind(&owner)?;
-    store.commit_intent(owner.local, mutation.command, Some(mutation.identity))?;
+    store.commit_intent(
+        owner.local,
+        mutation.command.clone(),
+        Some(mutation.identity.clone()),
+    )?;
+    let first = store.pending_requests(owner.clone(), 1)?;
+    let accepted = send(
+        &mut db,
+        "/v1/mutations",
+        &serde_json::from_slice(first[0].bytes())?,
+    );
+    assert_eq!(accepted.status, 200);
+    store.apply_receipts(owner.clone(), &[serde_json::from_value(accepted.body)?])?;
+    let next: MutationEnvelopeV1 =
+        serde_json::from_value(frames[1]["payload"]["Mutation"].clone())?;
+    store.commit_intent(
+        owner.local,
+        next.command.clone(),
+        Some(next.identity.clone()),
+    )?;
     let pending = store.pending_requests(owner.clone(), 1)?;
     let bytes = pending.first().ok_or("no pending edit")?.bytes();
     let body: Value = serde_json::from_slice(bytes)?;
@@ -197,7 +216,10 @@ fn expired_device_recovers_real_snapshot_and_preserves_unsubmitted_intent()
     let plan = openpaper_sync::reconcile(&confirmed, &pending)?;
     assert_eq!(plan.pending.len(), 1);
     assert_eq!(plan.pending[0].request.bytes(), bytes);
-    assert!(plan.snapshot.state().order().is_empty());
+    assert_eq!(
+        plan.snapshot.state().order(),
+        &[format!("item:{ID}").parse()?]
+    );
     assert_eq!(store.pending_requests(owner, 1)?, pending);
     assert_eq!(send(&mut db, "/v1/mutations", &body).body, denied.body);
     Ok(())
