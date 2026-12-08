@@ -121,6 +121,7 @@ fn ten_thousand_associations_keep_scope_order_damage_and_worker_state() -> Resul
                     state,
                     availability,
                     title,
+                    ..
                 } => {
                     assert_eq!(receipt.item, item);
                     assert_eq!(title.as_ref().map(AsRef::as_ref), Some("Clay kiln"));

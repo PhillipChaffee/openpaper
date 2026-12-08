@@ -19,6 +19,15 @@ use std::{
 use url::Url;
 mod http;
 
+pub(crate) fn local_snapshot(
+    manifest: &openpaper_core::wire::CaptureEnvelopeV1,
+    owner: LibraryId,
+) -> bool {
+    manifest.destination == openpaper_core::wire::Destination::Local(owner)
+        && manifest.kind == AcquisitionKind::BrowserSnapshot
+        && manifest.payload.mime.as_ref() == "text/plain"
+}
+
 struct Response {
     status: u16,
     header_bytes: u64,
@@ -254,9 +263,7 @@ impl Store {
         if record.receipt.item != item {
             return Err(ContractError::UnknownEntity.into());
         }
-        if manifest.kind != AcquisitionKind::BrowserSnapshot
-            || manifest.payload.mime.as_ref() != "text/plain"
-        {
+        if !local_snapshot(&manifest, owner) {
             return Err(ContractError::InvalidPayload.into());
         }
         let prior: Option<String> = self.query(move |db| {
@@ -273,19 +280,17 @@ impl Store {
                 .as_ref()
                 .and_then(|url| NetworkRef::parse(url.as_ref()));
             let file = stage(self, owner, &source)?;
-            publish(
-                &prepare(source, Policy::default()),
-                PublicationFiles {
-                    store: self,
-                    owner,
-                    capture,
-                    source: &file,
-                    resources: &[],
-                },
-            )?
+            PublicationFiles {
+                store: self,
+                owner,
+                capture,
+                source: &file,
+                resources: &[],
+            }
+            .commit_bound(&prepare(source, Policy::default()), Some(&record.receipt))?
             .identity()
         };
-        self.reopen_reader(owner, capture, revision)
+        self.reopen_bound(owner, capture, revision, Some(record.receipt))
     }
 
     /// Acquires and publishes an accepted local capture. Deferred URLs use a fresh

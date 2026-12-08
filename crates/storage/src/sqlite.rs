@@ -130,7 +130,7 @@ impl Store {
         result.recv().map_err(|_| StoreError::Worker)?
     }
 
-    fn capture_query<T: Send + 'static>(
+    pub(crate) fn capture_query<T: Send + 'static>(
         &self,
         job: impl FnOnce(&Connection) -> Result<T, StoreError> + Send + 'static,
     ) -> Result<T, StoreError> {
@@ -142,6 +142,20 @@ impl Store {
             let tx = db.transaction()?;
             migrations::verify_identity(&tx, registered)?;
             job(&tx)
+        })
+    }
+
+    pub(crate) fn reader_write<T: Send + 'static>(
+        &self,
+        job: impl FnOnce(&Connection) -> Result<T, StoreError> + Send + 'static,
+    ) -> Result<T, StoreError> {
+        let registered = self.registered;
+        self.query(move |db| {
+            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            migrations::verify_identity(&tx, registered)?;
+            let result = job(&tx)?;
+            tx.commit()?;
+            Ok(result)
         })
     }
 
@@ -947,13 +961,19 @@ impl Store {
         library: LibraryId,
         capture: CaptureId,
     ) -> Result<Option<(CaptureRecord, Manifest)>, StoreError> {
-        let saved = self.capture_query(move |db| {
-            Ok(db.query_row(
+        self.capture_query(move |db| Self::capture_record_on(db, library, capture))
+    }
+
+    pub(crate) fn capture_record_on(
+        db: &Connection,
+        library: LibraryId,
+        capture: CaptureId,
+    ) -> Result<Option<(CaptureRecord, Manifest)>, StoreError> {
+        let saved = db.query_row(
                 "SELECT manifest,digest,receipt,state,local_bindings FROM captures WHERE library=?1 AND capture=?2",
                 params![library.to_string(),capture.to_string()],
                 |row| <(Vec<u8>,String,Vec<u8>,String,Option<Vec<u8>>)>::try_from(row)
-            ).optional()?)
-        })?;
+            ).optional()?;
         saved
             .map(|(bytes, hash, record, status, local)| {
                 let state = CaptureState::from_name(&status).ok_or(StoreError::Corrupt)?;

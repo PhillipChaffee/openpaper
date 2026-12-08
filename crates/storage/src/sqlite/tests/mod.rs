@@ -354,3 +354,5 @@ mod capture_pages;
 mod local_cas;
 
 mod resource_faults;
+
+mod reader_binding;

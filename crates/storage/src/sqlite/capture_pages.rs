@@ -36,6 +36,8 @@ pub enum CaptureMetadata {
     Committed {
         /// Validated receipt from the same database snapshot.
         receipt: CaptureReceiptV1,
+        /// Eligible for the local plain-text snapshot reader.
+        local_text_snapshot: bool,
         /// Original title, preserving absent and blank values.
         title: Option<BoundedText<1024>>,
         /// Durable worker state at snapshot creation.
@@ -237,6 +239,7 @@ fn validate(
     let state = CaptureState::from_name(state)?;
     Some(CaptureMetadata::Committed {
         receipt,
+        local_text_snapshot: crate::acquisition::local_snapshot(manifest, library),
         title: manifest.title.clone(),
         state,
         availability: OriginalAvailability::Unknown,

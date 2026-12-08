@@ -106,7 +106,13 @@ pub(crate) fn saved_articles(app: tauri::AppHandle) -> Result<Vec<Entry>, String
             return Ok(entries);
         }
         for entry in page {
-            if let CaptureMetadata::Committed { receipt, title, .. } = entry {
+            if let CaptureMetadata::Committed {
+                receipt,
+                title,
+                local_text_snapshot: true,
+                ..
+            } = entry
+            {
                 entries.push(Entry {
                     title: title
                         .map_or_else(|| receipt.item.to_string(), |s| s.as_ref().to_owned()),
@@ -163,25 +169,15 @@ pub(crate) fn save_passage_note(
     if note.body.trim().is_empty() || note.body.len() > 65536 {
         return Err("Enter a note of up to 65536 bytes".into());
     }
-    let receipt = store
-        .capture(key.library, key.capture)
-        .map_err(|e| e.to_string())?
-        .ok_or("Capture unavailable")?;
-    if receipt.receipt.item != key.item {
-        return Err("Capture item changed".into());
-    }
     store
-        .save_reader_note(
+        .save_snapshot_note(
             key.library,
-            key.capture,
+            (key.capture, key.item),
             note.revision,
             note.id,
             note.range,
             note.body,
         )
-        .map_err(|e| e.to_string())?;
-    store
-        .reopen_reader(key.library, key.capture, note.revision)
         .map(article)
         .map_err(|e| e.to_string())
 }

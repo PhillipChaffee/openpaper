@@ -7,9 +7,12 @@ use openpaper_core::{
     document::ReaderRevision,
     ids::{AnnotationId, BlobId, CaptureId, LibraryId, RevisionId, ScalarRange},
     policy::ContractError,
-    wire::{AcquisitionKind, AttachmentDescriptor, AttachmentStatus},
+    wire::{AcquisitionKind, AttachmentDescriptor, AttachmentStatus, CaptureReceiptV1},
 };
 use rusqlite::{OptionalExtension, params};
+
+mod binding;
+use binding::{restore_revision, verified_revision, verify_receipt};
 
 /// One requested resource and its owner-scoped staging proof when available.
 #[derive(Debug)]
@@ -122,6 +125,16 @@ impl Publication for PublicationFiles<'_> {
     type Error = StoreError;
 
     fn commit(self, prepared: &PreparedRevision) -> Result<ReaderRevision, StoreError> {
+        self.commit_bound(prepared, None)
+    }
+}
+
+impl PublicationFiles<'_> {
+    pub(crate) fn commit_bound(
+        self,
+        prepared: &PreparedRevision,
+        expected: Option<&CaptureReceiptV1>,
+    ) -> Result<ReaderRevision, StoreError> {
         let Self {
             store,
             owner,
@@ -129,9 +142,12 @@ impl Publication for PublicationFiles<'_> {
             source,
             resources,
         } = self;
-        let (_, manifest) = store
+        let (record, manifest) = store
             .capture_record(owner, capture)?
             .ok_or(ContractError::UnknownEntity)?;
+        if expected.is_some_and(|receipt| receipt != &record.receipt) {
+            return Err(ContractError::UnknownEntity.into());
+        }
         if source.owner != owner || BlobId::of(&prepared.original().bytes) != source.blob {
             return Err(StoreError::InvalidBlob);
         }
@@ -160,8 +176,8 @@ impl Publication for PublicationFiles<'_> {
         let blob = source.blob;
         let length = source.length;
         let extraction = extraction_state(prepared.flags()).name();
-        store.query(move |db| {
-            let tx = db.transaction()?;
+        store.reader_write(move |tx| {
+            verify_receipt(tx, owner, &record.receipt)?;
             tx.execute(
                 "INSERT INTO reader_revisions(capture,revision,inputs,body,source,source_length,extraction,resources,projection)
                  VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9) ON CONFLICT(capture,revision) DO NOTHING",
@@ -173,7 +189,7 @@ impl Publication for PublicationFiles<'_> {
                  ON CONFLICT(capture) DO UPDATE SET outcome='retained'",
                 [capture.to_string()],
             )?;
-            tx.commit()?;
+            verified_revision(tx, owner, capture, revision)?;
             Ok(())
         })?;
         Ok(reader)
@@ -352,7 +368,20 @@ impl Store {
         capture: CaptureId,
         revision: RevisionId,
     ) -> Result<OfflineReader, StoreError> {
-        let (data, notes) = self.query(move |db| {
+        self.reopen_bound(owner, capture, revision, None)
+    }
+
+    pub(crate) fn reopen_bound(
+        &self,
+        owner: LibraryId,
+        capture: CaptureId,
+        revision: RevisionId,
+        expected: Option<CaptureReceiptV1>,
+    ) -> Result<OfflineReader, StoreError> {
+        let (data, notes) = self.capture_query(move |db| {
+            if let Some(receipt) = expected {
+                verify_receipt(db, owner, &receipt)?;
+            }
             let data = db.query_row(
                 "SELECT r.inputs,r.body,r.source,r.source_length,r.extraction,r.resources,r.projection
                  FROM reader_revisions r JOIN captures c USING(capture)
@@ -372,16 +401,7 @@ impl Store {
         })?;
         let (base, text, source, length, state, resources, projection) = data;
         let source = source.parse().map_err(|_| StoreError::Corrupt)?;
-        let inputs = published_inputs(
-            base.parse().map_err(|_| StoreError::Corrupt)?,
-            source,
-            &resources,
-            &projection,
-        );
-        let reader = ReaderRevision::new(inputs, text);
-        if reader.identity() != revision {
-            return Err(StoreError::Corrupt);
-        }
+        let reader = restore_revision(revision, &base, text, source, &resources, &projection)?;
         let file = |blob, length| {
             VerifiedBlob {
                 acquired_from: None,
@@ -449,33 +469,6 @@ impl Store {
                 provenance,
                 observed_url,
             },
-        })
-    }
-
-    /// Saves an annotation against one owned immutable reader.
-    ///
-    /// # Errors
-    /// Rejects foreign or missing revisions and selections outside the canonical text.
-    pub fn save_reader_note(
-        &self,
-        owner: LibraryId,
-        capture: CaptureId,
-        revision: RevisionId,
-        note: AnnotationId,
-        range: ScalarRange,
-        body: String,
-    ) -> Result<(), StoreError> {
-        let view = self.reopen_reader(owner, capture, revision)?;
-        if !view.reader.contains(range) {
-            return Err(ContractError::InvalidPayload.into());
-        }
-        self.query(move |db| {
-            db.execute(
-                "INSERT INTO reader_notes VALUES(?1,?2,?3,?4,?5)
-                 ON CONFLICT(capture,revision,note) DO UPDATE SET selection=excluded.selection,body=excluded.body",
-                params![capture.to_string(), revision.to_string(), note.to_string(), range.encode(), body],
-            )?;
-            Ok(())
         })
     }
 }
