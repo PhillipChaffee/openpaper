@@ -19,6 +19,10 @@ openpaper-storage = { path = "../storage" }
 tauri = { version = "=2.13.0", features = [] }
 serde = { version = "1", features = ["derive"] }
 
+[dev-dependencies]
+tauri = { version = "=2.13.0", features = ["test"] }
+tempfile = "=3.27.0"
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

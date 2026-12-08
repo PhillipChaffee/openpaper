@@ -208,10 +208,17 @@ fn save<R: tauri::Runtime>(
 /// Creates a host with the same command surface for desktop and mobile.
 #[must_use]
 pub fn host() -> tauri::Builder<tauri::Wry> {
-    tauri::Builder::default().invoke_handler(tauri::generate_handler![
+    with_reader_commands(tauri::Builder::default())
+}
+
+fn with_reader_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
+    builder.invoke_handler(tauri::generate_handler![
         super::host_capabilities,
         saved_articles,
         open_captured_article,
         save_passage_note
     ])
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests;
