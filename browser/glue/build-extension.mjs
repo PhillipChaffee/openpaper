@@ -36,7 +36,8 @@ for (const engine of ["chrome", "firefox"]) {
     manifest_version: 3,
     name: "Openpaper capture",
     version: "0.1.0",
-    permissions: ["activeTab", "scripting", "nativeMessaging"],
+    permissions: ["activeTab", "scripting"],
+    optional_permissions: ["nativeMessaging"],
     action: { default_popup: "popup.html" },
     content_security_policy: {
       extension_pages:

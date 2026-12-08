@@ -13,6 +13,7 @@ for (const engine of ["chrome", "firefox"]) {
   const url = new URL("../" + engine + "/manifest.json", app);
   const manifest = JSON.parse(await readFile(url, "utf8"));
   assert.deepEqual(manifest.permissions, ["activeTab", "scripting"]);
+  assert.deepEqual(manifest.optional_permissions, ["nativeMessaging"]);
   assert.equal(manifest.host_permissions, undefined);
   assert.equal(manifest.externally_connectable, undefined);
   assert.equal(manifest.content_scripts, undefined);

@@ -87,6 +87,13 @@ try {
       const file = picker.files[0];
       const desktop = document.querySelector("#desktop").value.trim();
       savingToDesktop = Boolean(desktop);
+      if (
+        desktop &&
+        !(await api.permissions.request({ permissions: ["nativeMessaging"] }))
+      )
+        throw new Error(
+          "Desktop host access was declined. Allow it to save to the desktop, or clear the desktop library ID to save in the extension.",
+        );
       const page = await collect();
       await withLibrary(async (db, library) => {
         staged = await stagePage(db, desktop ? { desktop } : library, {
