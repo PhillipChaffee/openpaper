@@ -22,7 +22,7 @@
           "windows": [
             "reader"
           ],
-          "permissions": ["allow-host-capabilities"]
+          "permissions": ["allow-host-capabilities", "allow-saved-articles", "allow-open-captured-article", "allow-save-passage-note"]
         }
       ]
     }

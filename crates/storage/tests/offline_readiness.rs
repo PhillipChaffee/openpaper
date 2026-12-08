@@ -23,6 +23,15 @@ fn capture_assets(
     body: &[u8],
     assets: &[(Option<&str>, &[u8], &str)],
 ) -> Result<(LibraryId, CaptureId, AttachmentDescriptor)> {
+    capture_assets_typed(store, kind, body, assets, "text/html")
+}
+fn capture_assets_typed(
+    store: &Store,
+    kind: &str,
+    body: &[u8],
+    assets: &[(Option<&str>, &[u8], &str)],
+    mime: &str,
+) -> Result<(LibraryId, CaptureId, AttachmentDescriptor)> {
     let input = include_str!("../../../tests/fixtures/wire/valid.ndjson")
         .lines()
         .next()
@@ -32,7 +41,7 @@ fn capture_assets(
     frame["kind"] = kind.into();
     frame["observed_url"] = "https://capture.example/source".into();
     frame["selections"] = serde_json::json!([]);
-    frame["payload"]["mime"] = "text/html".into();
+    frame["payload"]["mime"] = mime.into();
     frame["payload"]["length"] = body.len().into();
     frame["payload"]["blob"] = BlobId::of(body).to_string().into();
     frame["attachments"]=serde_json::Value::Array(assets.iter().map(|(_,data,status)|
@@ -1018,5 +1027,49 @@ fn malformed_descriptor_extensions_never_receive_an_intake_receipt() -> Result<(
             .get::<_, u32>(0))?,
         0
     );
+    Ok(())
+}
+
+#[test]
+fn received_text_snapshot_opens_and_retains_an_exact_passage_note() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let store = Store::open(directory.path())?;
+    let body = "First 😀. The courtyard orchid opened.";
+    let (owner, id, _) = capture_assets_typed(
+        &store,
+        "BrowserSnapshot",
+        body.as_bytes(),
+        &[],
+        "text/plain",
+    )?;
+    let item = store
+        .capture(owner, id)?
+        .ok_or("missing receipt")?
+        .receipt
+        .item;
+    let view = store.open_captured_snapshot(owner, id, item)?;
+    assert_eq!(view.reader.text(), body);
+    let rev = view.reader.identity();
+    let range = ScalarRange::new(ScalarOffset::new(13), ScalarOffset::new(29)).ok_or("range")?;
+    assert_eq!(
+        view.reader
+            .text()
+            .chars()
+            .skip(13)
+            .take(16)
+            .collect::<String>(),
+        "courtyard orchid"
+    );
+    let note = "annotation:550e8400-e29b-41d4-a716-446655440000".parse()?;
+    store.save_reader_note(owner, id, rev, note, range, "Bloom record".into())?;
+    drop(store);
+    let store = Store::open_existing(directory.path())?;
+    let view = store.open_captured_snapshot(owner, id, item)?;
+    assert_eq!(view.reader.identity(), rev);
+    assert_eq!(view.notes, vec![(note, range, "Bloom record".into())]);
+    let foreign = "library:22222222-2222-4222-8222-222222222222".parse()?;
+    let wrong_item = "item:22222222-2222-4222-8222-222222222222".parse()?;
+    assert!(store.open_captured_snapshot(foreign, id, item).is_err());
+    assert!(store.open_captured_snapshot(owner, id, wrong_item).is_err());
     Ok(())
 }

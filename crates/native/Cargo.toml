@@ -13,6 +13,9 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 custom-protocol = ["tauri/custom-protocol"]
 
 [dependencies]
+serde_json = "=1.0.157"
+openpaper-core = { path = "../.." }
+openpaper-storage = { path = "../storage" }
 tauri = { version = "=2.13.0", features = [] }
 serde = { version = "1", features = ["derive"] }
 
@@ -21,6 +24,3 @@ tauri-build = { version = "2", features = [] }
 
 [lints]
 workspace = true
-
-[dev-dependencies]
-serde_json = "=1.0.157"

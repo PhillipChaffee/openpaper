@@ -235,6 +235,59 @@ fn stage(store: &Store, owner: LibraryId, source: &Source) -> Result<VerifiedBlo
 }
 
 impl Store {
+    /// Opens an accepted browser text snapshot using its durable item identity.
+    /// Previously published revisions reopen with their annotations. First open
+    /// publishes only the verified retained text and performs no network I/O.
+    ///
+    /// # Errors
+    /// Rejects unknown or mismatched items, non-snapshot sources and damaged bytes.
+    pub fn open_captured_snapshot(
+        &self,
+        owner: LibraryId,
+        capture: CaptureId,
+        item: openpaper_core::ids::ItemId,
+    ) -> Result<crate::OfflineReader, StoreError> {
+        use rusqlite::OptionalExtension as _;
+        let (record, manifest) = self
+            .capture_record(owner, capture)?
+            .ok_or(ContractError::UnknownEntity)?;
+        if record.receipt.item != item {
+            return Err(ContractError::UnknownEntity.into());
+        }
+        if manifest.kind != AcquisitionKind::BrowserSnapshot
+            || manifest.payload.mime.as_ref() != "text/plain"
+        {
+            return Err(ContractError::InvalidPayload.into());
+        }
+        let prior: Option<String> = self.query(move |db| {
+            Ok(db.query_row("SELECT revision FROM reader_revisions WHERE capture=?1 ORDER BY rowid DESC LIMIT 1", [capture.to_string()], |r|r.get(0)).optional()?)
+        })?;
+        let revision = if let Some(prior) = prior {
+            prior.parse().map_err(|_| StoreError::Corrupt)?
+        } else {
+            let retained = self.open_blob(owner, capture, manifest.payload.blob)?;
+            let bytes = bounded_read(retained, MAXIMUM.decoded_bytes)?;
+            let mut source = Source::new("text/plain", bytes, "retained capture");
+            source.observed_url = manifest
+                .observed_url
+                .as_ref()
+                .and_then(|url| NetworkRef::parse(url.as_ref()));
+            let file = stage(self, owner, &source)?;
+            publish(
+                &prepare(source, Policy::default()),
+                PublicationFiles {
+                    store: self,
+                    owner,
+                    capture,
+                    source: &file,
+                    resources: &[],
+                },
+            )?
+            .identity()
+        };
+        self.reopen_reader(owner, capture, revision)
+    }
+
     /// Acquires and publishes an accepted local capture. Deferred URLs use a fresh
     /// credential-free curl process per validated peer. Captured source bytes are authoritative.
     /// Supported remote image preservation currently decodes static PNG; other images remain missing.
