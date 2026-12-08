@@ -142,3 +142,42 @@ fn attachment_policy_rejects_unusable_primary_and_commits_duplicate_empty_assets
     assert_eq!(dir.path().join(EMPTY).metadata()?.len(), 0);
     Ok(())
 }
+
+#[test]
+fn failed_commit_keeps_the_capture_pending_without_publishing_wrong_bytes()
+-> Result<(), Box<dyn Error>> {
+    let dir = tempfile::tempdir()?;
+    let store = Store::open(dir.path())?;
+    let mut receiver = Receiver::new(&store, LIBRARY.parse()?);
+    let begin = fixture(0)?;
+    let mut foreign = begin.clone();
+    foreign["payload"]["Capture"]["Begin"]["destination"]["Local"] =
+        json!("library:550e8400-e29b-41d4-a716-446655440001");
+    assert!(matches!(
+        send(&mut receiver, &foreign),
+        Err(StoreError::Contract(ContractError::ForeignLibrary))
+    ));
+    assert!(matches!(send(&mut receiver, &begin)?, Reply::Pending));
+    let commit = request("Commit", &json!(ID));
+    assert!(matches!(
+        send(&mut receiver, &commit),
+        Err(StoreError::InvalidBlob)
+    ));
+    let mut chunk = fixture(1)?;
+    chunk["payload"]["Capture"]["Chunk"]["bytes"] = json!([1, 2, 3]);
+    assert!(matches!(send(&mut receiver, &chunk)?, Reply::Pending));
+    assert!(matches!(
+        send(&mut receiver, &commit),
+        Err(StoreError::InvalidBlob)
+    ));
+    let blob = begin["payload"]["Capture"]["Begin"]["payload"]["blob"]
+        .as_str()
+        .ok_or("missing digest")?;
+    assert!(!dir.path().join(blob).exists());
+    assert!(store.capture(LIBRARY.parse()?, ID.parse()?)?.is_none());
+    assert!(matches!(
+        send(&mut receiver, &request("Status", &json!(ID)))?,
+        Reply::Pending
+    ));
+    Ok(())
+}

@@ -47,3 +47,15 @@ fn stream_boundaries_and_io_errors_remain_distinguishable() -> io::Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn interrupted_output_reports_the_exact_prefix_written() {
+    for capacity in [2, 5] {
+        let mut output = vec![0; capacity];
+        let result = write_frame(&mut output.as_mut_slice(), b"abc");
+        assert!(matches!(result,Err(err) if err.kind() == ErrorKind::WriteZero));
+        let mut expected = 3_u32.to_ne_bytes().to_vec();
+        expected.extend(b"abc");
+        assert_eq!(output, expected[..capacity]);
+    }
+}
