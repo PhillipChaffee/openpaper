@@ -141,6 +141,9 @@ fn writer_rechecks_registered_store_item_and_revision_after_preparation()
             "UPDATE captures SET library='library:550e8400-e29b-41d4-a716-446655440009'",
         ),
         (false, "UPDATE reader_revisions SET body='replaced body'"),
+        (false, "UPDATE reader_revisions SET source='invalid digest'"),
+        (false, "DELETE FROM reader_revisions"),
+        (false, "UPDATE captures SET receipt=X'ff'"),
     ] {
         race_at_write(publish, change)?;
     }

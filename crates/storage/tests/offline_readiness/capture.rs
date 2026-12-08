@@ -342,3 +342,47 @@ fn unreadable_receipt_blocks_reader_and_acquisition_operations() -> Result<()> {
     assert_eq!(count, 0);
     Ok(())
 }
+
+#[test]
+fn a_missing_annotation_table_is_reported_without_silently_losing_notes() -> Result<()> {
+    use openpaper_storage::StoreError;
+    let dir = tempfile::tempdir()?;
+    let store = Store::open(dir.path())?;
+    let (owner, id, _) =
+        capture_assets_typed(&store, "BrowserSnapshot", b"abcd", &[], "text/plain")?;
+    let item = store
+        .capture(owner, id)?
+        .ok_or("missing capture")?
+        .receipt
+        .item;
+    let revision = store
+        .open_captured_snapshot(owner, id, item)?
+        .reader
+        .identity();
+    let range = ScalarRange::new(ScalarOffset::new(1), ScalarOffset::new(2)).ok_or("range")?;
+    let note = "annotation:550e8400-e29b-41d4-a716-446655440009".parse()?;
+    store.save_snapshot_note(owner, (id, item), revision, note, range, "saved".into())?;
+    let db = rusqlite::Connection::open(dir.path().join("openpaper.sqlite"))?;
+    db.execute_batch("ALTER TABLE reader_notes RENAME TO retained_notes")?;
+    assert!(matches!(
+        store.open_captured_snapshot(owner, id, item),
+        Err(StoreError::Database(_))
+    ));
+    assert!(matches!(
+        store.save_snapshot_note(
+            owner,
+            (id, item),
+            revision,
+            note,
+            range,
+            "replacement".into()
+        ),
+        Err(StoreError::Database(_))
+    ));
+    db.execute_batch("ALTER TABLE retained_notes RENAME TO reader_notes")?;
+    assert_eq!(
+        store.open_captured_snapshot(owner, id, item)?.notes,
+        [(note, range, "saved".into())]
+    );
+    Ok(())
+}
