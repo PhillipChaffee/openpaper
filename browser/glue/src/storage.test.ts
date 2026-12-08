@@ -10,6 +10,7 @@ import {
   capture,
   initializeStore,
   storageCapability,
+  selectReplica,
 } from "./web";
 import { initializeWire, decodeFrame } from "./worker/index";
 
@@ -137,6 +138,28 @@ it("restores exact operation receipts, binds cursor publication and freezes capt
   expect((await applyEdit(local, localCommand)).replay).toBe(false);
   local.close();
   db.close();
+});
+
+it("reopens only a connected replica owned by the selected destination", async () => {
+  const db = await openStore("selected-replica", () => {});
+  try {
+    const select = (remote = binding.remote) =>
+      selectReplica(db, { local: library, destination: remote }, id.operation);
+    await expect(select()).rejects.toThrow("No connected replica");
+    await applyEdit(db, command);
+    const active = await select();
+    expect(active.binding).toEqual({ ...binding, last_sequence: 1 });
+    expect(active.pending).toMatchObject({ destination: binding.remote });
+    for (const field of ["server", "account", "library"] as const) {
+      const value = field + ":22222222-2222-4222-8222-222222222222";
+      await expect(
+        select({ ...binding.remote, [field]: value }),
+      ).rejects.toThrow("selected destination");
+    }
+    expect((await select()).pending).toEqual(active.pending);
+  } finally {
+    db.close();
+  }
 });
 
 it("snapshots caller-owned edit, page and capture inputs at entry", async () => {

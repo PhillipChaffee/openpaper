@@ -23,6 +23,66 @@ const initialRevision = 0n;
 type Image = { revision: bigint; bytes: Uint8Array };
 
 /**
+ * Name the confirmed replica independently of the optimistic local state.
+ * @param binding - Complete identity of the replicated projection.
+ * @returns Ordered namespace components for its checkpoint.
+ */
+function confirmedScope(binding: Binding) {
+  return [
+    "confirmed",
+    binding.local,
+    binding.remote.server,
+    binding.remote.account,
+    binding.remote.library,
+    binding.epoch,
+    binding.device,
+    binding.incarnation,
+  ];
+}
+
+/**
+ * Reopen an existing replica for the independently selected account and library.
+ * @param db - Open authoritative database.
+ * @param selection - Target chosen by the active remote session.
+ * @param selection.local - Selected local replica.
+ * @param selection.destination - Destination of the active remote session.
+ * @param operation - Pending operation to recover in this replica.
+ * @returns The durable binding, pending write and confirmed projection.
+ */
+export async function selectReplica(
+  db: IDBDatabase,
+  selection: { local: string; destination: Binding["remote"] },
+  operation: string,
+) {
+  const {
+    local,
+    destination: { server, account, library },
+  } = selection;
+  const {
+    values: [saved, pending],
+  } = await readCheckpoint(
+    db,
+    ["library", local],
+    ["binding", "outbox/" + operation],
+  );
+  if (typeof saved !== "string") throw new Error("No connected replica");
+  const binding = JSON.parse(saved) as Binding | null;
+  if (
+    !binding ||
+    binding.local !== local ||
+    binding.remote.server !== server ||
+    binding.remote.account !== account ||
+    binding.remote.library !== library
+  ) {
+    throw new Error("Replica does not belong to the selected destination");
+  }
+  const {
+    values: [state, cursor],
+  } = await readCheckpoint(db, confirmedScope(binding), ["state", "cursor"]);
+  return { binding, pending, state, cursor };
+}
+
+/**
  * Apply a command against the caller-selected library and replica binding.
  * @param db - Open authoritative database.
  * @param request - Inputs for the proposed transition.
@@ -128,16 +188,7 @@ export async function applyPage(
   const binding = structuredClone(request.binding);
   const expectedCursor = request.expectedCursor;
   const frame = new Uint8Array(request.frame);
-  const scope = [
-    "confirmed",
-    binding.local,
-    binding.remote.server,
-    binding.remote.account,
-    binding.remote.library,
-    binding.epoch,
-    binding.device,
-    binding.incarnation,
-  ];
+  const scope = confirmedScope(binding);
   const { generation, values } = await readCheckpoint(db, scope, [
     "state",
     "cursor",

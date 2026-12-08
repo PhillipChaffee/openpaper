@@ -189,7 +189,7 @@ export async function checkWasm() {
 // replica has its own LibraryId, binding, optimistic image and pending request.
 async function checkAccountSwitch(mutation, bindingA, changes) {
   const { openStore, readRow } = await import("/storage.js");
-  const { applyEdit, applyPage } = await import("/web.js");
+  const { applyEdit, applyPage, selectReplica } = await import("/web.js");
   const second = "22222222-2222-4222-8222-222222222222";
   const bindingB = {
     ...bindingA,
@@ -211,9 +211,16 @@ async function checkAccountSwitch(mutation, bindingA, changes) {
   const assert = (value, message) => {
     if (!value) throw Error(message);
   };
-  const cachePage = (db, binding, cursor, expectedCursor) => {
+  const cachePage = async (db, binding, cursor, expectedCursor) => {
     const frame = JSON.parse(changes);
     frame.payload.Changes.cursor = cursor;
+    const record = await row(db, binding, pendingKey);
+    const {
+      payload: { Mutation: accepted },
+    } = JSON.parse(new TextDecoder().decode(record.bytes));
+    const change = frame.payload.Changes.changes[0];
+    change.effect = accepted.command;
+    change.outcome.payload_hash = accepted.payload_hash;
     return applyPage(db, {
       binding,
       expectedCursor,
@@ -244,30 +251,49 @@ async function checkAccountSwitch(mutation, bindingA, changes) {
     );
     db.close();
     db = await open();
-    const confirmedCursor = (binding) =>
-      readRow(
-        db,
-        [
-          "confirmed",
-          binding.local,
-          binding.remote.server,
-          binding.remote.account,
-          binding.remote.library,
-          binding.epoch,
-          binding.device,
-          binding.incarnation,
-        ],
-        "cursor",
+    const select = (local, destination) =>
+      selectReplica(db, { local, destination }, a.identity.operation);
+    const activeB = await select(bindingB.local, bindingB.remote);
+    let staleRejected = false;
+    try {
+      await select(bindingA.local, bindingB.remote);
+    } catch (error) {
+      staleRejected =
+        error.message === "Replica does not belong to the selected destination";
+    }
+    assert(staleRejected, "B session accepted stale A selection");
+    let staleWriteRejected = false;
+    try {
+      await applyEdit(db, { ...a, binding: activeB.binding });
+    } catch {
+      staleWriteRejected = true;
+    }
+    assert(staleWriteRejected, "Stale A edit used the active B binding");
+    const activeA = await select(bindingA.local, bindingA.remote);
+    assert(
+      activeA.cursor === "cursor-A" && activeB.cursor === "cursor-B",
+      "Foreign confirmed cursor",
+    );
+    // OPC1 snapshots contain a four-byte type and 64-byte digest before the JSON.
+    const confirmedItems = (selected) =>
+      JSON.parse(decoder.decode(selected.state.bytes.subarray(68))).items.map(
+        (item) => item.id,
       );
     assert(
-      (await confirmedCursor(bindingA)) === "cursor-A",
-      "Wrong A cursor after reopen",
+      JSON.stringify(confirmedItems(activeA)) ===
+        JSON.stringify([a.command.item]),
+      "Foreign A projection",
     );
     assert(
-      (await confirmedCursor(bindingB)) === "cursor-B",
-      "Wrong B cursor after reopen",
+      JSON.stringify(confirmedItems(activeB)) ===
+        JSON.stringify([b.command.item]),
+      "Foreign B projection",
     );
-    const restored = await row(db, bindingA, pendingKey);
+    assert(
+      request(activeB.pending).command.item === b.command.item,
+      "Selector returned foreign B intent",
+    );
+    const restored = activeA.pending;
     const frozenA = request(restored);
     assert(
       frozenA.identity.destination.account === bindingA.remote.account &&
@@ -285,7 +311,10 @@ async function checkAccountSwitch(mutation, bindingA, changes) {
         reopened.bytes.toString() === imageA.bytes.toString(),
       "A's cached image changed",
     );
-    const retry = await applyEdit(db, edit(bindingA, a.command.item, 1));
+    const retry = await applyEdit(
+      db,
+      edit(activeA.binding, a.command.item, activeA.binding.last_sequence),
+    );
     assert(
       retry.replay && retry.revision === 1n,
       "A edit duplicated after reopen",
