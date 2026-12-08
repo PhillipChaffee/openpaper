@@ -234,8 +234,8 @@ fn native_acknowledgement_must_match_the_frozen_begin() -> Result {
     plan.verify_receipt(encoded_receipt.as_bytes())?;
     assert!(plan.verify_receipt(b"{").is_err());
     assert_eq!(
-        plan.verify_receipt(begin.as_bytes()).unwrap_err(),
-        "Expected capture receipt"
+        plan.verify_receipt(begin.as_bytes()),
+        Err("Expected capture receipt".into())
     );
 
     let receipt: Value = serde_json::from_str(&encoded_receipt)?;
@@ -253,9 +253,8 @@ fn native_acknowledgement_must_match_the_frozen_begin() -> Result {
         let mut other = receipt.clone();
         other["payload"]["Receipt"][field] = replacement;
         assert_eq!(
-            plan.verify_receipt(other.to_string().as_bytes())
-                .unwrap_err(),
-            "Desktop receipt does not match the frozen capture",
+            plan.verify_receipt(other.to_string().as_bytes()),
+            Err("Desktop receipt does not match the frozen capture".into()),
             "{field}"
         );
     }
