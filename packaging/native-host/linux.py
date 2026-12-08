@@ -7,6 +7,9 @@ import os
 from pathlib import Path
 import re
 import shutil
+import sqlite3
+import stat
+from contextlib import closing
 import sys
 import tempfile
 import uuid
@@ -43,6 +46,22 @@ def replace(path, source, mode):
             temp.unlink(missing_ok=True)
 
 
+def registered_database(store):
+    database = store / "openpaper.sqlite"
+    before = database.lstat()
+    if not stat.S_ISREG(before.st_mode):
+        raise ValueError("registered database must be a regular file")
+    with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
+        version, = db.execute("pragma user_version").fetchone()
+        if version not in (1, 2, 3):
+            raise ValueError("store requires an initialized Openpaper database")
+        db.execute("select capture,library,manifest,digest,receipt,state from captures limit 0")
+        db.execute("select library,revision,command,receipt from commands limit 0")
+    if not os.path.samestat(before, database.lstat()):
+        raise ValueError("registered database changed during validation")
+    return [before.st_dev, before.st_ino]
+
+
 def register(args):
     browser = args.browser
     identity = caller(browser, args.extension)
@@ -64,15 +83,20 @@ def register(args):
                  else home / ".mozilla/native-messaging-hosts")
     manifest = directory / (HOST + ".json")
     allowed = "allowed_origins" if browser == "chrome" else "allowed_extensions"
-    files = {
-        settings: encoded({"browser": browser, "caller": identity, "manifest": str(manifest),
-                           "store": str(args.store.resolve()), "library": args.library}),
-        manifest: encoded({"name": HOST, "type": "stdio", "description": "Openpaper local capture",
-                           "path": str(executable), allowed: [identity]}),
-    }
+    binding = {"browser": browser, "caller": identity, "manifest": str(manifest),
+               "store": str(args.store.resolve()), "library": args.library}
+    description = {"name": HOST, "type": "stdio", "description": "Openpaper local capture",
+                   "path": str(executable), allowed: [identity]}
     base.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (base.parent / (browser + ".lock")).open("a+b") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        if args.action == "install":
+            binding["database_id"] = registered_database(args.store.resolve())
+        elif settings.is_file() and not settings.is_symlink():
+            recorded = json.loads(settings.read_bytes())
+            if "database_id" in recorded:
+                binding["database_id"] = recorded["database_id"]
+        files = {settings: encoded(binding), manifest: encoded(description)}
         for path, data in files.items():
             if path.is_symlink() or (path.exists() and path.read_bytes() != data):
                 raise ValueError("conflicting registration: " + str(path))
@@ -102,7 +126,7 @@ def main():
         parser.error("this registration adapter requires Linux")
     try:
         register(args)
-    except (ValueError, OSError) as error:
+    except (ValueError, OSError, sqlite3.Error) as error:
         parser.exit(1, str(error) + "\n")
 
 

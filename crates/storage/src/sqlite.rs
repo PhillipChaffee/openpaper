@@ -29,6 +29,18 @@ impl Store {
     /// # Errors
     /// Returns filesystem, migration or worker initialization failures.
     pub fn open(root: &Path) -> Result<Self, StoreError> {
+        Self::open_database(root, true)
+    }
+
+    /// Opens a previously initialized Openpaper database without creating a replacement.
+    ///
+    /// # Errors
+    /// Rejects missing files, uninitialized or foreign schemas, and ordinary store failures.
+    pub fn open_existing(root: &Path) -> Result<Self, StoreError> {
+        Self::open_database(root, false)
+    }
+
+    fn open_database(root: &Path, initialize: bool) -> Result<Self, StoreError> {
         let root = root.canonicalize()?;
         let db = root.join("openpaper.sqlite");
         let (jobs, queue) = sync_channel::<Job>(16);
@@ -36,12 +48,21 @@ impl Store {
         std::thread::Builder::new()
             .name("openpaper-db".into())
             .spawn(move || {
-                let connection = Connection::open_with_flags(
-                    db,
-                    rusqlite::OpenFlags::default() | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
-                )
+                let mut flags = rusqlite::OpenFlags::default() | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW;
+                if !initialize {
+                    flags.remove(rusqlite::OpenFlags::SQLITE_OPEN_CREATE);
+                }
+                let connection = Connection::open_with_flags(db, flags)
                 .map_err(StoreError::from)
                 .and_then(|mut db| {
+                    if !initialize {
+                        let version: u32 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
+                        if !(1..=3).contains(&version) {
+                            return Err(StoreError::Unsupported);
+                        }
+                        db.prepare("SELECT capture,library,manifest,digest,receipt,state FROM captures LIMIT 0")?;
+                        db.prepare("SELECT library,revision,command,receipt FROM commands LIMIT 0")?;
+                    }
                     migrations::open(&mut db)?;
                     Ok(db)
                 });

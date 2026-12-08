@@ -31,6 +31,7 @@ struct Registration {
     caller: String,
     manifest: PathBuf,
     store: PathBuf,
+    database_id: [u64; 2],
     library: LibraryId,
 }
 
@@ -44,6 +45,24 @@ impl Registration {
         }
         serde_json::from_slice(&bytes).map_err(io::Error::other)
     }
+    #[cfg(unix)]
+    fn verify_database(&self) -> io::Result<()> {
+        use std::os::unix::fs::MetadataExt;
+        let file = self.store.join("openpaper.sqlite").symlink_metadata()?;
+        if !file.is_file() || self.database_id != [file.dev(), file.ino()] {
+            return Err(io::Error::other("registered database changed"));
+        }
+        Ok(())
+    }
+
+    #[cfg(not(unix))]
+    fn verify_database(&self) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "unsupported registration platform",
+        ))
+    }
+
     fn accepts(&self, args: &[OsString]) -> bool {
         let caller = match (&self.browser, args) {
             (Browser::Chrome, [origin]) => origin.to_str(),
@@ -86,11 +105,13 @@ fn run() -> io::Result<()> {
     if !registration.accepts(&std::env::args_os().skip(1).collect::<Vec<_>>()) {
         return Err(io::Error::other("unregistered caller"));
     }
-    let store = Store::open(&registration.store).map_err(io::Error::other)?;
+    registration.verify_database()?;
+    let store = Store::open_existing(&registration.store).map_err(io::Error::other)?;
     let mut receiver = Receiver::new(&store, registration.library);
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
     while let Some(body) = framing::read_frame(&mut input)? {
+        registration.verify_database()?;
         framing::write_frame(&mut output, &response(receiver.receive(&body))?)?;
     }
     Ok(())

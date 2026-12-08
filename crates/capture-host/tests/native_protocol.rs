@@ -6,8 +6,14 @@ fn gui_closed_receiver_returns_the_original_durable_receipt() -> std::io::Result
     use std::{path::Path, process::Command};
     let script =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/platform/native-capture/linux.py");
+    let template = tempfile::tempdir()?;
+    drop(openpaper_storage::Store::open(template.path()).map_err(std::io::Error::other)?);
     let status = Command::new("python3")
         .arg(script)
+        .env(
+            "OPENPAPER_TEST_DATABASE",
+            template.path().join("openpaper.sqlite"),
+        )
         .env(
             "OPENPAPER_TEST_CAPTURE_HOST",
             env!("CARGO_BIN_EXE_openpaper-capture-host"),
@@ -28,6 +34,7 @@ fn local_session_rejects_connected_receipts_in_same_database()
     use std::{
         fs,
         io::Write,
+        os::unix::fs::MetadataExt,
         process::{Command, Stdio},
     };
     let directory = tempfile::tempdir()?;
@@ -77,7 +84,8 @@ fn local_session_rejects_connected_receipts_in_same_database()
     let binary = directory.path().join("host");
     fs::copy(env!("CARGO_BIN_EXE_openpaper-capture-host"), &binary)?;
     let origin = "chrome-extension://abcdefghijklmnopabcdefghijklmnop/";
-    let settings = serde_json::json!({"browser":"chrome","store":directory.path(),"caller":origin,"library":local,"manifest":directory.path().join("manifest.json")});
+    let db_file = fs::metadata(directory.path().join("openpaper.sqlite"))?;
+    let settings = serde_json::json!({"database_id":[db_file.dev(),db_file.ino()],"browser":"chrome","store":directory.path(),"caller":origin,"library":local,"manifest":directory.path().join("manifest.json")});
     fs::write(
         directory.path().join("registration.json"),
         serde_json::to_vec(&settings)?,
@@ -111,5 +119,19 @@ fn local_session_rejects_connected_receipts_in_same_database()
             serde_json::json!({"version":"v1","status":"wrong-destination"})
         );
     }
+    Ok(())
+}
+
+#[test]
+fn existing_only_open_preserves_absent_and_uninitialized_databases() -> std::io::Result<()> {
+    use openpaper_storage::Store;
+    let directory = tempfile::tempdir()?;
+    let db = directory.path().join("openpaper.sqlite");
+    assert!(Store::open_existing(directory.path()).is_err());
+    assert!(!db.exists());
+    std::fs::File::create(&db)?;
+    assert!(Store::open_existing(directory.path()).is_err());
+    assert_eq!(db.metadata()?.len(), 0);
+    assert!(!directory.path().join("openpaper.sqlite-wal").exists());
     Ok(())
 }
