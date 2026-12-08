@@ -16,24 +16,29 @@ export function mountLibrary(entries, invoke) {
   status.setAttribute("role", "status");
   main.append(heading, list, status);
   document.body.replaceChildren(main);
+  let search = 0;
+  let navigation = 0;
   function add(entry, hit) {
     const row = document.createElement("li");
     const button = make("button", entry.title);
     row.append(button);
     list.append(row);
     button.onclick = async () => {
+      const query = search;
+      const request = ++navigation;
+      const current = () => query === search && request === navigation && row.isConnected;
       button.disabled = true;
       try {
         const article = await invoke("open_captured_article", {
           key: entry.key,
         });
-        if (!main.isConnected) return;
+        if (!current()) return;
         if (hit && (hit.item !== entry.key.item || hit.revision !== article.revision)) {
           throw Error("This article changed. Search again to open the current passage.");
         }
         showArticle(entry, article, invoke, hit?.ranges[0]?.range);
       } catch (error) {
-        status.textContent = String(error);
+        if (current()) status.textContent = String(error);
       } finally {
         button.disabled = false;
       }
@@ -47,7 +52,6 @@ export function mountLibrary(entries, invoke) {
   const submit = make("button", "Search saved article text");
   form.append(input, submit);
   list.before(form);
-  let search = 0;
   form.onsubmit = async event => {
     event.preventDefault();
     const generation = ++search;
