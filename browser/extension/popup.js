@@ -3,7 +3,14 @@ import { readActivePage } from "./extension-page.js";
 import { stagePage } from "./extension-capture.js";
 
 const output = document.querySelector("output");
-const buttons = [...document.querySelectorAll("button")];
+const buttons = [...document.querySelectorAll("#page, form button")];
+const retry = document.querySelector("#retry");
+let staged;
+const enableSave = (enabled) => {
+  buttons.forEach((button) => {
+    button.disabled = !enabled;
+  });
+};
 try {
   const withLibrary = async (action) => {
     const { db, library } = await openLibrary();
@@ -44,7 +51,31 @@ try {
       output.textContent +=
         " · Browser storage is full. Free device storage, then reopen Openpaper to retry the queued capture.";
   };
+  const recover = async () => {
+    retry.disabled = true;
+    try {
+      await withLibrary((db, library) => show(db, library, staged));
+      staged = undefined;
+      retry.hidden = true;
+      enableSave(true);
+    } catch (error) {
+      offerRetry(error);
+    } finally {
+      retry.disabled = false;
+    }
+  };
+  const offerRetry = (error) => {
+    output.textContent =
+      (staged
+        ? "Capture " + staged + " is queued. "
+        : "Library unavailable. ") +
+      "Choose Retry to check saved receipts. " +
+      String(error);
+    retry.hidden = false;
+  };
+  retry.onclick = recover;
   const save = async (collect) => {
+    if (staged || !retry.hidden) return;
     buttons.forEach((button) => {
       button.disabled = true;
     });
@@ -53,20 +84,23 @@ try {
       const file = picker.files[0];
       const page = await collect();
       await withLibrary(async (db, library) => {
-        const id = await stagePage(db, library, { ...page, file });
+        staged = await stagePage(db, library, { ...page, file });
         if (picker.files[0] === file) picker.value = "";
         output.textContent = "Queued in extension storage";
-        await show(db, library, id);
+        await show(db, library, staged);
+        staged = undefined;
       });
     } catch (error) {
+      if (staged) {
+        offerRetry(error);
+        return;
+      }
       output.textContent =
         error?.name === "QuotaExceededError"
           ? "Browser storage is full. Choose a smaller attachment or free device storage, then save again."
           : String(error);
     } finally {
-      buttons.forEach((button) => {
-        button.disabled = false;
-      });
+      enableSave(!staged);
     }
   };
   document.querySelector("#page").onclick = () =>
@@ -98,10 +132,7 @@ try {
     event.preventDefault();
     void save(() => ({ url: document.querySelector("input[type=url]").value }));
   };
-  await withLibrary(show);
-  buttons.forEach((button) => {
-    button.disabled = false;
-  });
+  await recover();
 } catch (error) {
   output.textContent = String(error);
 }

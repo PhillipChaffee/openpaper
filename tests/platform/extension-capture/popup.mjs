@@ -1,4 +1,5 @@
 // Exercise the packaged popup on the fixture origin with one permanently failing draft.
+import { verifyFirstUseRetry, verifyReplayRetry } from "./retry.mjs";
 import { verifyQuotaRetry } from "./remediation.mjs";
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
@@ -86,4 +87,14 @@ export async function verifyPopup(page, url, previous) {
   assert.equal(lengths["https://example.org/first"], 1);
   assert.equal(lengths["https://example.org/second"], 0);
   await verifyQuotaRetry(page);
+  const cases = await Promise.allSettled([
+    verifyFirstUseRetry(page),
+    verifyReplayRetry(page),
+  ]);
+  assert.deepEqual(
+    cases.map((result) =>
+      result.status === "fulfilled" ? "passed" : String(result.reason),
+    ),
+    ["passed", "passed"],
+  );
 }
