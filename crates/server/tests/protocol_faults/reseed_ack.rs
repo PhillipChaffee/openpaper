@@ -233,6 +233,11 @@ fn recovery_requires_both_scopes_a_stale_lease_and_the_issued_checkpoint()
     let mut db = Connection::open_in_memory()?;
     let frames = fixture(&db)?;
     let epoch = &frames[0]["payload"]["Mutation"]["identity"]["epoch"];
+    // A replica token can recover its baseline but cannot impersonate a browser session.
+    assert_eq!(
+        request(&mut db, "GET", "/v1/session", &Value::Null, TOKEN).status,
+        403
+    );
     let page = "/v2/reseed/page";
     let ack = "/v2/reseed/ack";
     let poll = json!({"epoch": epoch});
@@ -283,7 +288,7 @@ fn recovery_requires_both_scopes_a_stale_lease_and_the_issued_checkpoint()
     assert_eq!(send(&mut db, ack, &checkpoint).status, 200);
     expire(&db)?;
     let stale = send(&mut db, ack, &checkpoint);
-    assert_eq!(stale.status, 409);
+    assert_eq!(stale.status, 426);
     assert_eq!(stale.body["error"], "device_lease_expired");
     Ok(())
 }
@@ -379,7 +384,7 @@ fn interrupted_page_recording_retries_the_original_cursor_and_rebases_after_rota
     )?;
     for input in [&continuation, &next] {
         let rebased = send(&mut db, page, input);
-        assert_eq!(rebased.status, 409);
+        assert_eq!(rebased.status, 426);
         assert_eq!(rebased.body["error"], "resource_history_rebased");
         assert_eq!(rebased.body["previous_cursor"], input["cursor"]);
     }

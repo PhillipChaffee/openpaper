@@ -262,7 +262,8 @@ fn service_startup_only_persists_a_valid_replica_lease_interval() -> Result<(), 
             .env("OPENPAPER_DEVICE_LEASE_SECONDS", value)
             .output()
     };
-    assert!(!run("17".as_ref())?.status.success());
+    let occupied = run("17".as_ref())?;
+    assert!(!occupied.status.success());
     let db = rusqlite::Connection::open(&database)?;
     let seconds = || {
         db.query_row(
@@ -273,7 +274,9 @@ fn service_startup_only_persists_a_valid_replica_lease_interval() -> Result<(), 
     };
     assert_eq!(seconds()?, 17);
     for invalid in ["0", "-1", "4294967296", "tomorrow"] {
-        assert!(!run(invalid.as_ref())?.status.success());
+        let rejected = run(invalid.as_ref())?;
+        assert!(!rejected.status.success());
+        assert_ne!(rejected.stderr, occupied.stderr);
         assert_eq!(seconds()?, 17);
     }
     #[cfg(unix)]
