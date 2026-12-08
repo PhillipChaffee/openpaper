@@ -1,4 +1,6 @@
 //! Emits the public `OpenAPI` contract.
+#[path = "openapi/reseed.rs"]
+pub mod reseed;
 use openpaper_core::wire::{ChangeBatchV1, MutationEnvelopeV1, MutationOutcomeV1};
 use serde_json::{Value, json};
 use std::io::{self, Write as _};
@@ -109,6 +111,7 @@ fn document() -> io::Result<Value> {
     },"paths":paths});
     let mut spec = spec;
     error_contract(&mut spec);
+    reseed::install(&mut spec);
     // Move schemars definitions to the document root to retain their reference targets.
     for (name, schema) in [
         (
@@ -310,7 +313,7 @@ fn protocol_paths(paths: &mut Value) {
         op["responses"]["200"]["content"] = json!({"application/json":{"schema":{"$ref":format!("#/components/schemas/{response}")}}});
         op["responses"]["409"] = json!({"description":"Inspect the error code for epoch, replica, sequence, receipt retention or duplicate-operation recovery."});
         op["responses"]["413"] = json!({"$ref":"#/components/responses/Quota"});
-        op["responses"]["426"] = json!({"description":"Keep the prior cursor and pending bytes. Recover through /v2/changes."});
+        op["responses"]["426"] = json!({"description":"Keep the prior cursor and pending bytes. Use the recovery endpoint specified by the response."});
         paths[format!("/v1/{path}")]["post"] = op.clone();
         if path == "mutations" {
             op["summary"] =

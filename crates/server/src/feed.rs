@@ -94,6 +94,9 @@ pub(crate) fn ensure(db: &Connection, owner: &str, epoch: &str) -> Result<()> {
     Ok(())
 }
 
+#[path = "feed_graveyard.rs"]
+mod graveyard;
+
 /// Starts a fresh recoverable baseline if historical documents exceed the remaining capacity.
 pub(crate) fn bound_history(db: &Connection, owner: &str, available: i64) -> Result<()> {
     let archives: i64 = db.query_row(
@@ -109,13 +112,24 @@ pub(crate) fn bound_history(db: &Connection, owner: &str, available: i64) -> Res
         "DELETE FROM resource_events WHERE owner=?1 AND body IS NOT NULL",
         [owner],
     )?;
-    db.execute("INSERT INTO resource_positions SELECT epoch,position,row_number() OVER(PARTITION BY epoch ORDER BY position) FROM resource_events WHERE owner=?1",[owner])?;
+    graveyard::compact(db, owner)?;
+    db.execute("INSERT INTO resource_positions
+        SELECT epoch,old,fresh FROM (SELECT epoch,old,real,row_number() OVER (PARTITION BY epoch ORDER BY old,real DESC,id) AS fresh FROM (
+          SELECT epoch,position AS old,1 AS real,'' AS id FROM resource_events WHERE owner=?1
+          UNION ALL SELECT epoch,anchor,0,id FROM replay_deletes)) WHERE real",[owner])?;
     db.execute(
         "UPDATE resource_events SET position=-position WHERE owner=?1",
         [owner],
     )?;
     db.execute("UPDATE resource_events AS e SET position=(SELECT fresh FROM resource_positions WHERE epoch=e.epoch AND old=-e.position) WHERE owner=?1",[owner])?;
     db.execute("UPDATE resource_heads AS h SET position=(SELECT fresh FROM resource_positions WHERE epoch=h.epoch AND old=h.position) WHERE owner=?1",[owner])?;
+    db.execute("DELETE FROM resource_replay_bounds WHERE owner=?1", [owner])?;
+    db.execute(
+        "INSERT INTO resource_replay_bounds SELECT ?1,epoch,max(position) FROM resource_events
+        WHERE owner=?1 AND epoch IN (SELECT epoch FROM replay_deletes) GROUP BY epoch",
+        [owner],
+    )?;
+    db.execute("DELETE FROM replay_deletes", [])?;
     db.execute(
         "UPDATE resource_streams SET stream=?2 WHERE owner=?1",
         params![owner, crate::identifier("stream")],
@@ -131,7 +145,7 @@ pub(crate) fn recovery(error: &str, cursor: &Value) -> Reply {
     }
 }
 
-pub(crate) fn pull(db: &Connection, p: &Principal, req: &Value) -> Result<Reply> {
+pub(crate) fn pull(db: &Connection, p: &Principal, req: &Value, now: i64) -> Result<Reply> {
     p.require("read")?;
     let (server, epoch, library) = crate::protocol::identity(db, p)?;
     if req["epoch"].as_str() != Some(&epoch) {
@@ -169,13 +183,20 @@ pub(crate) fn pull(db: &Connection, p: &Principal, req: &Value) -> Result<Reply>
         }
         (start, if start == high { latest } else { high })
     };
-    let mut query=db.prepare("SELECT e.position,e.action,e.kind,e.id,e.generation,coalesce(e.body,o.body),m.record FROM resource_events e LEFT JOIN objects o ON o.owner=e.owner AND o.kind=e.kind AND o.id=e.id LEFT JOIN mutation_changes m ON m.owner=e.owner AND m.epoch=e.epoch AND m.position=e.typed_position WHERE e.owner=?1 AND e.epoch=?2 AND e.position>?3 AND e.position<=?4 ORDER BY e.position LIMIT ?5")?;
+    graveyard::window(db, &p.owner, &epoch, &stream, start, limit)?;
+    let mut query=db.prepare("SELECT e.position,e.action,e.kind,e.id,e.generation,coalesce(e.body,o.body),m.record FROM (
+        SELECT * FROM resource_events WHERE owner=?1 AND epoch=?2 AND position>?3 AND position<=min(?4,?3+?5)
+        UNION ALL SELECT ?1,d.epoch,d.position,'delete','items',d.id,d.generation,NULL,NULL
+        FROM replay_deletes d JOIN replay_cache c ON c.epoch=d.epoch
+        WHERE c.owner=?1 AND c.epoch=?2 AND c.stream=?6 AND d.position>?3 AND d.position<=min(?4,?3+?5)
+        ) e LEFT JOIN objects o ON o.owner=e.owner AND o.kind=e.kind AND o.id=e.id LEFT JOIN mutation_changes m ON m.owner=e.owner AND m.epoch=e.epoch AND m.position=e.typed_position WHERE e.owner=?1 AND e.epoch=?2 AND e.position>?3 AND e.position<=?4 ORDER BY e.position LIMIT ?5")?;
     let mut rows = query.query(params![
         p.owner,
         epoch,
         start,
         boundary,
-        i64::try_from(limit).map_err(|_| Failure(400))?
+        i64::try_from(limit).map_err(|_| Failure(400))?,
+        stream
     ])?;
     let mut events = Vec::new();
     let mut size = 0;
@@ -223,5 +244,6 @@ pub(crate) fn pull(db: &Connection, p: &Principal, req: &Value) -> Result<Reply>
         cursor,
         events,
     };
+    crate::lease::contact(db, p, &epoch, now)?;
     Ok(ok(json!(page)))
 }

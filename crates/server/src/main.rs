@@ -7,6 +7,12 @@ use tokio::net::TcpListener;
 async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     let db = Connection::open(env::var("OPENPAPER_DATABASE")?)?;
     initialize(&db)?;
+    if let Some(seconds) = env::var_os("OPENPAPER_DEVICE_LEASE_SECONDS") {
+        let seconds = seconds
+            .to_str()
+            .ok_or("invalid OPENPAPER_DEVICE_LEASE_SECONDS")?;
+        openpaper_server::lease::configure(&db, seconds.parse()?)?;
+    }
     let port = env::var("OPENPAPER_PORT")
         .unwrap_or_else(|_| "8742".into())
         .parse::<u16>()?;

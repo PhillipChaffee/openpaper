@@ -17,6 +17,14 @@
           "type": "string"
         }
       },
+      "replica": {
+        "description": "Current device incarnation on direct writes after reseed acknowledgement.",
+        "in": "header",
+        "name": "Openpaper-Replica",
+        "schema": {
+          "type": "string"
+        }
+      },
       "schema": {
         "in": "header",
         "name": "Openpaper-Schema",
@@ -780,6 +788,9 @@
           },
           {
             "$ref": "#/components/parameters/csrf"
+          },
+          {
+            "$ref": "#/components/parameters/replica"
           }
         ],
         "responses": {
@@ -787,7 +798,7 @@
             "description": "Success"
           },
           "426": {
-            "$ref": "#/components/responses/UnsupportedVersion"
+            "description": "Expired lease or a missing or stale replica incarnation. Preserve original intent and consult the recovery instruction."
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
@@ -846,6 +857,9 @@
           },
           {
             "$ref": "#/components/parameters/csrf"
+          },
+          {
+            "$ref": "#/components/parameters/replica"
           }
         ],
         "requestBody": {
@@ -869,7 +883,7 @@
             "$ref": "#/components/responses/Quota"
           },
           "426": {
-            "$ref": "#/components/responses/UnsupportedVersion"
+            "description": "Expired lease or a missing or stale replica incarnation. Preserve original intent and consult the recovery instruction."
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
@@ -893,6 +907,9 @@
           },
           {
             "$ref": "#/components/parameters/csrf"
+          },
+          {
+            "$ref": "#/components/parameters/replica"
           }
         ],
         "responses": {
@@ -900,7 +917,7 @@
             "description": "Success"
           },
           "426": {
-            "$ref": "#/components/responses/UnsupportedVersion"
+            "description": "Expired lease or a missing or stale replica incarnation. Preserve original intent and consult the recovery instruction."
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
@@ -959,6 +976,9 @@
           },
           {
             "$ref": "#/components/parameters/csrf"
+          },
+          {
+            "$ref": "#/components/parameters/replica"
           }
         ],
         "requestBody": {
@@ -994,7 +1014,7 @@
             "$ref": "#/components/responses/Quota"
           },
           "426": {
-            "$ref": "#/components/responses/UnsupportedVersion"
+            "description": "Expired lease or a missing or stale replica incarnation. Preserve original intent and consult the recovery instruction."
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
@@ -1102,7 +1122,7 @@
             "$ref": "#/components/responses/Quota"
           },
           "426": {
-            "description": "Keep the prior cursor and pending bytes. Recover through /v2/changes."
+            "description": "Keep the prior cursor and pending bytes. Use the recovery endpoint specified by the response."
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
@@ -1353,6 +1373,9 @@
           },
           {
             "$ref": "#/components/parameters/csrf"
+          },
+          {
+            "$ref": "#/components/parameters/replica"
           }
         ],
         "responses": {
@@ -1360,7 +1383,7 @@
             "description": "Success"
           },
           "426": {
-            "$ref": "#/components/responses/UnsupportedVersion"
+            "description": "Expired lease or a missing or stale replica incarnation. Preserve original intent and consult the recovery instruction."
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
@@ -1419,6 +1442,9 @@
           },
           {
             "$ref": "#/components/parameters/csrf"
+          },
+          {
+            "$ref": "#/components/parameters/replica"
           }
         ],
         "requestBody": {
@@ -1442,7 +1468,7 @@
             "$ref": "#/components/responses/Quota"
           },
           "426": {
-            "$ref": "#/components/responses/UnsupportedVersion"
+            "description": "Expired lease or a missing or stale replica incarnation. Preserve original intent and consult the recovery instruction."
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
@@ -1505,6 +1531,9 @@
           },
           {
             "$ref": "#/components/parameters/csrf"
+          },
+          {
+            "$ref": "#/components/parameters/replica"
           }
         ],
         "responses": {
@@ -1515,7 +1544,7 @@
             "$ref": "#/components/responses/Conflict"
           },
           "426": {
-            "$ref": "#/components/responses/UnsupportedVersion"
+            "description": "Expired lease or a missing or stale replica incarnation. Preserve original intent and consult the recovery instruction."
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
@@ -1574,6 +1603,9 @@
           },
           {
             "$ref": "#/components/parameters/csrf"
+          },
+          {
+            "$ref": "#/components/parameters/replica"
           }
         ],
         "requestBody": {
@@ -1605,7 +1637,7 @@
             "$ref": "#/components/responses/Quota"
           },
           "426": {
-            "$ref": "#/components/responses/UnsupportedVersion"
+            "description": "Expired lease or a missing or stale replica incarnation. Preserve original intent and consult the recovery instruction."
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
@@ -1789,7 +1821,7 @@
             "$ref": "#/components/responses/Quota"
           },
           "426": {
-            "description": "Keep the prior cursor and pending bytes. Recover through /v2/changes."
+            "description": "Keep the prior cursor and pending bytes. Use the recovery endpoint specified by the response."
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
@@ -2299,7 +2331,7 @@
             "$ref": "#/components/responses/Quota"
           },
           "426": {
-            "description": "Keep the prior cursor and pending bytes. Recover through /v2/changes."
+            "description": "Keep the prior cursor and pending bytes. Use the recovery endpoint specified by the response."
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
@@ -2374,7 +2406,7 @@
             "$ref": "#/components/responses/Quota"
           },
           "426": {
-            "description": "Keep the prior cursor and pending bytes. Recover through /v2/changes."
+            "description": "Keep the prior cursor and pending bytes. Use the recovery endpoint specified by the response."
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
@@ -2385,6 +2417,177 @@
         },
         "summary": "Submit original authored bytes with observed resource generations",
         "x-required-scope": "write"
+      }
+    },
+    "/v2/reseed/ack": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          },
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "cursor": {
+                    "type": "string"
+                  },
+                  "epoch": {
+                    "type": "string"
+                  },
+                  "session": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "epoch",
+                  "session",
+                  "cursor"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "device": {
+                      "type": "string"
+                    },
+                    "epoch": {
+                      "type": "string"
+                    },
+                    "incarnation": {
+                      "type": "string"
+                    },
+                    "last_sequence": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "device",
+                    "epoch",
+                    "incarnation",
+                    "last_sequence"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "409": {
+            "description": "The authenticated recovery session, page cursor, or baseline no longer matches."
+          },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Acknowledge the completed current baseline and rotate the replica incarnation",
+        "x-required-scope": "read write"
+      }
+    },
+    "/v2/reseed/page": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          },
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "cursor": {
+                    "type": "string"
+                  },
+                  "epoch": {
+                    "type": "string"
+                  },
+                  "limit": {
+                    "maximum": 256,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "session": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "epoch"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "page": {
+                      "$ref": "#/components/schemas/ResourcePageV2"
+                    },
+                    "session": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "session",
+                    "page"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "409": {
+            "description": "The authenticated recovery session, page cursor, or baseline no longer matches."
+          },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Read a sequential device-bound recovery baseline",
+        "x-required-scope": "read write"
       }
     }
   },

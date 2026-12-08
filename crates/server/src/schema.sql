@@ -51,6 +51,32 @@ INSERT OR IGNORE INTO objects SELECT id,'libraries',library,json_object('id',lib
 UPDATE objects SET body=json_set(body,'$.id',id)
  WHERE kind='libraries' AND json_valid(body) AND json_type(body)='object'
  AND json_extract(body,'$.id') IS NOT id AND EXISTS(SELECT 1 FROM accounts WHERE accounts.id=owner AND accounts.library=objects.id);
+CREATE TABLE IF NOT EXISTS sync_lease_policy (
+ singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+ seconds INTEGER NOT NULL CHECK(seconds BETWEEN 1 AND 4294967295)
+);
+INSERT OR IGNORE INTO sync_lease_policy VALUES (1,7776000);
+CREATE TABLE IF NOT EXISTS sync_leases (
+ owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+ epoch TEXT NOT NULL, device TEXT NOT NULL, last_seen INTEGER NOT NULL,
+ expired INTEGER NOT NULL CHECK(expired IN (0,1)), PRIMARY KEY(owner,epoch,device)
+);
+CREATE TABLE IF NOT EXISTS sync_reseeds (
+ owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+ epoch TEXT NOT NULL, device TEXT NOT NULL, session TEXT NOT NULL,
+ stream TEXT NOT NULL, cursor TEXT NOT NULL, position INTEGER NOT NULL, boundary INTEGER NOT NULL,
+ incarnation TEXT, watermark INTEGER, PRIMARY KEY(owner,epoch,device)
+);
+CREATE TABLE IF NOT EXISTS sync_reseed_replays (
+ owner TEXT NOT NULL, epoch TEXT NOT NULL, device TEXT NOT NULL, input_cursor TEXT NOT NULL,
+ page_limit INTEGER NOT NULL CHECK(page_limit BETWEEN 1 AND 256), PRIMARY KEY(owner,epoch,device),
+ FOREIGN KEY(owner,epoch,device) REFERENCES sync_reseeds(owner,epoch,device) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS sync_write_fences (
+ owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+ epoch TEXT NOT NULL, device TEXT NOT NULL, incarnation TEXT NOT NULL,
+ PRIMARY KEY(owner,epoch,device)
+);
 CREATE TABLE IF NOT EXISTS mutation_replicas (
  owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
  epoch TEXT NOT NULL, device TEXT NOT NULL, incarnation TEXT NOT NULL,
@@ -104,6 +130,10 @@ CREATE TABLE IF NOT EXISTS resource_heads (
  owner TEXT NOT NULL, epoch TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL,
  generation INTEGER NOT NULL, live INTEGER NOT NULL, position INTEGER NOT NULL,
  PRIMARY KEY(owner,epoch,kind,id),
+ FOREIGN KEY(owner,epoch) REFERENCES resource_streams(owner,epoch) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS resource_replay_bounds (
+ owner TEXT NOT NULL, epoch TEXT NOT NULL, high_water INTEGER NOT NULL, PRIMARY KEY(owner,epoch),
  FOREIGN KEY(owner,epoch) REFERENCES resource_streams(owner,epoch) ON DELETE CASCADE
 );
 CREATE TABLE IF NOT EXISTS resource_cursors (

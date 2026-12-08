@@ -48,6 +48,7 @@ pub(crate) fn route(
     redirect: &str,
     now: i64,
     prepared: Prepared,
+    incarnation: Option<&str>,
 ) -> Result<Reply> {
     match prepared {
         Prepared::Register(credentials) => return auth::register(db, req, single, credentials),
@@ -56,19 +57,23 @@ pub(crate) fn route(
         Prepared::Mutation(mutation) => {
             let p = auth::authenticate(db, req, now)?;
             p.require("write")?;
-            return crate::protocol::mutate(db, &p, &mutation);
+            return crate::protocol::mutate(db, &p, &mutation, now);
         }
         Prepared::Upload(value) => {
             let p = auth::authenticate(db, req, now)?;
             p.require("write")?;
             let (kind, id) = resource_id(req.path)?;
             let (_, epoch, _) = crate::protocol::identity(db, &p)?;
+            if let Some(reply) = crate::lease::direct_fence(db, &p, &epoch, now, incarnation)? {
+                return Ok(reply);
+            }
             crate::feed::ensure(db, &p.owner, &epoch)?;
             crate::feed::freeze(db, &p.owner, &epoch, kind, id)?;
             store(db, &p.owner, kind, id, &value)?;
             crate::feed::resource(db, &p.owner, &epoch, kind, id, true)?;
             crate::feed::barrier(db, &p.owner, &epoch)?;
             crate::protocol::account_capacity(db, &p.owner)?;
+            crate::lease::contact(db, &p, &epoch, now)?;
             return Ok(ok(json!({"id":id})));
         }
         Prepared::Ready => {}
@@ -80,8 +85,10 @@ pub(crate) fn route(
     }
     let p = auth::authenticate(db, req, now)?;
     match (req.method, req.path) {
-        ("POST", "/v2/changes") => crate::feed::pull(db, &p, &req.body),
-        ("POST", "/v1/changes") => crate::protocol::pull(db, &p, &req.body),
+        ("POST", "/v2/reseed/page") => crate::reseed::page(db, &p, &req.body, now),
+        ("POST", "/v2/reseed/ack") => crate::reseed::ack(db, &p, &req.body, now),
+        ("POST", "/v2/changes") => crate::feed::pull(db, &p, &req.body, now),
+        ("POST", "/v1/changes") => crate::protocol::pull(db, &p, &req.body, now),
         ("GET", "/v1/session") => {
             if !req.cookie {
                 return Err(Failure(403));
@@ -112,7 +119,7 @@ pub(crate) fn route(
         }
         ("GET" | "POST", "/v1/account/export") => export(db, req, &p, now),
         ("DELETE", "/v1/account") => delete_account(db, req, &p, now),
-        _ => resource(db, req, &p),
+        _ => resource(db, req, &p, now, incarnation),
     }
 }
 fn revoke(db: &Connection, owner: &str, device: &str) -> Result<()> {
@@ -128,7 +135,13 @@ fn revoke(db: &Connection, owner: &str, device: &str) -> Result<()> {
 fn decode(data: &str) -> Result<Value> {
     serde_json::from_str(data).map_err(|_| Failure(500))
 }
-fn resource(db: &Connection, req: &Request<'_>, p: &auth::Principal) -> Result<Reply> {
+fn resource(
+    db: &Connection,
+    req: &Request<'_>,
+    p: &auth::Principal,
+    now: i64,
+    incarnation: Option<&str>,
+) -> Result<Reply> {
     let (kind, id) = resource_id(req.path)?;
     if kind == "devices" && req.method == "DELETE" {
         p.require("all")?;
@@ -157,51 +170,60 @@ fn resource(db: &Connection, req: &Request<'_>, p: &auth::Principal) -> Result<R
             Ok(ok(decode(&data)?))
         }
         "PUT" | "DELETE" if !matches!(kind, "jobs" | "cursors") => {
-            p.require("write")?;
-            if kind == "libraries" {
-                validate_library_write(db, req, &p.owner, id)?;
-            }
-            let (_, current_epoch, _) = crate::protocol::identity(db, p)?;
-            crate::feed::ensure(db, &p.owner, &current_epoch)?;
-            let bare = kind == "items"
-                && id.parse::<openpaper_core::ids::ItemId>().is_ok()
-                && req.method == "PUT"
-                && req.body == json!({"id":id})
-                && crate::feed::head(db, &p.owner, &current_epoch, kind, id)?.is_none();
-            if !bare {
-                crate::feed::barrier(db, &p.owner, &current_epoch)?;
-            }
-            crate::feed::freeze(db, &p.owner, &current_epoch, kind, id)?;
-            if req.method == "DELETE" {
-                change(db, req, &p.owner, kind, id)?;
-            }
-            let projection = crate::projection::open_direct(db, p, kind, id, false)?;
-            if req.method == "PUT" {
-                change(db, req, &p.owner, kind, id)?;
-            }
-            crate::feed::resource(
-                db,
-                &p.owner,
-                &current_epoch,
-                kind,
-                id,
-                req.method != "DELETE",
-            )?;
-            if let Some((item, epoch, library)) = projection {
-                crate::projection::direct(
-                    db,
-                    &p.owner,
-                    &epoch,
-                    library,
-                    item,
-                    req.method == "DELETE",
-                )?;
-            }
-            crate::protocol::account_capacity(db, &p.owner)?;
-            Ok(ok(json!({"id":id})))
+            write_resource(db, req, p, now, incarnation, kind, id)
         }
         _ => Err(Failure(405)),
     }
+}
+
+fn write_resource(
+    db: &Connection,
+    req: &Request<'_>,
+    p: &auth::Principal,
+    now: i64,
+    incarnation: Option<&str>,
+    kind: &str,
+    id: &str,
+) -> Result<Reply> {
+    p.require("write")?;
+    if kind == "libraries" {
+        validate_library_write(db, req, &p.owner, id)?;
+    }
+    let (_, current_epoch, _) = crate::protocol::identity(db, p)?;
+    if let Some(reply) = crate::lease::direct_fence(db, p, &current_epoch, now, incarnation)? {
+        return Ok(reply);
+    }
+    crate::feed::ensure(db, &p.owner, &current_epoch)?;
+    let bare = kind == "items"
+        && id.parse::<openpaper_core::ids::ItemId>().is_ok()
+        && req.method == "PUT"
+        && req.body == json!({"id":id})
+        && crate::feed::head(db, &p.owner, &current_epoch, kind, id)?.is_none();
+    if !bare {
+        crate::feed::barrier(db, &p.owner, &current_epoch)?;
+    }
+    crate::feed::freeze(db, &p.owner, &current_epoch, kind, id)?;
+    if req.method == "DELETE" {
+        change(db, req, &p.owner, kind, id)?;
+    }
+    let projection = crate::projection::open_direct(db, p, kind, id, false)?;
+    if req.method == "PUT" {
+        change(db, req, &p.owner, kind, id)?;
+    }
+    crate::feed::resource(
+        db,
+        &p.owner,
+        &current_epoch,
+        kind,
+        id,
+        req.method != "DELETE",
+    )?;
+    if let Some((item, epoch, library)) = projection {
+        crate::projection::direct(db, &p.owner, &epoch, library, item, req.method == "DELETE")?;
+    }
+    crate::protocol::account_capacity(db, &p.owner)?;
+    crate::lease::contact(db, p, &current_epoch, now)?;
+    Ok(ok(json!({"id":id})))
 }
 
 fn validate_library_write(db: &Connection, req: &Request<'_>, owner: &str, id: &str) -> Result<()> {
@@ -360,7 +382,7 @@ mod tests {
         db.execute("DELETE FROM devices WHERE owner='owner'", [])?;
         let tx = db.transaction()?;
         assert!(matches!(
-            route(&tx, &req, true, "", 1, prepared),
+            route(&tx, &req, true, "", 1, prepared, None),
             Err(Failure(401))
         ));
         assert_eq!(

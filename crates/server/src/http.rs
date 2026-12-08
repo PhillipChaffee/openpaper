@@ -117,6 +117,7 @@ async fn dispatch(
             &redirect,
             now,
             Some(&bytes),
+            header(&parts.headers, "openpaper-replica"),
         )
     })
     .await

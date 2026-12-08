@@ -75,7 +75,12 @@ pub(crate) fn prepare(body: &Value, original: Option<&[u8]>, v2: bool) -> Result
     })
 }
 
-pub(crate) fn mutate(db: &Connection, p: &Principal, prepared: &PreparedMutation) -> Result<Reply> {
+pub(crate) fn mutate(
+    db: &Connection,
+    p: &Principal,
+    prepared: &PreparedMutation,
+    now: i64,
+) -> Result<Reply> {
     let m = &prepared.envelope;
     let digest = &prepared.digest;
     let i = &m.identity;
@@ -91,24 +96,24 @@ pub(crate) fn mutate(db: &Connection, p: &Principal, prepared: &PreparedMutation
         return Ok(conflict("epoch_mismatch", json!({"current_epoch":epoch})));
     }
     let replica:Option<(String,u32)>=db.query_row("SELECT incarnation,sequence FROM mutation_replicas WHERE owner=?1 AND epoch=?2 AND device=?3",params![p.owner,epoch,p.device],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
-    let last = if let Some((incarnation, last)) = replica {
-        if incarnation != i.incarnation.to_string() {
-            return Ok(conflict("incarnation_mismatch", json!({})));
-        }
-        last
-    } else {
-        0
-    };
+    let (last, current_incarnation) = replica.map_or((0, true), |(incarnation, sequence)| {
+        (sequence, incarnation == i.incarnation.to_string())
+    });
     if i.sequence <= last {
         let prior:Option<(String,String)>=db.query_row("SELECT r.digest,c.record FROM mutation_receipts r JOIN mutation_changes c USING(owner,epoch,position) WHERE r.owner=?1 AND r.epoch=?2 AND r.device=?3 AND r.sequence=?4",params![p.owner,epoch,p.device,i.sequence],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
         return match prior {
             Some((old, record)) if &old == digest => {
                 let change: Value = serde_json::from_str(&record).map_err(|_| Failure(500))?;
+                crate::lease::contact(db, p, &epoch, now)?;
                 Ok(ok(change["outcome"].clone()))
             }
+            _ if !current_incarnation => Ok(conflict("incarnation_mismatch", json!({}))),
             Some(_) => Ok(conflict("changed_payload", json!({}))),
             None => Ok(conflict("receipt_compacted", json!({"watermark":last}))),
         };
+    }
+    if !current_incarnation {
+        return Ok(conflict("incarnation_mismatch", json!({})));
     }
     if i.sequence != last + 1 {
         return Ok(conflict(
@@ -119,6 +124,9 @@ pub(crate) fn mutate(db: &Connection, p: &Principal, prepared: &PreparedMutation
     let reused:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM mutation_changes WHERE owner=?1 AND epoch=?2 AND operation=?3)",params![p.owner,epoch,i.operation.to_string()],|r|r.get(0))?;
     if reused {
         return Ok(conflict("operation_reused", json!({})));
+    }
+    if crate::lease::expired(db, p, &epoch, now)? {
+        return Ok(crate::lease::recovery());
     }
     crate::projection::ensure(db, &p.owner, &epoch, i.destination.library)?;
     let position = crate::projection::position(db, &p.owner, &epoch)?;
@@ -142,6 +150,7 @@ pub(crate) fn mutate(db: &Connection, p: &Principal, prepared: &PreparedMutation
         "DELETE FROM mutation_receipts WHERE owner=?1 AND epoch=?2 AND device=?3 AND sequence<=?4",
         params![p.owner, epoch, p.device, i.sequence.saturating_sub(256)],
     )?;
+    crate::lease::contact(db, p, &epoch, now)?;
     account_capacity(db, &p.owner)?;
     Ok(ok(json!(applied.change.outcome)))
 }
@@ -164,7 +173,7 @@ fn conflict(error: &str, mut details: Value) -> Reply {
     }
 }
 
-pub(crate) fn pull(db: &Connection, p: &Principal, req: &Value) -> Result<Reply> {
+pub(crate) fn pull(db: &Connection, p: &Principal, req: &Value, now: i64) -> Result<Reply> {
     p.require("read")?;
     let (_, epoch, library) = identity(db, p)?;
     if req.get("epoch").and_then(Value::as_str) != Some(&epoch) {
@@ -238,6 +247,7 @@ pub(crate) fn pull(db: &Connection, p: &Principal, req: &Value) -> Result<Reply>
     }
     let token:String=db.query_row("INSERT INTO pull_cursors VALUES (?1,?2,?3,?4,?5) ON CONFLICT(owner,epoch,position,high_water) DO UPDATE SET position=excluded.position RETURNING token",params![p.owner,epoch,next,boundary,uuid::Uuid::new_v4().to_string()],|r|r.get(0))?;
     let batch:ChangeBatchV1=serde_json::from_value(json!({"version":"v1","library":library,"epoch":epoch,"cursor":token,"high_water":boundary,"changes":changes})).map_err(|_|Failure(500))?;
+    crate::lease::contact(db, p, &epoch, now)?;
     Ok(ok(json!(batch)))
 }
 
