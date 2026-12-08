@@ -6,7 +6,7 @@ const output = document.querySelector("output");
 const buttons = [...document.querySelectorAll("#page, form button")];
 const retry = document.querySelector("#retry");
 let staged;
-let savingToDesktop = false;
+let desktopDestination;
 const enableSave = (enabled) => {
   buttons.forEach((button) => {
     button.disabled = !enabled;
@@ -41,7 +41,7 @@ try {
     document.querySelector("#receipts").replaceChildren(history);
     const receipt = receipts.find((value) => value.capture === requested);
     output.textContent = receipt
-      ? (!savingToDesktop
+      ? (!desktopDestination
           ? "Saved in extension library "
           : "Saved in desktop library ") +
         receipt.destination.Local +
@@ -53,6 +53,13 @@ try {
     if (quotaBlocked)
       output.textContent +=
         " · Browser storage is full. Free device storage, then reopen Openpaper to retry the queued capture.";
+    if (requested && desktopDestination && !receipt)
+      throw new Error(
+        "Desktop library " +
+          desktopDestination +
+          " has no confirmed receipt. " +
+          pending.join(", "),
+      );
   };
   const recover = async () => {
     retry.disabled = true;
@@ -70,7 +77,7 @@ try {
   const offerRetry = (error) => {
     output.textContent =
       (staged
-        ? "Capture " + staged + " is queued. "
+        ? "Capture " + staged + " is queued for retry. "
         : "Library unavailable. ") +
       "Choose Retry to check saved receipts. " +
       String(error);
@@ -86,7 +93,7 @@ try {
       const picker = document.querySelector("#attachment");
       const file = picker.files[0];
       const desktop = document.querySelector("#desktop").value.trim();
-      savingToDesktop = Boolean(desktop);
+      desktopDestination = desktop;
       if (
         desktop &&
         !(await api.permissions.request({ permissions: ["nativeMessaging"] }))
