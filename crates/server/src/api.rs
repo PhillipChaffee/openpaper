@@ -373,7 +373,7 @@ mod tests {
         db.execute("DELETE FROM devices WHERE owner='owner'", [])?;
         let tx = db.transaction()?;
         assert!(matches!(
-            route(&tx, &req, true, "", 1, prepared),
+            route(&tx, &req, true, "", 1, prepared, None),
             Err(Failure(401))
         ));
         assert_eq!(
