@@ -6,7 +6,7 @@ use dom_query::NodeRef;
 fn role(tag: &str) -> Option<Role> {
     Some(match tag {
         "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => Role::Heading(tag.as_bytes()[1] - b'0'),
-        "div" | "section" => Role::Block,
+        "div" | "section" | "aside" => Role::Block,
         "p" => Role::Paragraph,
         "ul" | "ol" => Role::List(tag == "ol"),
         "li" => Role::Item,
@@ -23,28 +23,38 @@ fn role(tag: &str) -> Option<Role> {
 }
 
 impl Node {
+    /// Supplemental content cannot become the selected article root.
     pub(crate) fn excluded(node: NodeRef<'_>) -> bool {
+        node.node_name().as_deref() == Some("aside") || Self::excluded_from_projection(node)
+    }
+
+    fn excluded_from_projection(node: NodeRef<'_>) -> bool {
         let name = node.node_name();
         let tag = name.as_deref().unwrap_or("");
-        matches!(
-            tag,
-            "nav"
-                | "aside"
-                | "script"
-                | "style"
-                | "iframe"
-                | "template"
-                | "noscript"
-                | "object"
-                | "embed"
-                | "form"
-                | "input"
-                | "svg"
-                | "textarea"
-                | "button"
-                | "select"
-                | "head"
-        ) || node.attr("hidden").is_some()
+        let sidebar = tag == "aside"
+            && node
+                .attr("role")
+                .is_none_or(|roles| roles.split_ascii_whitespace().next() != Some("doc-footnote"));
+        sidebar
+            || matches!(
+                tag,
+                "nav"
+                    | "script"
+                    | "style"
+                    | "iframe"
+                    | "template"
+                    | "noscript"
+                    | "object"
+                    | "embed"
+                    | "form"
+                    | "input"
+                    | "svg"
+                    | "textarea"
+                    | "button"
+                    | "select"
+                    | "head"
+            )
+            || node.attr("hidden").is_some()
     }
 
     pub(crate) fn project(
@@ -88,7 +98,7 @@ impl Node {
             return Vec::new();
         };
         let tag = name.as_ref();
-        if Self::excluded(node) {
+        if Self::excluded_from_projection(node) {
             return Vec::new();
         }
         let target = |attribute| {
