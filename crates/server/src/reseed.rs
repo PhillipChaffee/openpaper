@@ -14,7 +14,7 @@ fn epoch(db: &Connection, p: &Principal, body: &Value) -> Result<String> {
     Ok(current)
 }
 
-pub(crate) fn page(db: &Connection, p: &Principal, body: &Value, now: i64) -> Result<Reply> {
+pub(super) fn page(db: &Connection, p: &Principal, body: &Value, now: i64) -> Result<Reply> {
     let epoch = epoch(db, p, body)?;
     if !lease::expired(db, p, &epoch, now)? {
         return Err(Failure(409));
@@ -62,7 +62,7 @@ struct Checkpoint {
     watermark: Option<u32>,
 }
 
-pub(crate) fn ack(db: &Connection, p: &Principal, body: &Value, now: i64) -> Result<Reply> {
+pub(super) fn ack(db: &Connection, p: &Principal, body: &Value, now: i64) -> Result<Reply> {
     let epoch = epoch(db, p, body)?;
     let checkpoint = db.query_row(
         "SELECT stream,position,incarnation,watermark FROM sync_reseeds
