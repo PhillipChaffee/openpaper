@@ -309,3 +309,39 @@ fn staging_and_publication_stay_in_the_opened_directory() -> Result<(), Box<dyn 
     }
     Ok(())
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn registered_file_check_requires_a_pinned_regular_database_with_matching_identity()
+-> Result<(), Box<dyn std::error::Error>> {
+    use openpaper_storage::{Store, StoreError};
+    use std::os::unix::fs::{MetadataExt, symlink};
+    let root = tempfile::tempdir()?;
+    let db = root.path().join("openpaper.sqlite");
+    let ordinary = Store::open(root.path())?;
+    let id = ordinary.identity()?;
+    let meta = db.metadata()?;
+    let file = [meta.dev(), meta.ino()];
+    assert!(matches!(
+        ordinary.verify_registered_file(file),
+        Err(StoreError::InvalidBlob)
+    ));
+    drop(ordinary);
+    let registered = Store::open_registered(root.path(), id)?;
+    registered.verify_registered_file(file)?;
+    assert!(matches!(
+        registered.verify_registered_file([file[0], file[1] ^ 1]),
+        Err(StoreError::InvalidBlob)
+    ));
+    let moved = root.path().join("renamed.sqlite");
+    std::fs::rename(&db, &moved)?;
+    assert!(
+        matches!(registered.verify_registered_file(file), Err(StoreError::File(err)) if err.kind() == std::io::ErrorKind::NotFound)
+    );
+    symlink(&moved, &db)?;
+    assert!(matches!(
+        registered.verify_registered_file(file),
+        Err(StoreError::InvalidBlob)
+    ));
+    Ok(())
+}
