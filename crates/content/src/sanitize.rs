@@ -32,9 +32,9 @@ impl Node {
         let name = node.node_name();
         let tag = name.as_deref().unwrap_or("");
         let sidebar = tag == "aside"
-            && !node
+            && node
                 .attr("role")
-                .is_some_and(|roles| roles.split_ascii_whitespace().next() == Some("doc-footnote"));
+                .is_none_or(|roles| roles.split_ascii_whitespace().next() != Some("doc-footnote"));
         sidebar
             || matches!(
                 tag,
