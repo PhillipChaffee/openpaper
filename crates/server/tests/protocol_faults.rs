@@ -633,3 +633,6 @@ mod sqlite_faults;
 
 #[path = "protocol_faults/receipt_overlay.rs"]
 mod receipt_overlay;
+
+#[path = "protocol_faults/stale_reseed.rs"]
+mod stale_reseed;
