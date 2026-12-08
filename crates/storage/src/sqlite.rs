@@ -16,6 +16,29 @@ use std::{
 
 type Job = Box<dyn FnOnce(&mut Connection) + Send>;
 
+fn open_connection(
+    path: &Path,
+    initialize: bool,
+    registered: Option<[u8; 16]>,
+) -> Result<Connection, StoreError> {
+    use rusqlite::OpenFlags;
+    let mut flags = OpenFlags::default() | OpenFlags::SQLITE_OPEN_NOFOLLOW;
+    if !initialize {
+        flags.remove(OpenFlags::SQLITE_OPEN_CREATE);
+    }
+    let mut db = Connection::open_with_flags(path, flags)?;
+    if !initialize {
+        let version: u32 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        if !(1..=3).contains(&version) {
+            return Err(StoreError::Unsupported);
+        }
+        db.prepare("SELECT capture,library,manifest,digest,receipt,state FROM captures LIMIT 0")?;
+        db.prepare("SELECT library,revision,command,receipt FROM commands LIMIT 0")?;
+    }
+    migrations::open(&mut db, registered)?;
+    Ok(db)
+}
+
 /// Handle to a native store's bounded database queue.
 #[derive(Clone, Debug)]
 pub struct Store {
@@ -68,36 +91,16 @@ impl Store {
         let (ready, initialized) = sync_channel(1);
         std::thread::Builder::new()
             .name("openpaper-db".into())
-            .spawn(move || {
-                let mut flags = rusqlite::OpenFlags::default() | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW;
-                if !initialize {
-                    flags.remove(rusqlite::OpenFlags::SQLITE_OPEN_CREATE);
+            .spawn(move || match open_connection(&db, initialize, registered) {
+                Ok(mut db) => {
+                    if ready.send(Ok(())).is_ok() {
+                        for job in queue {
+                            job(&mut db);
+                        }
+                    }
                 }
-                let connection = Connection::open_with_flags(db, flags)
-                .map_err(StoreError::from)
-                .and_then(|mut db| {
-                    if !initialize {
-                        let version: u32 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
-                        if !(1..=3).contains(&version) {
-                            return Err(StoreError::Unsupported);
-                        }
-                        db.prepare("SELECT capture,library,manifest,digest,receipt,state FROM captures LIMIT 0")?;
-                        db.prepare("SELECT library,revision,command,receipt FROM commands LIMIT 0")?;
-                    }
-                    migrations::open(&mut db, registered)?;
-                    Ok(db)
-                });
-                match connection {
-                    Ok(mut db) => {
-                        if ready.send(Ok(())).is_ok() {
-                            for job in queue {
-                                job(&mut db);
-                            }
-                        }
-                    }
-                    Err(error) => {
-                        let _ = ready.send(Err(error));
-                    }
+                Err(error) => {
+                    let _ = ready.send(Err(error));
                 }
             })?;
         initialized.recv().map_err(|_| StoreError::Worker)??;
