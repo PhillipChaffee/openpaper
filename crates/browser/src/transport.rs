@@ -76,6 +76,26 @@ impl CapturePlan {
         self.hash.to_string()
     }
 
+    /// Validate a named receiver acknowledgement against the original frozen request.
+    ///
+    /// # Errors
+    /// Rejects malformed frames, other message kinds and mismatched receipt identities.
+    pub fn verify_receipt(&self, bytes: &[u8]) -> Result<(), String> {
+        let WirePayload::Receipt(receipt) = WireMessage::decode(bytes)
+            .map_err(crate::error_text)?
+            .payload
+        else {
+            return Err("Expected capture receipt".into());
+        };
+        if receipt.capture != self.manifest.capture
+            || receipt.destination != self.manifest.destination
+            || receipt.payload_hash != self.hash
+        {
+            return Err("Desktop receipt does not match the frozen capture".into());
+        }
+        Ok(())
+    }
+
     /// The scoped capture key for durable retry lookup.
     #[must_use]
     pub fn capture(&self) -> String {

@@ -2,13 +2,17 @@
 <html lang="en">
   <meta charset="utf-8" />
   <title>Openpaper capture</title>
-  <h1>Extension library</h1>
+  <h1>Openpaper capture</h1>
   <button id="page" disabled>Save visible page text</button>
   <form>
     <label>Page URL <input type="url" required /></label
     ><button disabled>Save URL</button>
   </form>
   <label>Attach a file <input id="attachment" type="file" /></label>
+  <label
+    >Desktop library ID (leave blank for extension storage)
+    <input id="desktop" type="text"
+  /></label>
   <p>Only the top frame is captured. URL queries and fragments are omitted.</p>
   <button id="retry" hidden>Retry</button>
   <output aria-live="polite"></output>

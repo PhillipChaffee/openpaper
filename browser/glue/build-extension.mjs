@@ -16,6 +16,7 @@ for (const engine of ["chrome", "firefox"]) {
     "storage",
     "web",
     "extension-page",
+    "native",
     "extension-capture",
   ]) {
     const ts = await readFile(
@@ -35,7 +36,7 @@ for (const engine of ["chrome", "firefox"]) {
     manifest_version: 3,
     name: "Openpaper capture",
     version: "0.1.0",
-    permissions: ["activeTab", "scripting"],
+    permissions: ["activeTab", "scripting", "nativeMessaging"],
     action: { default_popup: "popup.html" },
     content_security_policy: {
       extension_pages:

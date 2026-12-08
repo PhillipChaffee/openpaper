@@ -6,6 +6,7 @@ const output = document.querySelector("output");
 const buttons = [...document.querySelectorAll("#page, form button")];
 const retry = document.querySelector("#retry");
 let staged;
+let savingToDesktop = false;
 const enableSave = (enabled) => {
   buttons.forEach((button) => {
     button.disabled = !enabled;
@@ -25,7 +26,7 @@ try {
     let quotaBlocked = false;
     const receipts = (
       await replay(db, (id, error) => {
-        pending.push(id);
+        pending.push(id + (error ? " (" + String(error) + ")" : ""));
         if (error?.name === "QuotaExceededError") quotaBlocked = true;
       })
     ).map(
@@ -40,7 +41,9 @@ try {
     document.querySelector("#receipts").replaceChildren(history);
     const receipt = receipts.find((value) => value.capture === requested);
     output.textContent = receipt
-      ? "Saved in extension library " +
+      ? (!savingToDesktop
+          ? "Saved in extension library "
+          : "Saved in desktop library ") +
         receipt.destination.Local +
         " · " +
         receipt.item
@@ -82,9 +85,14 @@ try {
     try {
       const picker = document.querySelector("#attachment");
       const file = picker.files[0];
+      const desktop = document.querySelector("#desktop").value.trim();
+      savingToDesktop = Boolean(desktop);
       const page = await collect();
       await withLibrary(async (db, library) => {
-        staged = await stagePage(db, library, { ...page, file });
+        staged = await stagePage(db, desktop ? { desktop } : library, {
+          ...page,
+          file,
+        });
         if (picker.files[0] === file) picker.value = "";
         output.textContent = "Queued in extension storage";
         await show(db, library, staged);

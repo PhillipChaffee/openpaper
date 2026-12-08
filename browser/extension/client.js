@@ -1,11 +1,14 @@
 import { openStore, readCheckpoint, commitRows } from "./storage.js";
 import { initializeStore } from "./web.js";
 
+import { sendNative } from "./native.js";
 import { resumePages } from "./extension-capture.js";
 
 export function replay(db, failed) {
   return navigator.locks.request("openpaper-extension-replay", () =>
-    resumePages(db, failed),
+    resumePages(db, failed, (draft) =>
+      sendNative(draft, api.runtime.connectNative("org.openpaper.capture")),
+    ),
   );
 }
 

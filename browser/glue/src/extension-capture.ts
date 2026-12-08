@@ -10,7 +10,8 @@ import { capture } from "./web";
 const queue = ["extension-outbox"];
 const chunkSize = 65536;
 const maxWireLength = 0xffff_ffff;
-type Draft = {
+export type Draft = {
+  native?: boolean;
   destination: { Local: string };
   begin: Uint8Array;
   item: string;
@@ -65,7 +66,7 @@ async function describe(blob: Blob): Promise<Wire["AttachmentDescriptor"]> {
  */
 export async function stagePage(
   db: IDBDatabase,
-  library: string,
+  library: string | { desktop: string },
   page: {
     url: string;
     text?: string;
@@ -82,7 +83,8 @@ export async function stagePage(
     throw new Error("Enter an HTTP or HTTPS URL without credentials.");
   url.hash = "";
   url.search = "";
-  const destination = { Local: library };
+  const native = typeof library !== "string";
+  const destination = { Local: native ? library.desktop : library };
   const id = "capture:" + crypto.randomUUID();
   const { text, file } = page;
   const selections = structuredClone(page.selections ?? []);
@@ -109,6 +111,7 @@ export async function stagePage(
   const plan = new CapturePlan(begin, JSON.stringify(destination));
   plan.free();
   const draft: Draft = {
+    native,
     begin,
     destination,
     blobs: file && attachment?.blob !== primary.blob ? [blob, file] : [blob],
@@ -121,20 +124,28 @@ export async function stagePage(
   return id;
 }
 
+type NativeSender = (draft: Draft) => Promise<Uint8Array>;
+
 /**
  * Publish one pending draft or recover its persisted acknowledgement.
  * @param db - Extension-owned database.
  * @param id - Capture key from the outbox.
+ * @param sender - Desktop receiver transport.
  * @returns Immutable named receipt bytes.
  */
-async function resumePage(db: IDBDatabase, id: string) {
+async function resumePage(db: IDBDatabase, id: string, sender?: NativeSender) {
   const scope = [...queue, id];
   const { generation, values } = await readCheckpoint(db, scope, ["pending"]);
   const pending = values[0] as Draft | Uint8Array;
   if (pending instanceof Uint8Array) {
     return pending;
   }
-  const intake = await capture(db, pending);
+  if (pending.native && !sender)
+    throw new Error("Desktop transport unavailable");
+  const intake =
+    pending.native && sender
+      ? { receipt: await sender(pending) }
+      : await capture(db, pending);
   if (!intake.receipt) throw new Error("Local library receipt missing");
   await commitRows(db, scope, {
     expected: generation,
@@ -147,11 +158,13 @@ async function resumePage(db: IDBDatabase, id: string) {
  * Replay staged captures against the destination recorded before publication.
  * @param db - Extension-owned database.
  * @param failed - Reports a request that remains pending for a later retry.
+ * @param sender - Named receiver transport for desktop captures.
  * @returns The named receipts available after replay.
  */
 export async function resumePages(
   db: IDBDatabase,
   failed?: (id: string, error: unknown) => void,
+  sender?: NativeSender,
 ) {
   const keys = await new Promise<IDBValidKey[]>((resolve, reject) => {
     const transaction = db.transaction("rows");
@@ -174,7 +187,7 @@ export async function resumePages(
     )
       continue;
     try {
-      receipts.push(await resumePage(db, key[1]));
+      receipts.push(await resumePage(db, key[1], sender));
     } catch (error) {
       failed?.(key[1], error);
     }
