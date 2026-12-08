@@ -14,7 +14,8 @@ fn epoch(db: &Connection, p: &Principal, body: &Value) -> Result<String> {
     Ok(current)
 }
 
-pub(super) fn page(db: &Connection, p: &Principal, body: &Value, now: i64) -> Result<Reply> {
+/// Issues the next owner-checked page in a fixed recovery session.
+pub fn page(db: &Connection, p: &Principal, body: &Value, now: i64) -> Result<Reply> {
     let epoch = epoch(db, p, body)?;
     if !lease::expired(db, p, &epoch, now)? {
         return Err(Failure(409));
@@ -62,7 +63,8 @@ struct Checkpoint {
     watermark: Option<u32>,
 }
 
-pub(super) fn ack(db: &Connection, p: &Principal, body: &Value, now: i64) -> Result<Reply> {
+/// Atomically advances the incarnation for a completed, current baseline.
+pub fn ack(db: &Connection, p: &Principal, body: &Value, now: i64) -> Result<Reply> {
     let epoch = epoch(db, p, body)?;
     let checkpoint = db.query_row(
         "SELECT stream,position,incarnation,watermark FROM sync_reseeds
