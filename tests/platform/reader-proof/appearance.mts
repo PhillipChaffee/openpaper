@@ -49,5 +49,26 @@ try {
   await page.reload();
   await open();
   assert.equal(await article.evaluate(el => el.scrollTop), 0);
-  console.log(JSON.stringify({ original, restoredQuote: await mark.textContent(), changedRevisionTop: 0 }));
+  await page.setViewportSize({ width: 750, height: 420 });
+  await size.click();
+  await article.evaluate(el => { el.scrollTop = el.scrollHeight - el.clientHeight - 32; });
+  const tailKey = await page.waitForFunction(() => Object.keys(localStorage).find(k => k.includes("#replacement")));
+  const tailAnchor = () => page.evaluate(k => Number(localStorage.getItem(k)), tailKey);
+  const tail = await tailAnchor();
+  const before = await article.evaluate(el => el.scrollTop);
+  assert.ok(tail > Number(original) && before > 0);
+  async function resizeHeight(height) {
+    await page.setViewportSize({ width: 750, height });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  }
+  await resizeHeight(1100);
+  assert.ok(await article.evaluate(el => el.scrollTop) < before, "the taller viewport must clamp the physical scroll position");
+  assert.equal(await tailAnchor(), tail, "height clamp replaced the saved scalar");
+  await page.reload();
+  await open();
+  await resizeHeight(420);
+  assert.equal(await tailAnchor(), tail);
+  // The reopened line resumes at its top, within one normal line of the former pixel offset.
+  assert.ok(Math.abs(await article.evaluate(el => el.scrollTop) - before) < 28);
+  console.log(JSON.stringify({ original, restoredQuote: await mark.textContent(), changedRevisionTop: 0, tail, before, restored: await article.evaluate(el => el.scrollTop) }));
 } finally { await browser.close(); }

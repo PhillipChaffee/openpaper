@@ -35,6 +35,8 @@ export function bindReadingPosition(article, button, key, revision, scalars, sta
   let anchor = 0;
   let top = 0;
   let width = article.clientWidth;
+  let height = article.clientHeight;
+  const layoutChanged = () => article.clientWidth !== width || article.clientHeight !== height;
   const read = (name) => {
     try { return localStorage.getItem(name); }
     catch { status.textContent = "Reading preferences are unavailable."; return null; }
@@ -57,9 +59,10 @@ export function bindReadingPosition(article, button, key, revision, scalars, sta
     }
     top = article.scrollTop;
     width = article.clientWidth;
+    height = article.clientHeight;
   }
   function checkpoint() {
-    if (article.clientWidth !== width) { restore(); return; }
+    if (layoutChanged()) { restore(); return; }
     if (!article.isConnected || article.scrollTop === top || !scalars.length) return;
     const edge = article.getBoundingClientRect().top + article.clientTop;
     let low = 0, high = scalars.length - 1;
@@ -82,7 +85,7 @@ export function bindReadingPosition(article, button, key, revision, scalars, sta
     restore();
   };
   const layout = new ResizeObserver(() => {
-    if (article.clientWidth !== width) restore();
+    if (layoutChanged()) restore();
   });
   layout.observe(article);
   article.addEventListener("scroll", checkpoint);
