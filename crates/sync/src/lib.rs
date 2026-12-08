@@ -1,4 +1,7 @@
 //! Pure decisions for an ordered library operation.
+mod reseed;
+pub use reseed::{QuarantinedIntent, RecoveryPlan, RecoveryReason, reconcile};
+
 use openpaper_core::{
     ids::{OperationId, PayloadHash},
     library::{LibraryCommand, LibraryState},
