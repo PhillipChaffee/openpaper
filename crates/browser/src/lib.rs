@@ -14,3 +14,6 @@ use wasm_bindgen_test as _;
 
 mod source_digest;
 pub use source_digest::SourceDigest;
+
+mod replica;
+pub use replica::{confirmed_items, valid_replica};

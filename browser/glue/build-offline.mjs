@@ -32,15 +32,17 @@ const modules = [
   "storage.js",
   "web.js",
   "account-picker.js",
+  "account-actions.js",
   "openpaper_browser.js",
   "openpaper_browser_bg.wasm",
 ];
-for (const name of modules.slice(3))
+for (const name of modules.slice(4))
   await cp(new URL("target/browser-store/" + name, root), new URL(name, app));
-for (const name of ["storage", "web", "account-picker"]) {
+for (const name of ["storage", "web", "account-picker", "account-actions"]) {
   const text = stripTypeScriptTypes(
     await readFile(new URL("src/" + name + ".ts", import.meta.url), "utf8"),
   )
+    .replace('"./account-actions"', '"./account-actions.js"')
     .replace('"./web"', '"./web.js"')
     .replace('"./storage"', '"./storage.js"')
     .replace(
@@ -54,12 +56,12 @@ await writeFile(
   index,
   (await readFile(index, "utf8")).replace(
     "</body>",
-    '<aside><button id="keep-storage">Keep offline data</button> <output id="storage-status">Browser eviction or data removal can delete local-only work.</output> <label>Saved account and library <select id="saved-account" disabled><option value="">Choose a saved account</option></select></label> <output id="replica-status" aria-live="polite"></output> <span>Server transport unconfigured.</span></aside><script type="module" src="./offline.js"></script>\n</body>',
+    '<aside><button id="keep-storage">Keep offline data</button> <output id="storage-status">Browser eviction or data removal can delete local-only work.</output> <label>Saved account and library <select id="saved-account" disabled><option value="">Choose a saved account</option></select></label> <h2>Confirmed library items</h2><pre id="replica-items" aria-label="First 256 confirmed items"></pre><button id="replica-create" disabled>Create folder</button> <output id="replica-status" aria-live="polite"></output> <span>Server transport unconfigured.</span></aside><script type="module" src="./offline.js"></script>\n</body>',
   ),
 );
 await writeFile(
   new URL("offline.js", app),
-  'import {bootOffline} from "./web.js"; import {mountAccountPicker} from "./account-picker.js"; const db = await bootOffline(); await mountAccountPicker(db, {picker: document.querySelector("#saved-account"), status: document.querySelector("#replica-status")});\n',
+  'import {bootOffline} from "./web.js"; import {mountAccountPicker} from "./account-picker.js"; const db = await bootOffline(); await mountAccountPicker(db, {picker: document.querySelector("#saved-account"), status: document.querySelector("#replica-status"), items: document.querySelector("#replica-items"), create: document.querySelector("#replica-create")});\n',
 );
 const digest = (data) => createHash("sha256").update(data).digest("base64");
 const assets = await Promise.all(

@@ -1,6 +1,11 @@
 /// <reference lib="dom" />
 
-import { commitRows, openStore, readCheckpoint } from "./storage";
+import {
+  commitRows,
+  openStore,
+  readCheckpoint,
+  storageCapability,
+} from "./storage";
 import initializeStore, {
   CapturePlan,
   prepare_edit,
@@ -8,7 +13,7 @@ import initializeStore, {
 } from "../../../target/browser-store/openpaper_browser";
 import type { Wire } from "./generated/wire";
 
-export { initializeStore };
+export { initializeStore, storageCapability };
 
 type Mutation = Wire["MutationEnvelopeV1"];
 type Binding = {
@@ -59,6 +64,7 @@ export async function selectReplica(
     destination: { server, account, library },
   } = selection;
   const {
+    generation,
     values: [saved, pending],
   } = await readCheckpoint(
     db,
@@ -79,8 +85,16 @@ export async function selectReplica(
   const {
     values: [state, cursor],
   } = await readCheckpoint(db, confirmedScope(binding), ["state", "cursor"]);
-  return { binding, pending, state, cursor };
+  return { binding, pending, state, cursor, generation };
 }
+
+type EditRequest = {
+  library: string;
+  binding: Binding | null;
+  command: Mutation["command"];
+  identity: Mutation["identity"] | null;
+  expectedGeneration?: number;
+};
 
 /**
  * Apply a command against the caller-selected library and replica binding.
@@ -90,24 +104,20 @@ export async function selectReplica(
  * @param request.binding - Replica configuration at the selected checkpoint.
  * @param request.command - Validated library operation.
  * @param request.identity - Connected operation identity when bound.
+ * @param request.expectedGeneration - Prior selected checkpoint for UI actions.
  * @returns Persisted revision and retry status.
  */
-export async function applyEdit(
-  db: IDBDatabase,
-  request: {
-    library: string;
-    binding: Binding | null;
-    command: Mutation["command"];
-    identity: Mutation["identity"] | null;
-  },
-) {
-  const { library, binding, command, identity } = structuredClone(request);
+export async function applyEdit(db: IDBDatabase, request: EditRequest) {
+  const { library, binding, command, identity, expectedGeneration } =
+    structuredClone(request);
   const scope = ["library", library];
   const receiptKey = "receipt/" + (identity?.operation ?? "");
   const { generation, values } = await readCheckpoint(db, scope, [
     "state",
     receiptKey,
   ]);
+  if (expectedGeneration !== undefined && expectedGeneration !== generation)
+    throw new Error("Selected replica changed; select it again.");
   const state = values[0] as Image | undefined;
   const prior = values[1] as Image | undefined;
   const edit = prepare_edit(
@@ -149,23 +159,6 @@ export async function applyEdit(
   } finally {
     edit.free();
   }
-}
-
-/**
- * Request persistent storage and describe local-only data retention.
- * @param manager - Browser storage capability interface.
- * @returns Retention message and persistence grant.
- */
-export async function storageCapability(
-  manager: Partial<Pick<StorageManager, "persist">>,
-) {
-  const persistent = (await manager.persist?.()) ?? false;
-  return {
-    persistent,
-    message: persistent
-      ? "Persistent storage granted. Removing browser data deletes local-only work."
-      : "Browser eviction or data removal can delete local-only work.",
-  };
 }
 
 /**

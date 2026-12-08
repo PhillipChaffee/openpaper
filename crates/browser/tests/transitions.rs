@@ -1,5 +1,5 @@
 //! Native and browser fixtures for the durable store boundary.
-use openpaper_browser::{CapturePlan, prepare_edit, prepare_page};
+use openpaper_browser::{CapturePlan, confirmed_items, prepare_edit, prepare_page, valid_replica};
 use serde_json::{Value, json};
 use std::error::Error;
 
@@ -154,6 +154,26 @@ fn confirmed_state_is_separate_and_cursor_is_from_frame() -> Result {
     .to_string();
     let applied = prepare_page(&bind, 0, 0, &[], frame_bytes.as_bytes())?;
     assert_eq!(applied.cursor, page["cursor"]);
+    let local = page["library"].as_str().ok_or("local")?;
+    assert!(valid_replica(local, &bind));
+    assert!(!valid_replica("broken", &bind));
+    assert!(!valid_replica(local, "{"));
+    assert!(!valid_replica(local, r#"{"remote":{}}"#));
+    let item = mutation["command"]["item"].as_str().ok_or("item")?;
+    assert_eq!(
+        confirmed_items(&bind, applied.revision, applied.position, &applied.state)?,
+        [item]
+    );
+    assert!(
+        confirmed_items(
+            &bind,
+            applied.revision,
+            applied.position + 1,
+            &applied.state
+        )
+        .is_err()
+    );
+    assert!(confirmed_items("{}", 1, 1, &applied.state).is_err());
     let mut empty: Value = serde_json::from_str(&frame_bytes)?;
     empty["payload"]["Changes"]["changes"] = json!([]);
     let mut advanced: Value = serde_json::from_str(&bind)?;

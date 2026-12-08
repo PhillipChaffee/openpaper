@@ -209,60 +209,86 @@ export async function run(engine, expect) {
       }
     }, edit);
     assert.deepEqual(saved, ["1", "1"]);
-    const accounts = await page.evaluate(async (mutation) => {
-      const { openStore } = await import("./storage.js");
-      const { applyEdit } = await import("./web.js");
-      const db = await openStore("openpaper", () => {});
-      try {
-        const replicas = [];
-        for (const n of ["2", "3"]) {
-          const uuid = n.repeat(8) + "-2222-4222-8222-" + n.repeat(12);
-          const local = "library:" + uuid;
-          const remote = {
-            ...mutation.identity.destination,
-            account: "account:" + uuid,
-          };
-          const identity = {
-            ...mutation.identity,
-            destination: remote,
-            operation: "operation:" + uuid,
-          };
-          const binding = {
-            local,
-            remote,
-            device: identity.device,
-            epoch: identity.epoch,
-            incarnation: identity.incarnation,
-            last_sequence: 0,
-          };
-          await applyEdit(db, {
-            library: local,
-            binding,
-            identity,
-            command: mutation.command,
-          });
-          replicas.push({
-            local,
-            account: remote.account,
-            operation: identity.operation,
-          });
+    const confirmed = (await source("tests/fixtures/wire/valid.ndjson"))
+      .trim()
+      .split("\n")
+      .map(JSON.parse)
+      .find((frame) => frame.payload.Changes?.changes[0].effect);
+    const accounts = await page.evaluate(
+      async ({ mutation, confirmed }) => {
+        const { openStore, commitRows } = await import("./storage.js");
+        const { applyPage } = await import("./web.js");
+        const db = await openStore("openpaper", () => {});
+        try {
+          const replicas = [];
+          for (const n of ["2", "3"]) {
+            const uuid = n.repeat(8) + "-2222-4222-8222-" + n.repeat(12);
+            const local = "library:" + uuid;
+            const remote = {
+              ...mutation.identity.destination,
+              account: "account:" + uuid,
+            };
+            const { epoch, device, incarnation } = mutation.identity;
+            const binding = {
+              local,
+              remote,
+              device,
+              epoch,
+              incarnation,
+              last_sequence: 0,
+            };
+            await commitRows(db, ["library", local], {
+              expected: 0,
+              rows: [["binding", JSON.stringify(binding)]],
+            });
+            const frame = structuredClone(confirmed);
+            const item = "item:" + uuid;
+            frame.payload.Changes.changes[0].effect.item = item;
+            await applyPage(db, {
+              binding,
+              expectedCursor: null,
+              frame: new TextEncoder().encode(JSON.stringify(frame)),
+            });
+            replicas.push({ local, account: remote.account, item });
+          }
+          await commitRows(
+            db,
+            ["library", "library:11111111-1111-4111-8111-111111111111"],
+            { expected: 0, rows: [["binding", "{"]] },
+          );
+          await commitRows(
+            db,
+            ["library", "library:44444444-4444-4444-8444-444444444444"],
+            { expected: 0, rows: [["binding", '{"remote":{}}']] },
+          );
+          return replicas;
+        } finally {
+          db.close();
         }
-        return replicas;
-      } finally {
-        db.close();
-      }
-    }, edit);
+      },
+      { mutation: edit, confirmed },
+    );
     await page.reload();
     const picker = page.getByRole("combobox", {
       name: "Saved account and library",
     });
-    await expect(picker).toBeEnabled();
-    for (const selected of [accounts[0], accounts[1], accounts[0]]) {
-      await picker.selectOption(selected.local);
-      await expect(page.locator("#replica-status")).toHaveText(
-        "Pending edit " + selected.operation + " for " + selected.account + ".",
-      );
-    }
+    const status = page.locator("#replica-status");
+    const contents = page.locator("#replica-items");
+    await expect(picker.locator("option")).toHaveCount(3);
+    const [a, b] = accounts;
+    await picker.selectOption(a.local);
+    await expect(contents).toHaveText(a.item);
+    await page.getByRole("button", { name: "Create folder" }).click();
+    await expect(status).toContainText("Pending edit operation:");
+    const original = await status.textContent();
+    assert.ok(original.endsWith(a.account + "."));
+    await picker.selectOption(b.local);
+    await expect(contents).toHaveText(b.item);
+    await expect(status).toHaveText("No pending edits for " + b.account + ".");
+    await page.reload();
+    await picker.selectOption(a.local);
+    await expect(contents).toHaveText(a.item);
+    await expect(status).toHaveText(original);
     await context.setOffline(false);
     const sibling = await context.newPage();
     await sibling.goto(origin + "/sibling/");
