@@ -16,11 +16,36 @@ use std::{
 
 type Job = Box<dyn FnOnce(&mut Connection) + Send>;
 
+fn open_connection(
+    path: &Path,
+    initialize: bool,
+    registered: Option<[u8; 16]>,
+) -> Result<Connection, StoreError> {
+    use rusqlite::OpenFlags;
+    let mut flags = OpenFlags::default() | OpenFlags::SQLITE_OPEN_NOFOLLOW;
+    if !initialize {
+        flags.remove(OpenFlags::SQLITE_OPEN_CREATE);
+    }
+    let mut db = Connection::open_with_flags(path, flags)?;
+    if !initialize {
+        let version: u32 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        if !(1..=3).contains(&version) {
+            return Err(StoreError::Unsupported);
+        }
+        db.prepare("SELECT capture,library,manifest,digest,receipt,state FROM captures LIMIT 0")?;
+        db.prepare("SELECT library,revision,command,receipt FROM commands LIMIT 0")?;
+    }
+    migrations::open(&mut db, registered)?;
+    Ok(db)
+}
+
 /// Handle to a native store's bounded database queue.
 #[derive(Clone, Debug)]
 pub struct Store {
     pub(crate) root: PathBuf,
     jobs: SyncSender<Job>,
+    pub(crate) blob_directory: std::sync::Arc<crate::BlobDirectory>,
+    registered: Option<[u8; 16]>,
 }
 
 impl Store {
@@ -29,7 +54,7 @@ impl Store {
     /// # Errors
     /// Returns filesystem, migration or worker initialization failures.
     pub fn open(root: &Path) -> Result<Self, StoreError> {
-        Self::open_database(root, true)
+        Self::open_database(root, true, None)
     }
 
     /// Opens a previously initialized Openpaper database without creating a replacement.
@@ -37,50 +62,59 @@ impl Store {
     /// # Errors
     /// Rejects missing files, uninitialized or foreign schemas, and ordinary store failures.
     pub fn open_existing(root: &Path) -> Result<Self, StoreError> {
-        Self::open_database(root, false)
+        Self::open_database(root, false, None)
     }
 
-    fn open_database(root: &Path, initialize: bool) -> Result<Self, StoreError> {
+    /// Opens the database bound to a receiver registration and pins its blob directory on Linux.
+    ///
+    /// # Errors
+    /// Rejects unavailable descriptor paths and a different or missing stored identity.
+    /// Registered blob operations require Linux descriptor-backed directory access.
+    pub fn open_registered(root: &Path, identity: [u8; 16]) -> Result<Self, StoreError> {
+        Self::open_database(root, false, Some(identity))
+    }
+
+    /// Returns the immutable identity from this handle's SQLite connection.
+    ///
+    /// # Errors
+    /// Returns an error for a missing or malformed identity or a failed database query.
+    pub fn identity(&self) -> Result<[u8; 16], StoreError> {
+        self.query(|db| migrations::identity(db))
+    }
+
+    fn open_database(
+        root: &Path,
+        initialize: bool,
+        registered: Option<[u8; 16]>,
+    ) -> Result<Self, StoreError> {
         let root = root.canonicalize()?;
+        let blob_directory =
+            std::sync::Arc::new(crate::BlobDirectory::open(&root, registered.is_some())?);
         let db = root.join("openpaper.sqlite");
         let (jobs, queue) = sync_channel::<Job>(16);
         let (ready, initialized) = sync_channel(1);
         std::thread::Builder::new()
             .name("openpaper-db".into())
-            .spawn(move || {
-                let mut flags = rusqlite::OpenFlags::default() | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW;
-                if !initialize {
-                    flags.remove(rusqlite::OpenFlags::SQLITE_OPEN_CREATE);
+            .spawn(move || match open_connection(&db, initialize, registered) {
+                Ok(mut db) => {
+                    if ready.send(Ok(())).is_ok() {
+                        for job in queue {
+                            job(&mut db);
+                        }
+                    }
                 }
-                let connection = Connection::open_with_flags(db, flags)
-                .map_err(StoreError::from)
-                .and_then(|mut db| {
-                    if !initialize {
-                        let version: u32 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
-                        if !(1..=3).contains(&version) {
-                            return Err(StoreError::Unsupported);
-                        }
-                        db.prepare("SELECT capture,library,manifest,digest,receipt,state FROM captures LIMIT 0")?;
-                        db.prepare("SELECT library,revision,command,receipt FROM commands LIMIT 0")?;
-                    }
-                    migrations::open(&mut db)?;
-                    Ok(db)
-                });
-                match connection {
-                    Ok(mut db) => {
-                        if ready.send(Ok(())).is_ok() {
-                            for job in queue {
-                                job(&mut db);
-                            }
-                        }
-                    }
-                    Err(error) => {
-                        let _ = ready.send(Err(error));
-                    }
+                Err(error) => {
+                    let _ = ready.send(Err(error));
                 }
             })?;
         initialized.recv().map_err(|_| StoreError::Worker)??;
-        Ok(Self { root, jobs })
+        blob_directory.verify_binding(&root)?;
+        Ok(Self {
+            root,
+            jobs,
+            blob_directory,
+            registered,
+        })
     }
 
     pub(crate) fn query<T: Send + 'static>(
@@ -94,6 +128,21 @@ impl Store {
             }))
             .map_err(|_| StoreError::Worker)?;
         result.recv().map_err(|_| StoreError::Worker)?
+    }
+
+    fn capture_query<T: Send + 'static>(
+        &self,
+        job: impl FnOnce(&Connection) -> Result<T, StoreError> + Send + 'static,
+    ) -> Result<T, StoreError> {
+        let registered = self.registered;
+        self.query(move |db| {
+            if registered.is_none() {
+                return job(db);
+            }
+            let tx = db.transaction()?;
+            migrations::verify_identity(&tx, registered)?;
+            job(&tx)
+        })
     }
 
     /// Reads the active journal mode, synchronization level and foreign-key setting.
@@ -467,7 +516,7 @@ impl Store {
         if envelope.destination != destination {
             return Err(ContractError::ForeignLibrary.into());
         }
-        let existing = self.query({
+        let existing = self.capture_query({
             let envelope = envelope.clone();
             let raw = raw.clone();
             let incoming = identity.clone();
@@ -509,9 +558,11 @@ impl Store {
             destination,
         };
         let receipt_json = serde_json::to_vec(&receipt)?;
+        let registered = self.registered;
         self.query(move |db| {
             let edit = Prepared::new(db, library, &LibraryCommand::Add { item }, identity);
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            migrations::verify_identity(&tx, registered)?;
             if let Some(saved) = previous_capture(
                 &tx,
                 &envelope,
@@ -812,7 +863,7 @@ impl Store {
         capture: CaptureId,
         blob: openpaper_core::ids::BlobId,
     ) -> Result<std::fs::File, StoreError> {
-        let length = self.query(move |db| {
+        let length = self.capture_query(move |db| {
             Ok(db
                 .query_row(
                     "SELECT b.length FROM capture_blobs b JOIN captures c ON c.capture=b.capture
@@ -830,7 +881,7 @@ impl Store {
             blob,
             length,
         }
-        .open(&self.root)
+        .open(self)
     }
 
     /// Reads the next durable outbox frames in local authoring order for this replica.
@@ -896,7 +947,7 @@ impl Store {
         library: LibraryId,
         capture: CaptureId,
     ) -> Result<Option<(CaptureRecord, Manifest)>, StoreError> {
-        let saved = self.query(move |db| {
+        let saved = self.capture_query(move |db| {
             Ok(db.query_row(
                 "SELECT manifest,digest,receipt,state,local_bindings FROM captures WHERE library=?1 AND capture=?2",
                 params![library.to_string(),capture.to_string()],

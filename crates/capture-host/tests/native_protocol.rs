@@ -8,7 +8,13 @@ fn gui_closed_receiver_returns_the_original_durable_receipt() -> std::io::Result
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/platform/native-capture/linux.py");
     let template = tempfile::tempdir()?;
     drop(openpaper_storage::Store::open(template.path()).map_err(std::io::Error::other)?);
+    let second = tempfile::tempdir()?;
+    drop(openpaper_storage::Store::open(second.path()).map_err(std::io::Error::other)?);
     let status = Command::new("python3")
+        .env(
+            "OPENPAPER_TEST_SECOND_DATABASE",
+            second.path().join("openpaper.sqlite"),
+        )
         .arg(script)
         .env(
             "OPENPAPER_TEST_DATABASE",
@@ -80,12 +86,13 @@ fn local_session_rejects_connected_receipts_in_same_database()
         "item:550e8400-e29b-41d4-a716-446655440002".parse()?,
         Some(identity),
     )?;
+    let store_id = store.identity()?;
     drop(store);
     let binary = directory.path().join("host");
     fs::copy(env!("CARGO_BIN_EXE_openpaper-capture-host"), &binary)?;
     let origin = "chrome-extension://abcdefghijklmnopabcdefghijklmnop/";
     let db_file = fs::metadata(directory.path().join("openpaper.sqlite"))?;
-    let settings = serde_json::json!({"database_id":[db_file.dev(),db_file.ino()],"browser":"chrome","store":directory.path(),"caller":origin,"library":local,"manifest":directory.path().join("manifest.json")});
+    let settings = serde_json::json!({"store_id":store_id,"database_id":[db_file.dev(),db_file.ino()],"browser":"chrome","store":directory.path(),"caller":origin,"library":local,"manifest":directory.path().join("manifest.json")});
     fs::write(
         directory.path().join("registration.json"),
         serde_json::to_vec(&settings)?,
@@ -133,5 +140,172 @@ fn existing_only_open_preserves_absent_and_uninitialized_databases() -> std::io:
     assert!(Store::open_existing(directory.path()).is_err());
     assert_eq!(db.metadata()?.len(), 0);
     assert!(!directory.path().join("openpaper.sqlite-wal").exists());
+    Ok(())
+}
+
+#[test]
+fn concurrent_store_migrations_persist_one_independent_identity()
+-> Result<(), Box<dyn std::error::Error>> {
+    use openpaper_storage::Store;
+    use std::{sync::Barrier, thread};
+    let directory = tempfile::tempdir()?;
+    let barrier = Barrier::new(2);
+    let open = || {
+        barrier.wait();
+        Store::open(directory.path())?.identity()
+    };
+    let first = thread::scope(|scope| {
+        let other = scope.spawn(open);
+        let identity = open()?;
+        let concurrent = other.join().map_err(|_| "store worker panicked")??;
+        assert_eq!(concurrent, identity);
+        Ok::<_, Box<dyn std::error::Error>>(identity)
+    })?;
+    assert_eq!(
+        Store::open_registered(directory.path(), first)?.identity()?,
+        first
+    );
+    let second = tempfile::tempdir()?;
+    assert_ne!(Store::open(second.path())?.identity()?, first);
+    assert!(Store::open_registered(second.path(), first).is_err());
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn exchanged_store_directory_cannot_receive_staged_bytes_or_a_receipt()
+-> Result<(), Box<dyn std::error::Error>> {
+    use openpaper_capture_host::receiver::{Receiver, Reply};
+    use openpaper_core::wire::{CaptureMessageV1, Destination, WireMessage, WirePayload};
+    use openpaper_storage::Store;
+    use std::fs;
+
+    let directory = tempfile::tempdir()?;
+    let registered = directory.path().join("registered");
+    let other = directory.path().join("other");
+    let detached = directory.path().join("detached");
+    fs::create_dir(&registered)?;
+    fs::create_dir(&other)?;
+    let identity = Store::open(&registered)?.identity()?;
+    let replacement = Store::open(&other)?;
+    assert_ne!(identity, replacement.identity()?);
+    let store = Store::open_registered(&registered, identity)?;
+    let (mut port, manifest, library) = {
+        let begin = include_str!("../../../tests/fixtures/wire/valid.ndjson")
+            .lines()
+            .find(|line| line.contains("\"Begin\""))
+            .ok_or("missing Begin")?;
+        let WirePayload::Capture(CaptureMessageV1::Begin(manifest)) =
+            WireMessage::decode(begin.as_bytes())?.payload
+        else {
+            return Err("invalid fixture".into());
+        };
+        let Destination::Local(library) = manifest.destination else {
+            return Err("wrong destination".into());
+        };
+        let mut receiver = Receiver::new(&store, library);
+        assert!(matches!(
+            receiver.receive(begin.as_bytes())?,
+            Reply::Pending
+        ));
+        let chunk = serde_json::json!({"version":"v1","payload":{"Capture":{"Chunk":{"capture":manifest.capture,"blob":manifest.payload.blob,"index":0,"bytes":[97,98,99]}}}});
+        assert!(matches!(
+            receiver.receive(&serde_json::to_vec(&chunk)?)?,
+            Reply::Pending
+        ));
+        (receiver, manifest, library)
+    };
+    // The launcher's identity checks have finished; Commit now enters staging.
+    fs::rename(&registered, &detached)?;
+    fs::rename(&other, &registered)?;
+    let commit =
+        serde_json::json!({"version":"v1","payload":{"Capture":{"Commit":manifest.capture}}});
+    let result = port.receive(&serde_json::to_vec(&commit)?);
+    assert!(!registered.join(manifest.payload.blob.to_string()).exists());
+    assert!(replacement.capture(library, manifest.capture)?.is_none());
+    assert!(result.is_err());
+    drop(port);
+    drop(store);
+    drop(replacement);
+    let reopened = Store::open_existing(&registered)?;
+    assert!(reopened.capture(library, manifest.capture)?.is_none());
+    assert!(!registered.join(manifest.payload.blob.to_string()).exists());
+    assert!(
+        Store::open(&detached)?
+            .capture(library, manifest.capture)?
+            .is_none()
+    );
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn staging_and_publication_stay_in_the_opened_directory() -> Result<(), Box<dyn std::error::Error>>
+{
+    use openpaper_core::wire::{CaptureMessageV1, Destination, WireMessage, WirePayload};
+    use openpaper_storage::Store;
+    use std::{
+        fs,
+        io::{self, Read},
+    };
+
+    struct Source<F> {
+        bytes: &'static [u8],
+        before_read: Option<F>,
+    }
+    impl<F: FnOnce() -> io::Result<()>> Read for Source<F> {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            if let Some(action) = self.before_read.take() {
+                action()?;
+            }
+            self.bytes.read(buffer)
+        }
+    }
+
+    let begin = include_str!("../../../tests/fixtures/wire/valid.ndjson")
+        .lines()
+        .find(|line| line.contains("\"Begin\""))
+        .ok_or("missing Begin")?;
+    let WirePayload::Capture(CaptureMessageV1::Begin(manifest)) =
+        WireMessage::decode(begin.as_bytes())?.payload
+    else {
+        return Err("invalid fixture".into());
+    };
+    let Destination::Local(library) = manifest.destination else {
+        return Err("wrong destination".into());
+    };
+    for swap_before_staging in [true, false] {
+        let temporary = tempfile::tempdir()?;
+        let root = temporary.path().join("registered");
+        let detached = temporary.path().join("detached");
+        let other = temporary.path().join("replacement");
+        fs::create_dir(&root)?;
+        fs::create_dir(&other)?;
+        let identity = Store::open(&root)?.identity()?;
+        let store = Store::open_registered(&root, identity)?;
+        let swap = || -> io::Result<()> {
+            fs::rename(&root, &detached)?;
+            fs::rename(&other, &root)
+        };
+        if swap_before_staging {
+            swap()?;
+        }
+        let input = Source {
+            bytes: b"abc",
+            before_read: Some(|| -> io::Result<()> {
+                if !swap_before_staging {
+                    swap()?;
+                }
+                assert!(fs::read_dir(&root)?.next().is_none());
+                Ok(())
+            }),
+        };
+        store.stage_blob(library, &manifest.payload, input)?;
+        assert_eq!(
+            fs::read(detached.join(manifest.payload.blob.to_string()))?,
+            b"abc"
+        );
+        assert!(fs::read_dir(&root)?.next().is_none());
+    }
     Ok(())
 }

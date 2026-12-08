@@ -292,7 +292,7 @@ fn interrupted_migration_never_advances_a_partial_schema() -> Result<(), Box<dyn
     use rusqlite::hooks::{AuthContext, Authorization};
     use std::sync::atomic::{AtomicUsize, Ordering};
     assert!(matches!(
-        migrations::open(&mut Connection::open_in_memory()?),
+        migrations::open(&mut Connection::open_in_memory()?, None),
         Err(StoreError::Unsupported)
     ));
     let root = tempfile::tempdir()?;
@@ -307,7 +307,7 @@ fn interrupted_migration_never_advances_a_partial_schema() -> Result<(), Box<dyn
                 Authorization::Allow
             }
         }))?;
-        let result = migrations::open(&mut db);
+        let result = migrations::open(&mut db, None);
         db.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
         let version: u32 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
         if result.is_ok() {

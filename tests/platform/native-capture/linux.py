@@ -22,8 +22,8 @@ BEGIN = next(line for line in (ROOT / "tests/fixtures/wire/valid.ndjson").read_b
 MANIFEST = json.loads(BEGIN)["payload"]["Capture"]["Begin"]
 
 
-def clone_database(path):
-    source = Path(os.environ["OPENPAPER_TEST_DATABASE"]).as_uri() + "?mode=ro"
+def clone_database(path, template_path=None):
+    source = Path(template_path or os.environ["OPENPAPER_TEST_DATABASE"]).as_uri() + "?mode=ro"
     with closing(sqlite3.connect(source, uri=True)) as template, closing(sqlite3.connect(path)) as copy:
         template.backup(copy)
 
@@ -49,6 +49,82 @@ def simultaneous_commit(ports, capture):
 
 
 class LinuxReceiver(unittest.TestCase):
+    def test_legacy_store_enrollment_is_atomic_and_shared(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = root / "legacy"
+            store.mkdir()
+            database = store / "openpaper.sqlite"
+            clone_database(database)
+            with closing(sqlite3.connect(database)) as db:
+                db.execute("drop table if exists store_identity")
+                db.execute("create trigger store_identity_no_update before update on captures "
+                           "begin select 1; end")
+                db.commit()
+            def install(browser):
+                home = root / browser
+                home.mkdir(exist_ok=True)
+                extension = "abcdefghijklmnopabcdefghijklmnop" if browser == "chrome" else "capture@example.test"
+                env = {**os.environ, "HOME": str(home), "XDG_CONFIG_HOME": str(home)}
+                args = [sys.executable, str(INSTALL), "install", "--binary", str(BINARY),
+                        "--browser", browser, "--extension", extension,
+                        "--library", MANIFEST["destination"]["Local"], "--store", str(store)]
+                return subprocess.run(args, env=env, capture_output=True, check=False)
+            self.assertNotEqual(install("chrome").returncode, 0)
+            with closing(sqlite3.connect(database)) as db:
+                self.assertIsNone(db.execute("select name from sqlite_schema where name='store_identity'").fetchone())
+                db.execute("drop trigger store_identity_no_update")
+                db.commit()
+            self.assertFalse((root / "chrome/Openpaper/native-host/chrome/registration.json").exists())
+            browsers = ["firefox", "chrome"]
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                for result in pool.map(install, browsers):
+                    self.assertEqual(result.returncode, 0, result.stderr)
+            with closing(sqlite3.connect(database)) as db:
+                identity, = db.execute("select identity from store_identity").fetchone()
+                self.assertEqual(len(identity), 16)
+                for sql in ("update store_identity set identity=randomblob(16)",
+                            "delete from store_identity", "replace into store_identity values (1,randomblob(16))"):
+                    with self.assertRaises(sqlite3.IntegrityError):
+                        db.execute(sql)
+                self.assertEqual(db.execute("select identity from store_identity").fetchone(), (identity,))
+            for browser in browsers:
+                path = root / browser / "Openpaper/native-host" / browser / "registration.json"
+                self.assertEqual(bytes(json.loads(path.read_bytes())["store_id"]), identity)
+
+    def test_replacing_database_in_place_rejects_new_and_open_ports(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stores = [root / "registered", root / "other"]
+            extension = "capture@example.test"
+            for index, store in enumerate(stores):
+                store.mkdir()
+                clone_database(store / "openpaper.sqlite",
+                               os.environ.get("OPENPAPER_TEST_SECOND_DATABASE") if index else None)
+                env = {**os.environ, "HOME": str(store), "XDG_CONFIG_HOME": str(store)}
+                install = [sys.executable, str(INSTALL), "--browser", "firefox", "--extension", extension,
+                           "--library", MANIFEST["destination"]["Local"], "--store", str(store),
+                           "install", "--binary", str(BINARY)]
+                subprocess.run(install, env=env, check=True)
+            original = stores[0] / "openpaper.sqlite"
+            other = stores[1] / "openpaper.sqlite"
+            manifest = stores[0] / ".mozilla/native-messaging-hosts/org.openpaper.capture.json"
+            launcher = [json.loads(manifest.read_bytes())["path"], str(manifest), extension]
+            with subprocess.Popen(launcher, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as live:
+                self.assertEqual(send(live, BEGIN)["status"], "pending")
+                inode = original.stat().st_ino
+                clone_database(original, other)
+                self.assertEqual(inode, original.stat().st_ino)
+                result = subprocess.run(launcher, input=b"", capture_output=True, check=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(result.stdout)
+                frame = request("Status", MANIFEST["capture"])
+                stdout, _ = live.communicate(struct.pack("=I", len(frame)) + frame, timeout=8)
+                self.assertNotEqual(live.returncode, 0)
+                self.assertFalse(stdout)
+            with closing(sqlite3.connect(original)) as db:
+                self.assertEqual(db.execute("select count(*) from captures").fetchone(), (0,))
+
     def test_missing_or_relocated_destination_is_never_created(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

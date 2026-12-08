@@ -3,6 +3,14 @@ mod blobs;
 mod manifest;
 mod sqlite;
 
+/// The Linux registration keeps its capture directory open across filename changes.
+#[derive(Debug)]
+struct BlobDirectory {
+    path: Option<std::path::PathBuf>,
+    #[cfg(target_os = "linux")]
+    pinned: Option<std::fs::File>,
+}
+
 #[derive(Clone)]
 struct Manifest {
     envelope: openpaper_core::wire::CaptureEnvelopeV1,

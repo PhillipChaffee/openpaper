@@ -135,7 +135,7 @@ impl Publication for PublicationFiles<'_> {
         if source.owner != owner || BlobId::of(&prepared.original().bytes) != source.blob {
             return Err(StoreError::InvalidBlob);
         }
-        source.verify(&store.root)?;
+        source.verify(store)?;
         if manifest.kind != AcquisitionKind::UrlRequest
             && (source.blob != manifest.payload.blob
                 || prepared.original().mime != manifest.payload.mime.as_ref())
@@ -280,7 +280,7 @@ fn verify_asset(
     if !bound || proof.owner != owner {
         return Err(StoreError::InvalidBlob);
     }
-    proof.verify(&store.root)?;
+    proof.verify(store)?;
     Ok(Some((proof.blob, proof.length)))
 }
 
@@ -390,7 +390,7 @@ impl Store {
                 blob,
                 length,
             }
-            .open(&self.root)
+            .open(self)
         };
         let source = file(source, length)?;
         let (semantic_tree, metadata, flags, source_map, mime, provenance, observed_url) =

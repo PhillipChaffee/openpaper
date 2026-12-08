@@ -32,6 +32,7 @@ struct Registration {
     manifest: PathBuf,
     store: PathBuf,
     database_id: [u64; 2],
+    store_id: [u8; 16],
     library: LibraryId,
 }
 
@@ -106,12 +107,22 @@ fn run() -> io::Result<()> {
         return Err(io::Error::other("unregistered caller"));
     }
     registration.verify_database()?;
-    let store = Store::open_existing(&registration.store).map_err(io::Error::other)?;
+    let store = Store::open_registered(&registration.store, registration.store_id)
+        .map_err(io::Error::other)?;
+    store
+        .verify_registered_file(registration.database_id)
+        .map_err(io::Error::other)?;
     let mut receiver = Receiver::new(&store, registration.library);
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
     while let Some(body) = framing::read_frame(&mut input)? {
         registration.verify_database()?;
+        store
+            .verify_registered_file(registration.database_id)
+            .map_err(io::Error::other)?;
+        if store.identity().map_err(io::Error::other)? != registration.store_id {
+            return Err(io::Error::other("registered store identity changed"));
+        }
         framing::write_frame(&mut output, &response(receiver.receive(&body))?)?;
     }
     Ok(())
