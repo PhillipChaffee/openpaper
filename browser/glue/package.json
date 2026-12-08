@@ -19,7 +19,11 @@
     "test:web-offline": "node web-offline.mjs",
     "pretest:web-offline": "npm run build:offline",
     "build:offline": "node build-offline.mjs",
-    "prebuild:offline": "node ../../tests/platform/web-offline/build.mjs"
+    "prebuild:offline": "node ../../tests/platform/web-offline/build.mjs",
+    "prebuild:extension": "node ../../tests/platform/web-offline/build.mjs",
+    "build:extension": "node build-extension.mjs",
+    "test:extension-capture": "vitest run --coverage && node build-extension.mjs && node ../../tests/platform/extension-capture/browser.mjs",
+    "pretest:extension-capture": "node ../../tests/contracts/build-wire.mjs && node ../../tests/contracts/build-wire.mjs search && node ../../tests/platform/web-offline/build.mjs"
   },
   "engines": {
     "node": ">=22"
