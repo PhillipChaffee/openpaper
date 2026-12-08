@@ -94,6 +94,34 @@ pub(crate) fn ensure(db: &Connection, owner: &str, epoch: &str) -> Result<()> {
     Ok(())
 }
 
+// A fresh replica may start at any generation, but subsequent generations must be consecutive.
+// Only trim a prefix, and keep the final deletion in it to clear the old item and its fields.
+// Non-Add typed edits can observe the exact item set or order, so preserve their deletion boundaries.
+fn compact_deletions(db: &Connection, owner: &str) -> Result<()> {
+    db.execute(
+        "WITH history AS (
+            SELECT e.epoch,e.position,e.kind,e.id,e.action, sum(CASE
+                WHEN e.action <> 'typed' THEN 0
+                WHEN NOT coalesce(json_valid(m.record),0) THEN 1
+                WHEN json_type(m.record,'$.effect') = 'null'
+                  OR json_extract(m.record,'$.effect.command') = 'Add' THEN 0
+                ELSE 1 END) OVER (PARTITION BY e.epoch ORDER BY e.position) AS phase
+            FROM resource_events e LEFT JOIN mutation_changes m
+              ON (m.owner,m.epoch,m.position) = (e.owner,e.epoch,e.typed_position)
+            WHERE e.owner=?1
+        ), deletions AS (
+            SELECT epoch,position,phase,
+              min(phase) OVER (PARTITION BY epoch,kind,id) AS first_phase,
+              max(position) OVER (PARTITION BY epoch,kind,id,phase) AS last_position
+            FROM history WHERE action='delete'
+        )
+        DELETE FROM resource_events WHERE owner=?1 AND (epoch,position) IN
+          (SELECT epoch,position FROM deletions WHERE phase=first_phase AND position<last_position)",
+        [owner],
+    )?;
+    Ok(())
+}
+
 /// Starts a fresh recoverable baseline if historical documents exceed the remaining capacity.
 pub(crate) fn bound_history(db: &Connection, owner: &str, available: i64) -> Result<()> {
     let archives: i64 = db.query_row(
@@ -109,6 +137,7 @@ pub(crate) fn bound_history(db: &Connection, owner: &str, available: i64) -> Res
         "DELETE FROM resource_events WHERE owner=?1 AND body IS NOT NULL",
         [owner],
     )?;
+    compact_deletions(db, owner)?;
     db.execute("INSERT INTO resource_positions SELECT epoch,position,row_number() OVER(PARTITION BY epoch ORDER BY position) FROM resource_events WHERE owner=?1",[owner])?;
     db.execute(
         "UPDATE resource_events SET position=-position WHERE owner=?1",

@@ -243,3 +243,6 @@ fn expired_device_can_retrieve_original_receipt_without_reactivating_writes()
     );
     Ok(())
 }
+
+#[path = "graveyard.rs"]
+mod graveyard;
