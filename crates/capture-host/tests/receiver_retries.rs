@@ -21,7 +21,7 @@ fn send(receiver: &mut Receiver<'_>, message: &Value) -> Result<Reply, StoreErro
     receiver.receive(message.to_string().as_bytes())
 }
 
-fn request(op: &str, value: Value) -> Value {
+fn request(op: &str, value: &Value) -> Value {
     json!({"version":"v1","payload":{"Capture":{op:value}}})
 }
 
@@ -38,11 +38,11 @@ fn a_partial_transfer_accepts_exact_chunk_retries_and_preserves_the_original_beg
     let chunk = |index: u32, bytes: &[u8]| {
         request(
             "Chunk",
-            json!({"capture":ID,"blob":blob,"index":index,"bytes":bytes}),
+            &json!({"capture":ID,"blob":blob,"index":index,"bytes":bytes}),
         )
     };
-    let status = request("Status", json!(ID));
-    let commit = request("Commit", json!(ID));
+    let status = request("Status", &json!(ID));
+    let commit = request("Commit", &json!(ID));
     assert!(matches!(send(&mut receiver, &status)?, Reply::Unknown));
     assert!(matches!(
         send(&mut receiver, &chunk(0, b"ab")),
@@ -136,9 +136,9 @@ fn attachment_policy_rejects_unusable_primary_and_commits_duplicate_empty_assets
     begin["payload"]["Capture"]["Begin"]["attachments"] = json!([asset, missing]);
     assert!(matches!(send(&mut receiver, &begin)?, Reply::Pending));
     assert!(matches!(
-        send(&mut receiver, &request("Commit", json!(ID)))?,
+        send(&mut receiver, &request("Commit", &json!(ID)))?,
         Reply::Committed(_)
     ));
-    assert!(dir.path().join(EMPTY).metadata()?.len() == 0);
+    assert_eq!(dir.path().join(EMPTY).metadata()?.len(), 0);
     Ok(())
 }

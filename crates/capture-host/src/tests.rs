@@ -19,11 +19,11 @@ fn firefox_checks_manifest_argument_and_exact_addon_id() -> Result<(), Box<dyn E
     let addon = OsString::from(&registration.caller);
     let args = [manifest.clone(), addon.clone()];
     assert!(registration.accepts(&args));
-    assert!(!registration.accepts(&[manifest.clone()]));
+    assert!(!registration.accepts(std::slice::from_ref(&manifest)));
     assert!(!registration.accepts(&[addon.clone(), manifest.clone()]));
     assert!(!registration.accepts(&[manifest.clone(), OsString::from("other@openpaper")]));
     registration.caller.clear();
-    assert!(!registration.accepts(&[manifest.clone(), OsString::new()]));
+    assert!(!registration.accepts(&[manifest, OsString::new()]));
     registration.caller = "capture@openpaper".to_owned();
     registration.store = "relative-store".into();
     assert!(!registration.accepts(&args));
