@@ -1,5 +1,6 @@
 import { api, openLibrary, replay } from "./client.js";
 import { readActivePage } from "./extension-page.js";
+import { readRow } from "./storage.js";
 import { stagePage } from "./extension-capture.js";
 
 const output = document.querySelector("output");
@@ -23,9 +24,11 @@ try {
   };
   const show = async (db, library, requested) => {
     const pending = [];
+    const failedIds = [];
     let quotaBlocked = false;
     const receipts = (
       await replay(db, (id, error) => {
+        failedIds.push(id);
         pending.push(id + (error ? " (" + String(error) + ")" : ""));
         if (error?.name === "QuotaExceededError") quotaBlocked = true;
       })
@@ -53,6 +56,26 @@ try {
     if (quotaBlocked)
       output.textContent +=
         " · Browser storage is full. Free device storage, then reopen Openpaper to retry the queued capture.";
+    const desktops = [];
+    for (const id of failedIds) {
+      const draft = await readRow(db, ["extension-outbox", id], "pending");
+      if (draft?.native)
+        desktops.push({ id, library: draft.destination.Local });
+    }
+    if (desktops.length) {
+      const active =
+        desktops.find((draft) => draft.id === requested) ?? desktops[0];
+      staged = active.id;
+      desktopDestination = active.library;
+      throw new Error(
+        "Unconfirmed desktop captures: " +
+          desktops
+            .map((draft) => draft.id + " in " + draft.library)
+            .join(", ") +
+          ". " +
+          pending.join(", "),
+      );
+    }
     if (requested && desktopDestination && !receipt)
       throw new Error(
         "Desktop library " +

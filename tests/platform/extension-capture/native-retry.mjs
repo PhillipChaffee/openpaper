@@ -60,7 +60,10 @@ export async function verifyNativeRetry(page) {
                     trace.begins.push(op.Begin.capture);
                     trace.destinations.push(op.Begin.destination.Local);
                   }
-                  if (op.Chunk && drop) {
+                  if (
+                    op.Chunk &&
+                    (drop || op.Chunk.capture === window.blocked)
+                  ) {
                     trace.chunkStops++;
                     port.onDisconnect.emit();
                     return;
@@ -120,6 +123,20 @@ export async function verifyNativeRetry(page) {
     const id = await fresh.evaluate(() => window.trace.begins[0]);
     assert.ok((await status.textContent()).includes(id));
     assert.ok((await status.textContent()).includes(library));
+    await fresh.reload();
+    await fresh.waitForFunction(
+      () =>
+        window.trace.chunkStops === 1 &&
+        document.querySelector("output").textContent,
+    );
+    assert.equal(
+      await retry.isVisible(),
+      true,
+      "reopened popup must restore Retry during a persistent host outage",
+    );
+    assert.equal(await save.isDisabled(), true);
+    assert.ok((await status.textContent()).includes(id));
+    assert.ok((await status.textContent()).includes(library));
     await desktop.fill("library:22222222-2222-4222-8222-222222222222");
     await address.fill("https://example.org/replacement");
     await fresh.locator("form").evaluate((form) => form.requestSubmit());
@@ -144,10 +161,93 @@ export async function verifyNativeRetry(page) {
     assert.deepEqual(trace.begins, [id, id, id]);
     assert.deepEqual(trace.destinations, [library, library, library]);
     assert.deepEqual(trace.commits, [id]);
-    assert.equal(trace.grants, 1);
+    assert.equal(trace.grants, 0);
     assert.equal(await fresh.locator("#receipts li").count(), 1);
     assert.equal(await retry.isVisible(), false);
     assert.equal(await save.isEnabled(), true);
+    const secondLibrary = "library:22222222-2222-4222-8222-222222222222";
+    const ids = await fresh.evaluate(
+      async ([one, two]) => {
+        const { openLibrary } = await import("./client.js");
+        const { stagePage } = await import("./extension-capture.js");
+        const { db } = await openLibrary();
+        try {
+          return [
+            await stagePage(
+              db,
+              { desktop: one },
+              { url: "https://example.org/first" },
+            ),
+            await stagePage(
+              db,
+              { desktop: two },
+              { url: "https://example.org/second" },
+            ),
+          ];
+        } finally {
+          db.close();
+        }
+      },
+      [library, secondLibrary],
+    );
+    await fresh.reload();
+    await fresh.waitForFunction(
+      () =>
+        window.trace.chunkStops === 2 &&
+        !document.querySelector("#retry").hidden,
+    );
+    for (const value of [...ids, library, secondLibrary])
+      assert.ok((await status.textContent()).includes(value));
+    await fresh.evaluate((id) => {
+      window.drop = false;
+      window.blocked = id;
+    }, ids[1]);
+    await retry.click();
+    await fresh.waitForFunction(
+      () =>
+        window.trace.commits.length === 1 &&
+        !document.querySelector("#retry").disabled,
+    );
+    assert.equal(await retry.isVisible(), true);
+    assert.equal(await save.isDisabled(), true);
+    assert.ok((await status.textContent()).includes(ids[1]));
+    assert.ok((await status.textContent()).includes(secondLibrary));
+    await fresh.evaluate(() => {
+      window.blocked = undefined;
+    });
+    await retry.click();
+    await fresh.waitForFunction(
+      () =>
+        window.trace.commits.length === 2 &&
+        !document.querySelector("#page").disabled,
+    );
+    assert.deepEqual(await fresh.evaluate(() => window.trace.commits), ids);
+    const records = await fresh.evaluate(async () => {
+      const { openLibrary, replay } = await import("./client.js");
+      const { db } = await openLibrary();
+      try {
+        return (await replay(db)).map(
+          (bytes) =>
+            JSON.parse(new TextDecoder().decode(bytes)).payload.Receipt,
+        );
+      } finally {
+        db.close();
+      }
+    });
+    assert.equal(records.length, 3);
+    assert.equal(new Set(records.map((r) => r.item)).size, 3);
+    for (const [capture, destination] of [
+      [id, library],
+      [ids[0], library],
+      [ids[1], secondLibrary],
+    ]) {
+      assert.deepEqual(
+        records
+          .filter((r) => r.capture === capture)
+          .map((r) => r.destination.Local),
+        [destination],
+      );
+    }
   } finally {
     await ctx.close();
   }
