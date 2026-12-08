@@ -1,6 +1,6 @@
 //! Authentication factors, public-client exchanges and revocable grants.
 use crate::{Failure, Reply, Request, Result, field, ok};
-use argon2::Argon2;
+use argon2::{Algorithm, Argon2, Params, Version};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use rusqlite::{Connection, OptionalExtension as _, params};
 use serde_json::json;
@@ -25,7 +25,9 @@ pub(crate) fn password(body: &serde_json::Value) -> Result<(String, String)> {
 }
 fn derive(password: &str, salt: &str) -> Result<[u8; 32]> {
     let mut result = [0; 32];
-    Argon2::default()
+    // Stored verifiers have no parameter header. Keep the original Argon2id v19 format.
+    let params = Params::new(19 * 1024, 2, 1, Some(result.len())).map_err(|_| Failure(500))?;
+    Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
         .hash_password_into(password.as_bytes(), salt.as_bytes(), &mut result)
         .map_err(|_| Failure(500))?;
     Ok(result)
