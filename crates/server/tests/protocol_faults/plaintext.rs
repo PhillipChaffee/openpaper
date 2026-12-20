@@ -82,7 +82,8 @@ fn second_device(db: &mut Connection, item: &str) -> Result<(), Box<dyn Error>> 
     assert_eq!(events[0]["action"], "put");
     assert_eq!(events[0]["id"], item);
     assert_eq!(events[1]["action"], "typed");
-    assert_eq!(events[1]["record"]["effect"]["Add"]["item"], item);
+    assert_eq!(events[1]["record"]["effect"]["command"], "Add");
+    assert_eq!(events[1]["record"]["effect"]["item"], item);
     let get = request(
         db,
         "GET",

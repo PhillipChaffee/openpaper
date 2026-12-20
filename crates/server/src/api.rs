@@ -176,7 +176,7 @@ fn resource(
     }
 }
 
-fn write_resource(
+pub(crate) fn write_resource(
     db: &Connection,
     req: &Request<'_>,
     p: &auth::Principal,
