@@ -22,8 +22,8 @@ fn begin() -> Result<Value, Box<dyn Error>> {
     Ok(frame)
 }
 
-fn receive(db: &mut Connection, frame: &[u8], body: &[u8]) -> Reply {
-    let req = Request {
+const fn metadata() -> Request<'static> {
+    Request {
         method: "POST",
         path: "/v1/captures",
         credential: TOKEN,
@@ -33,8 +33,134 @@ fn receive(db: &mut Connection, frame: &[u8], body: &[u8]) -> Reply {
         peer: "test",
         version: "1",
         schema: "1",
-    };
-    openpaper_server::receive_plaintext(db, &req, &format!("incarnation:{ID}"), frame, body)
+    }
+}
+
+fn receive(db: &mut Connection, frame: &[u8], body: &[u8]) -> Reply {
+    openpaper_server::receive_plaintext(db, &metadata(), &format!("incarnation:{ID}"), frame, body)
+}
+
+#[test]
+fn incompatible_or_unbound_requests_leave_no_state() -> Result<(), Box<dyn Error>> {
+    let mut db = Connection::open_in_memory()?;
+    let mutations = fixture(&db)?;
+    let before = protocol_rows(&db)?;
+    let frame = serde_json::to_vec(&begin()?)?;
+    let epoch = format!("incarnation:{ID}");
+    for (req, status) in [
+        (
+            Request {
+                version: "2",
+                ..metadata()
+            },
+            426,
+        ),
+        (
+            Request {
+                method: "GET",
+                ..metadata()
+            },
+            400,
+        ),
+        (
+            Request {
+                path: "/v1/items",
+                ..metadata()
+            },
+            400,
+        ),
+        (
+            Request {
+                body: json!({}),
+                ..metadata()
+            },
+            400,
+        ),
+    ] {
+        assert_eq!(
+            openpaper_server::receive_plaintext(&mut db, &req, &epoch, &frame, BODY).status,
+            status
+        );
+    }
+    assert_eq!(
+        receive(&mut db, &serde_json::to_vec(&mutations[0])?, BODY).status,
+        400
+    );
+    let mut bad = begin()?;
+    bad["payload"]["Capture"]["Begin"]["destination"] = json!({"Local":format!("library:{ID}")});
+    assert_eq!(
+        receive(&mut db, &serde_json::to_vec(&bad)?, BODY).status,
+        400
+    );
+    for key in ["server", "account", "library"] {
+        let mut wrong = begin()?;
+        wrong["payload"]["Capture"]["Begin"]["destination"]["Connected"][key] =
+            json!(format!("{key}:550e8400-e29b-41d4-a716-446655440001"));
+        assert_eq!(
+            receive(&mut db, &serde_json::to_vec(&wrong)?, BODY).status,
+            403
+        );
+    }
+    assert_eq!(protocol_rows(&db)?, before);
+    Ok(())
+}
+
+#[test]
+fn checks_utf8_digest_type_and_stored_size_before_publication() -> Result<(), Box<dyn Error>> {
+    let mut db = Connection::open_in_memory()?;
+    fixture(&db)?;
+    let before = protocol_rows(&db)?;
+    let mut frame = begin()?;
+    frame["payload"]["Capture"]["Begin"]["payload"]["mime"] = json!("text/html");
+    assert_eq!(
+        receive(&mut db, &serde_json::to_vec(&frame)?, BODY).status,
+        415
+    );
+    let mut changed = BODY.to_vec();
+    changed[0] = b'x';
+    assert_eq!(
+        receive(&mut db, &serde_json::to_vec(&begin()?)?, &changed).status,
+        422
+    );
+    for (bytes, status) in [
+        (vec![0xff], 422),
+        (vec![b'x'; 256 * 1024 + 1], 413),
+        (vec![b'"'; 140 * 1024], 413),
+    ] {
+        let mut frame = begin()?;
+        let descriptor = &mut frame["payload"]["Capture"]["Begin"]["payload"];
+        descriptor["blob"] = json!(BlobId::of(&bytes));
+        descriptor["length"] = json!(bytes.len());
+        assert_eq!(
+            receive(&mut db, &serde_json::to_vec(&frame)?, &bytes).status,
+            status
+        );
+    }
+    assert_eq!(protocol_rows(&db)?, before);
+    Ok(())
+}
+
+#[test]
+fn replay_after_delete_returns_receipt_without_recreating_item() -> Result<(), Box<dyn Error>> {
+    let mut db = Connection::open_in_memory()?;
+    fixture(&db)?;
+    let frame = serde_json::to_vec(&begin()?)?;
+    let saved = receive(&mut db, &frame, BODY);
+    let receipt = &saved.body["payload"]["Receipt"];
+    let item = receipt["item"].as_str().ok_or("missing item")?;
+    let path = format!("/v1/items/{item}");
+    assert_eq!(
+        request(&mut db, "DELETE", &path, &Value::Null, TOKEN).status,
+        200
+    );
+    let before = protocol_rows(&db)?;
+    assert_eq!(receive(&mut db, &frame, BODY).body, saved.body);
+    assert_eq!(protocol_rows(&db)?, before);
+    assert_eq!(
+        request(&mut db, "GET", &path, &Value::Null, TOKEN).status,
+        404
+    );
+    Ok(())
 }
 
 #[test]
