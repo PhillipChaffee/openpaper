@@ -689,3 +689,6 @@ mod stale_reseed;
 
 #[path = "protocol_faults/reseed_ack.rs"]
 mod reseed_ack;
+
+#[path = "protocol_faults/plaintext.rs"]
+mod plaintext;

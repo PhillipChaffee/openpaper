@@ -1,0 +1,130 @@
+//! Connected plaintext capture and exact replay at the SQLite boundary.
+use super::*;
+use openpaper_core::ids::{BlobId, PayloadHash};
+
+const BODY: &[u8] = "Clay kiln\n雪 😀".as_bytes();
+
+fn begin() -> Result<Value, Box<dyn Error>> {
+    let line = include_str!("../../../../tests/fixtures/wire/valid.ndjson")
+        .lines()
+        .find(|line| line.contains("\"Begin\""))
+        .ok_or("no Begin")?;
+    let mut frame: Value = serde_json::from_str(line)?;
+    let capture = &mut frame["payload"]["Capture"]["Begin"];
+    capture["destination"] = json!({"Connected":{
+        "server":format!("server:{ID}"), "account":format!("account:{ID}"),
+        "library":format!("library:{ID}")
+    }});
+    capture["kind"] = json!("BrowserSnapshot");
+    capture["selections"] = json!([]);
+    capture["payload"]["blob"] = json!(BlobId::of(BODY));
+    capture["payload"]["length"] = json!(BODY.len());
+    Ok(frame)
+}
+
+fn receive(db: &mut Connection, frame: &[u8], body: &[u8]) -> Reply {
+    let req = Request {
+        method: "POST",
+        path: "/v1/captures",
+        credential: TOKEN,
+        cookie: false,
+        csrf: "",
+        body: Value::Null,
+        peer: "test",
+        version: "1",
+        schema: "1",
+    };
+    openpaper_server::receive_plaintext(db, &req, &format!("incarnation:{ID}"), frame, body)
+}
+
+#[test]
+fn lost_acknowledgement_replays_one_publication() -> Result<(), Box<dyn Error>> {
+    let file = tempfile::NamedTempFile::new()?;
+    let mut db = Connection::open(file.path())?;
+    fixture(&db)?;
+    let frame = serde_json::to_vec(&begin()?)?;
+    let accepted = receive(&mut db, &frame, BODY);
+    assert_eq!(accepted.status, 200);
+    drop(db);
+    let mut db = Connection::open(file.path())?;
+    initialize(&db)?;
+    let retry = receive(&mut db, &frame, BODY);
+    assert_eq!(retry.status, 200);
+    assert_eq!(retry.body, accepted.body);
+    let receipt = &retry.body["payload"]["Receipt"];
+    assert_eq!(receipt["payload_hash"], json!(PayloadHash::of(&frame)));
+    assert_eq!(receipt["capture"], format!("capture:{ID}"));
+    let item = receipt["item"].as_str().ok_or("missing item")?;
+    second_device(&mut db, item)?;
+    db.execute("DELETE FROM accounts", [])?;
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM capture_receipts", [], |r| r
+            .get::<_, u32>(0))?,
+        0
+    );
+    Ok(())
+}
+
+fn second_device(db: &mut Connection, item: &str) -> Result<(), Box<dyn Error>> {
+    let owner = format!("account:{ID}");
+    let other = "device:550e8400-e29b-41d4-a716-446655440001";
+    let reader = "synthetic-second-device";
+    db.execute("INSERT INTO devices VALUES (?1,?2)", params![owner, other])?;
+    db.execute(
+        "INSERT INTO grants VALUES (?1,?2,?3,'personal','read',9223372036854775807,NULL,0)",
+        params![URL_SAFE_NO_PAD.encode(Sha256::digest(reader)), owner, other],
+    )?;
+    let poll = json!({"epoch":format!("incarnation:{ID}")});
+    let reply = request(db, "POST", "/v2/changes", &poll, reader);
+    assert_eq!(reply.status, 200);
+    let events = reply.body["events"].as_array().ok_or("missing events")?;
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0]["action"], "put");
+    assert_eq!(events[0]["id"], item);
+    assert_eq!(events[1]["action"], "typed");
+    assert_eq!(events[1]["record"]["effect"]["Add"]["item"], item);
+    let get = request(
+        db,
+        "GET",
+        &format!("/v1/items/{item}"),
+        &Value::Null,
+        reader,
+    );
+    assert_eq!(get.status, 200);
+    assert_eq!(get.body, events[0]["body"]);
+    assert_eq!(get.body["text"], std::str::from_utf8(BODY)?);
+    Ok(())
+}
+
+#[test]
+fn changed_frame_body_or_epoch_cannot_republish() -> Result<(), Box<dyn Error>> {
+    let mut db = Connection::open_in_memory()?;
+    fixture(&db)?;
+    let frame = serde_json::to_vec(&begin()?)?;
+    assert_eq!(receive(&mut db, &frame, BODY).status, 200);
+    let before = protocol_rows(&db)?;
+    assert_eq!(receive(&mut db, &frame, b"altered").status, 422);
+    assert_eq!(
+        receive(&mut db, &[frame.as_slice(), b" "].concat(), BODY).status,
+        409
+    );
+    assert_eq!(protocol_rows(&db)?, before);
+    db.execute(
+        "UPDATE service SET epoch='incarnation:550e8400-e29b-41d4-a716-446655440001'",
+        [],
+    )?;
+    assert_eq!(receive(&mut db, &frame, BODY).status, 409);
+    Ok(())
+}
+
+#[test]
+fn receipt_failure_rolls_back_both_feeds() -> Result<(), Box<dyn Error>> {
+    let mut db = Connection::open_in_memory()?;
+    fixture(&db)?;
+    let frame = serde_json::to_vec(&begin()?)?;
+    db.execute_batch("CREATE TRIGGER fail BEFORE INSERT ON capture_receipts BEGIN SELECT RAISE(ABORT,'synthetic disconnect'); END;")?;
+    let before = protocol_rows(&db)?;
+    assert_eq!(receive(&mut db, &frame, BODY).status, 500);
+    assert_eq!(protocol_rows(&db)?, before);
+    Ok(())
+}
