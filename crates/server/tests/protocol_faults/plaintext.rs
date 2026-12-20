@@ -255,3 +255,65 @@ fn receipt_failure_rolls_back_both_feeds() -> Result<(), Box<dyn Error>> {
     assert_eq!(protocol_rows(&db)?, before);
     Ok(())
 }
+
+#[test]
+fn admission_and_write_scope_apply_before_receipt_lookup() -> Result<(), Box<dyn Error>> {
+    let mut db = Connection::open_in_memory()?;
+    fixture(&db)?;
+    let frame = serde_json::to_vec(&begin()?)?;
+    assert_eq!(receive(&mut db, b"{", BODY).status, 400);
+    let mut unsupported = begin()?;
+    unsupported["payload"]["Capture"]["Begin"]["kind"] = json!("UploadedFile");
+    assert_eq!(
+        receive(&mut db, &serde_json::to_vec(&unsupported)?, BODY).status,
+        415
+    );
+    assert_eq!(receive(&mut db, &frame, BODY).status, 200);
+    db.execute("UPDATE grants SET scope='read'", [])?;
+    assert_eq!(receive(&mut db, &frame, BODY).status, 403);
+    db.execute("DELETE FROM grants", [])?;
+    assert_eq!(receive(&mut db, &frame, BODY).status, 401);
+    Ok(())
+}
+
+#[test]
+fn interrupted_publication_and_fenced_writes_leave_no_receipt() -> Result<(), Box<dyn Error>> {
+    let mut db = Connection::open_in_memory()?;
+    fixture(&db)?;
+    let frame = serde_json::to_vec(&begin()?)?;
+    db.execute(
+        "INSERT INTO sync_write_fences SELECT owner,epoch,device,epoch FROM grants,service",
+        [],
+    )?;
+    assert_eq!(receive(&mut db, &frame, BODY).status, 426);
+    db.execute("DELETE FROM sync_write_fences", [])?;
+    let before = protocol_rows(&db)?;
+    db.execute_batch("CREATE TRIGGER failed_put BEFORE INSERT ON objects BEGIN SELECT RAISE(ABORT,'write failed'); END;")?;
+    assert_eq!(receive(&mut db, &frame, BODY).status, 500);
+    db.execute_batch("DROP TRIGGER failed_put")?;
+    assert_eq!(protocol_rows(&db)?, before);
+    db.execute_batch("CREATE TRIGGER failed_quota AFTER INSERT ON capture_receipts BEGIN INSERT INTO objects VALUES (NEW.owner,'blobs','over-limit',zeroblob(67108864)); END;")?;
+    assert_eq!(receive(&mut db, &frame, BODY).status, 413);
+    assert_eq!(protocol_rows(&db)?, before);
+    Ok(())
+}
+
+#[test]
+fn unreadable_receipt_never_triggers_a_second_save() -> Result<(), Box<dyn Error>> {
+    let mut db = Connection::open_in_memory()?;
+    fixture(&db)?;
+    let frame = serde_json::to_vec(&begin()?)?;
+    assert_eq!(receive(&mut db, &frame, BODY).status, 200);
+    for fault in [
+        "UPDATE capture_receipts SET item='invalid'",
+        "UPDATE capture_receipts SET item=zeroblob(1)",
+        "UPDATE capture_receipts SET digest=zeroblob(1)",
+        "UPDATE capture_receipts SET epoch=zeroblob(1)",
+    ] {
+        db.execute(fault, [])?;
+        let before = protocol_rows(&db)?;
+        assert_eq!(receive(&mut db, &frame, BODY).status, 500);
+        assert_eq!(protocol_rows(&db)?, before);
+    }
+    Ok(())
+}
