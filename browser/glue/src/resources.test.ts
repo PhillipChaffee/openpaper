@@ -6,6 +6,7 @@ import {
   applyPage,
   applyResourcePage,
   initializeStore,
+  prepareResourcePoll,
   readResources,
 } from "./web";
 import { confirmedScope } from "./confirmed";
@@ -209,6 +210,7 @@ it("rejects incomplete or foreign V2 rows without replacing them", async () => {
       ],
     });
     await expect(readResources(db, foreign, item)).rejects.toBeDefined();
+    await expect(prepareResourcePoll(db, foreign)).rejects.toBeDefined();
     await expect(
       applyResourcePage(db, { ...complete, binding: foreign }),
     ).rejects.toBeDefined();
@@ -225,9 +227,60 @@ it("rejects incomplete or foreign V2 rows without replacing them", async () => {
       rows.put(token, [...scope, "cursor"]);
       const before = await raw();
       await expect(readResources(db, binding, item)).rejects.toBeDefined();
+      await expect(prepareResourcePoll(db, binding)).rejects.toBeDefined();
       await expect(applyResourcePage(db, complete)).rejects.toBeDefined();
       expect(await raw()).toEqual(before);
     }
+  } finally {
+    db.close();
+  }
+});
+
+it("builds bounded polls from one checkpoint and rejects a delayed response", async () => {
+  const name = "V2 poll";
+  let db = await openReplica(name);
+  const decode = (body: Uint8Array) =>
+    JSON.parse(new TextDecoder().decode(body)) as unknown;
+  try {
+    const selected = structuredClone(binding);
+    const start = prepareResourcePoll(db, selected);
+    selected.device = "different";
+    const first = await start;
+    expect(decode(first.body)).toEqual({
+      epoch: binding.epoch,
+      cursor: null,
+      limit: 2,
+    });
+    expect(first).toMatchObject({
+      binding,
+      expectedCursor: null,
+      expectedGeneration: 0,
+    });
+    await applyResourcePage(db, { ...first, frame: initial.frame });
+    db.close();
+    db = await openReplica(name);
+    const resumed = await prepareResourcePoll(db, binding);
+    expect(decode(resumed.body)).toEqual({
+      epoch: binding.epoch,
+      cursor: pending.cursor,
+      limit: 2,
+    });
+    expect(resumed).toMatchObject({
+      expectedCursor: pending.cursor,
+      expectedGeneration: 1,
+    });
+    await applyResourcePage(db, { ...resumed, frame: complete.frame });
+    const stale = await prepareResourcePoll(db, binding);
+    const frame = resourceFrame(2, "ready", []);
+    await applyResourcePage(db, { ...stale, frame });
+    await expect(applyResourcePage(db, { ...stale, frame })).rejects.toThrow(
+      "checkpoint changed",
+    );
+    expect(await prepareResourcePoll(db, binding)).toMatchObject({
+      expectedGeneration: 3,
+      expectedCursor: "ready",
+    });
+    expect((await readResources(db, binding, item)).text).toEqual(bodyText);
   } finally {
     db.close();
   }

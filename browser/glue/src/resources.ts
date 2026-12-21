@@ -2,6 +2,7 @@
 
 import {
   prepare_resources,
+  resource_poll,
   restore_resources,
   valid_replica,
 } from "../../../target/browser-store/openpaper_browser";
@@ -113,4 +114,22 @@ export async function readResources(
   } finally {
     view.free();
   }
+}
+
+/**
+ * Prepare a bounded V2 changes request without sending it.
+ * @param db - Authoritative browser store.
+ * @param selection - Replica selected before reading the checkpoint.
+ * @returns Encoded request body and the binding, cursor and generation to
+ * pass to applyResourcePage with the response frame.
+ */
+export async function prepareResourcePoll(db: IDBDatabase, selection: Binding) {
+  const binding = structuredClone(selection);
+  const { saved, generation, state, cursor } = await checkpoint(db, binding);
+  return {
+    binding,
+    expectedGeneration: generation,
+    expectedCursor: cursor,
+    body: resource_poll(saved, cursor ?? "", state),
+  };
 }
