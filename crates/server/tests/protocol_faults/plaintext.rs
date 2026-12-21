@@ -363,3 +363,110 @@ fn plain_text_preserves_the_v1_prefix_then_negotiates_resource_discovery()
     );
     Ok(())
 }
+
+fn envelope(frame: &str, data: &[u8]) -> Value {
+    json!({"epoch":format!("incarnation:{ID}"), "frame":frame, "data":base64::engine::general_purpose::STANDARD.encode(data)})
+}
+
+#[test]
+fn routed_capture_replays_exact_frame_and_charges_once_per_request() -> Result<(), Box<dyn Error>> {
+    let mut db = Connection::open_in_memory()?;
+    fixture(&db)?;
+    let path = metadata().path;
+    let frame = serde_json::to_string_pretty(&begin()?)?;
+    let input = envelope(&frame, BODY);
+    let accepted = send(&mut db, path, &input);
+    assert_eq!(accepted.status, 200);
+    let published = protocol_rows(&db)?;
+    let retry = send(&mut db, path, &input);
+    assert_eq!(retry.status, 200);
+    assert_eq!(retry.body, accepted.body);
+    assert_eq!(protocol_rows(&db)?, published);
+    assert_eq!(
+        db.query_row(
+            "SELECT count FROM limits WHERE bucket='all:test'",
+            [],
+            |row| row.get::<_, i64>(0)
+        )?,
+        2
+    );
+    let receipt = &retry.body["payload"]["Receipt"];
+    assert_eq!(
+        receipt["payload_hash"],
+        json!(PayloadHash::of(frame.as_bytes()))
+    );
+    let changed = envelope(&serde_json::to_string(&begin()?)?, BODY);
+    assert_eq!(send(&mut db, path, &changed).status, 409);
+    assert_eq!(send(&mut db, path, &envelope(&frame, b"bad")).status, 422);
+    assert_eq!(protocol_rows(&db)?, published);
+    second_device(
+        &mut db,
+        receipt["item"].as_str().ok_or("missing routed item")?,
+    )?;
+    Ok(())
+}
+
+#[test]
+fn routed_capture_checks_scope_epoch_fence_and_atomicity() -> Result<(), Box<dyn Error>> {
+    let mut db = Connection::open_in_memory()?;
+    fixture(&db)?;
+    let path = metadata().path;
+    let frame = serde_json::to_string(&begin()?)?;
+    let mut input = envelope(&frame, BODY);
+    assert_eq!(request(&mut db, "POST", path, &input, "").status, 401);
+    db.execute("UPDATE grants SET scope='read'", [])?;
+    assert_eq!(send(&mut db, path, &input).status, 403);
+    db.execute("UPDATE grants SET scope='read write'", [])?;
+    let before = protocol_rows(&db)?;
+    input["epoch"] = json!("incarnation:550e8400-e29b-41d4-a716-446655440001");
+    assert_eq!(send(&mut db, path, &input).status, 409);
+    input = envelope(&frame, BODY);
+    db.execute_batch("CREATE TRIGGER fail_capture BEFORE INSERT ON capture_receipts BEGIN SELECT RAISE(ABORT,'blocked'); END;")?;
+    assert_eq!(send(&mut db, path, &input).status, 500);
+    db.execute_batch("DROP TRIGGER fail_capture")?;
+    assert_eq!(protocol_rows(&db)?, before);
+    db.execute(
+        "INSERT INTO sync_write_fences SELECT owner,epoch,device,epoch FROM grants,service",
+        [],
+    )?;
+    assert_eq!(send(&mut db, path, &input).status, 426);
+    let req = Request {
+        body: input,
+        ..metadata()
+    };
+    let replica = format!("incarnation:{ID}");
+    let accepted = openpaper_server::handle_with_replica(&mut db, &req, false, "", Some(&replica));
+    assert_eq!(accepted.status, 200);
+    Ok(())
+}
+
+#[test]
+fn routed_capture_rejects_invalid_and_oversized_fields_before_saving() -> Result<(), Box<dyn Error>>
+{
+    let mut db = Connection::open_in_memory()?;
+    fixture(&db)?;
+    let path = metadata().path;
+    let before = protocol_rows(&db)?;
+    let frame = serde_json::to_string(&begin()?)?;
+    for (key, value, status) in [
+        ("extra", json!("unused"), 400),
+        ("epoch", Value::Null, 400),
+        ("frame", json!({}), 400),
+        ("data", Value::Null, 400),
+        ("data", json!("!"), 400),
+        (
+            "frame",
+            json!(" ".repeat(openpaper_core::wire::WireMessage::MAX_BYTES + 1)),
+            413,
+        ),
+        ("data", json!("A".repeat(400_000)), 413),
+    ] {
+        let mut body = envelope(&frame, BODY);
+        body[key] = value;
+        assert_eq!(send(&mut db, path, &body).status, status, "{key}");
+    }
+    let oversized = envelope(&frame, &vec![0; 256 * 1024 + 1]);
+    assert_eq!(send(&mut db, path, &oversized).status, 413);
+    assert_eq!(protocol_rows(&db)?, before);
+    Ok(())
+}
