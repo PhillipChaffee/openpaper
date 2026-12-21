@@ -28,7 +28,7 @@ impl Node {
         node.node_name().as_deref() == Some("aside") || Self::excluded_from_projection(node)
     }
 
-    fn excluded_from_projection(node: NodeRef<'_>) -> bool {
+    pub(crate) fn excluded_from_projection(node: NodeRef<'_>) -> bool {
         let name = node.node_name();
         let tag = name.as_deref().unwrap_or("");
         let sidebar = tag == "aside"

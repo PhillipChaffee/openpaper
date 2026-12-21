@@ -101,3 +101,38 @@ fn validates_all_text_between_manual_boundaries() {
         .is_err()
     );
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn skips_only_original_excluded_text_in_manual_selections() {
+    let source = crate::Source::new(
+        "text/html",
+        b"<article><p>A</p><p hidden><b>x</b></p><p>B</p><nav>y</nav><p>C</p></article>".to_vec(),
+        "manual",
+    );
+    let prepared = crate::prepare(source, crate::Policy::default());
+    let point = |path, text| DomPoint {
+        path,
+        text,
+        offset: Utf16Offset(0),
+    };
+    let start = point(&[0, 0], "A");
+    let hidden = point(&[1, 0, 0], "x");
+    let middle = point(&[2, 0], "B");
+    let nav = point(&[3, 0], "y");
+    let end = DomPoint {
+        offset: Utf16Offset(1),
+        ..point(&[4, 0], "C")
+    };
+    let check = |nodes: &[DomPoint<'_>]| map_observed_range(&prepared, start, nodes, end);
+    assert_eq!(prepared.reader().text(), "A\nB\nC");
+    assert_eq!(
+        check(&[hidden, middle, nav]).ok(),
+        ScalarRange::new(ScalarOffset::new(0), ScalarOffset::new(5))
+    );
+    assert!(check(&[hidden, nav]).is_err());
+    assert!(check(&[hidden, middle, point(&[2, 1], "new"), nav]).is_err());
+    assert!(check(&[point(&[1, 0, 0], "new"), middle, nav]).is_err());
+    assert!(check(&[hidden, point(&[2, 0], "new"), nav]).is_err());
+    assert!(check(&[nav, middle, hidden]).is_err());
+}

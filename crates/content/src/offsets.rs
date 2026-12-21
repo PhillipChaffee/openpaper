@@ -83,6 +83,55 @@ fn boundary(
     ))
 }
 
+// Only a selection with surplus text needs the original parsed DOM. A live
+// exclusion flag alone cannot establish that a node existed at acquisition.
+fn projected_nodes<'a>(
+    prepared: &PreparedRevision,
+    mappings: &[Mapping],
+    observed: &'a [DomPoint<'a>],
+) -> Result<std::borrow::Cow<'a, [DomPoint<'a>]>, MappingError> {
+    let mut paths = mappings
+        .iter()
+        .filter_map(|map| match map.origins.as_slice() {
+            [Origin::ParsedText(path)] => Some(path.as_slice()),
+            _ => None,
+        });
+    let expected = paths.clone().count();
+    if observed.len() <= expected {
+        return Ok(std::borrow::Cow::Borrowed(observed));
+    }
+    let raw = std::str::from_utf8(&prepared.original().bytes).map_err(|_| MappingError)?;
+    let document = dom_query::Document::from(raw);
+    let html = document.select("html");
+    let mut root = *html.nodes().first().ok_or(MappingError)?;
+    for &index in prepared.root_path.as_deref().ok_or(MappingError)? {
+        root = root.children_it(false).nth(index).ok_or(MappingError)?;
+    }
+    let mut projected = Vec::with_capacity(expected);
+    let mut next = paths.next();
+    for point in observed {
+        if next == Some(point.path) {
+            projected.push(*point);
+            next = paths.next();
+            continue;
+        }
+        let mut node = root;
+        for &index in point.path {
+            node = node.children_it(false).nth(index).ok_or(MappingError)?;
+        }
+        if !node
+            .ancestors_it(None)
+            .any(crate::Node::excluded_from_projection)
+            || !node.is_text()
+            || node.text().as_ref() != point.text
+            || point.offset != Utf16Offset(0)
+        {
+            return Err(MappingError);
+        }
+    }
+    Ok(std::borrow::Cow::Owned(projected))
+}
+
 // Walk the canonical text once. Semantic separators and alternative text do
 // not come from DOM text nodes, so only parsed text needs a live observation.
 fn check_interior(
@@ -123,7 +172,10 @@ fn check_interior(
 }
 
 /// Check a complete sequence of observed DOM text nodes in source order.
+///
 /// Interior points represent whole nonempty text nodes at offset zero.
+/// Text excluded from the original projection is skipped only when its
+/// document path and decoded content still match the acquisition.
 ///
 /// # Errors
 /// Rejects stale paths, altered text, missing or extra nodes and invalid UTF-16 offsets.
@@ -138,7 +190,17 @@ pub fn map_observed_range(
     let (left, first) = boundary(text, maps, start).ok_or(MappingError)?;
     let (right, last) = boundary(text, maps, end).ok_or(MappingError)?;
     let between = maps.get(first..last).ok_or(MappingError)?;
-    check_interior(text, between.get(1..).unwrap_or_default(), interior)?;
+    let mappings = between.get(1..).unwrap_or_default();
+    if !interior.is_empty()
+        && !std::iter::once(start.path)
+            .chain(interior.iter().map(|point| point.path))
+            .chain(std::iter::once(end.path))
+            .is_sorted_by(|left, right| left < right)
+    {
+        return Err(MappingError);
+    }
+    let projected = projected_nodes(prepared, mappings, interior)?;
+    check_interior(text, mappings, &projected)?;
     ScalarRange::new(left, right).ok_or(MappingError)
 }
 
