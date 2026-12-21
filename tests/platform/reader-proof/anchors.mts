@@ -130,6 +130,16 @@ try {
         } catch { return null; }
       };
       const original = read();
+      hidden.hidden = false;
+      const revealed = read();
+      hidden.hidden = true;
+      middle.hidden = true;
+      const concealed = read();
+      middle.hidden = false;
+      root.hidden = true;
+      const ancestor = read();
+      root.hidden = false;
+      const restored = read();
       middle.append("inserted");
       const inserted = read();
       middle.lastChild.remove();
@@ -138,12 +148,15 @@ try {
       middle.firstChild.data = "B";
       hidden.append(nav.firstChild);
       const moved = read();
-      return {original, inserted, changed, moved};
+      return {original, revealed, concealed, ancestor, restored, inserted, changed, moved};
     } finally {
       prepared.free();
     }
   });
-  assert.deepEqual(exclusions, {original: "A\nB\nC", inserted: null, changed: null, moved: null});
+  assert.deepEqual(exclusions, {
+    original: "A\nB\nC", revealed: null, concealed: null, ancestor: null,
+    restored: "A\nB\nC", inserted: null, changed: null, moved: null,
+  });
   await page.goto("https://reader.test/paragraph-edges");
   const paragraphEdges = await page.evaluate(async (snapshot) => {
     const {captureSelection} = await import("/selection.js");
