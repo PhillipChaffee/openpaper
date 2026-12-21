@@ -470,3 +470,37 @@ fn routed_capture_rejects_invalid_and_oversized_fields_before_saving() -> Result
     assert_eq!(protocol_rows(&db)?, before);
     Ok(())
 }
+
+#[test]
+fn routed_capture_matches_documented_upgrade_and_recovery_bodies() -> Result<(), Box<dyn Error>> {
+    let mut db = Connection::open_in_memory()?;
+    fixture(&db)?;
+    let req = Request {
+        version: "2",
+        body: envelope(&serde_json::to_string(&begin()?)?, BODY),
+        ..metadata()
+    };
+    let version = handle(&mut db, &req, false, "");
+    db.execute(
+        "INSERT INTO sync_write_fences SELECT owner,epoch,device,epoch FROM grants,service",
+        [],
+    )?;
+    let mismatch = send(&mut db, req.path, &req.body);
+    db.execute(
+        "INSERT INTO sync_leases SELECT owner,epoch,device,0,1 FROM grants,service",
+        [],
+    )?;
+    let expired = send(&mut db, req.path, &req.body);
+    let api: Value = serde_json::from_str(include_str!("../../../../docs/api/openapi.json"))?;
+    let media = &api["paths"][req.path]["post"]["responses"]["426"]["content"]["application/json"];
+    for (code, reply) in [
+        ("unsupported_version", version),
+        ("incarnation_mismatch", mismatch),
+        ("device_lease_expired", expired),
+    ] {
+        assert_eq!(reply.status, 426);
+        assert_eq!(reply.body["error"], code);
+        assert_eq!(reply.body, media["examples"][code]["value"]);
+    }
+    Ok(())
+}

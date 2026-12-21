@@ -318,8 +318,40 @@ fn capture_operation() -> Value {
     responses["413"] = json!({"$ref":"#/components/responses/Quota"});
     responses["415"] = json!({"description":"Unsupported media type or capture shape."});
     responses["422"] = json!({"description":"Source length, digest or UTF-8 mismatch."});
-    responses["426"] = json!({"description":"Unsupported version, expired lease or replica incarnation mismatch."});
+    responses["426"] = capture_upgrade();
     op
+}
+
+fn capture_upgrade() -> Value {
+    let mut variants = vec![json!({"$ref":"#/components/schemas/UnsupportedVersion"})];
+    let mut examples = json!({
+        "unsupported_version":{"value":{"status":426,"error":"unsupported_version","protocol":[1,1],"schema":[1,1]}}
+    });
+    for (error, recover) in [
+        ("device_lease_expired", "/v2/reseed/page"),
+        ("incarnation_mismatch", "/v2/changes"),
+    ] {
+        let body = [
+            ("status", json!(426)),
+            ("error", json!(error)),
+            ("recover", json!(recover)),
+            ("restart_cursor", Value::Null),
+            ("previous_cursor", Value::Null),
+            ("pending", json!("preserve_original_bytes")),
+        ];
+        let required: Vec<_> = body.iter().map(|(name, _)| name).collect();
+        let properties: Value = body
+            .iter()
+            .map(|(name, value)| (*name, json!({"const":value})))
+            .collect();
+        variants.push(json!({"type":"object","required":required,"properties":properties}));
+        let body: Value = body.into_iter().collect();
+        examples[error] = json!({"value":body});
+    }
+    json!({
+        "description":"For unsupported_version, negotiate the inclusive protocol and schema ranges. For replica recovery, preserve the original pending bytes and restart at the returned recover path with a null cursor.",
+        "content":{"application/json":{"schema":{"oneOf":variants},"examples":examples}}
+    })
 }
 
 fn protocol_paths(paths: &mut Value) {

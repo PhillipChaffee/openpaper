@@ -1212,7 +1212,116 @@
             "description": "Source length, digest or UTF-8 mismatch."
           },
           "426": {
-            "description": "Unsupported version, expired lease or replica incarnation mismatch."
+            "content": {
+              "application/json": {
+                "examples": {
+                  "device_lease_expired": {
+                    "value": {
+                      "error": "device_lease_expired",
+                      "pending": "preserve_original_bytes",
+                      "previous_cursor": null,
+                      "recover": "/v2/reseed/page",
+                      "restart_cursor": null,
+                      "status": 426
+                    }
+                  },
+                  "incarnation_mismatch": {
+                    "value": {
+                      "error": "incarnation_mismatch",
+                      "pending": "preserve_original_bytes",
+                      "previous_cursor": null,
+                      "recover": "/v2/changes",
+                      "restart_cursor": null,
+                      "status": 426
+                    }
+                  },
+                  "unsupported_version": {
+                    "value": {
+                      "error": "unsupported_version",
+                      "protocol": [
+                        1,
+                        1
+                      ],
+                      "schema": [
+                        1,
+                        1
+                      ],
+                      "status": 426
+                    }
+                  }
+                },
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/UnsupportedVersion"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "const": "device_lease_expired"
+                        },
+                        "pending": {
+                          "const": "preserve_original_bytes"
+                        },
+                        "previous_cursor": {
+                          "const": null
+                        },
+                        "recover": {
+                          "const": "/v2/reseed/page"
+                        },
+                        "restart_cursor": {
+                          "const": null
+                        },
+                        "status": {
+                          "const": 426
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "error",
+                        "recover",
+                        "restart_cursor",
+                        "previous_cursor",
+                        "pending"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "const": "incarnation_mismatch"
+                        },
+                        "pending": {
+                          "const": "preserve_original_bytes"
+                        },
+                        "previous_cursor": {
+                          "const": null
+                        },
+                        "recover": {
+                          "const": "/v2/changes"
+                        },
+                        "restart_cursor": {
+                          "const": null
+                        },
+                        "status": {
+                          "const": 426
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "error",
+                        "recover",
+                        "restart_cursor",
+                        "previous_cursor",
+                        "pending"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "For unsupported_version, negotiate the inclusive protocol and schema ranges. For replica recovery, preserve the original pending bytes and restart at the returned recover path with a null cursor."
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
