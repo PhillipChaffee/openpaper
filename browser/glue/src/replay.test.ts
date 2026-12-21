@@ -90,3 +90,42 @@ it.each([
     }
   },
 );
+
+it("checks each attachment against its own storage key", async () => {
+  const destination = manifest.destination;
+  if (!("Local" in destination)) throw new Error("Expected local fixture");
+  const scope = ["library", destination.Local];
+  const attachment = {
+    ...manifest.payload,
+    blob: "3608bca1e44ea6c4d268eb6db02260269892c0b42b86bbf1e77a6fa16c3c9282",
+  };
+  const attachmentKey = "blob/" + attachment.blob;
+  const begin = bytes(
+    JSON.stringify({
+      version: "v1",
+      payload: {
+        Capture: { Begin: { ...manifest, attachments: [attachment] } },
+      },
+    }),
+  );
+  const primary = new Blob(["abc"]);
+  const file = new Blob(["xyz"]);
+  const request = { destination, begin, item, blobs: [primary, file] };
+  const db = await openStore("attachment keys", () => {});
+  try {
+    const saved = await capture(db, request);
+    expect(await capture(db, { ...request, blobs: [] })).toEqual(saved);
+    const rows = db.transaction("rows", "readwrite").objectStore("rows");
+    rows.put(file, [...scope, blobKey]);
+    rows.put(primary, [...scope, attachmentKey]);
+    await expect(capture(db, request)).rejects.toThrow("switched");
+    const repair = db.transaction("rows", "readwrite").objectStore("rows");
+    repair.put(primary, [...scope, blobKey]);
+    repair.delete([...scope, attachmentKey]);
+    await expect(capture(db, request)).rejects.toThrow(
+      "Missing stored capture blob",
+    );
+  } finally {
+    db.close();
+  }
+});

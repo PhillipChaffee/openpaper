@@ -102,6 +102,12 @@ impl CapturePlan {
         self.manifest.capture.to_string()
     }
 
+    /// Distinct blob IDs still requiring verification, excluding missing attachments.
+    #[must_use]
+    pub fn pending_blobs(&self) -> Vec<String> {
+        self.missing.keys().cloned().collect()
+    }
+
     /// Start an immutable blob of a declared length and return the maximum read size.
     ///
     /// # Errors

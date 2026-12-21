@@ -6,6 +6,7 @@ import {
   readCheckpoint,
   storageCapability,
 } from "./storage";
+import { verifyBlob, verifyReplay, type Intake } from "./capture-integrity";
 import initializeStore, {
   CapturePlan,
   prepare_edit,
@@ -232,13 +233,6 @@ function captureScope(destination: Destination) {
       ];
 }
 
-type Intake = {
-  begin: Uint8Array;
-  hash: string;
-  receipt?: Uint8Array;
-  status: "queued" | "local-intake";
-};
-
 /**
  * Prepare the inbox edit and receipt that accompany local capture publication.
  * @param library - Local destination library.
@@ -272,21 +266,6 @@ function localIntakeRows(
 }
 
 /**
- * Verify one immutable blob outside the publication transaction.
- * @param plan - Rust verifier for the original manifest.
- * @param blob - Source bytes owned by this capture.
- * @returns Verified blob record for the publication transaction.
- */
-async function verifyBlob(plan: CapturePlan, blob: Blob) {
-  const chunk = plan.start_blob(BigInt(blob.size));
-  for (let start = 0; start < blob.size; start += chunk) {
-    const slice = blob.slice(start, start + chunk);
-    plan.update_blob(new Uint8Array(await slice.arrayBuffer()));
-  }
-  return ["blob/" + plan.finish_blob(), blob] as [string, Blob];
-}
-
-/**
  * Commit verified source blobs and the local intake or connected queue record together.
  * @param db - Open authoritative database.
  * @param request - Inputs for the proposed transition.
@@ -313,19 +292,21 @@ export async function capture(
   try {
     const scope = captureScope(destination);
     const captureKey = "capture/" + plan.capture();
+    const blobKeys = plan.pending_blobs().map((id) => "blob/" + id);
     const { generation, values } = await readCheckpoint(db, scope, [
       captureKey,
       "state",
+      ...blobKeys,
     ]);
     const prior = values[0] as Intake | undefined;
-    if (prior) {
-      if (
-        prior.hash !== plan.hash() ||
-        prior.begin.length !== frozen.length ||
-        !prior.begin.every((byte, index) => byte === frozen[index])
-      ) {
-        throw new Error("Capture ID already has a different request");
-      }
+    if (prior !== undefined) {
+      const [, , ...stored] = values;
+      await verifyReplay(plan, prior, {
+        frozen,
+        local: "Local" in destination,
+        blobKeys,
+        stored,
+      });
       return prior;
     }
     const rows: [string, unknown][] = [];
@@ -338,13 +319,8 @@ export async function capture(
       : { status: "queued", hash: plan.hash(), begin: frozen };
     rows.push([captureKey, intake]);
     if ("Local" in destination) {
-      rows.push(
-        ...localIntakeRows(
-          destination.Local,
-          item,
-          values[1] as Image | undefined,
-        ),
-      );
+      const state = values[1] as Image | undefined;
+      rows.push(...localIntakeRows(destination.Local, item, state));
     }
     await commitRows(db, scope, {
       expected: generation,
