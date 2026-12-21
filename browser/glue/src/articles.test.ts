@@ -117,3 +117,21 @@ it("ignores late list and body reads after switching or leaving the selection", 
   expect(body.textContent).not.toContain("old account");
   expect(root.children).toEqual([]);
 });
+
+it("ignores late errors after leaving the library", async () => {
+  const { root, show } = setup();
+  list.mockRejectedValueOnce(Error());
+  const early = show();
+  const status = root.at("p");
+  root.replaceChildren();
+  await early;
+  expect(status.textContent).not.toContain("unavailable");
+  list.mockResolvedValueOnce([first]);
+  await show();
+  read.mockRejectedValueOnce(Error());
+  const late = root.at("button").onclick();
+  const body = root.at("p");
+  await root.at("button").onclick();
+  await late;
+  expect(body.textContent).not.toContain("unavailable");
+});

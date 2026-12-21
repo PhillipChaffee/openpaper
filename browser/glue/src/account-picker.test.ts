@@ -1,11 +1,13 @@
 import "fake-indexeddb/auto";
 import { expect, it, vi } from "vitest";
 import { openStore, commitRows } from "./storage";
+import { showArticles } from "./articles";
 import { mountAccountPicker } from "./account-picker";
 
 import { applyPage, initializeStore } from "./web";
 import { readFixture } from "../../../tests/contracts/read-fixture.mjs";
 import { browserStoreBinary } from "../../../tests/platform/web-offline/wasm.mjs";
+vi.mock("./articles", () => ({ showArticles: vi.fn() }));
 await initializeStore({ module_or_path: browserStoreBinary() });
 const u = "11111111-1111-4111-8111-111111111111";
 const library = "library:" + u;
@@ -84,8 +86,9 @@ function makeControls() {
     disabled: true,
     onclick: null as null | (() => Promise<void>),
   };
+  const articles = { replaceChildren: vi.fn() } as unknown as HTMLElement;
   const items = { textContent: "" };
-  return { picker, added, status, items, create };
+  return { picker, added, status, items, articles, create };
 }
 
 /**
@@ -130,7 +133,7 @@ async function switchDuringCommit(
 
 it("shows the pending edit only for the account selected in the reader", async () => {
   const db = await openStore("picker", () => {});
-  const { picker, added, status, items, create } = makeControls();
+  const { picker, added, status, items, articles, create } = makeControls();
   vi.stubGlobal(
     "Option",
     class {
@@ -146,6 +149,7 @@ it("shows the pending edit only for the account selected in the reader", async (
     await mountAccountPicker(db, {
       picker: picker as unknown as HTMLSelectElement,
       status: status as HTMLOutputElement,
+      articles,
       items: items as HTMLElement,
       create: create as unknown as HTMLButtonElement,
     });
@@ -221,6 +225,7 @@ it("scopes authenticated choices to the server, account and library and fences p
       {
         picker: view.picker as unknown as HTMLSelectElement,
         status: view.status as HTMLOutputElement,
+        articles: view.articles,
         items: view.items as HTMLElement,
         create: view.create as unknown as HTMLButtonElement,
       },
@@ -232,6 +237,11 @@ it("scopes authenticated choices to the server, account and library and fences p
     view.picker.value = library;
     await view.picker.onchange();
     expect(view.create.disabled).toBe(true);
+    expect(showArticles).toHaveBeenLastCalledWith(
+      view.articles,
+      db,
+      expect.objectContaining({ local: library }),
+    );
     expect(view.status.value).toContain(operation);
   } finally {
     vi.unstubAllGlobals();

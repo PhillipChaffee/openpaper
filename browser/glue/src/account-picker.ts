@@ -5,11 +5,13 @@ import {
   createReplicaFolder,
   valid_replica,
 } from "./account-actions";
+import { showArticles } from "./articles";
 import { readRow } from "./storage";
 
 export type Controls = {
   picker: HTMLSelectElement;
   status: HTMLOutputElement;
+  articles: HTMLElement;
   items: HTMLElement;
   create: HTMLButtonElement;
 };
@@ -127,7 +129,7 @@ export async function mountAccountPicker(
   controls: Controls,
   active?: Choice,
 ) {
-  const { picker, status, items, create } = controls;
+  const { picker, status, items, articles, create } = controls;
   const choices = await discover(db, picker, active?.destination);
   picker.disabled = !choices.size;
   let generation = 0;
@@ -135,6 +137,7 @@ export async function mountAccountPicker(
     const current = ++generation;
     status.value = "";
     items.textContent = "";
+    articles.replaceChildren();
     create.disabled = true;
     create.onclick = null;
     const choice = choices.get(picker.value);
@@ -142,6 +145,7 @@ export async function mountAccountPicker(
     try {
       const view = await selectedView(db, choice);
       if (current !== generation) return;
+      void showArticles(articles, db, view.replica.binding);
       items.textContent = confirmedLibraryItems(view.replica).join("\n");
       status.value = view.status;
       if (active && active.local !== choice.local) return;

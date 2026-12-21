@@ -3,7 +3,14 @@ import { packageModules } from "./package-modules.mjs";
 import { execFileSync } from "node:child_process";
 import { join, relative } from "node:path";
 import { createHash } from "node:crypto";
-import { cp, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import {
+  appendFile,
+  cp,
+  mkdir,
+  readFile,
+  readdir,
+  writeFile,
+} from "node:fs/promises";
 import { stripTypeScriptTypes } from "node:module";
 import process from "node:process";
 import { URL, fileURLToPath } from "node:url";
@@ -29,6 +36,10 @@ for (const name of names) {
   await mkdir(new URL("./", new URL(name, app)), { recursive: true });
   await cp(new URL(name, source), new URL(name, app));
 }
+await appendFile(
+  new URL("reader.css", app),
+  await readFile(new URL("articles.css", import.meta.url)),
+);
 const sources = await packageModules(app, ["web", "session-ui"]);
 const generated = ["openpaper_browser.js", "openpaper_browser_bg.wasm"];
 const modules = [...sources, ...generated];
@@ -39,7 +50,7 @@ await writeFile(
   index,
   (await readFile(index, "utf8")).replace(
     "</body>",
-    '<aside><button id="keep-storage">Keep offline data</button> <output id="storage-status">Browser eviction or data removal can delete local-only work.</output> <form id="session-login" method="post"><label>Username <input name="username" disabled autocomplete="username" required></label> <label>Password <input name="password" disabled type="password" autocomplete="current-password" required></label> <button disabled>Sign in</button></form><button id="session-logout" hidden>Sign out</button> <output id="session-status" aria-live="polite"></output><section id="session-library"></section><template id="library-controls"><label>Saved account and library <select id="saved-account" disabled><option value="">Choose a saved account</option></select></label> <h2>Confirmed library items</h2><pre id="replica-items" aria-label="First 256 confirmed items"></pre><button id="replica-create" disabled>Create folder</button> <output id="replica-status" aria-live="polite"></output></template></aside><script type="module" src="./offline.js"></script>\n</body>',
+    '<aside><button id="keep-storage">Keep offline data</button> <output id="storage-status">Browser eviction or data removal can delete local-only work.</output> <form id="session-login" method="post"><label>Username <input name="username" disabled autocomplete="username" required></label> <label>Password <input name="password" disabled type="password" autocomplete="current-password" required></label> <button disabled>Sign in</button></form><button id="session-logout" hidden>Sign out</button> <output id="session-status" aria-live="polite"></output><section id="session-library"></section><template id="library-controls"><label>Saved account and library <select id="saved-account" disabled><option value="">Choose a saved account</option></select></label> <section id="offline-articles" aria-label="Offline articles"></section><h2>Confirmed library items</h2><pre id="replica-items" aria-label="First 256 confirmed items"></pre><button id="replica-create" disabled>Create folder</button> <output id="replica-status" aria-live="polite"></output></template></aside><script type="module" src="./offline.js"></script>\n</body>',
   ),
 );
 await writeFile(

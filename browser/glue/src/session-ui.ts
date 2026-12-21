@@ -66,6 +66,7 @@ async function showLibrary(
   ).content.cloneNode(true) as DocumentFragment;
   const picker = element(fragment, "select", "select");
   const status = element(fragment, "output", "output");
+  const articles = element(fragment, "section", "section");
   const items = element(fragment, "pre", "pre");
   const create = element(fragment, "button", "button");
   view.replaceChildren(fragment);
@@ -79,7 +80,11 @@ async function showLibrary(
         },
       }
     : undefined;
-  await mountAccountPicker(db, { picker, status, items, create }, active);
+  await mountAccountPicker(
+    db,
+    { picker, status, items, articles, create },
+    active,
+  );
 }
 
 /**
