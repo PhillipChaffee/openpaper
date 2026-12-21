@@ -1,0 +1,30 @@
+[package]
+name = "openpaper-native"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "MIT"
+description = "Openpaper native reader host"
+
+[lib]
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
+[dependencies]
+serde_json = "=1.0.157"
+openpaper-core = { path = "../.." }
+openpaper-storage = { path = "../storage" }
+tauri = { version = "=2.13.0", features = [] }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+tauri = { version = "=2.13.0", features = ["test"] }
+tempfile = "=3.27.0"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[lints]
+workspace = true

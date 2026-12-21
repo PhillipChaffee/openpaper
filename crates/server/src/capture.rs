@@ -1,0 +1,156 @@
+//! In-process delivery of a single verified plaintext source.
+use crate::{Failure, Reply, Request, Result, api, auth, ok, protocol};
+use openpaper_core::{
+    ids::{BlobId, PayloadHash},
+    wire::{
+        AcquisitionKind, AttachmentStatus, CaptureEnvelopeV1, CaptureMessageV1, CaptureReceiptV1,
+        Destination, WireMessage, WirePayload,
+    },
+};
+use rusqlite::{Connection, OptionalExtension as _, TransactionBehavior, params};
+use serde_json::json;
+
+/// Commits an authenticated plaintext capture or returns its original V1 receipt.
+///
+/// The caller supplies POST request metadata, the expected server epoch, the
+/// exact V1 Begin frame and its sole required blob. The saved item must fit
+/// the existing metadata limit. No HTTP endpoint is registered by this API.
+/// Reusing a capture ID with different Begin bytes or epoch returns conflict.
+/// Replaying after an item deletion never recreates the item.
+pub fn receive_plaintext(
+    db: &mut Connection,
+    request: &Request<'_>,
+    epoch: &str,
+    begin: &[u8],
+    body: &[u8],
+) -> Reply {
+    let result = (|| {
+        crate::admit(db, request.peer, request.path)?;
+        if request.version != "1" || request.schema != "1" {
+            return Err(Failure(426));
+        }
+        if request.method != "POST" || request.path != "/v1/captures" || !request.body.is_null() {
+            return Err(Failure(400));
+        }
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let now = crate::current_time()?;
+        let principal = auth::authenticate(&tx, request, now)?;
+        principal.require("write")?;
+        let manifest = validate(&tx, &principal, epoch, begin)?;
+        let text = verify_body(&manifest, body)?;
+        let mut receipt = CaptureReceiptV1 {
+            version: manifest.version,
+            capture: manifest.capture,
+            destination: manifest.destination.clone(),
+            payload_hash: PayloadHash::of(begin),
+            item: crate::identifier("item")
+                .parse()
+                .map_err(|_| Failure(500))?,
+        };
+        if let Some(item) = replay(&tx, &principal.owner, epoch, &receipt)? {
+            receipt.item = item.parse().map_err(|_| Failure(500))?;
+        } else {
+            let item = receipt.item.to_string();
+            let put = Request {
+                method: "PUT",
+                body: json!({"id": item, "text": text, "title": manifest.title, "url": manifest.observed_url}),
+                ..*request
+            };
+            if put.body.to_string().len() > crate::http::METADATA_BYTES {
+                return Err(Failure(413));
+            }
+            let reply = api::write_resource(&tx, &put, &principal, now, None, "items", &item)?;
+            if reply.status != 200 {
+                return Ok(reply);
+            }
+            tx.execute(
+                "INSERT INTO capture_receipts(owner,capture,epoch,digest,item) VALUES (?1,?2,?3,?4,?5)",
+                params![principal.owner, receipt.capture.to_string(), epoch, receipt.payload_hash.to_string(), item],
+            )?;
+            protocol::account_capacity(&tx, &principal.owner)?;
+        }
+        let frame = WireMessage {
+            version: manifest.version,
+            payload: WirePayload::Receipt(receipt),
+        };
+        let reply = ok(serde_json::to_value(frame).map_err(|_| Failure(500))?);
+        tx.commit()?;
+        Ok(reply)
+    })();
+    result.unwrap_or_else(Failure::reply)
+}
+
+fn validate(
+    db: &Connection,
+    p: &auth::Principal,
+    epoch: &str,
+    begin: &[u8],
+) -> Result<CaptureEnvelopeV1> {
+    let frame = WireMessage::decode(begin).map_err(|_| Failure(400))?;
+    let WirePayload::Capture(CaptureMessageV1::Begin(manifest)) = frame.payload else {
+        return Err(Failure(400));
+    };
+    let Destination::Connected(remote) = &manifest.destination else {
+        return Err(Failure(400));
+    };
+    let (server, current, library) = protocol::identity(db, p)?;
+    if remote.server.to_string() != server
+        || remote.account.to_string() != p.owner
+        || remote.library.to_string() != library
+    {
+        return Err(Failure(403));
+    }
+    if current != epoch {
+        return Err(Failure(409));
+    }
+    Ok(manifest)
+}
+
+fn verify_body<'a>(manifest: &CaptureEnvelopeV1, body: &'a [u8]) -> Result<&'a str> {
+    let payload = &manifest.payload;
+    if !matches!(
+        manifest.kind,
+        AcquisitionKind::BrowserSnapshot | AcquisitionKind::PlainText
+    ) || payload.mime.as_ref() != "text/plain"
+        || payload.status != AttachmentStatus::Required
+        || !manifest.attachments.as_ref().is_empty()
+        || !manifest.selections.as_ref().is_empty()
+    {
+        return Err(Failure(415));
+    }
+    if body.len() > crate::http::METADATA_BYTES {
+        return Err(Failure(413));
+    }
+    if usize::try_from(payload.length) != Ok(body.len()) || payload.blob != BlobId::of(body) {
+        return Err(Failure(422));
+    }
+    std::str::from_utf8(body).map_err(|_| Failure(422))
+}
+
+fn replay(
+    db: &Connection,
+    owner: &str,
+    epoch: &str,
+    receipt: &CaptureReceiptV1,
+) -> Result<Option<String>> {
+    let saved = db
+        .query_row(
+            "SELECT epoch,digest,item FROM capture_receipts WHERE owner=?1 AND capture=?2",
+            params![owner, receipt.capture.to_string()],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((previous, digest, item)) = saved else {
+        return Ok(None);
+    };
+    if previous != epoch || digest != receipt.payload_hash.to_string() {
+        return Err(Failure(409));
+    }
+    Ok(Some(item))
+}
