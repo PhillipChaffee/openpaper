@@ -338,3 +338,6 @@ fn connected_receipts_never_prove_a_local_item_binding() -> Result {
     assert!(plan.verify_local_receipt(&bytes, item).is_err());
     Ok(())
 }
+
+#[path = "transitions/resources.rs"]
+mod resources;
