@@ -122,6 +122,10 @@ fn document() -> io::Result<Value> {
             "MutationOutcomeV1",
             schemars::schema_for!(MutationOutcomeV1),
         ),
+        (
+            "CaptureReceiptV1",
+            schemars::schema_for!(openpaper_core::wire::CaptureReceiptV1),
+        ),
         ("ChangeBatchV1", schemars::schema_for!(ChangeBatchV1)),
         (
             "ResourcePageV2",
@@ -133,6 +137,7 @@ fn document() -> io::Result<Value> {
     for name in [
         "ResourcePageV2",
         "CapabilitiesV1",
+        "CaptureReceiptV1",
         "MutationEnvelopeV1",
         "MutationOutcomeV1",
         "ChangeBatchV1",
@@ -273,12 +278,48 @@ fn paths() -> Value {
     }
     resources(&mut paths);
     protocol_paths(&mut paths);
+    paths["/v1/captures"]["post"] = capture_operation();
     for (path, methods) in paths.as_object_mut().into_iter().flatten() {
         if path.contains("{id}") {
             methods["parameters"] = json!([{"name":"id","in":"path","required":true,"schema":{"type":"string","maxLength":128}}]);
         }
     }
     paths
+}
+
+fn capture_operation() -> Value {
+    let mut op = operation(
+        "Save a plaintext capture or replay its original receipt",
+        "post",
+        "write",
+    );
+    op["description"] = json!(
+        "Maximum envelope size is 4194304 bytes. Use the same capture ID, exact Begin bytes and source bytes to retry."
+    );
+    if let Some(parameters) = op["parameters"].as_array_mut() {
+        parameters.push(json!({"$ref":"#/components/parameters/replica"}));
+    }
+    let mut input = body("epoch frame data");
+    let schema = &mut input["content"]["application/json"]["schema"];
+    schema["additionalProperties"] = json!(false);
+    schema["properties"]["epoch"]["description"] = json!("Current server epoch from capabilities.");
+    schema["properties"]["frame"]["description"] = json!(
+        "Exact UTF-8 V1 Capture Begin frame, at most 1048576 bytes. One required text/plain source of kind PlainText or BrowserSnapshot, no selections or attachments."
+    );
+    schema["properties"]["data"] = json!({"type":"string", "contentEncoding":"base64", "maxLength":349_528, "description":"Standard padded base64 of up to 262144 UTF-8 bytes. The resulting item must also fit the metadata limit."});
+    op["requestBody"] = input;
+    let receipt = json!({
+        "type":"object","additionalProperties":false,"required":["version","payload"],
+        "properties":{"version":{"const":"v1"},"payload":{"type":"object","additionalProperties":false,"required":["Receipt"],"properties":{"Receipt":{"$ref":"#/components/schemas/CaptureReceiptV1"}}}}
+    });
+    let responses = &mut op["responses"];
+    responses["200"]["content"] = json!({"application/json":{"schema":receipt}});
+    responses["409"] = json!({"description":"Epoch or prior capture identity conflict."});
+    responses["413"] = json!({"$ref":"#/components/responses/Quota"});
+    responses["415"] = json!({"description":"Unsupported media type or capture shape."});
+    responses["422"] = json!({"description":"Source length, digest or UTF-8 mismatch."});
+    responses["426"] = json!({"description":"Unsupported version, expired lease or replica incarnation mismatch."});
+    op
 }
 
 fn protocol_paths(paths: &mut Value) {
