@@ -85,6 +85,30 @@ try {
     true, "🙂&\n漢", ["2","6"], "漢字", ["8","10"], true,
     {Exact:["2","6"]}, true, true,
   ]);
+  const drift = await page.evaluate(async (snapshot) => {
+    const {captureSelection} = await import("/selection.js");
+    const wasm = await import("/openpaper_content.js");
+    const root = document.querySelector("article");
+    const [first, middle, last] = root.querySelectorAll("p");
+    const range = document.createRange();
+    range.setStart(first.firstChild, 2);
+    range.setEnd(last.childNodes[2], 1);
+    const prepared = wasm.prepare_browser_revision(
+      new TextEncoder().encode(snapshot),
+      JSON.stringify({mime: "text/html; charset=utf-8", provenance: "manual", byte_limit: 4096}),
+    );
+    try {
+      const capture = (points) => prepared.capture_dom_selection(points);
+      const valid = JSON.parse(captureSelection(root, range, capture));
+      middle.firstChild.data = "別文";
+      let rejected = false;
+      try { captureSelection(root, range, capture); } catch { rejected = true; }
+      return {quote: valid.quote, offsets: valid.range, rejected};
+    } finally {
+      prepared.free();
+    }
+  }, html);
+  assert.deepEqual(drift, {quote: "🙂&\n漢字\n漢", offsets: ["2", "9"], rejected: true});
   await page.goto("https://reader.test/paragraph-edges");
   const paragraphEdges = await page.evaluate(async (snapshot) => {
     const {captureSelection} = await import("/selection.js");
