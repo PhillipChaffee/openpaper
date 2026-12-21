@@ -122,7 +122,12 @@ fn check_interior(
     Ok(())
 }
 
-pub(crate) fn map_observed_range(
+/// Check a complete sequence of observed DOM text nodes in source order.
+/// Interior points represent whole nonempty text nodes at offset zero.
+///
+/// # Errors
+/// Rejects stale paths, altered text, missing or extra nodes and invalid UTF-16 offsets.
+pub fn map_observed_range(
     prepared: &PreparedRevision,
     start: DomPoint<'_>,
     interior: &[DomPoint<'_>],
@@ -141,7 +146,7 @@ pub(crate) fn map_observed_range(
 ///
 /// # Errors
 /// Rejects reversed or unverifiable spans, including split surrogate pairs.
-/// Selections spanning additional text nodes require the browser's full observation.
+/// For a selection with intervening text nodes use [`map_observed_range`].
 pub fn map_dom_range(
     prepared: &PreparedRevision,
     start: DomPoint<'_>,
