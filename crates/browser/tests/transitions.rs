@@ -114,13 +114,22 @@ fn capture_verifies_remaining_lengths_and_bounds_each_segment() -> Result {
     other["chunk_size"] = json!(2);
     capture["attachments"] = json!([other]);
     let mut plan = CapturePlan::new(frame.to_string().as_bytes(), &destination)?;
+    let pending = plan.pending_blobs();
+    assert_eq!(pending.len(), 2);
+    let primary = manifest["payload"]["blob"].as_str().ok_or("primary")?;
+    let attachment = other["blob"].as_str().ok_or("attachment")?;
+    assert!(pending.iter().any(|id| id == primary));
+    assert!(pending.iter().any(|id| id == attachment));
     assert_eq!(plan.start_blob(3)?, 2);
     plan.update_blob(b"xy")?;
     plan.update_blob(b"z")?;
     assert_eq!(plan.finish_blob()?, other["blob"]);
+    assert_eq!(plan.pending_blobs(), [primary]);
     assert_eq!(plan.start_blob(3)?, 3);
     plan.update_blob(b"abc")?;
     assert_eq!(plan.finish_blob()?, manifest["payload"]["blob"]);
+
+    assert!(plan.pending_blobs().is_empty());
 
     let capture = &mut frame["payload"]["Capture"]["Begin"];
     capture["payload"]["length"] = json!(4);
@@ -278,5 +287,54 @@ fn native_acknowledgement_must_match_the_frozen_begin() -> Result {
             "{field}"
         );
     }
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn local_replay_requires_the_original_item_and_valid_receipt() -> Result {
+    let (begin, manifest) = frame("/payload/Capture/Begin")?;
+    let (encoded, receipt) = frame("/payload/Receipt")?;
+    let plan = CapturePlan::new(begin.as_bytes(), &manifest["destination"].to_string())?;
+    let committed = receipt["item"].as_str().ok_or("item")?;
+    let other = "item:22222222-2222-4222-8222-222222222222";
+    let mut changed: Value = serde_json::from_str(&encoded)?;
+    changed["payload"]["Receipt"]["item"] = json!(other);
+    let replacement = serde_json::to_vec(&changed)?;
+    plan.verify_receipt(&replacement)?;
+    assert_eq!(
+        plan.verify_local_receipt(&replacement, committed),
+        Err("Local receipt does not match the committed item".into())
+    );
+    assert_eq!(
+        plan.verify_local_receipt(encoded.as_bytes(), "invalid"),
+        Err("Invalid item".into())
+    );
+    assert!(plan.verify_local_receipt(b"{", committed).is_err());
+    assert!(
+        plan.verify_local_receipt(begin.as_bytes(), committed)
+            .is_err()
+    );
+    plan.verify_local_receipt(encoded.as_bytes(), committed)?;
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn connected_receipts_never_prove_a_local_item_binding() -> Result {
+    let (begin, _) = frame("/payload/Capture/Begin")?;
+    let (encoded, receipt) = frame("/payload/Receipt")?;
+    let (_, mutation) = frame("/payload/Mutation")?;
+    let remote = json!({"Connected": mutation["identity"]["destination"]});
+    let mut request: Value = serde_json::from_str(&begin)?;
+    request["payload"]["Capture"]["Begin"]["destination"] = remote.clone();
+    let plan = CapturePlan::new(&serde_json::to_vec(&request)?, &remote.to_string())?;
+    let mut acknowledgement: Value = serde_json::from_str(&encoded)?;
+    acknowledgement["payload"]["Receipt"]["destination"] = remote;
+    acknowledgement["payload"]["Receipt"]["payload_hash"] = json!(plan.hash());
+    let bytes = serde_json::to_vec(&acknowledgement)?;
+    plan.verify_receipt(&bytes)?;
+    let item = receipt["item"].as_str().ok_or("item")?;
+    assert!(plan.verify_local_receipt(&bytes, item).is_err());
     Ok(())
 }
