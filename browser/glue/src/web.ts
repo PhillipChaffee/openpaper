@@ -12,39 +12,14 @@ import initializeStore, {
   prepare_edit,
   prepare_page,
 } from "../../../target/browser-store/openpaper_browser";
+import { confirmedScope, type Binding } from "./confirmed";
 import type { Wire } from "./generated/wire";
 
 export { initializeStore, storageCapability };
 
 type Mutation = Wire["MutationEnvelopeV1"];
-type Binding = {
-  local: string;
-  remote: Mutation["identity"]["destination"];
-  epoch: string;
-  device: string;
-  incarnation: string;
-  last_sequence: number;
-};
 const initialRevision = 0n;
 type Image = { revision: bigint; bytes: Uint8Array };
-
-/**
- * Name the confirmed replica independently of the optimistic local state.
- * @param binding - Complete identity of the replicated projection.
- * @returns Ordered namespace components for its checkpoint.
- */
-function confirmedScope(binding: Binding) {
-  return [
-    "confirmed",
-    binding.local,
-    binding.remote.server,
-    binding.remote.account,
-    binding.remote.library,
-    binding.epoch,
-    binding.device,
-    binding.incarnation,
-  ];
-}
 
 /**
  * Reopen an existing replica for the independently selected account and library.
@@ -188,7 +163,8 @@ export async function applyPage(
     "cursor",
   ]);
   if ((values[1] ?? null) !== expectedCursor) throw new Error("Cursor changed");
-  const state = values[0] as (Image & { position: number }) | undefined;
+  const state = values[0] as
+    (Image & { position: number; highWater?: number }) | undefined;
   const page = prepare_page(
     JSON.stringify(binding),
     state?.revision ?? initialRevision,
@@ -197,6 +173,13 @@ export async function applyPage(
     frame,
   );
   try {
+    if (
+      state?.highWater !== undefined &&
+      state.position < state.highWater &&
+      page.high_water !== state.highWater
+    ) {
+      throw new Error("Change snapshot boundary changed");
+    }
     return await commitRows(db, scope, {
       expected: generation,
       rows: [
@@ -206,6 +189,7 @@ export async function applyPage(
           {
             revision: page.revision,
             position: page.position,
+            highWater: page.high_water,
             bytes: page.state,
           },
         ],

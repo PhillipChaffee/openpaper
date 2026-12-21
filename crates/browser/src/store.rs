@@ -95,6 +95,8 @@ pub struct PreparedPage {
     pub state: Vec<u8>,
     /// Last materialized position.
     pub position: u32,
+    /// Inclusive boundary to retain until all changes in this snapshot arrive.
+    pub high_water: u32,
     /// Confirmed projection revision.
     pub revision: u64,
 }
@@ -102,7 +104,7 @@ pub struct PreparedPage {
 /// Apply a checked changes frame to its independently selected replica.
 ///
 /// # Errors
-/// Rejects mismatched source, epoch, malformed page or stale checkpoint.
+/// Rejects mismatched source, epoch, malformed or skipped changes and stale checkpoints.
 #[wasm_bindgen]
 pub fn prepare_page(
     binding_json: &str,
@@ -125,6 +127,17 @@ pub fn prepare_page(
     else {
         return Err("Expected changes page".into());
     };
+    let records = page.changes.as_ref();
+    if records.is_empty() && position != page.high_water {
+        return Err("Empty page before the snapshot boundary".into());
+    }
+    let mut previous = position;
+    for record in records {
+        if previous.checked_add(1) != Some(record.position.get()) {
+            return Err("Noncontiguous change page".into());
+        }
+        previous = record.position.get();
+    }
     let mut projection = if revision == 0 && position == 0 && image.is_empty() {
         ConfirmedProjection::new(binding.local, binding.clone())
     } else {
@@ -136,6 +149,7 @@ pub fn prepare_page(
         .map_err(crate::error_text)?;
     Ok(PreparedPage {
         cursor: page.cursor.as_ref().to_owned(),
+        high_water: page.high_water,
         position: projection.position(),
         revision: projection.state().revision(),
         state: projection.snapshot().map_err(crate::error_text)?,
