@@ -133,3 +133,86 @@ fn malformed_scope_or_event_never_produces_a_checkpoint() -> Result {
     assert!(prepare_resources(&scope, "", &[], &vec![0; 1_048_577]).is_err());
     Ok(())
 }
+
+fn populate(page: &mut Value, first: u32, count: u32) -> Result {
+    use openpaper_core::{ids::PayloadHash, library::LibraryCommand};
+    let put = page["events"][0].clone();
+    let add = page["events"][1].clone();
+    let mut events = Vec::new();
+    for index in first..first + count {
+        let suffix = format!("550e8400-e29b-41d4-a716-{index:012}");
+        let item = format!("item:{suffix}");
+        let mut body = put.clone();
+        body["position"] = json!(2 * index - 1);
+        body["id"] = json!(item);
+        body["body"]["id"] = json!(item);
+        events.push(body);
+        let mut typed = add.clone();
+        typed["position"] = json!(2 * index);
+        let record = &mut typed["record"];
+        record["position"] = json!(index);
+        let command = LibraryCommand::Add {
+            item: item.parse()?,
+        };
+        record["effect"] = json!(command);
+        record["outcome"]["operation"] = json!(format!("operation:{suffix}"));
+        record["outcome"]["payload_hash"] = json!(PayloadHash::of(&serde_json::to_vec(&command)?));
+        events.push(typed);
+    }
+    page["start"] = json!(2 * (first - 1));
+    page["high_water"] = json!(2 * (first + count - 1));
+    page["cursor"] = json!(format!("cursor-{first}"));
+    page["events"] = json!(events);
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn bounded_snapshots_advance_without_overwriting_confirmed_items() -> Result {
+    let (binding, mut page, _) = fixture()?;
+    let scope = binding.to_string();
+    let prepare = |page: &Value| prepare_resources(&scope, "", &[], page.to_string().as_bytes());
+    populate(&mut page, 1, 2)?;
+    let mut duplicate = page.clone();
+    duplicate["events"][3]["record"]["outcome"]["operation"] =
+        page["events"][1]["record"]["outcome"]["operation"].clone();
+    assert!(prepare(&duplicate).is_err());
+    duplicate["events"][2]["id"] = page["events"][0]["id"].clone();
+    duplicate["events"][2]["body"] = page["events"][0]["body"].clone();
+    assert!(prepare(&duplicate).is_err());
+    let mut pending = page.clone();
+    pending["events"] = json!([page["events"][0]]);
+    pending["high_water"] = json!(1);
+    assert!(prepare(&pending).is_err());
+    pending["cursor"] = json!("c".repeat(513));
+    pending["high_water"] = json!(2);
+    assert!(prepare(&pending).is_err());
+    assert!(restore_resources(&" ".repeat(4097), "", &[]).is_err());
+    assert!(restore_resources(&scope, "", &vec![0; 4_194_305]).is_err());
+    populate(&mut page, 1, 129)?;
+    assert!(prepare(&page).is_err());
+    populate(&mut page, 1, 128)?;
+    let first = prepare(&page)?;
+    assert_eq!(first.items.len(), 128);
+    populate(&mut page, 129, 128)?;
+    let second = prepare_resources(
+        &scope,
+        &first.cursor,
+        &first.state,
+        &serde_json::to_vec(&page)?,
+    )?;
+    assert_eq!((second.position, second.typed_position), (512, 256));
+    assert_eq!(second.items.len(), 256);
+    assert_eq!(second.text(&first.items[0])?.as_deref(), Some(TEXT));
+    populate(&mut page, 257, 1)?;
+    assert!(
+        prepare_resources(
+            &scope,
+            &second.cursor,
+            &second.state,
+            &serde_json::to_vec(&page)?
+        )
+        .is_err()
+    );
+    Ok(())
+}
