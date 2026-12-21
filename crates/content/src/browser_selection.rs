@@ -1,7 +1,7 @@
 //! Browser bridge for an immutable acquired HTML snapshot.
 use crate::{
-    DomPoint, NetworkRef, Policy, PreparedRevision, Reference, Source, Utf16Offset, map_dom_range,
-    prepare, resolve_anchor,
+    DomPoint, NetworkRef, Policy, PreparedRevision, Reference, Source, Utf16Offset,
+    offsets::map_observed_range, prepare, resolve_anchor,
 };
 use openpaper_core::annotation::QuoteAnchor;
 use serde::Deserialize;
@@ -96,15 +96,23 @@ impl PreparedRevision {
     /// Captures a selector against this immutable reader revision and its source map.
     ///
     /// The result is a JSON selector containing the original revision, position, quote and
-    /// context. The two JSON endpoints must refer to the corresponding captured parser root.
+    /// context. The array includes both endpoints and each intervening nonempty text node
+    /// in DOM order, with its decoded text, document path and offset zero for interior nodes.
     ///
     /// # Errors
     /// Rejects invalid JSON, absent source maps, stale or ambiguous paths, split surrogate
     /// pairs and empty selections.
     pub fn capture_dom_selection(&self, endpoints: &str) -> Result<String, String> {
-        let [start, end]: [Endpoint<'_>; 2] = json_result(serde_json::from_str(endpoints))?;
+        let points: Vec<Endpoint<'_>> = json_result(serde_json::from_str(endpoints))?;
+        let [start, interior @ .., end] = points.as_slice() else {
+            return Err("Missing selection boundaries".into());
+        };
         let root = self.root_path.as_deref().ok_or("Missing captured root")?;
-        let range = map_dom_range(self, start.point(root)?, end.point(root)?)
+        let observed = interior
+            .iter()
+            .map(|point| point.point(root))
+            .collect::<Result<Vec<_>, _>>()?;
+        let range = map_observed_range(self, start.point(root)?, &observed, end.point(root)?)
             .map_err(|_| "Unresolved source range")?;
         let anchor = QuoteAnchor::capture(self.reader(), range).ok_or("Empty source range")?;
         json_result(serde_json::to_string(&anchor))

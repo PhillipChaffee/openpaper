@@ -71,6 +71,38 @@ function selectedText(
 }
 
 /**
+ * Model the text walker for this document.
+ * @param root - Fixture document element.
+ * @param texts - Text nodes in DOM order.
+ * @returns Minimal document for the adapter.
+ */
+function fixtureDocument(root: Item, texts: Item[]) {
+  return {
+    documentElement: root,
+    createTreeWalker: (
+      ancestor: Item,
+      show: number,
+      filter?: (node: Item) => number,
+    ) => {
+      expect(show).toBe(4);
+      const accepted = texts.filter(
+        (node) => ancestor.contains(node) && (!filter || filter(node) === 1),
+      );
+      return {
+        currentNode: ancestor,
+        nextNode() {
+          const next = accepted.at(accepted.indexOf(this.currentNode) + 1);
+          if (next) this.currentNode = next;
+          return next ?? null;
+        },
+        firstChild: () => accepted.at(0) ?? null,
+        lastChild: () => accepted.at(-1) ?? null,
+      };
+    },
+  };
+}
+
+/**
  * Provide TreeWalker and Range ordering for the fixture's document tree.
  * @param root - Element serving as the captured parser root.
  * @returns A function that captures two points in the fixture.
@@ -96,23 +128,7 @@ function mockSelection(root: Item) {
     order.set(node, boundaries);
   };
   visit(root);
-  const ownerDocument = {
-    documentElement: root,
-    createTreeWalker: (
-      ancestor: Item,
-      show: number,
-      filter: (node: Item) => number,
-    ) => {
-      expect(show).toBe(4);
-      const accepted = texts.filter(
-        (node) => ancestor.contains(node) && filter(node) === 1,
-      );
-      return {
-        firstChild: () => accepted.at(0) ?? null,
-        lastChild: () => accepted.at(-1) ?? null,
-      };
-    },
-  };
+  const ownerDocument = fixtureDocument(root, texts);
   Object.assign(root, { ownerDocument });
 
   const pointOrder = ([node, offset]: Point) => order.get(node)?.[offset] ?? 0;
@@ -185,4 +201,25 @@ it("preserves explicit text offsets on either side of a paragraph separator", ()
   ]);
   expect(JSON.parse(select([a, 0], [bc, 0]))).toEqual([start, end]);
   expect(() => select([a, 1], [bc, 0])).toThrow(noMappedText);
+});
+
+it("sends every nonempty interior text node in order with its full path", () => {
+  const first = item(3, "🙂A");
+  const middle = item(3, "漢字");
+  const last = item(3, "Z");
+  const root = item(1, "", first, item(1, "", item(3, ""), middle), last);
+  const select = mockSelection(root);
+  const extent = () => JSON.parse(select([first, 2], [last, 1])) as unknown;
+  expect(extent()).toEqual([
+    { path: [0], text: "🙂A", offset: 2 },
+    { path: [1, 1], text: "漢字", offset: 0 },
+    { path: [2], text: "Z", offset: 1 },
+  ]);
+  middle.data = "別文";
+  expect(extent()).toMatchObject([
+    { text: "🙂A" },
+    { text: "別文" },
+    { text: "Z" },
+  ]);
+  expect(JSON.parse(select([first, 0], [first, 2]))).toHaveLength(2);
 });

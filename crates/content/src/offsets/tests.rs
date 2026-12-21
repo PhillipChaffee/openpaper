@@ -39,3 +39,65 @@ fn rejects_many_to_many_mappings_and_out_of_bounds_images() -> Result<(), &'stat
     );
     Ok(())
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn validates_all_text_between_manual_boundaries() {
+    let source = crate::Source::new(
+        "text/html",
+        "<article><p>A🙂</p><p>漢&amp;<b>字</b></p><p>Z</p></article>"
+            .as_bytes()
+            .to_vec(),
+        "manual",
+    );
+    let prepared = crate::prepare(source, crate::Policy::default());
+    let start = DomPoint {
+        path: &[0, 0],
+        text: "A🙂",
+        offset: Utf16Offset(1),
+    };
+    let end = DomPoint {
+        path: &[2, 0],
+        text: "Z",
+        offset: Utf16Offset(1),
+    };
+    let first = DomPoint {
+        path: &[1, 0],
+        text: "漢&",
+        offset: Utf16Offset(0),
+    };
+    let last = DomPoint {
+        path: &[1, 1, 0],
+        text: "字",
+        offset: Utf16Offset(0),
+    };
+    let check = |nodes: &[DomPoint<'_>]| map_observed_range(&prepared, start, nodes, end);
+    assert_eq!(
+        check(&[first, last]).ok(),
+        ScalarRange::new(ScalarOffset::new(1), ScalarOffset::new(8))
+    );
+    assert!(map_dom_range(&prepared, start, end).is_err());
+    assert!(check(&[first]).is_err());
+    assert!(check(&[last, first]).is_err());
+    assert!(check(&[first, last, last]).is_err());
+    assert!(
+        check(&[
+            DomPoint {
+                text: "別&",
+                ..first
+            },
+            last
+        ])
+        .is_err()
+    );
+    assert!(
+        check(&[
+            first,
+            DomPoint {
+                offset: Utf16Offset(1),
+                ..last
+            }
+        ])
+        .is_err()
+    );
+}

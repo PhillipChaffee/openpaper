@@ -54,13 +54,17 @@ fn relative_scalar(text: &str, offset: Utf16Offset) -> Option<u64> {
     (remaining == 0).then_some(scalars)
 }
 
-fn boundary(canonical: &str, source_map: &[Mapping], point: DomPoint<'_>) -> Option<ScalarOffset> {
-    let mut maps = source_map.iter().filter(|map| {
+fn boundary(
+    canonical: &str,
+    source_map: &[Mapping],
+    point: DomPoint<'_>,
+) -> Option<(ScalarOffset, usize)> {
+    let mut maps = source_map.iter().enumerate().filter(|(_, map)| {
         map.origins
             .iter()
             .any(|origin| matches!(origin, Origin::ParsedText(path) if path == point.path))
     });
-    let map = maps.next()?;
+    let (index, map) = maps.next()?;
     let [range] = map.canonical_scalars.as_slice() else {
         return None;
     };
@@ -73,23 +77,75 @@ fn boundary(canonical: &str, source_map: &[Mapping], point: DomPoint<'_>) -> Opt
     if canonical.get(left.0..right.0)? != point.text {
         return None;
     }
-    Some(ScalarOffset::new(
-        start.get() + relative_scalar(point.text, point.offset)?,
+    Some((
+        ScalarOffset::new(start.get() + relative_scalar(point.text, point.offset)?),
+        index,
     ))
 }
 
-/// Maps ordered DOM boundaries through the prepared source provenance, including semantic separators.
+// Walk the canonical text once. Semantic separators and alternative text do
+// not come from DOM text nodes, so only parsed text needs a live observation.
+fn check_interior(
+    canonical: &str,
+    mappings: &[Mapping],
+    observed: &[DomPoint<'_>],
+) -> Result<(), MappingError> {
+    let mut nodes = observed.iter();
+    let mut chars = canonical.chars();
+    let mut consumed = 0;
+    for map in mappings {
+        let path = match map.origins.as_slice() {
+            [Origin::ParsedText(path)] => path,
+            [Origin::Separator | Origin::ParsedAlt(_)] => continue,
+            _ => return Err(MappingError),
+        };
+        let [range] = map.canonical_scalars.as_slice() else {
+            return Err(MappingError);
+        };
+        let node = nodes.next().ok_or(MappingError)?;
+        let [left, right] = (*range).into();
+        let gap = left.get().checked_sub(consumed).ok_or(MappingError)?;
+        let gap = usize::try_from(gap).map_err(|_| MappingError)?;
+        let count = usize::try_from(right.get() - left.get()).map_err(|_| MappingError)?;
+        if path != node.path
+            || node.offset != Utf16Offset(0)
+            || chars.by_ref().take(gap).count() != gap
+            || !chars.by_ref().take(count).eq(node.text.chars())
+        {
+            return Err(MappingError);
+        }
+        consumed = right.get();
+    }
+    if nodes.next().is_some() {
+        return Err(MappingError);
+    }
+    Ok(())
+}
+
+pub(crate) fn map_observed_range(
+    prepared: &PreparedRevision,
+    start: DomPoint<'_>,
+    interior: &[DomPoint<'_>],
+    end: DomPoint<'_>,
+) -> Result<ScalarRange, MappingError> {
+    let text = prepared.reader().text();
+    let maps = prepared.source_map();
+    let (left, first) = boundary(text, maps, start).ok_or(MappingError)?;
+    let (right, last) = boundary(text, maps, end).ok_or(MappingError)?;
+    let between = maps.get(first..last).ok_or(MappingError)?;
+    check_interior(text, between.get(1..).unwrap_or_default(), interior)?;
+    ScalarRange::new(left, right).ok_or(MappingError)
+}
+
+/// Maps two DOM boundaries with no intervening text nodes, including semantic separators.
 ///
 /// # Errors
-/// Returns an error for reversed or unverifiable spans, including split surrogate pairs.
-/// Interior positions have no implied correspondence across a many-to-many normalization.
+/// Rejects reversed or unverifiable spans, including split surrogate pairs.
+/// Selections spanning additional text nodes require the browser's full observation.
 pub fn map_dom_range(
     prepared: &PreparedRevision,
     start: DomPoint<'_>,
     end: DomPoint<'_>,
 ) -> Result<ScalarRange, MappingError> {
-    let start =
-        boundary(prepared.reader().text(), prepared.source_map(), start).ok_or(MappingError)?;
-    let end = boundary(prepared.reader().text(), prepared.source_map(), end).ok_or(MappingError)?;
-    ScalarRange::new(start, end).ok_or(MappingError)
+    map_observed_range(prepared, start, &[], end)
 }
