@@ -4,7 +4,12 @@ import { browserStoreBinary } from "../../../tests/platform/web-offline/wasm.mjs
 import { loadWireBinary } from "../../../tests/contracts/wasm-wire.mjs";
 import { readFixture } from "../../../tests/contracts/read-fixture.mjs";
 import { decodeFrame, initializeWire } from "./worker/index";
-import { applyPage, initializeStore } from "./web";
+import {
+  applyPage,
+  applyResourcePage,
+  initializeStore,
+  readResources,
+} from "./web";
 import { confirmedScope } from "./confirmed";
 import { commitRows, openStore, readCheckpoint } from "./storage";
 
@@ -143,6 +148,149 @@ it("resumes an older checkpoint without a stored snapshot boundary", async () =>
       generation: 3,
       values: [{ position: 2, highWater: 2 }, "finish"],
     });
+  } finally {
+    db.close();
+  }
+});
+
+const bodyText = "Clay kiln\n雪 😀 e\u0301";
+if (!changes || !("Changes" in changes)) throw new Error("Missing V2 fixture");
+const [record] = changes.Changes.changes;
+if (record?.effect?.command !== "Add") throw new Error("Missing fixture Add");
+const item = record.effect.item;
+const put = {
+  position: 1,
+  action: "put",
+  kind: "items",
+  generation: 1,
+  id: item,
+  body: { id: item, text: bodyText, title: null, url: null },
+};
+const add = { position: 2, action: "typed", record };
+const resourceFrame = (start: number, cursor: string, events: unknown[]) =>
+  bytes(
+    JSON.stringify({
+      version: 2,
+      destination: binding.remote,
+      epoch: binding.epoch,
+      stream: "first-stream",
+      start,
+      high_water: 2,
+      cursor,
+      events,
+    }),
+  );
+const initial = {
+  binding,
+  expectedGeneration: 0,
+  expectedCursor: null,
+  frame: resourceFrame(0, "pending", [put]),
+};
+const complete = {
+  binding,
+  expectedGeneration: 1,
+  expectedCursor: "pending",
+  frame: resourceFrame(1, "ready", [add]),
+};
+const pending = {
+  generation: 1,
+  cursor: "pending",
+  position: 1,
+  typedPosition: 0,
+  highWater: 2,
+  items: [],
+  text: undefined,
+};
+
+it("keeps V2 bodies pending across reopen and preserves the V1 checkpoint", async () => {
+  const name = "split V2";
+  let db = await openReplica(name);
+  try {
+    await applyPage(db, changePage(null, "v1", [1, [1]]));
+    const v1 = await checkpoint(db);
+    expect(await readResources(db, binding)).toMatchObject({
+      cursor: null,
+      generation: 0,
+      items: [],
+    });
+    const copy = structuredClone(initial);
+    const writing = applyResourcePage(db, copy);
+    copy.frame.fill(0);
+    copy.binding.device = "changed";
+    expect(await writing).toMatchObject({ revision: 1 });
+    db.close();
+    db = await openReplica(name);
+    expect(await readResources(db, binding, item)).toEqual(pending);
+    const interrupted = {
+      transaction: (names: string | string[], mode?: IDBTransactionMode) => {
+        const tx = db.transaction(names, mode);
+        if (mode === "readwrite")
+          queueMicrotask(() => {
+            tx.abort();
+          });
+        return tx;
+      },
+    } as IDBDatabase;
+    await expect(applyResourcePage(interrupted, complete)).rejects.toThrow(
+      "aborted",
+    );
+    db.close();
+    db = await openReplica(name);
+    expect(await readResources(db, binding, item)).toEqual(pending);
+    await applyResourcePage(db, complete);
+    db.close();
+    db = await openReplica(name);
+    expect(
+      await readResources(db, { ...binding, last_sequence: 8 }, item),
+    ).toEqual({
+      generation: 2,
+      cursor: "ready",
+      position: 2,
+      typedPosition: 1,
+      highWater: 2,
+      items: [item],
+      text: bodyText,
+    });
+    expect((await readResources(db, binding)).text).toBeUndefined();
+    expect(await checkpoint(db)).toEqual(v1);
+  } finally {
+    db.close();
+  }
+});
+
+it("rejects stale V2 pages and isolates all components of a replica", async () => {
+  const db = await openReplica("V2 identity");
+  try {
+    const attempts = await Promise.allSettled([
+      applyResourcePage(db, initial),
+      applyResourcePage(db, initial),
+    ]);
+    expect(
+      attempts.filter((result) => result.status === "fulfilled"),
+    ).toHaveLength(1);
+    for (const request of [
+      { ...complete, expectedCursor: "stale" },
+      { ...complete, expectedGeneration: 0 },
+      { ...complete, frame: resourceFrame(1, "invalid", []) },
+    ])
+      await expect(applyResourcePage(db, request)).rejects.toBeDefined();
+    const other = "550e8400-e29b-41d4-a716-446655440001";
+    for (const foreign of [
+      { ...binding, device: "device:" + other },
+      { ...binding, local: "library:" + other },
+      { ...binding, epoch: "incarnation:" + other },
+      { ...binding, incarnation: "incarnation:" + other },
+      ...(["server", "library", "account"] as const).map((key) => ({
+        ...binding,
+        remote: { ...binding.remote, [key]: key + ":" + other },
+      })),
+    ]) {
+      expect((await readResources(db, foreign, item)).generation).toBe(0);
+      await expect(
+        applyResourcePage(db, { ...complete, binding: foreign }),
+      ).rejects.toBeDefined();
+    }
+    expect(await readResources(db, binding, item)).toEqual(pending);
   } finally {
     db.close();
   }
