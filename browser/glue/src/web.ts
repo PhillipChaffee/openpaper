@@ -341,3 +341,5 @@ export async function bootOffline() {
   await navigator.serviceWorker.register("./sw.js", { type: "module" });
   return db;
 }
+
+export { applyResourcePage, readResources } from "./resources";
