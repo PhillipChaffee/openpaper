@@ -223,3 +223,17 @@ it("sends every nonempty interior text node in order with its full path", () => 
   ]);
   expect(JSON.parse(select([first, 0], [first, 2]))).toHaveLength(2);
 });
+
+it("rejects an end node removed before the text walker can reach it", () => {
+  const first = item(3, "before");
+  const last = item(3, "after");
+  const root = item(1, "", first, last);
+  const select = mockSelection(root);
+  const document = (root as unknown as Element).ownerDocument;
+  const walk = document.createTreeWalker.bind(document);
+  document.createTreeWalker = (...args) => {
+    root.childNodes.pop();
+    return walk(...args);
+  };
+  expect(() => select([first, 1], [last, 1])).toThrow("Detached selection");
+});
