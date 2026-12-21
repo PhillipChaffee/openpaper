@@ -317,3 +317,49 @@ fn unreadable_receipt_never_triggers_a_second_save() -> Result<(), Box<dyn Error
     }
     Ok(())
 }
+
+#[test]
+fn plain_text_preserves_the_v1_prefix_then_negotiates_resource_discovery()
+-> Result<(), Box<dyn Error>> {
+    let mut db = Connection::open_in_memory()?;
+    let mutations = fixture(&db)?;
+    assert_eq!(send(&mut db, "/v1/mutations", &mutations[0]).status, 200);
+    let mut frame = begin()?;
+    frame["payload"]["Capture"]["Begin"]["kind"] = json!("PlainText");
+    let bytes = serde_json::to_vec(&frame)?;
+    let saved = receive(&mut db, &bytes, BODY);
+    assert_eq!(saved.status, 200);
+    let item = saved.body["payload"]["Receipt"]["item"]
+        .as_str()
+        .ok_or("missing receipt item")?;
+    let poll = json!({"epoch":format!("incarnation:{ID}")});
+    let first = send(&mut db, "/v1/changes", &poll);
+    assert_eq!(first.status, 200);
+    assert_eq!(first.body["high_water"], 1);
+    assert_eq!(first.body["changes"][0]["position"], 1);
+    let cursor = first.body["cursor"].clone();
+    let upgrade = send(
+        &mut db,
+        "/v1/changes",
+        &json!({"epoch":poll["epoch"],"cursor":cursor}),
+    );
+    assert_eq!(upgrade.status, 426);
+    assert_eq!(upgrade.body["recover"], "/v2/changes");
+    assert_eq!(upgrade.body["previous_cursor"], cursor);
+    let page = send(&mut db, "/v2/changes", &poll);
+    let events = page.body["events"]
+        .as_array()
+        .ok_or("missing resource feed")?;
+    let put = events
+        .iter()
+        .find(|event| event["id"] == item)
+        .ok_or("saved resource missing")?;
+    assert_eq!(put["body"]["text"], std::str::from_utf8(BODY)?);
+    let typed = events.last().ok_or("missing Add")?;
+    assert_eq!(typed["record"]["position"], 2);
+    assert_eq!(
+        typed["record"]["effect"],
+        json!({"command":"Add","item":item})
+    );
+    Ok(())
+}
