@@ -67,6 +67,29 @@ expired. Set and disclose backup retention in the host's deployment policy.
 Regenerate the HTTP contract with
 `cargo run -p openpaper-server --example openapi > docs/api/openapi.json`.
 
+## Plaintext capture
+
+When capabilities include `plaintext_capture_v1`, send a write-scoped
+`POST /v1/captures` with exactly three JSON strings. Set `epoch` to the
+server epoch, `frame` to the original UTF-8 V1 Capture Begin frame and
+`data` to the standard padded base64 of the source bytes. Preserve frame
+whitespace and field order. After reseeding, include the acknowledged
+`Openpaper-Replica` incarnation on new writes.
+
+The connected destination must name the current server, account and library.
+Use `PlainText` or `BrowserSnapshot` with one required `text/plain` source
+and no attachments or selections. The frame limit is 1 MiB. Both the
+decoded UTF-8 source and the stored JSON item must fit the 256 KiB metadata
+limit. The `capture_request_bytes` capability limits the whole request to
+4 MiB including JSON escaping and base64 encoding.
+
+HTTP 200 returns a V1 wire frame containing `Receipt`. Retry a lost reply
+with the original bytes to retrieve the same item ID without another save.
+A changed Begin under the same capture ID or a stale epoch returns HTTP 409.
+A source length, digest or UTF-8 mismatch returns HTTP 422. Other devices
+can discover the item through `POST /v2/changes` and read it using
+`GET /v1/items/{id}`.
+
 ## Ordered synchronization
 
 Submit the original outbox frame to `POST /v1/mutations` with write scope.

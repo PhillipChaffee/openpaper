@@ -211,6 +211,62 @@
         "title": "CapabilitiesV1",
         "type": "object"
       },
+      "CaptureReceiptV1": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "description": "Durable receipt for one named destination.",
+        "properties": {
+          "capture": {
+            "allOf": [
+              {
+                "$ref": "#/x-wire-definitions/CaptureId"
+              }
+            ],
+            "description": "Capture identity."
+          },
+          "destination": {
+            "allOf": [
+              {
+                "$ref": "#/x-wire-definitions/Destination"
+              }
+            ],
+            "description": "Destination that committed the item."
+          },
+          "item": {
+            "allOf": [
+              {
+                "$ref": "#/x-wire-definitions/ItemId"
+              }
+            ],
+            "description": "Committed inbox item."
+          },
+          "payload_hash": {
+            "allOf": [
+              {
+                "$ref": "#/x-wire-definitions/PayloadHash"
+              }
+            ],
+            "description": "SHA-256 of the entire original encoded Begin frame, including destination and manifest."
+          },
+          "version": {
+            "allOf": [
+              {
+                "$ref": "#/x-wire-definitions/SchemaVersion"
+              }
+            ],
+            "description": "Protocol version."
+          }
+        },
+        "required": [
+          "capture",
+          "destination",
+          "item",
+          "payload_hash",
+          "version"
+        ],
+        "title": "CaptureReceiptV1",
+        "type": "object"
+      },
       "ChangeBatchV1": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
@@ -1059,6 +1115,223 @@
           }
         },
         "summary": "Negotiate protocol and service limits"
+      }
+    },
+    "/v1/captures": {
+      "post": {
+        "description": "Maximum envelope size is 4194304 bytes. Use the same capture ID, exact Begin bytes and source bytes to retry.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          },
+          {
+            "$ref": "#/components/parameters/csrf"
+          },
+          {
+            "$ref": "#/components/parameters/replica"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "data": {
+                    "contentEncoding": "base64",
+                    "description": "Standard padded base64 of up to 262144 UTF-8 bytes. The resulting item must also fit the metadata limit.",
+                    "maxLength": 349528,
+                    "type": "string"
+                  },
+                  "epoch": {
+                    "description": "Current server epoch from capabilities.",
+                    "type": "string"
+                  },
+                  "frame": {
+                    "description": "Exact UTF-8 V1 Capture Begin frame, at most 1048576 bytes. One required text/plain source of kind PlainText or BrowserSnapshot, no selections or attachments.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "epoch",
+                  "frame",
+                  "data"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "payload": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "Receipt": {
+                          "$ref": "#/components/schemas/CaptureReceiptV1"
+                        }
+                      },
+                      "required": [
+                        "Receipt"
+                      ],
+                      "type": "object"
+                    },
+                    "version": {
+                      "const": "v1"
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "payload"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "409": {
+            "description": "Epoch or prior capture identity conflict."
+          },
+          "413": {
+            "$ref": "#/components/responses/Quota"
+          },
+          "415": {
+            "description": "Unsupported media type or capture shape."
+          },
+          "422": {
+            "description": "Source length, digest or UTF-8 mismatch."
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "device_lease_expired": {
+                    "value": {
+                      "error": "device_lease_expired",
+                      "pending": "preserve_original_bytes",
+                      "previous_cursor": null,
+                      "recover": "/v2/reseed/page",
+                      "restart_cursor": null,
+                      "status": 426
+                    }
+                  },
+                  "incarnation_mismatch": {
+                    "value": {
+                      "error": "incarnation_mismatch",
+                      "pending": "preserve_original_bytes",
+                      "previous_cursor": null,
+                      "recover": "/v2/changes",
+                      "restart_cursor": null,
+                      "status": 426
+                    }
+                  },
+                  "unsupported_version": {
+                    "value": {
+                      "error": "unsupported_version",
+                      "protocol": [
+                        1,
+                        1
+                      ],
+                      "schema": [
+                        1,
+                        1
+                      ],
+                      "status": 426
+                    }
+                  }
+                },
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/UnsupportedVersion"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "const": "device_lease_expired"
+                        },
+                        "pending": {
+                          "const": "preserve_original_bytes"
+                        },
+                        "previous_cursor": {
+                          "const": null
+                        },
+                        "recover": {
+                          "const": "/v2/reseed/page"
+                        },
+                        "restart_cursor": {
+                          "const": null
+                        },
+                        "status": {
+                          "const": 426
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "error",
+                        "recover",
+                        "restart_cursor",
+                        "previous_cursor",
+                        "pending"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "const": "incarnation_mismatch"
+                        },
+                        "pending": {
+                          "const": "preserve_original_bytes"
+                        },
+                        "previous_cursor": {
+                          "const": null
+                        },
+                        "recover": {
+                          "const": "/v2/changes"
+                        },
+                        "restart_cursor": {
+                          "const": null
+                        },
+                        "status": {
+                          "const": 426
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "error",
+                        "recover",
+                        "restart_cursor",
+                        "previous_cursor",
+                        "pending"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "For unsupported_version, negotiate the inclusive protocol and schema ranges. For replica recovery, preserve the original pending bytes and restart at the returned recover path with a null cursor."
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Save a plaintext capture or replay its original receipt",
+        "x-required-scope": "write"
       }
     },
     "/v1/changes": {
@@ -2604,6 +2877,10 @@
       "pattern": "^account:(?!00000000-0000-0000-0000-000000000000$|ffffffff-ffff-ffff-ffff-ffffffffffff$)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$",
       "type": "string"
     },
+    "CaptureId": {
+      "pattern": "^capture:(?!00000000-0000-0000-0000-000000000000$|ffffffff-ffff-ffff-ffff-ffffffffffff$)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$",
+      "type": "string"
+    },
     "ChangeRecord": {
       "additionalProperties": false,
       "description": "Immutable server-ordered record committed alongside a terminal receipt.",
@@ -2684,6 +2961,37 @@
         "server"
       ],
       "type": "object"
+    },
+    "Destination": {
+      "description": "Fixed capture namespace.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Local committed destination.",
+          "properties": {
+            "Local": {
+              "$ref": "#/x-wire-definitions/LibraryId"
+            }
+          },
+          "required": [
+            "Local"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Named connected destination.",
+          "properties": {
+            "Connected": {
+              "$ref": "#/x-wire-definitions/ConnectedDestination"
+            }
+          },
+          "required": [
+            "Connected"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "DeviceId": {
       "pattern": "^device:(?!00000000-0000-0000-0000-000000000000$|ffffffff-ffff-ffff-ffff-ffffffffffff$)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$",
