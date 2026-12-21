@@ -259,3 +259,60 @@ fn plaintext_poll_uses_only_the_verified_continuation() -> Result {
     assert!(resource_poll(&binding.to_string(), cursor, &checkpoint.state).is_err());
     Ok(())
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn lists_only_confirmed_summaries_in_resource_order() -> Result {
+    let (binding, mut page, _) = fixture()?;
+    populate(&mut page, 1, 3)?;
+    let title = "雪 😀 e\u{301}";
+    let url = "https://example.invalid/粘土?q=🫖";
+    page["events"][0]["body"]["title"] = json!(title);
+    page["events"][0]["body"]["url"] = json!(url);
+    page["events"][2]["body"]["title"] = json!(title);
+    let scope = binding.to_string();
+    let saved = prepare_resources(&scope, "", &[], &serde_json::to_vec(&page)?)?;
+    let reopened = restore_resources(&scope, &saved.cursor, &saved.state)?;
+    let rows = reopened.summaries();
+    assert_eq!(rows.len(), 3);
+    for (n, row) in rows.iter().enumerate() {
+        assert_eq!(row.id, page["events"][2 * n]["id"]);
+    }
+    assert_eq!(rows[0].title.as_deref(), Some(title));
+    assert_eq!(rows[0].url.as_deref(), Some(url));
+    assert_eq!(rows[1].title, rows[0].title);
+    assert_ne!(rows[1].id, rows[0].id);
+    assert_eq!(rows[1].url, None);
+    assert_eq!(rows[2].title, None);
+    assert_eq!(rows[2].url, None);
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn pending_metadata_is_checked_before_confirmation() -> Result {
+    let (binding, mut page, _) = fixture()?;
+    let scope = binding.to_string();
+    page["events"].as_array_mut().ok_or("events")?.truncate(1);
+    let prepare = |page: &Value| prepare_resources(&scope, "", &[], page.to_string().as_bytes());
+    for (key, limit) in [("title", 1024), ("url", 8192)] {
+        for bad in [
+            json!(false),
+            json!({}),
+            json!(1),
+            json!("😀".repeat(limit + 1)),
+        ] {
+            page["events"][0]["body"][key] = bad;
+            assert!(prepare(&page).is_err(), "{key}");
+        }
+        page["events"][0]["body"][key] = json!("😀".repeat(limit));
+        let pending = prepare(&page)?;
+        assert!(pending.summaries().is_empty());
+        assert!(
+            restore_resources(&scope, &pending.cursor, &pending.state)?
+                .summaries()
+                .is_empty()
+        );
+    }
+    Ok(())
+}
