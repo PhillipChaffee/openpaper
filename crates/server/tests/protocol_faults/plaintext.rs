@@ -191,7 +191,7 @@ fn lost_acknowledgement_replays_one_publication() -> Result<(), Box<dyn Error>> 
     Ok(())
 }
 
-fn second_device(db: &mut Connection, item: &str) -> Result<(), Box<dyn Error>> {
+fn register_reader(db: &Connection) -> Result<(&'static str, &'static str), Box<dyn Error>> {
     let owner = format!("account:{ID}");
     let other = "device:550e8400-e29b-41d4-a716-446655440001";
     let reader = "synthetic-second-device";
@@ -200,6 +200,11 @@ fn second_device(db: &mut Connection, item: &str) -> Result<(), Box<dyn Error>> 
         "INSERT INTO grants VALUES (?1,?2,?3,'personal','read',9223372036854775807,NULL,0)",
         params![URL_SAFE_NO_PAD.encode(Sha256::digest(reader)), owner, other],
     )?;
+    Ok((other, reader))
+}
+
+fn second_device(db: &mut Connection, item: &str) -> Result<(), Box<dyn Error>> {
+    let (_, reader) = register_reader(db)?;
     let poll = json!({"epoch":format!("incarnation:{ID}")});
     let reply = request(db, "POST", "/v2/changes", &poll, reader);
     assert_eq!(reply.status, 200);
@@ -512,6 +517,69 @@ fn routed_capture_matches_documented_upgrade_and_recovery_bodies() -> Result<(),
         assert_eq!(reply.status, 426);
         assert_eq!(reply.body["error"], code);
         assert_eq!(reply.body, media["examples"][code]["value"]);
+    }
+    Ok(())
+}
+
+#[test]
+fn second_browser_reads_large_captures_in_bounded_pages() -> Result<(), Box<dyn Error>> {
+    use openpaper_core::wire::WireMessage;
+    let mut db = Connection::open_in_memory()?;
+    fixture(&db)?;
+    let (device, reader) = register_reader(&db)?;
+    let epoch = format!("incarnation:{ID}");
+    let mut items = Vec::new();
+    for index in 1..=5 {
+        let text = format!("{index} 雪 😀 e\u{301}\n{}", "x".repeat(230_000));
+        let mut frame = begin()?;
+        let capture = &mut frame["payload"]["Capture"]["Begin"];
+        capture["capture"] = json!(format!("capture:550e8400-e29b-41d4-a716-{index:012}"));
+        capture["payload"]["blob"] = json!(BlobId::of(text.as_bytes()));
+        capture["payload"]["length"] = json!(text.len());
+        let input = envelope(&frame.to_string(), text.as_bytes());
+        let saved = send(&mut db, metadata().path, &input);
+        assert_eq!(saved.status, 200);
+        items.push(
+            saved.body["payload"]["Receipt"]["item"]
+                .as_str()
+                .ok_or("missing item")?
+                .to_owned(),
+        );
+    }
+    let mut read_page = |poll: &Value| {
+        let reply = request(&mut db, "POST", "/v2/changes", poll, reader);
+        assert_eq!(reply.status, 200);
+        reply.body
+    };
+    let default = read_page(&json!({"epoch":epoch})).to_string();
+    assert!(default.len() > WireMessage::MAX_BYTES);
+    let mut pages = Vec::new();
+    // One event forces a restart between the resource and its matching Add.
+    for first_limit in [2, 1] {
+        let mut cursor = Value::Null;
+        let mut sequence = Vec::new();
+        for step in 0..6 {
+            let limit = if step == 0 { first_limit } else { 2 };
+            let poll = json!({"epoch":epoch,"cursor":cursor,"limit":limit});
+            let page = read_page(&poll);
+            let body = page.to_string();
+            assert!(body.len() <= WireMessage::MAX_BYTES);
+            let events = page["events"].as_array().ok_or("missing events")?;
+            assert!(!events.is_empty() && events.len() <= limit);
+            cursor = page["cursor"].clone();
+            sequence.push(json!({"poll":poll,"body":body}));
+            if events.last().ok_or("missing event")?["position"] == page["high_water"] {
+                break;
+            }
+        }
+        assert_eq!(sequence.len(), if first_limit == 2 { 5 } else { 6 });
+        pages.push(sequence);
+    }
+    if std::env::var_os("OPENPAPER_TEST_CAPTURE_INTEROP").is_some() {
+        use std::io::Write as _;
+        let exchange =
+            json!({"device":device,"epoch":epoch,"items":items,"default":default,"pages":pages});
+        writeln!(std::io::stdout().lock(), "\ncapture-interop {exchange}")?;
     }
     Ok(())
 }
