@@ -17,6 +17,8 @@ use tokio::{net::TcpListener, sync::Mutex, task::JoinSet, time::timeout};
 const CONNECTIONS: usize = 16;
 const DEADLINE: Duration = Duration::from_secs(30);
 pub(crate) const METADATA_BYTES: usize = 256 * 1024;
+// Match the V2 frame envelope budget for JSON escaping plus base64 source bytes.
+pub(crate) const CAPTURE_BYTES: usize = 4 * openpaper_core::wire::WireMessage::MAX_BYTES;
 pub(crate) const MAX_BODY: usize = 23 * 1024 * 1024;
 type Database = Arc<Mutex<Connection>>;
 
@@ -40,6 +42,8 @@ async fn database<T: Send + 'static>(
 fn body_limit(path: &str) -> usize {
     if path.starts_with("/v1/blobs/") {
         MAX_BODY
+    } else if path == "/v1/captures" {
+        CAPTURE_BYTES
     } else if path == "/v2/mutations" {
         4 * openpaper_core::wire::WireMessage::MAX_BYTES
     } else if path == "/v1/mutations" {
@@ -221,6 +225,13 @@ async fn within_deadline(work: impl Future) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capture_envelope_does_not_raise_other_metadata_limits() {
+        assert_eq!(body_limit("/v1/captures"), 4 * 1024 * 1024);
+        assert_eq!(body_limit("/v1/captures/other"), METADATA_BYTES);
+    }
+
     #[tokio::test(start_paused = true)]
     async fn waiting_for_io_has_an_absolute_deadline() {
         let start = tokio::time::Instant::now();

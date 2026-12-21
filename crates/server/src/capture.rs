@@ -1,5 +1,6 @@
-//! In-process delivery of a single verified plaintext source.
+//! Authenticated delivery of a single verified plaintext source.
 use crate::{Failure, Reply, Request, Result, api, auth, ok, protocol};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use openpaper_core::{
     ids::{BlobId, PayloadHash},
     wire::{
@@ -14,7 +15,7 @@ use serde_json::json;
 ///
 /// The caller supplies POST request metadata, the expected server epoch, the
 /// exact V1 Begin frame and its sole required blob. The saved item must fit
-/// the existing metadata limit. No HTTP endpoint is registered by this API.
+/// the existing metadata limit. HTTP callers use the JSON envelope at POST /v1/captures.
 /// Reusing a capture ID with different Begin bytes or epoch returns conflict.
 /// Replaying after an item deletion never recreates the item.
 pub fn receive_plaintext(
@@ -36,48 +37,115 @@ pub fn receive_plaintext(
         let now = crate::current_time()?;
         let principal = auth::authenticate(&tx, request, now)?;
         principal.require("write")?;
-        let manifest = validate(&tx, &principal, epoch, begin)?;
-        let text = verify_body(&manifest, body)?;
-        let mut receipt = CaptureReceiptV1 {
-            version: manifest.version,
-            capture: manifest.capture,
-            destination: manifest.destination.clone(),
-            payload_hash: PayloadHash::of(begin),
-            item: crate::identifier("item")
-                .parse()
-                .map_err(|_| Failure(500))?,
-        };
-        if let Some(item) = replay(&tx, &principal.owner, epoch, &receipt)? {
-            receipt.item = item.parse().map_err(|_| Failure(500))?;
-        } else {
-            let item = receipt.item.to_string();
-            let put = Request {
-                method: "PUT",
-                body: json!({"id": item, "text": text, "title": manifest.title, "url": manifest.observed_url}),
-                ..*request
-            };
-            if put.body.to_string().len() > crate::http::METADATA_BYTES {
-                return Err(Failure(413));
-            }
-            let reply = api::write_resource(&tx, &put, &principal, now, None, "items", &item)?;
-            if reply.status != 200 {
-                return Ok(reply);
-            }
-            tx.execute(
-                "INSERT INTO capture_receipts(owner,capture,epoch,digest,item) VALUES (?1,?2,?3,?4,?5)",
-                params![principal.owner, receipt.capture.to_string(), epoch, receipt.payload_hash.to_string(), item],
-            )?;
-            protocol::account_capacity(&tx, &principal.owner)?;
-        }
-        let frame = WireMessage {
-            version: manifest.version,
-            payload: WirePayload::Receipt(receipt),
-        };
-        let reply = ok(serde_json::to_value(frame).map_err(|_| Failure(500))?);
+        let reply = publish(
+            &tx,
+            request,
+            &principal,
+            now,
+            None,
+            Delivery { epoch, begin, body },
+        )?;
         tx.commit()?;
         Ok(reply)
     })();
     result.unwrap_or_else(Failure::reply)
+}
+
+struct Delivery<'a> {
+    epoch: &'a str,
+    begin: &'a [u8],
+    body: &'a [u8],
+}
+
+impl Request<'_> {
+    pub(crate) fn publish_capture(
+        &self,
+        db: &Connection,
+        principal: &auth::Principal,
+        now: i64,
+        incarnation: Option<&str>,
+    ) -> Result<Reply> {
+        principal.require("write")?;
+        let fields = self.body.as_object().ok_or(Failure(400))?;
+        if fields.len() != 3 {
+            return Err(Failure(400));
+        }
+        let epoch = crate::field(&self.body, "epoch")?;
+        let begin = self.body["frame"].as_str().ok_or(Failure(400))?.as_bytes();
+        let encoded = self.body["data"].as_str().ok_or(Failure(400))?;
+        if begin.len() > WireMessage::MAX_BYTES
+            || encoded.len() > crate::http::METADATA_BYTES.div_ceil(3) * 4
+        {
+            return Err(Failure(413));
+        }
+        let body = STANDARD.decode(encoded).map_err(|_| Failure(400))?;
+        publish(
+            db,
+            self,
+            principal,
+            now,
+            incarnation,
+            Delivery {
+                epoch,
+                begin,
+                body: &body,
+            },
+        )
+    }
+}
+
+fn publish(
+    tx: &Connection,
+    request: &Request<'_>,
+    principal: &auth::Principal,
+    now: i64,
+    incarnation: Option<&str>,
+    Delivery { epoch, begin, body }: Delivery<'_>,
+) -> Result<Reply> {
+    let manifest = validate(tx, principal, epoch, begin)?;
+    let text = verify_body(&manifest, body)?;
+    let mut receipt = CaptureReceiptV1 {
+        version: manifest.version,
+        capture: manifest.capture,
+        destination: manifest.destination.clone(),
+        payload_hash: PayloadHash::of(begin),
+        item: crate::identifier("item")
+            .parse()
+            .map_err(|_| Failure(500))?,
+    };
+    if let Some(item) = replay(tx, &principal.owner, epoch, &receipt)? {
+        receipt.item = item.parse().map_err(|_| Failure(500))?;
+    } else {
+        let item = receipt.item.to_string();
+        let put = Request {
+            method: "PUT",
+            body: json!({"id": item, "text": text, "title": manifest.title, "url": manifest.observed_url}),
+            ..*request
+        };
+        if put.body.to_string().len() > crate::http::METADATA_BYTES {
+            return Err(Failure(413));
+        }
+        let reply = api::write_resource(tx, &put, principal, now, incarnation, "items", &item)?;
+        if reply.status != 200 {
+            return Ok(reply);
+        }
+        tx.execute(
+            "INSERT INTO capture_receipts(owner,capture,epoch,digest,item) VALUES (?1,?2,?3,?4,?5)",
+            params![
+                principal.owner,
+                receipt.capture.to_string(),
+                epoch,
+                receipt.payload_hash.to_string(),
+                item
+            ],
+        )?;
+        protocol::account_capacity(tx, &principal.owner)?;
+    }
+    let frame = WireMessage {
+        version: manifest.version,
+        payload: WirePayload::Receipt(receipt),
+    };
+    Ok(ok(serde_json::to_value(frame).map_err(|_| Failure(500))?))
 }
 
 fn validate(
