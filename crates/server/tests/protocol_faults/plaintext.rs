@@ -397,6 +397,17 @@ fn routed_capture_replays_exact_frame_and_charges_once_per_request() -> Result<(
     );
     let changed = envelope(&serde_json::to_string(&begin()?)?, BODY);
     assert_eq!(send(&mut db, path, &changed).status, 409);
+    // Pass only synthetic wire bodies to the opt-in browser Wasm contract test.
+    if std::env::var_os("OPENPAPER_TEST_CAPTURE_INTEROP").is_some() {
+        use std::io::Write as _;
+        let exchange = json!({
+            "begin": frame,
+            "changed": changed["frame"],
+            "first": accepted.body.to_string(),
+            "retry": retry.body.to_string(),
+        });
+        writeln!(std::io::stdout().lock(), "\ncapture-interop {exchange}")?;
+    }
     assert_eq!(send(&mut db, path, &envelope(&frame, b"bad")).status, 422);
     assert_eq!(protocol_rows(&db)?, published);
     second_device(
