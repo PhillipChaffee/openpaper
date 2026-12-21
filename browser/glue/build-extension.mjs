@@ -1,7 +1,7 @@
 import { URL } from "node:url";
 // Package each browser's background entry point and local Wasm with the popup.
-import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
-import { stripTypeScriptTypes } from "node:module";
+import { cp, mkdir, writeFile } from "node:fs/promises";
+import { packageModules } from "./package-modules.mjs";
 const root = new URL("../../", import.meta.url);
 for (const engine of ["chrome", "firefox"]) {
   const output = new URL("target/extension/" + engine + "/", root);
@@ -12,26 +12,12 @@ for (const engine of ["chrome", "firefox"]) {
       new URL("target/browser-store/" + file, root),
       new URL(file, output),
     );
-  for (const name of [
-    "storage",
+  await packageModules(output, [
     "web",
     "extension-page",
     "native",
     "extension-capture",
-  ]) {
-    const ts = await readFile(
-      new URL("src/" + name + ".ts", import.meta.url),
-      "utf8",
-    );
-    const js = stripTypeScriptTypes(ts)
-      .replace(
-        '"../../../target/browser-store/openpaper_browser"',
-        '"./openpaper_browser.js"',
-      )
-      .replaceAll('"./storage"', '"./storage.js"')
-      .replaceAll('"./web"', '"./web.js"');
-    await writeFile(new URL(name + ".js", output), js);
-  }
+  ]);
   const manifest = {
     manifest_version: 3,
     name: "Openpaper capture",

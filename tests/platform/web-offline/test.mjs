@@ -3,15 +3,11 @@ import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { stripTypeScriptTypes } from "node:module";
 import { once } from "node:events";
 
 export async function run(engine, expect) {
   const root = new URL("../../../", import.meta.url);
   const source = (path) => readFile(new URL(path, root), "utf8");
-  const data = (path) => readFile(new URL(path, root));
-  const ts = async (name) =>
-    stripTypeScriptTypes(await source("browser/glue/src/" + name + ".ts"));
   const shell = "<!doctype html><title>Store fixtures</title>";
   const worker = await source("target/offline-reader/sw.js");
   const originalVersion = /"version":"([a-f0-9]{64})"/u.exec(worker)[1];
@@ -26,35 +22,8 @@ export async function run(engine, expect) {
       ],
     ],
     [
-      "/web.js",
-      [
-        "text/javascript",
-        (await ts("web"))
-          .replace('"./storage"', '"/storage.js"')
-          .replace(
-            '"../../../target/browser-store/openpaper_browser"',
-            '"/openpaper_browser.js"',
-          ),
-      ],
-    ],
-    ["/storage.js", ["text/javascript", await ts("storage")]],
-    [
       "/frames",
       ["application/json", await source("tests/fixtures/wire/valid.ndjson")],
-    ],
-    [
-      "/openpaper_browser.js",
-      [
-        "text/javascript",
-        await source("target/browser-store/openpaper_browser.js"),
-      ],
-    ],
-    [
-      "/openpaper_browser_bg.wasm",
-      [
-        "application/wasm",
-        await data("target/browser-store/openpaper_browser_bg.wasm"),
-      ],
     ],
   ]);
   const packaged = new URL("target/offline-reader/", root);
@@ -75,10 +44,14 @@ export async function run(engine, expect) {
       fileURLToPath(packaged),
       join(entry.parentPath, entry.name),
     );
-    assets.set("/reader/" + path, [
+    const asset = [
       types[path.split(".").at(-1)],
       await readFile(new URL(path, packaged)),
-    ]);
+    ];
+    assets.set("/reader/" + path, asset);
+    // Exercise the shipped modules outside the service worker scope, too.
+    if (path.endsWith(".js") || path.endsWith(".wasm"))
+      assets.set("/" + path, asset);
   }
   assets.set("/reader/", assets.get("/reader/index.html"));
   const server = createServer((req, res) => {
