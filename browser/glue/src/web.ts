@@ -344,6 +344,7 @@ export async function bootOffline() {
 
 export {
   applyResourcePage,
+  listResourceSummaries,
   prepareResourcePoll,
   readResources,
 } from "./resources";

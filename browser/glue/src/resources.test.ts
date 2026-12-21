@@ -6,6 +6,7 @@ import {
   applyPage,
   applyResourcePage,
   initializeStore,
+  listResourceSummaries,
   prepareResourcePoll,
   readResources,
 } from "./web";
@@ -98,6 +99,7 @@ it("keeps V2 bodies pending across reopen and preserves the V1 checkpoint", asyn
   try {
     await applyPage(db, { binding, expectedCursor: null, frame: bytes(v1) });
     const old = await checkpoint(db);
+    expect(await listResourceSummaries(db, binding)).toEqual([]);
     expect(await readResources(db, binding)).toMatchObject({
       cursor: null,
       generation: 0,
@@ -111,6 +113,7 @@ it("keeps V2 bodies pending across reopen and preserves the V1 checkpoint", asyn
     db.close();
     db = await openReplica(name);
     expect(await readResources(db, binding, item)).toEqual(pending);
+    expect(await listResourceSummaries(db, binding)).toEqual([]);
     const interrupted = {
       transaction: (names: string | string[], mode?: IDBTransactionMode) => {
         const tx = db.transaction(names, mode);
@@ -142,6 +145,9 @@ it("keeps V2 bodies pending across reopen and preserves the V1 checkpoint", asyn
       text: bodyText,
     });
     expect((await readResources(db, binding)).text).toBeUndefined();
+    expect(await listResourceSummaries(db, binding)).toEqual([
+      { id: item, title: null, url: null },
+    ]);
     expect(await checkpoint(db)).toEqual(old);
   } finally {
     db.close();
@@ -211,6 +217,7 @@ it("rejects incomplete or foreign V2 rows without replacing them", async () => {
     });
     await expect(readResources(db, foreign, item)).rejects.toBeDefined();
     await expect(prepareResourcePoll(db, foreign)).rejects.toBeDefined();
+    await expect(listResourceSummaries(db, foreign)).rejects.toBeDefined();
     await expect(
       applyResourcePage(db, { ...complete, binding: foreign }),
     ).rejects.toBeDefined();
@@ -246,6 +253,9 @@ it("builds bounded polls from one checkpoint and rejects a delayed response", as
     const start = prepareResourcePoll(db, selected);
     selected.device = "different";
     const first = await start;
+    const title = "組版 e\u0301 🌱";
+    const url = "https://example.invalid/本?ref=🌱";
+    const putWithTitle = { ...put, body: { ...put.body, title, url } };
     expect(decode(first.body)).toEqual({
       epoch: binding.epoch,
       cursor: null,
@@ -256,7 +266,10 @@ it("builds bounded polls from one checkpoint and rejects a delayed response", as
       expectedCursor: null,
       expectedGeneration: 0,
     });
-    await applyResourcePage(db, { ...first, frame: initial.frame });
+    await applyResourcePage(db, {
+      ...first,
+      frame: resourceFrame(0, "pending", [putWithTitle]),
+    });
     db.close();
     db = await openReplica(name);
     const resumed = await prepareResourcePoll(db, binding);
@@ -270,6 +283,11 @@ it("builds bounded polls from one checkpoint and rejects a delayed response", as
       expectedGeneration: 1,
     });
     await applyResourcePage(db, { ...resumed, frame: complete.frame });
+    db.close();
+    db = await openReplica(name);
+    expect(await listResourceSummaries(db, binding)).toEqual([
+      { id: item, title, url },
+    ]);
     const stale = await prepareResourcePoll(db, binding);
     const frame = resourceFrame(2, "ready", []);
     await applyResourcePage(db, { ...stale, frame });

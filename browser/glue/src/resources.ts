@@ -133,3 +133,32 @@ export async function prepareResourcePoll(db: IDBDatabase, selection: Binding) {
     body: resource_poll(saved, cursor ?? "", state),
   };
 }
+
+/**
+ * List confirmed item metadata in feed order without returning article text.
+ * @param db - Authoritative browser store.
+ * @param binding - Independently selected replica.
+ * @returns Item IDs with nullable titles and observed URLs for display.
+ */
+export async function listResourceSummaries(
+  db: IDBDatabase,
+  binding: Binding,
+): Promise<{ id: string; title: string | null; url: string | null }[]> {
+  const { saved, state, cursor } = await checkpoint(db, binding);
+  if (cursor === null) return [];
+  const view = restore_resources(saved, cursor, state);
+  try {
+    const rows = view.summaries();
+    try {
+      return rows.map(({ id, title, url }) => ({
+        id,
+        title: title ?? null,
+        url: url ?? null,
+      }));
+    } finally {
+      for (const row of rows) row.free();
+    }
+  } finally {
+    view.free();
+  }
+}

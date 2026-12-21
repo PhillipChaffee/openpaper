@@ -4,7 +4,7 @@ use crate::error_text;
 use openpaper_core::{
     ids::{ItemId, PayloadHash},
     library::{ConfirmedProjection, LibraryCommand},
-    policy::SchemaVersion,
+    policy::{BoundedText, SchemaVersion},
     resource_feed::{ResourceChange, ResourcePageV2},
     wire::{ChangeBatch, ChangeBatchV1, ReplicaBinding, WireMessage},
 };
@@ -14,6 +14,18 @@ use wasm_bindgen::prelude::*;
 
 const IMAGE_LIMIT: usize = 4 * WireMessage::MAX_BYTES;
 const PAGE_LIMIT: usize = 256;
+
+/// Display metadata of a confirmed plaintext item, without its article body.
+#[wasm_bindgen(getter_with_clone)]
+#[derive(Debug, Clone)]
+pub struct ResourceSummary {
+    /// Receiver-assigned item identifier.
+    pub id: String,
+    /// Captured title, if supplied.
+    pub title: Option<String>,
+    /// Observed URL as supplied, without navigation or normalization.
+    pub url: Option<String>,
+}
 
 /// Browser checkpoint for the V2 feed. Persist the opaque image and cursor together.
 #[wasm_bindgen(getter_with_clone)]
@@ -32,10 +44,17 @@ pub struct PreparedResources {
     /// Confirmed item identities in feed order.
     pub items: Vec<String>,
     text: HashMap<ItemId, String>,
+    summaries: Vec<ResourceSummary>,
 }
 
 #[wasm_bindgen]
 impl PreparedResources {
+    /// List confirmed metadata in feed order, preserving identical titles.
+    #[must_use]
+    pub fn summaries(&self) -> Vec<ResourceSummary> {
+        self.summaries.clone()
+    }
+
     /// Read exact plaintext by item ID, or no value for pending or absent items.
     ///
     /// # Errors
@@ -188,11 +207,12 @@ fn project(scope: ReplicaBinding, page: ResourcePageV2) -> Result<PreparedResour
     state.extend_from_slice(&data);
     let mut changes = Vec::new();
     let mut text = HashMap::new();
+    let mut summaries = Vec::new();
     let mut items = Vec::new();
     let mut seen = HashSet::new();
     let mut operations = HashSet::new();
     for pair in page.events.chunks(2) {
-        let (item, body) = plaintext(&pair[0].change)?;
+        let (item, body, summary) = plaintext(&pair[0].change)?;
         if !seen.insert(item) {
             return Err("Duplicate item".into());
         }
@@ -212,7 +232,8 @@ fn project(scope: ReplicaBinding, page: ResourcePageV2) -> Result<PreparedResour
             return Err("Unmatched typed Add".into());
         }
         changes.push(record.clone());
-        items.push(item.to_string());
+        items.push(summary.id.clone());
+        summaries.push(summary);
         text.insert(item, body.to_owned());
     }
     let batch = ChangeBatchV1::try_new(ChangeBatch {
@@ -235,11 +256,18 @@ fn project(scope: ReplicaBinding, page: ResourcePageV2) -> Result<PreparedResour
         typed_position: confirmed.position(),
         high_water: page.high_water,
         items,
+        summaries,
         text,
     })
 }
 
-fn plaintext(change: &ResourceChange) -> Result<(ItemId, &str), String> {
+fn metadata<const MAX: usize>(value: &serde_json::Value) -> Result<Option<String>, String> {
+    let field: Option<BoundedText<MAX>> =
+        serde_json::from_value(value.clone()).map_err(error_text)?;
+    Ok(field.map(String::from))
+}
+
+fn plaintext(change: &ResourceChange) -> Result<(ItemId, &str, ResourceSummary), String> {
     let ResourceChange::Put {
         kind,
         id,
@@ -255,5 +283,10 @@ fn plaintext(change: &ResourceChange) -> Result<(ItemId, &str), String> {
     Ok((
         id.parse().map_err(error_text)?,
         body["text"].as_str().ok_or("Missing text")?,
+        ResourceSummary {
+            id: id.clone(),
+            title: metadata::<1024>(&body["title"])?,
+            url: metadata::<8192>(&body["url"])?,
+        },
     ))
 }
