@@ -7,7 +7,7 @@ license = "MIT"
 publish = false
 
 [dependencies]
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 uuid = "=1.29.3"
 openpaper-core = { path = "../.." }
 openpaper-content = { path = "../content" }
