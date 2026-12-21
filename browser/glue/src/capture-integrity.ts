@@ -27,16 +27,28 @@ export async function verifyBlob(plan: CapturePlan, blob: Blob) {
  * Recheck the persisted outcome against the frozen manifest before acknowledging a retry.
  * @param plan - Original capture and destination selected by the caller.
  * @param prior - Stored intake from the same snapshot as the source blobs.
- * @param local - Whether the destination guarantees a local receipt.
+ * @param binding - Local publication metadata.
+ * @param binding.local - Whether the destination guarantees a local receipt.
+ * @param binding.committedItem - Original local item read alongside the receipt.
  */
-function verifyOutcome(plan: CapturePlan, prior: Intake, local: boolean) {
+function verifyOutcome(
+  plan: CapturePlan,
+  prior: Intake,
+  binding: { local: boolean; committedItem: unknown },
+) {
+  const { local, committedItem } = binding;
   if (local) {
     if (
       prior.status !== "local-intake" ||
       !(prior.receipt instanceof Uint8Array)
     )
       throw new Error("Invalid local capture outcome");
-    plan.verify_receipt(prior.receipt);
+    if (typeof committedItem !== "string")
+      throw new DOMException(
+        "Cannot verify the original local capture item. The saved data is unchanged.",
+        "UnboundCaptureError",
+      );
+    plan.verify_local_receipt(prior.receipt, committedItem);
   } else if (prior.status !== "queued" || prior.receipt !== undefined) {
     throw new Error("Invalid queued capture outcome");
   }
@@ -68,6 +80,7 @@ async function verifyStoredBlobs(
  * @param retry - Frozen request and rows read alongside the intake.
  * @param retry.frozen - Exact original Begin bytes.
  * @param retry.local - Whether the destination is a local library.
+ * @param retry.committedItem - Independent item binding for local publications.
  * @param retry.blobKeys - Ordered keys from the original manifest.
  * @param retry.stored - Corresponding persisted source rows.
  */
@@ -77,11 +90,12 @@ export async function verifyReplay(
   retry: {
     frozen: Uint8Array;
     local: boolean;
+    committedItem: unknown;
     blobKeys: string[];
     stored: unknown[];
   },
 ) {
-  const { frozen, local, blobKeys, stored } = retry;
+  const { frozen, blobKeys, stored } = retry;
   if (
     !(prior.begin instanceof Uint8Array) ||
     prior.hash !== plan.hash() ||
@@ -90,6 +104,6 @@ export async function verifyReplay(
   ) {
     throw new Error("Capture ID already has a different request");
   }
-  verifyOutcome(plan, prior, local);
+  verifyOutcome(plan, prior, retry);
   await verifyStoredBlobs(plan, blobKeys, stored);
 }

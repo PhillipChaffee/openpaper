@@ -274,6 +274,9 @@ function localIntakeRows(
  * @param request.item - Item identity for local intake.
  * @param request.blobs - Immutable source materials.
  * @returns Durable intake record for this capture.
+ * @throws UnboundCaptureError when a legacy local capture lacks a verifiable
+ * item binding. Local command receipts record revisions without a capture ID,
+ * so the existing data stays intact until its original binding can be restored.
  */
 export async function capture(
   db: IDBDatabase,
@@ -292,18 +295,17 @@ export async function capture(
   try {
     const scope = captureScope(destination);
     const captureKey = "capture/" + plan.capture();
+    const itemKey = "local-item/" + plan.capture();
     const blobKeys = plan.pending_blobs().map((id) => "blob/" + id);
-    const { generation, values } = await readCheckpoint(db, scope, [
-      captureKey,
-      "state",
-      ...blobKeys,
-    ]);
+    const keys = [captureKey, "state", itemKey, ...blobKeys];
+    const { generation, values } = await readCheckpoint(db, scope, keys);
     const prior = values[0] as Intake | undefined;
     if (prior !== undefined) {
-      const [, , ...stored] = values;
+      const [, , committedItem, ...stored] = values;
       await verifyReplay(plan, prior, {
         frozen,
         local: "Local" in destination,
+        committedItem,
         blobKeys,
         stored,
       });
@@ -320,7 +322,10 @@ export async function capture(
     rows.push([captureKey, intake]);
     if ("Local" in destination) {
       const state = values[1] as Image | undefined;
-      rows.push(...localIntakeRows(destination.Local, item, state));
+      rows.push(
+        [itemKey, item],
+        ...localIntakeRows(destination.Local, item, state),
+      );
     }
     await commitRows(db, scope, {
       expected: generation,
