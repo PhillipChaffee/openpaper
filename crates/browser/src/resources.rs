@@ -1,0 +1,235 @@
+//! Read-only V2 plaintext captures. Replay the bounded prefix on restore so
+//! only the original checked events can supply visible text and pending bodies.
+use crate::error_text;
+use openpaper_core::{
+    ids::{ItemId, PayloadHash},
+    library::{ConfirmedProjection, LibraryCommand},
+    policy::SchemaVersion,
+    resource_feed::{ResourceChange, ResourcePageV2},
+    wire::{ChangeBatch, ChangeBatchV1, ReplicaBinding, WireMessage},
+};
+use sha2::{Digest as _, Sha256};
+use std::collections::{HashMap, HashSet};
+use wasm_bindgen::prelude::*;
+
+const IMAGE_LIMIT: usize = 4 * WireMessage::MAX_BYTES;
+const PAGE_LIMIT: usize = 256;
+
+/// Browser checkpoint for the V2 feed. Persist the opaque image and cursor together.
+#[wasm_bindgen(getter_with_clone)]
+#[derive(Debug)]
+pub struct PreparedResources {
+    /// Serialized checkpoint, including a possible pending item body.
+    pub state: Vec<u8>,
+    /// Successor cursor for this exact snapshot.
+    pub cursor: String,
+    /// Last applied resource event, including a pending Put.
+    pub position: u32,
+    /// Last confirmed typed change, independent of the resource position.
+    pub typed_position: u32,
+    /// Inclusive outer snapshot boundary.
+    pub high_water: u32,
+    /// Confirmed item identities in feed order.
+    pub items: Vec<String>,
+    text: HashMap<ItemId, String>,
+}
+
+#[wasm_bindgen]
+impl PreparedResources {
+    /// Read exact plaintext by item ID, or no value for pending or absent items.
+    ///
+    /// # Errors
+    /// Rejects a malformed item identifier.
+    pub fn text(&self, item: &str) -> Result<Option<String>, String> {
+        Ok(self
+            .text
+            .get(&item.parse::<ItemId>().map_err(error_text)?)
+            .cloned())
+    }
+}
+
+fn binding(raw: &str) -> Result<ReplicaBinding, String> {
+    if raw.len() > 4096 {
+        return Err("Oversized replica binding".into());
+    }
+    let mut scope: ReplicaBinding = serde_json::from_str(raw).map_err(error_text)?;
+    scope.last_sequence = 0;
+    Ok(scope)
+}
+
+fn token(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 512 && value.bytes().all(|b| b.is_ascii_graphic())
+}
+
+fn decode(scope: &ReplicaBinding, cursor: &str, image: &[u8]) -> Result<ResourcePageV2, String> {
+    if image.len() > IMAGE_LIMIT {
+        return Err("Oversized checkpoint".into());
+    }
+    let (digest, data) = image.split_at_checked(32).ok_or("Missing checkpoint")?;
+    if digest != Sha256::digest(data).as_slice() {
+        return Err("Damaged checkpoint".into());
+    }
+    let (saved, history): (ReplicaBinding, ResourcePageV2) =
+        serde_json::from_slice(data).map_err(error_text)?;
+    if &saved != scope || history.cursor != cursor {
+        return Err("Stale or foreign checkpoint".into());
+    }
+    Ok(history)
+}
+
+/// Reopen a V2 checkpoint against the selected replica and its independently stored cursor.
+///
+/// # Errors
+/// Rejects stale, corrupt, oversized or unsupported checkpoints.
+#[wasm_bindgen]
+pub fn restore_resources(
+    binding_json: &str,
+    cursor: &str,
+    image: &[u8],
+) -> Result<PreparedResources, String> {
+    let scope = binding(binding_json)?;
+    let page = decode(&scope, cursor, image)?;
+    project(scope, page)
+}
+
+/// Prepare one V2 page without changing storage. Start with an empty cursor and image.
+///
+/// Accept at most 256 events and 1 MiB per page, retaining at most 256 Put/Add
+/// pairs and a 4 MiB image. A pending Put requires a following event in this snapshot.
+///
+/// # Errors
+/// Rejects unsupported events, changed scope, cursor, stream or boundary, and gaps
+/// in either sequence. On error keep the previous checkpoint unchanged.
+#[wasm_bindgen]
+pub fn prepare_resources(
+    binding_json: &str,
+    cursor: &str,
+    image: &[u8],
+    frame: &[u8],
+) -> Result<PreparedResources, String> {
+    let scope = binding(binding_json)?;
+    if frame.len() > WireMessage::MAX_BYTES {
+        return Err("Oversized resource page".into());
+    }
+    let mut page: ResourcePageV2 = serde_json::from_slice(frame).map_err(error_text)?;
+    if page.events.len() > PAGE_LIMIT || (page.events.is_empty() && page.start != page.high_water) {
+        return Err("Invalid resource page size".into());
+    }
+    if !image.is_empty() {
+        let mut prior = decode(&scope, cursor, image)?;
+        let unfinished = page.start < prior.high_water;
+        if prior.stream != page.stream
+            || prior.events.len() != page.start as usize
+            || (unfinished && page.high_water != prior.high_water)
+            || (!page.events.is_empty() && page.cursor == cursor)
+        {
+            return Err("Stale resource page".into());
+        }
+        prior.events.append(&mut page.events);
+        page.events = prior.events;
+        page.start = 0;
+    } else if !cursor.is_empty() {
+        return Err("Cursor without checkpoint".into());
+    }
+    project(scope, page)
+}
+
+fn project(scope: ReplicaBinding, page: ResourcePageV2) -> Result<PreparedResources, String> {
+    if page.version != 2
+        || page.destination != scope.remote
+        || page.epoch != scope.epoch
+        || page.start != 0
+        || !token(&page.stream)
+        || !token(&page.cursor)
+        || page.events.len() > 2 * PAGE_LIMIT
+    {
+        return Err("Invalid resource scope or prefix".into());
+    }
+    let position = u32::try_from(page.events.len()).map_err(error_text)?;
+    if position > page.high_water
+        || (position == page.high_water && position % 2 != 0)
+        || page
+            .events
+            .iter()
+            .zip(1..)
+            .any(|(event, n)| event.position != n)
+    {
+        return Err("Incomplete or noncontiguous resource snapshot".into());
+    }
+    let data = serde_json::to_vec(&(&scope, &page)).map_err(error_text)?;
+    if data.len() + 32 > IMAGE_LIMIT {
+        return Err("Resource checkpoint full".into());
+    }
+    let mut state = Sha256::digest(&data).to_vec();
+    state.extend_from_slice(&data);
+    let mut changes = Vec::new();
+    let mut text = HashMap::new();
+    let mut items = Vec::new();
+    let mut seen = HashSet::new();
+    let mut operations = HashSet::new();
+    for pair in page.events.chunks(2) {
+        let (item, body) = plaintext(&pair[0].change)?;
+        if !seen.insert(item) {
+            return Err("Duplicate item".into());
+        }
+        let Some(add) = pair.get(1) else {
+            break;
+        };
+        let ResourceChange::Typed { record } = &add.change else {
+            return Err("Expected typed Add".into());
+        };
+        let command = LibraryCommand::Add { item };
+        if record.position.get() as usize != changes.len() + 1
+            || record.effect.as_ref() != Some(&command)
+            || record.outcome.payload_hash
+                != PayloadHash::of(&serde_json::to_vec(&command).map_err(error_text)?)
+            || !operations.insert(record.outcome.operation)
+        {
+            return Err("Unmatched typed Add".into());
+        }
+        changes.push(record.clone());
+        items.push(item.to_string());
+        text.insert(item, body.to_owned());
+    }
+    let batch = ChangeBatchV1::try_new(ChangeBatch {
+        version: SchemaVersion::V1,
+        library: scope.remote.library,
+        epoch: scope.epoch,
+        cursor: page.cursor.clone().try_into()?,
+        high_water: u32::try_from(changes.len()).map_err(error_text)?,
+        changes: changes.try_into()?,
+    })
+    .map_err(error_text)?;
+    let mut confirmed = ConfirmedProjection::new(scope.local, scope).map_err(error_text)?;
+    confirmed
+        .apply_changes(&page.destination, &batch)
+        .map_err(error_text)?;
+    Ok(PreparedResources {
+        state,
+        cursor: page.cursor,
+        position,
+        typed_position: confirmed.position(),
+        high_water: page.high_water,
+        items,
+        text,
+    })
+}
+
+fn plaintext(change: &ResourceChange) -> Result<(ItemId, &str), String> {
+    let ResourceChange::Put {
+        kind,
+        id,
+        generation: 1,
+        body,
+    } = change
+    else {
+        return Err("Expected initial Put".into());
+    };
+    if kind != "items" || body["id"] != *id || body.to_string().len() > 256 * 1024 {
+        return Err("Invalid capture resource".into());
+    }
+    Ok((
+        id.parse().map_err(error_text)?,
+        body["text"].as_str().ok_or("Missing text")?,
+    ))
+}

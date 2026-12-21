@@ -17,3 +17,6 @@ pub use source_digest::SourceDigest;
 
 mod replica;
 pub use replica::{confirmed_items, valid_replica};
+
+mod resources;
+pub use resources::{PreparedResources, prepare_resources, restore_resources};
