@@ -3,7 +3,10 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { browserStoreBinary } from "../platform/web-offline/wasm.mjs";
-import "../platform/web-offline/build.mjs";
+
+// CI reuses the bindings produced by the browser package's pretest script.
+if (!process.argv.includes("--use-built-wasm"))
+  await import("../platform/web-offline/build.mjs");
 
 const { default: initialize, CapturePlan } =
   await import("../../target/browser-store/openpaper_browser.js");
