@@ -104,35 +104,91 @@ fn validates_all_text_between_manual_boundaries() {
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
-fn skips_only_original_excluded_text_in_manual_selections() {
+fn skips_only_original_excluded_text_in_manual_selections() -> Result<(), String> {
+    use serde_json::json;
     let source = crate::Source::new(
         "text/html",
         b"<article><p>A</p><p hidden><b>x</b></p><p>B</p><nav>y</nav><p>C</p></article>".to_vec(),
         "manual",
     );
     let prepared = crate::prepare(source, crate::Policy::default());
-    let point = |path, text| DomPoint {
-        path,
-        text,
+    let points = json!([
+        {"path":[1,0,0,0],"text":"A","offset":0},
+        {"path":[1,0,1,0,0],"text":"x","offset":0,"ancestors":[["b",false,null],["p",true,null]]},
+        {"path":[1,0,2,0],"text":"B","offset":0},
+        {"path":[1,0,3,0],"text":"y","offset":0,"ancestors":[["nav",false,null]]},
+        {"path":[1,0,4,0],"text":"C","offset":1}
+    ]);
+    let captured = prepared.capture_dom_selection(&points.to_string())?;
+    let result: serde_json::Value =
+        serde_json::from_str(&captured).map_err(|error| error.to_string())?;
+    assert_eq!(result["quote"], "A\nB\nC");
+    let hidden = json!([["p", true, null]]);
+    for (index, field, replacement) in [
+        (0, "ancestors", hidden.clone()),
+        (1, "ancestors", json!([["p", false, null]])),
+        (1, "offset", json!(1)),
+        (1, "path", json!([1, 0, 1, 0])),
+        (1, "path", json!([1, 0, 1, 1])),
+        (1, "text", json!("changed")),
+        (2, "ancestors", hidden.clone()),
+        (2, "text", json!("changed")),
+        (3, "ancestors", json!([["aside", false, "doc-footnote"]])),
+        (4, "ancestors", hidden),
+    ] {
+        let mut changed = points.clone();
+        changed[index][field] = replacement;
+        assert!(
+            prepared
+                .capture_dom_selection(&changed.to_string())
+                .is_err(),
+            "{index} {field}"
+        );
+    }
+    assert!(prepared.capture_dom_selection("[]").is_err());
+    let mut reversed = points;
+    reversed.as_array_mut().ok_or("fixture")?.swap(1, 3);
+    assert!(
+        prepared
+            .capture_dom_selection(&reversed.to_string())
+            .is_err()
+    );
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn interior_requires_complete_unambiguous_text_provenance() -> Result<(), &'static str> {
+    let point = DomPoint {
+        path: &[1],
+        text: "B",
         offset: Utf16Offset(0),
     };
-    let start = point(&[0, 0], "A");
-    let hidden = point(&[1, 0, 0], "x");
-    let middle = point(&[2, 0], "B");
-    let nav = point(&[3, 0], "y");
-    let end = DomPoint {
-        offset: Utf16Offset(1),
-        ..point(&[4, 0], "C")
+    let span = ScalarRange::new(ScalarOffset::new(1), ScalarOffset::new(2)).ok_or("fixture")?;
+    let mapping = |origin, ranges| Mapping {
+        origins: vec![origin],
+        canonical_scalars: ranges,
     };
-    let check = |nodes: &[DomPoint<'_>]| map_observed_range(&prepared, start, nodes, end);
-    assert_eq!(prepared.reader().text(), "A\nB\nC");
-    assert_eq!(
-        check(&[hidden, middle, nav]).ok(),
-        ScalarRange::new(ScalarOffset::new(0), ScalarOffset::new(5))
+    let text = || Origin::ParsedText(vec![1]);
+    let valid = || mapping(text(), vec![span]);
+    for bad in [
+        mapping(Origin::Manual, vec![span]),
+        mapping(text(), vec![]),
+        mapping(text(), vec![span, span]),
+        mapping(Origin::ParsedText(vec![2]), vec![span]),
+    ] {
+        assert!(check_interior("AB", &[bad], &[point]).is_err());
+    }
+    assert!(check_interior("", &[valid()], &[point]).is_err());
+    assert!(check_interior("AB", &[valid()], &[point, point]).is_err());
+    assert!(check_interior("AB", &[valid()], &[]).is_err());
+    assert!(
+        check_interior(
+            "AB",
+            &[mapping(Origin::ParsedAlt(vec![0]), vec![span])],
+            &[]
+        )
+        .is_ok()
     );
-    assert!(check(&[hidden, nav]).is_err());
-    assert!(check(&[hidden, middle, point(&[2, 1], "new"), nav]).is_err());
-    assert!(check(&[point(&[1, 0, 0], "new"), middle, nav]).is_err());
-    assert!(check(&[hidden, point(&[2, 0], "new"), nav]).is_err());
-    assert!(check(&[nav, middle, hidden]).is_err());
+    Ok(())
 }

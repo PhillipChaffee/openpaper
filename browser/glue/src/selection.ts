@@ -1,6 +1,12 @@
 /// <reference lib="dom" />
 
-type Boundary = { path: number[]; text: string; offset: number };
+type Ancestor = [tag: string, hidden: boolean, role: string | null];
+type Boundary = {
+  path: number[];
+  text: string;
+  offset: number;
+  ancestors?: Ancestor[];
+};
 
 /**
  * Keep an explicit text point or find the nearest selected text in document order.
@@ -61,7 +67,21 @@ function boundary(root: Element, point: [Text, number]): Boundary {
     path.push(Array.prototype.indexOf.call(parent.childNodes, cursor));
     cursor = parent;
   }
-  return { path: path.reverse(), text: node.data, offset };
+  const observed: Boundary = { path: path.reverse(), text: node.data, offset };
+  const ancestors: Ancestor[] = [];
+  for (
+    let element = node.parentElement;
+    element;
+    element = element.parentElement
+  ) {
+    ancestors.push([
+      element.localName,
+      element.hasAttribute("hidden"),
+      element.getAttribute("role"),
+    ]);
+  }
+  if (ancestors.length) observed.ancestors = ancestors;
+  return observed;
 }
 
 /**

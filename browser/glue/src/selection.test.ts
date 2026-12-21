@@ -237,3 +237,28 @@ it("rejects an end node removed before the text walker can reach it", () => {
   };
   expect(() => select([first, 1], [last, 1])).toThrow("Detached selection");
 });
+
+it("records live ancestor visibility and roles on each capture", () => {
+  const text = item(3, "abc");
+  const root = item(1, "", text);
+  const footnote = "doc-footnote";
+  let hidden = true;
+  const parent = {
+    localName: "aside",
+    parentElement: null,
+    hasAttribute: (name: string) => hidden && name === "hidden",
+    getAttribute: (name: string) => (name === "role" ? footnote : null),
+  };
+  Object.assign(text, { parentElement: parent });
+  const select = mockSelection(root);
+  const read = () => JSON.parse(select([text, 0], [text, 1])) as unknown;
+  expect(read()).toMatchObject([
+    { ancestors: [["aside", true, footnote]] },
+    { ancestors: [["aside", true, footnote]] },
+  ]);
+  hidden = false;
+  expect(read()).toMatchObject([
+    { ancestors: [["aside", false, footnote]] },
+    { ancestors: [["aside", false, footnote]] },
+  ]);
+});

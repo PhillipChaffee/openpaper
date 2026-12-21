@@ -31,9 +31,16 @@ impl Node {
     pub(crate) fn excluded_from_projection(node: NodeRef<'_>) -> bool {
         let name = node.node_name();
         let tag = name.as_deref().unwrap_or("");
+        Self::excludes_element(
+            tag,
+            node.attr("hidden").is_some(),
+            node.attr("role").as_deref(),
+        )
+    }
+
+    pub(crate) fn excludes_element(tag: &str, hidden: bool, role: Option<&str>) -> bool {
         let sidebar = tag == "aside"
-            && node
-                .attr("role")
+            && role
                 .is_none_or(|roles| roles.split_ascii_whitespace().next() != Some("doc-footnote"));
         sidebar
             || matches!(
@@ -54,7 +61,7 @@ impl Node {
                     | "select"
                     | "head"
             )
-            || node.attr("hidden").is_some()
+            || hidden
     }
 
     pub(crate) fn project(
