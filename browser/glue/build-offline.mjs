@@ -1,3 +1,4 @@
+import { packageModules } from "./package-modules.mjs";
 // Package the accepted reader with a content-addressed service-worker manifest.
 import { execFileSync } from "node:child_process";
 import { join, relative } from "node:path";
@@ -28,33 +29,11 @@ for (const name of names) {
   await mkdir(new URL("./", new URL(name, app)), { recursive: true });
   await cp(new URL(name, source), new URL(name, app));
 }
-const sources = [
-  "storage",
-  "web",
-  "account-picker",
-  "account-actions",
-  "session",
-  "session-ui",
-];
+const sources = await packageModules(app, ["web", "session-ui"]);
 const generated = ["openpaper_browser.js", "openpaper_browser_bg.wasm"];
-const modules = [...sources.map((name) => name + ".js"), ...generated];
+const modules = [...sources, ...generated];
 for (const name of generated)
   await cp(new URL("target/browser-store/" + name, root), new URL(name, app));
-for (const name of sources) {
-  const text = stripTypeScriptTypes(
-    await readFile(new URL("src/" + name + ".ts", import.meta.url), "utf8"),
-  )
-    .replace('"./session"', '"./session.js"')
-    .replace('"./account-picker"', '"./account-picker.js"')
-    .replace('"./account-actions"', '"./account-actions.js"')
-    .replace('"./web"', '"./web.js"')
-    .replace('"./storage"', '"./storage.js"')
-    .replace(
-      '"../../../target/browser-store/openpaper_browser"',
-      '"./openpaper_browser.js"',
-    );
-  await writeFile(new URL(name + ".js", app), text);
-}
 const index = new URL("index.html", app);
 await writeFile(
   index,
