@@ -92,6 +92,30 @@ pub fn restore_resources(
     project(scope, page)
 }
 
+/// Encode the JSON request body for POST /v2/changes without sending it.
+///
+/// Empty cursor and image start at the selected epoch with a null cursor.
+/// Request two events so a plaintext Put (at most 256 KiB of stored JSON)
+/// and its typed Add fit the 1 MiB frame, including when resuming mid-pair.
+///
+/// # Errors
+/// Rejects malformed bindings and incomplete, stale, foreign or damaged checkpoints.
+#[wasm_bindgen]
+pub fn resource_poll(binding_json: &str, cursor: &str, image: &[u8]) -> Result<Vec<u8>, String> {
+    let scope = binding(binding_json)?;
+    let epoch = scope.epoch;
+    let continuation = if image.is_empty() && cursor.is_empty() {
+        None
+    } else {
+        let page = decode(&scope, cursor, image)?;
+        Some(project(scope, page)?.cursor)
+    };
+    serde_json::to_vec(&serde_json::json!({
+        "epoch":epoch, "cursor":continuation, "limit":2
+    }))
+    .map_err(error_text)
+}
+
 /// Prepare one V2 page without changing storage. Start with an empty cursor and image.
 ///
 /// Accept at most 256 events and 1 MiB per page, retaining at most 256 Put/Add

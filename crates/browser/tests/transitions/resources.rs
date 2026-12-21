@@ -216,3 +216,46 @@ fn bounded_snapshots_advance_without_overwriting_confirmed_items() -> Result {
     );
     Ok(())
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn plaintext_poll_uses_only_the_verified_continuation() -> Result {
+    use openpaper_browser::resource_poll;
+    let (mut binding, mut page, _) = fixture()?;
+    let scope = binding.to_string();
+    let poll = |cursor: &str, image: &[u8]| -> Result<Value> {
+        Ok(serde_json::from_slice(&resource_poll(
+            &scope, cursor, image,
+        )?)?)
+    };
+    let mut expected = json!({"epoch":binding["epoch"],"cursor":null,"limit":2});
+    assert_eq!(poll("", &[])?, expected);
+    assert!(poll("unbound", &[]).is_err());
+    assert!(resource_poll("{}", "", &[]).is_err());
+
+    let cursor = "opaque:next/+?=";
+    page["cursor"] = json!(cursor);
+    for count in 0..=2 {
+        let mut part = page.clone();
+        part["events"]
+            .as_array_mut()
+            .ok_or("events")?
+            .truncate(count);
+        if count == 0 {
+            part["high_water"] = json!(0);
+        }
+        let checkpoint = prepare_resources(&scope, "", &[], &serde_json::to_vec(&part)?)?;
+        expected["cursor"] = json!(cursor);
+        assert_eq!(poll(cursor, &checkpoint.state)?, expected);
+        assert!(poll("", &checkpoint.state).is_err());
+        assert!(poll("stale", &checkpoint.state).is_err());
+        let mut damaged = checkpoint.state;
+        damaged[0] ^= 1;
+        assert!(poll(cursor, &damaged).is_err());
+    }
+
+    let checkpoint = prepare_resources(&scope, "", &[], &serde_json::to_vec(&page)?)?;
+    binding["epoch"] = json!(format!("incarnation:{OTHER}"));
+    assert!(resource_poll(&binding.to_string(), cursor, &checkpoint.state).is_err());
+    Ok(())
+}
