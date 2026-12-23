@@ -1,0 +1,80 @@
+#session-library {
+  overflow-wrap: anywhere;
+}
+#saved-account {
+  display: block;
+  max-width: 100%;
+  margin-top: 0.5rem;
+  min-height: 2.75rem;
+}
+#offline-articles:not(:empty) {
+  color: #243432;
+  background: #fcfaf5;
+  border-block: 1px solid #d7d4c9;
+  padding: clamp(1rem, 4vw, 2rem);
+  margin-block: 1.5rem;
+}
+#offline-articles h2 {
+  font:
+    bold clamp(1.5rem, 4vw, 2rem)/1.2 Georgia,
+    serif;
+  margin: 0.75rem 0;
+}
+#offline-articles ol {
+  margin: 1.25rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+#offline-articles button {
+  background: transparent;
+  border: none;
+  color: #166357;
+  cursor: pointer;
+  font:
+    600 1rem/1.4 system-ui,
+    sans-serif;
+  text-align: start;
+  min-height: 2.75rem;
+  padding: 0;
+  overflow-wrap: anywhere;
+}
+#offline-articles button:hover {
+  background: #eef2eb;
+}
+#offline-articles :focus-visible {
+  outline: 3px solid #166357;
+  outline-offset: 3px;
+}
+#offline-articles li button {
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr);
+  width: 100%;
+  border-top: 1px solid #d7d4c9;
+  padding: 1rem 0;
+  gap: 0.25rem;
+}
+#offline-articles strong {
+  font:
+    bold 1.25rem/1.35 Georgia,
+    serif;
+  color: #243432;
+}
+#offline-articles span,
+#offline-articles small {
+  grid-column: 2;
+  font:
+    0.875rem/1.5 system-ui,
+    sans-serif;
+  color: #50625e;
+}
+#offline-articles span {
+  grid-column: 1;
+  padding-top: 0.2rem;
+}
+#offline-articles .article-text {
+  white-space: pre-wrap;
+  font:
+    clamp(1.125rem, 2vw, 1.25rem)/1.72 Georgia,
+    serif;
+  max-width: 62ch;
+}

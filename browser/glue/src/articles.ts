@@ -1,0 +1,116 @@
+import { listResourceSummaries, readResources } from "./resources";
+import type { Binding } from "./confirmed";
+
+type Summary = Awaited<ReturnType<typeof listResourceSummaries>>[number];
+type Article = {
+  summary: Summary;
+  button: HTMLButtonElement;
+  read: () => Promise<string | undefined>;
+};
+
+const ordinalDigits = 2;
+const unavailable = "This article is unavailable offline.";
+
+/**
+ * Create a reading control using only literal text from the saved item.
+ * @param tag - HTML element to create.
+ * @param text - Visible content, never interpreted as markup.
+ * @returns A detached element.
+ */
+function label<K extends keyof HTMLElementTagNameMap>(tag: K, text: string) {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  return node;
+}
+
+/**
+ * Read the selected body while retaining its original list and focus target.
+ * @param panel - Container owned by this selection only.
+ * @param list - Original library contents.
+ * @param article - Verified item metadata and its scoped read.
+ */
+async function openArticle(
+  panel: HTMLElement,
+  list: HTMLElement,
+  article: Article,
+) {
+  const back = label("button", "← Back to articles");
+  back.type = "button";
+  const heading = label(
+    "h2",
+    article.summary.title?.trim() ? article.summary.title : "Untitled article",
+  );
+  heading.tabIndex = -1;
+  const body = label("p", "Opening article…");
+  body.className = "article-text";
+  back.onclick = () => {
+    panel.replaceChildren(list);
+    article.button.focus();
+  };
+  panel.replaceChildren(back, heading);
+  if (article.summary.url) panel.append(label("small", article.summary.url));
+  panel.append(body);
+  heading.focus();
+  try {
+    const text = await article.read();
+    if (body.isConnected) body.textContent = text ?? unavailable;
+  } catch {
+    if (body.isConnected) body.textContent = unavailable;
+  }
+}
+
+/**
+ * Render the selected replica in its own subtree so discarded reads cannot
+ * change the next account or restore a signed-out view.
+ * @param host - Library region cleared on account changes.
+ * @param db - Local reader database.
+ * @param binding - Independently selected saved account and library.
+ */
+export async function showArticles(
+  host: HTMLElement,
+  db: IDBDatabase,
+  binding: Binding,
+) {
+  const panel = document.createElement("div");
+  const list = document.createElement("div");
+  const heading = label("h2", "Offline articles");
+  const status = label("p", "Loading articles…");
+  status.setAttribute("role", "status");
+  list.append(heading, status);
+  panel.append(list);
+  host.replaceChildren(panel);
+  try {
+    const summaries = await listResourceSummaries(db, binding);
+    if (!panel.isConnected) return;
+    if (!summaries.length) {
+      status.textContent = "No offline articles in this library.";
+      return;
+    }
+    const rows = document.createElement("ol");
+    for (const [index, summary] of summaries.entries()) {
+      const row = document.createElement("li");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.append(
+        label("span", String(index + 1).padStart(ordinalDigits, "0")),
+        label(
+          "strong",
+          summary.title?.trim() ? summary.title : "Untitled article",
+        ),
+      );
+      if (summary.url) button.append(label("small", summary.url));
+      button.onclick = () =>
+        openArticle(panel, list, {
+          summary,
+          button,
+          read: async () => (await readResources(db, binding, summary.id)).text,
+        });
+      row.append(button);
+      rows.append(row);
+    }
+    list.replaceChildren(heading, rows);
+  } catch {
+    if (panel.isConnected)
+      status.textContent = "Offline articles are unavailable.";
+  }
+}
