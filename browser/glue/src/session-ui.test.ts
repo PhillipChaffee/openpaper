@@ -183,3 +183,69 @@ it("reacts to another tab, preserves the verified offline selection and suppress
     db.close();
   }
 });
+
+it("does not expose a cached library while a rejected cookie check is pending", async () => {
+  const ui = controls();
+  const f = vi.fn<typeof fetch>();
+  vi.stubGlobal("fetch", f);
+  const db = await openStore("session-delayed-cookie", () => {});
+  try {
+    mount.mockClear();
+    ui.memory.set(cacheKey, JSON.stringify(identity));
+    ui.grant(identity.device);
+    let respond: (response: Response) => void = () => {};
+    f.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          respond = resolve;
+        }),
+    );
+    const mounting = mountSession(db);
+    await Promise.resolve();
+    expect(mount).not.toHaveBeenCalled();
+    expect(ui.logout.hidden).toBe(true);
+    respond(new Response(null, { status: 401 }));
+    await mounting;
+    expect(mount).not.toHaveBeenCalled();
+    expect(ui.status.value).toBe(signedOut);
+  } finally {
+    db.close();
+  }
+});
+
+it("can sign out before the authenticated library finishes mounting", async () => {
+  const ui = controls();
+  const db = await openStore("session-early-logout", () => {});
+  const f = vi.fn<typeof fetch>();
+  vi.stubGlobal("fetch", f);
+  try {
+    ui.grant(identity.device);
+    let release = () => {};
+    mount.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+    );
+    f.mockResolvedValueOnce(Response.json(identity));
+    const mounting = mountSession(db);
+    await vi.waitFor(() => {
+      expect(mount).toHaveBeenCalled();
+    });
+    expect(ui.logout.hidden).toBe(false);
+    f.mockResolvedValueOnce(Response.json({})).mockResolvedValueOnce(
+      new Response(null, { status: 401 }),
+    );
+    await ui.logout.onclick();
+    expect(f).toHaveBeenCalledWith(
+      "/v1/logout",
+      expect.objectContaining({ method: "POST" }),
+    );
+    expect(ui.status.value).toBe(signedOut);
+    release();
+    await mounting;
+    expect(ui.status.value).toBe(signedOut);
+  } finally {
+    db.close();
+  }
+});

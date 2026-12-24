@@ -149,3 +149,21 @@ it("ignores late errors after leaving the library", async () => {
   await late;
   expect(notice.textContent).toBe("Opening article…");
 });
+
+it("adds newly verified rows without replacing an open article or its return focus", async () => {
+  const { root, show } = setup();
+  list.mockResolvedValueOnce([first]);
+  const refresh = await show();
+  const original = root.at("button");
+  read.mockResolvedValueOnce({ text: "Saved body" });
+  await original.onclick();
+  const heading = root.at("h2");
+  list.mockResolvedValueOnce([first, second]);
+  await refresh();
+  expect(root.at("h2")).toBe(heading);
+  expect(root.at("p").textContent).toBe("Saved body");
+  await root.at("button").onclick();
+  expect(root.at("button")).toBe(original);
+  expect(original.focus).toHaveBeenCalledOnce();
+  expect(root.find("button")).toHaveLength(2);
+});

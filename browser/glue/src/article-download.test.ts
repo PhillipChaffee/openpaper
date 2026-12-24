@@ -4,7 +4,7 @@ import { downloadArticles } from "./article-download";
 import { openStore } from "./storage";
 import { initializeStore } from "./web";
 import { readResources } from "./resources";
-import { sessionKey } from "./session";
+import { SessionRejected, sessionKey } from "./session";
 import { readFixture } from "../../../tests/contracts/read-fixture.mjs";
 import { browserStoreBinary } from "../../../tests/platform/web-offline/wasm.mjs";
 
@@ -218,6 +218,29 @@ it("refuses an unverified or changed device and stops a late reply before public
       position: 0,
     });
     expect(f).toHaveBeenCalledTimes(4);
+  } finally {
+    db.close();
+  }
+});
+
+it("distinguishes explicit session rejection from an unavailable resource feed", async () => {
+  const { f, request } = setup();
+  const db = await openStore("download-rejected", () => {});
+  try {
+    f.mockResolvedValueOnce(Response.json(identity)).mockResolvedValueOnce(
+      new Response(null, { status: 401 }),
+    );
+    await expect(downloadArticles(db, request)).rejects.toBeInstanceOf(
+      SessionRejected,
+    );
+    f.mockResolvedValueOnce(new Response(null, { status: 404 }));
+    await expect(downloadArticles(db, request)).rejects.toThrow(
+      "Could not verify",
+    );
+    expect(await readResources(db, binding)).toMatchObject({
+      generation: 0,
+      position: 0,
+    });
   } finally {
     db.close();
   }

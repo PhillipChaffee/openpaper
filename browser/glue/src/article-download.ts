@@ -4,10 +4,16 @@ import {
   prepareResourcePoll,
   readResources,
 } from "./resources";
-import { csrfFor, currentSession, type SessionIdentity } from "./session";
+import {
+  csrfFor,
+  currentSession,
+  SessionRejected,
+  type SessionIdentity,
+} from "./session";
 
 const maxPageBytes = 1_048_576;
 const maxPages = 64;
+const unauthorized = 401;
 
 /**
  * Read a response incrementally so even a missing or incorrect Content-Length
@@ -44,6 +50,7 @@ async function frameBytes(response: Response) {
  */
 async function verifySession(selected: Binding, identity: SessionIdentity) {
   const live = await currentSession();
+  if (live === undefined) throw Error("Could not verify the server session.");
   if (
     !live ||
     live.device !== identity.device ||
@@ -54,7 +61,9 @@ async function verifySession(selected: Binding, identity: SessionIdentity) {
     live.account !== selected.remote.account ||
     live.library !== selected.remote.library
   )
-    throw Error("Sign in again to download articles for this library.");
+    throw new SessionRejected(
+      "Sign in again to download articles for this library.",
+    );
   const csrf = csrfFor(live);
   if (!csrf)
     throw Error("Sign in again to download articles for this library.");
@@ -94,6 +103,8 @@ export async function downloadArticles(
       body: new Uint8Array(poll.body),
     });
     guard();
+    if (response.status === unauthorized)
+      throw new SessionRejected("The server rejected this session.");
     if (!response.ok)
       throw Error(`Article feed unavailable (${String(response.status)}).`);
     const frame = await frameBytes(response);

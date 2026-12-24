@@ -14,6 +14,9 @@ const unconfigured = 404;
 export const cacheKey = "openpaper.saved-session";
 export const sessionKey = "openpaper.web-session";
 
+/** Indicates the server explicitly rejected or replaced the selected session. */
+export class SessionRejected extends Error {}
+
 /**
  * Contact the same-origin Openpaper session endpoint. Refuse redirects carrying form data.
  * @param path - Fixed API route.

@@ -4,6 +4,7 @@ import { openStore, commitRows } from "./storage";
 import { showArticles } from "./articles";
 import { mountAccountPicker } from "./account-picker";
 import { downloadArticles } from "./article-download";
+import { SessionRejected } from "./session";
 import { initializeStore } from "./web";
 import { browserStoreBinary } from "../../../tests/platform/web-offline/wasm.mjs";
 vi.mock("./articles", () => ({ showArticles: vi.fn() }));
@@ -79,6 +80,7 @@ const identity = { ...remote, device: replica.device, epoch: replica.epoch };
 async function downloadControls(db: IDBDatabase) {
   const view = makeControls();
   const repaint = vi.fn(async () => {});
+  const recheck = vi.fn(async () => {});
   vi.mocked(showArticles).mockResolvedValue(repaint);
   await seed(db);
   await mountAccountPicker(
@@ -92,9 +94,9 @@ async function downloadControls(db: IDBDatabase) {
       download: view.download as unknown as HTMLButtonElement,
       downloadStatus: view.downloadStatus,
     },
-    { local: library, destination: remote, identity },
+    { local: library, destination: remote, identity, recheck },
   );
-  return { ...view, repaint };
+  return { ...view, repaint, recheck };
 }
 
 it("opens the download action only for the current device and refreshes the retained reader", async () => {
@@ -125,6 +127,46 @@ it("opens the download action only for the current device and refreshes the reta
     picker.value = empty;
     await picker.onchange();
     expect(download.disabled).toBe(true);
+  } finally {
+    db.close();
+  }
+});
+
+it("retains the download and reader across a local folder write and reconciles a rejected session", async () => {
+  const db = await openStore("picker-download-folder", () => {});
+  vi.stubGlobal("localStorage", {
+    getItem: () => JSON.stringify({ device: identity.device, csrf: "grant" }),
+  });
+  try {
+    const { download, downloadStatus, create, repaint, recheck } =
+      await downloadControls(db);
+    let release = () => {};
+    vi.mocked(downloadArticles).mockImplementationOnce(async (_db, request) => {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      request.check();
+      return true;
+    });
+    const running = download.onclick?.();
+    expect(download.disabled).toBe(true);
+    await create.onclick?.();
+    expect(download.disabled).toBe(true);
+    release();
+    await running;
+    expect(repaint).toHaveBeenCalledOnce();
+    expect(downloadStatus.value).toContain("downloaded");
+    vi.mocked(downloadArticles).mockRejectedValueOnce(new TypeError("Offline"));
+    await download.onclick?.();
+    expect(downloadStatus.value).toContain("Could not contact the server");
+    vi.mocked(downloadArticles).mockRejectedValueOnce("Unsupported");
+    await download.onclick?.();
+    expect(downloadStatus.value).toContain("unsupported");
+    vi.mocked(downloadArticles).mockRejectedValueOnce(
+      new SessionRejected("Rejected"),
+    );
+    await download.onclick?.();
+    expect(recheck).toHaveBeenCalledOnce();
   } finally {
     db.close();
   }

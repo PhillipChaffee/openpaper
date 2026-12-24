@@ -16,7 +16,7 @@ export async function checkArticleDownload({
   };
   const identity = {
     ...destination,
-    device: "device:550e8400-e29b-41d4-a716-446655440000",
+    device: "device:550e8400-e29b-41d4-a716-446655440001",
     epoch: "incarnation:550e8400-e29b-41d4-a716-446655440000",
   };
   const item = record.effect.item;
@@ -59,10 +59,12 @@ export async function checkArticleDownload({
     [{ position: 4, action: "delete", kind: "items", generation: 1, id: item }],
     4,
   );
+  const lateFrame = pageFrame(3, "late", []);
   let signedIn = false;
   let online = true;
   const polls = [];
   let delayed;
+  let rejectPage = false;
   const csrf = "synthetic-csrf";
   await context.route("**/v1/login", async (route) => {
     signedIn = true;
@@ -85,9 +87,16 @@ export async function checkArticleDownload({
     assert.equal(request.headers()["x-csrf-token"], csrf);
     const poll = request.postDataJSON();
     polls.push(poll);
-    if (delayed) await delayed;
-    const frame =
-      poll.cursor === null
+    if (rejectPage) {
+      signedIn = false;
+      await route.fulfill({ status: 401 });
+      return;
+    }
+    const waiting = delayed;
+    if (waiting) await waiting;
+    const frame = waiting
+      ? lateFrame
+      : poll.cursor === null
         ? initial
         : poll.cursor === "pending"
           ? complete
@@ -164,6 +173,35 @@ export async function checkArticleDownload({
   await page.reload();
   await expect(download).toBeEnabled();
   let release;
+  const finish = async () => {
+    const reply = page.waitForResponse("**/v2/changes");
+    release();
+    delayed = undefined;
+    await (await reply).finished();
+  };
+  const cursor = () =>
+    page.evaluate(
+      async ({ identity, destination }) => {
+        const { openStore } = await import("./storage.js");
+        const { readResources } = await import("./resources.js");
+        const db = await openStore("openpaper", () => {});
+        try {
+          return (
+            await readResources(db, {
+              local: identity.device.replace(/^device:/u, "library:"),
+              remote: destination,
+              device: identity.device,
+              epoch: identity.epoch,
+              incarnation: identity.device.replace(/^device:/u, "incarnation:"),
+              last_sequence: 0,
+            })
+          ).cursor;
+        } finally {
+          db.close();
+        }
+      },
+      { identity, destination },
+    );
   delayed = new Promise((resolve) => {
     release = resolve;
   });
@@ -172,14 +210,41 @@ export async function checkArticleDownload({
   await picker.selectOption(older);
   await expect(download).toBeDisabled();
   await expect(articles).toContainText("No offline articles");
-  release();
-  delayed = undefined;
+  await finish();
   await expect(status).toHaveText("");
-  await picker.selectOption(identity.library);
+  assert.equal(await cursor(), "complete");
+  await picker.selectOption(identity.device.replace(/^device:/u, "library:"));
   await row.click();
   await expect(articles.locator(".article-text")).toHaveText(text);
+  delayed = new Promise((resolve) => {
+    release = resolve;
+  });
+  await download.click();
+  await expect.poll(() => polls.length).toBe(5);
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(articles).toHaveCount(0);
+  await finish();
+  assert.equal(await cursor(), "complete");
+  const login = async () => {
+    await page.getByLabel("Username").fill("synthetic-user");
+    await page.getByLabel("Password").fill("synthetic-password");
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(download).toBeEnabled();
+  };
+  await login();
+  rejectPage = true;
+  await download.click();
+  await expect(page.locator("#session-status")).toHaveText("Signed out.");
+  await expect(articles).toHaveCount(0);
+  assert.equal(await cursor(), "complete");
+  rejectPage = false;
+  await login();
+  signedIn = false;
+  const calls = polls.length;
+  await download.click();
+  await expect(page.locator("#session-status")).toHaveText("Signed out.");
+  await expect(articles).toHaveCount(0);
+  assert.equal(polls.length, calls);
   await page.evaluate(() => localStorage.clear());
   await context.unrouteAll({ behavior: "wait" });
 }

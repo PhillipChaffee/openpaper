@@ -7,7 +7,7 @@ import {
 } from "./account-actions";
 import { showArticles } from "./articles";
 import { downloadArticles } from "./article-download";
-import { csrfFor, type SessionIdentity } from "./session";
+import { csrfFor, SessionRejected, type SessionIdentity } from "./session";
 import { confirmedScope, type Binding } from "./confirmed";
 import { readRow } from "./storage";
 
@@ -21,6 +21,11 @@ export type Controls = {
   downloadStatus: HTMLOutputElement;
 };
 type Choice = Parameters<typeof selectReplica>[1];
+type ActiveChoice = Choice &
+  (
+    | { identity: SessionIdentity; recheck: () => Promise<void> }
+    | { identity?: undefined }
+  );
 
 /**
  * Find stored replica names or a pending operation using IDB keys only.
@@ -124,6 +129,17 @@ async function discover(
 }
 
 /**
+ * Describe a failed feed without interpreting untrusted server output.
+ * @param error - Transport, verification or session exception.
+ * @returns Human-readable reason for a stopped download.
+ */
+function downloadReason(error: unknown) {
+  if (error instanceof TypeError) return "Could not contact the server.";
+  if (error instanceof Error && error.message) return error.message;
+  return "The feed or saved checkpoint could not be verified or is unsupported.";
+}
+
+/**
  * Connect an explicit download to the independently selected device and visible view.
  * @param db - Authoritative reader database.
  * @param controls - Download button and status display.
@@ -132,6 +148,7 @@ async function discover(
  * @param selection.binding - Current selected browser replica.
  * @param selection.current - Whether the selected view still owns its controls.
  * @param selection.reader - Promise of the in-place reader refresh callback.
+ * @param selection.recheck - Session reconciliation after an explicit server rejection.
  */
 function enableDownload(
   db: IDBDatabase,
@@ -141,10 +158,11 @@ function enableDownload(
     binding: Binding;
     current: () => boolean;
     reader: ReturnType<typeof showArticles>;
+    recheck: () => Promise<void>;
   },
 ) {
   const { download, downloadStatus } = controls;
-  const { identity, binding, current, reader } = selection;
+  const { identity, binding, current, reader, recheck } = selection;
   const csrf = csrfFor(identity);
   if (!csrf) return;
   download.disabled = false;
@@ -162,10 +180,19 @@ function enableDownload(
       downloadStatus.value = complete
         ? "Available articles downloaded."
         : "Download paused at its page limit. Download again to continue.";
-    } catch {
-      if (current())
-        downloadStatus.value =
-          "Download stopped. Saved articles are retained. The connection, session or feed may be unavailable or unsupported.";
+    } catch (error) {
+      if (
+        error instanceof SessionRejected &&
+        current() &&
+        download.isConnected &&
+        csrfFor(identity) === csrf
+      ) {
+        await recheck();
+        return;
+      }
+      if (current()) {
+        downloadStatus.value = `Download stopped. Saved articles are retained. ${downloadReason(error)}`;
+      }
     } finally {
       if (current() && download.isConnected) {
         await (
@@ -221,45 +248,60 @@ function resetActions(controls: Controls) {
 }
 
 /**
- * Show confirmed contents and queue new edits under the selected local replica.
+ * Decide if a retained reader must be replaced because the replica identity changed.
+ * @param reading - Binding of a reader reused during same-selection authoring.
+ * @param binding - Freshly selected storage binding.
+ * @returns Whether the reader's independently scoped checkpoint differs.
+ */
+function scopeChanged(reading: Binding | undefined, binding: Binding) {
+  return (
+    reading !== undefined &&
+    JSON.stringify(confirmedScope(reading)) !==
+      JSON.stringify(confirmedScope(binding))
+  );
+}
+
+/**
+ * Own the selected replica view across local authoring and remote article reads.
  * @param db - Reader database.
  * @param controls - Account selection, visible contents and local edit controls.
  * @param active - Authenticated destination and its current authoring replica.
+ * @returns A callback for selecting a different replica or reconciling the current one.
  */
-export async function mountAccountPicker(
+function selectionRefresher(
   db: IDBDatabase,
   controls: Controls,
-  active?: Choice & { identity?: SessionIdentity },
+  active?: ActiveChoice,
 ) {
-  const { picker, status, items, articles, create } = controls;
-  const choices = await discover(db, picker, active?.destination);
-  picker.disabled = !choices.size;
+  const { status, items, articles, create } = controls;
   let generation = 0;
   let reader: ReturnType<typeof showArticles>;
   const refresh = async (choice: Choice | undefined, reading?: Binding) => {
-    const current = ++generation;
-    resetActions(controls);
-    if (!reading) articles.replaceChildren();
+    const current = reading ? generation : ++generation;
+    if (!reading) {
+      resetActions(controls);
+      articles.replaceChildren();
+    }
     if (!choice) return;
     try {
       const view = await selectedView(db, choice);
       if (current !== generation) return;
       const { binding } = view.replica;
-      if (
-        !reading ||
-        JSON.stringify(confirmedScope(reading)) !==
-          JSON.stringify(confirmedScope(binding))
-      )
-        reader = showArticles(articles, db, binding);
+      if (scopeChanged(reading, binding)) {
+        await refresh(choice);
+        return;
+      }
+      if (!reading) reader = showArticles(articles, db, binding);
       items.textContent = confirmedLibraryItems(view.replica).join("\n");
       status.value = view.status;
       if (active && active.local !== choice.local) return;
-      if (active?.identity)
+      if (!reading && active?.identity)
         enableDownload(db, controls, {
           identity: active.identity,
           binding,
           current: () => current === generation,
           reader,
+          recheck: active.recheck,
         });
       create.disabled = false;
       create.onclick = () =>
@@ -271,12 +313,33 @@ export async function mountAccountPicker(
           refresh: () => refresh(choice, binding),
         });
     } catch (error) {
-      if (current === generation) {
-        if (reading) articles.replaceChildren();
-        status.value = String(error);
+      if (current !== generation) return;
+      if (reading) {
+        ++generation;
+        resetActions(controls);
+        articles.replaceChildren();
       }
+      status.value = String(error);
     }
   };
+  return refresh;
+}
+
+/**
+ * Discover saved replicas and connect selection changes to their scoped reader.
+ * @param db - Reader database.
+ * @param controls - Account selection, visible contents and local edit controls.
+ * @param active - Authenticated destination and its current authoring replica.
+ */
+export async function mountAccountPicker(
+  db: IDBDatabase,
+  controls: Controls,
+  active?: ActiveChoice,
+) {
+  const { picker } = controls;
+  const choices = await discover(db, picker, active?.destination);
+  picker.disabled = !choices.size;
+  const refresh = selectionRefresher(db, controls, active);
   const refreshSelection = () => refresh(choices.get(picker.value));
   picker.onchange = refreshSelection;
   if (active) {
