@@ -288,31 +288,108 @@ fn lists_only_confirmed_summaries_in_resource_order() -> Result {
     Ok(())
 }
 
+fn legacy_image(binding: &Value, page: &Value) -> Result<Vec<u8>> {
+    use openpaper_core::{resource_feed::ResourcePageV2, wire::ReplicaBinding};
+    use sha2::{Digest as _, Sha256};
+    let scope: ReplicaBinding = serde_json::from_value(binding.clone())?;
+    let history: ResourcePageV2 = serde_json::from_value(page.clone())?;
+    let data = serde_json::to_vec(&(scope, history))?;
+    let mut image = Sha256::digest(&data).to_vec();
+    image.extend_from_slice(&data);
+    Ok(image)
+}
+
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
-fn pending_metadata_is_checked_before_confirmation() -> Result {
+fn legacy_confirmed_metadata_preserves_all_saved_articles() -> Result {
     let (binding, mut page, _) = fixture()?;
-    let scope = binding.to_string();
-    page["events"].as_array_mut().ok_or("events")?.truncate(1);
-    let prepare = |page: &Value| prepare_resources(&scope, "", &[], page.to_string().as_bytes());
-    for (key, limit) in [("title", 1024), ("url", 8192)] {
-        for bad in [
-            json!(false),
-            json!({}),
-            json!(1),
-            json!("😀".repeat(limit + 1)),
-        ] {
-            page["events"][0]["body"][key] = bad;
-            assert!(prepare(&page).is_err(), "{key}");
-        }
-        page["events"][0]["body"][key] = json!("😀".repeat(limit));
-        let pending = prepare(&page)?;
-        assert!(pending.summaries().is_empty());
-        assert!(
-            restore_resources(&scope, &pending.cursor, &pending.state)?
-                .summaries()
-                .is_empty()
-        );
+    populate(&mut page, 1, 5)?;
+    let title = "😀".repeat(1024);
+    let url = "雪".repeat(8192);
+    let fields = [
+        (json!({}), json!(url), None, Some(url.as_str())),
+        (json!(title), json!(false), Some(title.as_str()), None),
+        (
+            json!("😀".repeat(1025)),
+            json!(url),
+            None,
+            Some(url.as_str()),
+        ),
+        (
+            json!(title),
+            json!("雪".repeat(8193)),
+            Some(title.as_str()),
+            None,
+        ),
+        (
+            json!(title),
+            json!(url),
+            Some(title.as_str()),
+            Some(url.as_str()),
+        ),
+    ];
+    for (n, (title, url, _, _)) in fields.iter().enumerate() {
+        page["events"][2 * n]["body"]["title"] = title.clone();
+        page["events"][2 * n]["body"]["url"] = url.clone();
     }
+    let scope = binding.to_string();
+    let image = legacy_image(&binding, &page)?;
+    let cursor = "cursor-1";
+    let restored = restore_resources(&scope, cursor, &image)?;
+    assert_eq!(restored.state, image);
+    assert_eq!(restored.cursor, cursor);
+    assert_eq!((restored.position, restored.typed_position), (10, 5));
+    let rows = restored.summaries();
+    assert_eq!(rows.len(), fields.len());
+    for (n, (row, (_, _, title, url))) in rows.iter().zip(fields).enumerate() {
+        assert_eq!(row.id, page["events"][2 * n]["id"]);
+        assert_eq!(restored.text(&row.id)?.as_deref(), Some(TEXT));
+        assert_eq!(row.title.as_deref(), title);
+        assert_eq!(row.url.as_deref(), url);
+    }
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn legacy_pending_metadata_survives_poll_and_matching_add() -> Result {
+    use openpaper_browser::resource_poll;
+    let (binding, mut page, item) = fixture()?;
+    let scope = binding.to_string();
+    let add = page["events"]
+        .as_array_mut()
+        .ok_or("events")?
+        .pop()
+        .ok_or("add")?;
+    page["events"][0]["body"]["title"] = json!(1);
+    let url = "https://example.invalid/雪?q=🫖";
+    page["events"][0]["body"]["url"] = json!(url);
+    let image = legacy_image(&binding, &page)?;
+    let pending = restore_resources(&scope, "next", &image)?;
+    assert_eq!(pending.state, image);
+    assert_eq!((pending.position, pending.typed_position), (1, 0));
+    assert!(pending.summaries().is_empty());
+    assert_eq!(pending.text(&item)?, None);
+    assert_eq!(pending.cursor, "next");
+    let request: Value = serde_json::from_slice(&resource_poll(&scope, "next", &image)?)?;
+    assert_eq!(
+        request,
+        json!({"epoch":binding["epoch"],"cursor":"next","limit":2})
+    );
+    let put = page["events"][0].clone();
+    page["start"] = json!(1);
+    page["cursor"] = json!("finished");
+    page["events"] = json!([add]);
+    let saved = prepare_resources(&scope, "next", &image, &serde_json::to_vec(&page)?)?;
+    assert_eq!((saved.position, saved.typed_position), (2, 1));
+    assert_eq!(saved.text(&item)?.as_deref(), Some(TEXT));
+    let rows = saved.summaries();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, item);
+    assert_eq!(rows[0].title, None);
+    assert_eq!(rows[0].url.as_deref(), Some(url));
+    page["events"] = json!([put, add]);
+    page["start"] = json!(0);
+    assert_eq!(saved.state, legacy_image(&binding, &page)?);
     Ok(())
 }

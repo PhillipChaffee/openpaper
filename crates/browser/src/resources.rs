@@ -21,9 +21,9 @@ const PAGE_LIMIT: usize = 256;
 pub struct ResourceSummary {
     /// Receiver-assigned item identifier.
     pub id: String,
-    /// Captured title, if supplied.
+    /// Captured title, if supplied as bounded text.
     pub title: Option<String>,
-    /// Observed URL as supplied, without navigation or normalization.
+    /// Observed URL as supplied within its text limit, without navigation or normalization.
     pub url: Option<String>,
 }
 
@@ -261,10 +261,10 @@ fn project(scope: ReplicaBinding, page: ResourcePageV2) -> Result<PreparedResour
     })
 }
 
-fn metadata<const MAX: usize>(value: &serde_json::Value) -> Result<Option<String>, String> {
-    let field: Option<BoundedText<MAX>> =
-        serde_json::from_value(value.clone()).map_err(error_text)?;
-    Ok(field.map(String::from))
+fn metadata<const MAX: usize>(value: &serde_json::Value) -> Option<String> {
+    BoundedText::<MAX>::try_from(value.as_str()?.to_owned())
+        .ok()
+        .map(String::from)
 }
 
 fn plaintext(change: &ResourceChange) -> Result<(ItemId, &str, ResourceSummary), String> {
@@ -285,8 +285,8 @@ fn plaintext(change: &ResourceChange) -> Result<(ItemId, &str, ResourceSummary),
         body["text"].as_str().ok_or("Missing text")?,
         ResourceSummary {
             id: id.clone(),
-            title: metadata::<1024>(&body["title"])?,
-            url: metadata::<8192>(&body["url"])?,
+            title: metadata::<1024>(&body["title"]),
+            url: metadata::<8192>(&body["url"]),
         },
     ))
 }
