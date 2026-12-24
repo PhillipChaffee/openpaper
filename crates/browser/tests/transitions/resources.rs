@@ -393,3 +393,224 @@ fn legacy_pending_metadata_survives_poll_and_matching_add() -> Result {
     assert_eq!(saved.state, legacy_image(&binding, &page)?);
     Ok(())
 }
+
+fn registered_library(page: &Value) -> Value {
+    let library = &page["destination"]["library"];
+    json!({"position":1,"action":"put","kind":"libraries","id":library,"generation":1,
+        "body":{"id":library,"name":"Library"}})
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn registered_library_advances_raw_cursor_without_typed_items() -> Result {
+    use openpaper_browser::resource_poll;
+    let (binding, mut page, item) = fixture()?;
+    let scope = binding.to_string();
+    let library = registered_library(&page);
+    let mut put = page["events"][0].clone();
+    let mut add = page["events"][1].clone();
+    put["position"] = json!(2);
+    add["position"] = json!(3);
+    page["high_water"] = json!(1);
+    page["events"] = json!([library]);
+    let initial = prepare_resources(&scope, "", &[], &serde_json::to_vec(&page)?)?;
+    assert_eq!(
+        (initial.position, initial.typed_position, initial.high_water),
+        (1, 0, 1)
+    );
+    assert_eq!(initial.state, legacy_image(&binding, &page)?);
+    assert_eq!(initial.cursor, "next");
+    assert!(initial.items.is_empty());
+    assert!(initial.summaries().is_empty());
+    let initial = restore_resources(&scope, &initial.cursor, &initial.state)?;
+    assert_eq!(initial.text(&item)?, None);
+    page["start"] = json!(1);
+    page["high_water"] = json!(3);
+    page["cursor"] = json!("pending");
+    page["events"] = json!([put]);
+    let pending = prepare_resources(
+        &scope,
+        &initial.cursor,
+        &initial.state,
+        &serde_json::to_vec(&page)?,
+    )?;
+    assert_eq!(
+        (pending.position, pending.typed_position, pending.high_water),
+        (2, 0, 3)
+    );
+    assert!(pending.items.is_empty());
+    assert!(pending.summaries().is_empty());
+    assert_eq!(pending.text(&item)?, None);
+    let pending = restore_resources(&scope, &pending.cursor, &pending.state)?;
+    let request: Value =
+        serde_json::from_slice(&resource_poll(&scope, &pending.cursor, &pending.state)?)?;
+    assert_eq!(
+        request,
+        json!({"epoch":binding["epoch"],"cursor":"pending","limit":2})
+    );
+    page["start"] = json!(2);
+    page["cursor"] = json!("confirmed");
+    page["events"] = json!([add]);
+    let confirmed = prepare_resources(
+        &scope,
+        &pending.cursor,
+        &pending.state,
+        &serde_json::to_vec(&page)?,
+    )?;
+    assert_eq!(
+        (
+            confirmed.position,
+            confirmed.typed_position,
+            confirmed.high_water
+        ),
+        (3, 1, 3)
+    );
+    let confirmed = restore_resources(&scope, &confirmed.cursor, &confirmed.state)?;
+    assert_eq!(confirmed.items, vec![item.clone()]);
+    assert_eq!(confirmed.summaries()[0].id, item);
+    assert_eq!(confirmed.text(&item)?.as_deref(), Some(TEXT));
+    assert_eq!(confirmed.cursor, "confirmed");
+    page["start"] = json!(0);
+    page["events"] = json!([library, put, add]);
+    assert_eq!(confirmed.state, legacy_image(&binding, &page)?);
+    let all = prepare_resources(&scope, "", &[], &serde_json::to_vec(&page)?)?;
+    assert_eq!(all.state, confirmed.state);
+    page["cursor"] = json!("pending");
+    page["events"] = json!([library, put]);
+    let split = prepare_resources(&scope, "", &[], &serde_json::to_vec(&page)?)?;
+    assert_eq!(split.state, pending.state);
+    assert_eq!(split.state, legacy_image(&binding, &page)?);
+    page["start"] = json!(2);
+    page["cursor"] = json!("confirmed");
+    page["events"] = json!([add]);
+    let resumed = prepare_resources(
+        &scope,
+        &split.cursor,
+        &split.state,
+        &serde_json::to_vec(&page)?,
+    )?;
+    assert_eq!(resumed.state, confirmed.state);
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn malformed_or_misplaced_library_events_fail_closed() -> Result {
+    let (binding, mut page, _) = fixture()?;
+    let scope = binding.to_string();
+    let library = registered_library(&page);
+    let mut put = page["events"][0].clone();
+    let mut add = page["events"][1].clone();
+    put["position"] = json!(2);
+    add["position"] = json!(3);
+    page["high_water"] = json!(3);
+    page["events"] = json!([library, put, add]);
+    let reject = |bad: &Value| -> Result {
+        assert!(prepare_resources(&scope, "", &[], &serde_json::to_vec(bad)?).is_err());
+        assert!(restore_resources(&scope, "next", &legacy_image(&binding, bad)?).is_err());
+        Ok(())
+    };
+    for (field, value) in [
+        ("/events/0/id", json!(format!("library:{OTHER}"))),
+        ("/events/0/body/id", json!(format!("library:{OTHER}"))),
+        ("/events/0/body/name", json!("Renamed")),
+        (
+            "/events/0/body",
+            json!({"id":library["id"],"name":"Library","extra":true}),
+        ),
+        ("/events/0/generation", json!(2)),
+        ("/events/0/kind", json!("annotations")),
+        ("/events/0/position", json!(2)),
+        ("/events/1/kind", json!("blobs")),
+        ("/events/2/record/position", json!(2)),
+        (
+            "/events/2/record/outcome/payload_hash",
+            json!("0".repeat(64)),
+        ),
+    ] {
+        let mut bad = page.clone();
+        *bad.pointer_mut(field).ok_or("path")? = value;
+        reject(&bad)?;
+    }
+    let mut bad = page.clone();
+    bad["events"][0] = json!({"position":1,"action":"delete","kind":"libraries","id":library["id"],"generation":1});
+    reject(&bad)?;
+    bad["events"][0] = library.clone();
+    bad["events"][1] = library.clone();
+    bad["events"][1]["position"] = json!(2);
+    reject(&bad)?;
+    bad["events"] = json!([put, add, library]);
+    for (n, event) in bad["events"]
+        .as_array_mut()
+        .ok_or("events")?
+        .iter_mut()
+        .enumerate()
+    {
+        event["position"] = json!(n + 1);
+    }
+    reject(&bad)?;
+    bad["events"] = json!([library, put]);
+    bad["events"][1]["position"] = json!(2);
+    bad["high_water"] = json!(2);
+    reject(&bad)?;
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn library_prefix_retains_the_original_item_pair_limit() -> Result {
+    let (binding, mut page, _) = fixture()?;
+    let scope = binding.to_string();
+    populate(&mut page, 1, 257)?;
+    let mut events = vec![registered_library(&page)];
+    for (n, mut event) in page["events"]
+        .as_array()
+        .ok_or("events")?
+        .iter()
+        .cloned()
+        .enumerate()
+    {
+        event["position"] = json!(n + 2);
+        events.push(event);
+    }
+    page["high_water"] = json!(513);
+    page["events"] = json!(&events[..256]);
+    let first = prepare_resources(&scope, "", &[], &serde_json::to_vec(&page)?)?;
+    assert_eq!((first.position, first.typed_position), (256, 127));
+    page["start"] = json!(256);
+    page["cursor"] = json!("second");
+    page["events"] = json!(&events[256..512]);
+    let second = prepare_resources(
+        &scope,
+        &first.cursor,
+        &first.state,
+        &serde_json::to_vec(&page)?,
+    )?;
+    assert_eq!((second.position, second.typed_position), (512, 255));
+    page["start"] = json!(512);
+    page["cursor"] = json!("third");
+    page["events"] = json!(&events[512..513]);
+    let third = prepare_resources(
+        &scope,
+        &second.cursor,
+        &second.state,
+        &serde_json::to_vec(&page)?,
+    )?;
+    let third = restore_resources(&scope, &third.cursor, &third.state)?;
+    assert_eq!((third.position, third.typed_position), (513, 256));
+    assert_eq!(third.items.len(), 256);
+    page["high_water"] = json!(515);
+    page["start"] = json!(513);
+    page["cursor"] = json!("excess");
+    page["events"] = json!(&events[513..]);
+    assert!(
+        prepare_resources(
+            &scope,
+            &third.cursor,
+            &third.state,
+            &serde_json::to_vec(&page)?
+        )
+        .is_err()
+    );
+    Ok(())
+}

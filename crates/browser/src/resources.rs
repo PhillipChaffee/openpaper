@@ -2,7 +2,7 @@
 //! only the original checked events can supply visible text and pending bodies.
 use crate::error_text;
 use openpaper_core::{
-    ids::{ItemId, PayloadHash},
+    ids::{ItemId, LibraryId, PayloadHash},
     library::{ConfirmedProjection, LibraryCommand},
     policy::{BoundedText, SchemaVersion},
     resource_feed::{ResourceChange, ResourcePageV2},
@@ -138,7 +138,8 @@ pub fn resource_poll(binding_json: &str, cursor: &str, image: &[u8]) -> Result<V
 /// Prepare one V2 page without changing storage. Start with an empty cursor and image.
 ///
 /// Accept at most 256 events and 1 MiB per page, retaining at most 256 Put/Add
-/// pairs and a 4 MiB image. A pending Put requires a following event in this snapshot.
+/// pairs, an optional initial primary library Put, and a 4 MiB image. A pending
+/// item Put requires a following event in this snapshot.
 ///
 /// # Errors
 /// Rejects unsupported events, changed scope, cursor, stream or boundary, and gaps
@@ -178,19 +179,23 @@ pub fn prepare_resources(
 }
 
 fn project(scope: ReplicaBinding, page: ResourcePageV2) -> Result<PreparedResources, String> {
+    let article_events = match page.events.split_first() {
+        Some((event, rest)) if primary_library(&event.change, scope.remote.library) => rest,
+        _ => &page.events,
+    };
     if page.version != 2
         || page.destination != scope.remote
         || page.epoch != scope.epoch
         || page.start != 0
         || !token(&page.stream)
         || !token(&page.cursor)
-        || page.events.len() > 2 * PAGE_LIMIT
+        || article_events.len() > 2 * PAGE_LIMIT
     {
         return Err("Invalid resource scope or prefix".into());
     }
     let position = u32::try_from(page.events.len()).map_err(error_text)?;
     if position > page.high_water
-        || (position == page.high_water && position % 2 != 0)
+        || (position == page.high_water && article_events.len() % 2 != 0)
         || page
             .events
             .iter()
@@ -211,7 +216,7 @@ fn project(scope: ReplicaBinding, page: ResourcePageV2) -> Result<PreparedResour
     let mut items = Vec::new();
     let mut seen = HashSet::new();
     let mut operations = HashSet::new();
-    for pair in page.events.chunks(2) {
+    for pair in article_events.chunks(2) {
         let (item, body, summary) = plaintext(&pair[0].change)?;
         if !seen.insert(item) {
             return Err("Duplicate item".into());
@@ -259,6 +264,12 @@ fn project(scope: ReplicaBinding, page: ResourcePageV2) -> Result<PreparedResour
         summaries,
         text,
     })
+}
+
+fn primary_library(change: &ResourceChange, library: LibraryId) -> bool {
+    matches!(change, ResourceChange::Put { kind, id, generation: 1, body }
+        if kind == "libraries" && *id == library.to_string()
+            && *body == serde_json::json!({"id":id,"name":"Library"}))
 }
 
 fn metadata<const MAX: usize>(value: &serde_json::Value) -> Option<String> {
