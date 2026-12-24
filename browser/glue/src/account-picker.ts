@@ -6,6 +6,7 @@ import {
   valid_replica,
 } from "./account-actions";
 import { showArticles } from "./articles";
+import { confirmedScope, type Binding } from "./confirmed";
 import { readRow } from "./storage";
 
 export type Controls = {
@@ -133,19 +134,24 @@ export async function mountAccountPicker(
   const choices = await discover(db, picker, active?.destination);
   picker.disabled = !choices.size;
   let generation = 0;
-  const refresh = async () => {
+  const refresh = async (choice: Choice | undefined, reading?: Binding) => {
     const current = ++generation;
     status.value = "";
     items.textContent = "";
-    articles.replaceChildren();
+    if (!reading) articles.replaceChildren();
     create.disabled = true;
     create.onclick = null;
-    const choice = choices.get(picker.value);
     if (!choice) return;
     try {
       const view = await selectedView(db, choice);
       if (current !== generation) return;
-      void showArticles(articles, db, view.replica.binding);
+      const { binding } = view.replica;
+      if (
+        !reading ||
+        JSON.stringify(confirmedScope(reading)) !==
+          JSON.stringify(confirmedScope(binding))
+      )
+        void showArticles(articles, db, binding);
       items.textContent = confirmedLibraryItems(view.replica).join("\n");
       status.value = view.status;
       if (active && active.local !== choice.local) return;
@@ -158,15 +164,19 @@ export async function mountAccountPicker(
           if (current === generation) status.value = String(error);
           return;
         }
-        if (current === generation) await refresh();
+        if (current === generation) await refresh(choice, binding);
       };
     } catch (error) {
-      if (current === generation) status.value = String(error);
+      if (current === generation) {
+        if (reading) articles.replaceChildren();
+        status.value = String(error);
+      }
     }
   };
-  picker.onchange = refresh;
+  const refreshSelection = () => refresh(choices.get(picker.value));
+  picker.onchange = refreshSelection;
   if (active) {
     picker.value = active.local;
-    await refresh();
+    await refreshSelection();
   }
 }

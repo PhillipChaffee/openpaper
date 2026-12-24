@@ -73,6 +73,9 @@ it("opens duplicate titles by ID, keeps text literal and returns focus to the cl
   expect(read).toHaveBeenCalledWith(db, binding, second.id);
   expect(root.at("h2").focus).toHaveBeenCalled();
   expect(root.at("p").textContent).toBe(literal);
+  expect(root.at("p").hidden).toBe(false);
+  expect(root.at("p").setAttribute).not.toHaveBeenCalled();
+  expect(root.at("div", 1).textContent).toBe("");
   await root.at("button").onclick();
   expect(button.focus).toHaveBeenCalled();
   read.mockResolvedValueOnce({ text: "" });
@@ -93,11 +96,22 @@ it("shows no unconfirmed rows and handles missing or unreadable local checkpoint
   await show();
   read.mockResolvedValueOnce({ text: undefined });
   await root.at("button").onclick();
-  expect(root.at("p").textContent).toContain("unavailable");
-  await root.at("button").onclick();
+  expect(root.at("div", 1).textContent).toContain("unavailable");
+});
+
+it("announces a read failure after focusing the article heading", async () => {
+  const { root, show } = setup();
+  list.mockResolvedValueOnce([first]);
+  await show();
   read.mockRejectedValueOnce(Error());
-  await root.at("button").onclick();
-  expect(root.at("p").textContent).toContain("unavailable");
+  const opening = root.at("button").onclick();
+  const notice = root.at("div", 1);
+  expect(root.at("h2").focus).toHaveBeenCalledOnce();
+  expect(notice.setAttribute).toHaveBeenCalledWith("role", "status");
+  expect(notice.textContent).toBe("Opening article…");
+  await opening;
+  expect(notice.textContent).toContain("unavailable");
+  expect(root.at("p").hidden).toBe(true);
 });
 
 it("ignores late list and body reads after switching or leaving the selection", async () => {
@@ -130,8 +144,8 @@ it("ignores late errors after leaving the library", async () => {
   await show();
   read.mockRejectedValueOnce(Error());
   const late = root.at("button").onclick();
-  const body = root.at("p");
+  const notice = root.at("div", 1);
   await root.at("button").onclick();
   await late;
-  expect(body.textContent).not.toContain("unavailable");
+  expect(notice.textContent).toBe("Opening article…");
 });

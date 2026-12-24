@@ -41,22 +41,28 @@ async function openArticle(
     article.summary.title?.trim() ? article.summary.title : "Untitled article",
   );
   heading.tabIndex = -1;
-  const body = label("p", "Opening article…");
+  const status = label("div", "Opening article…");
+  status.setAttribute("role", "status");
+  const body = label("p", "");
   body.className = "article-text";
+  body.hidden = true;
   back.onclick = () => {
     panel.replaceChildren(list);
     article.button.focus();
   };
   panel.replaceChildren(back, heading);
   if (article.summary.url) panel.append(label("small", article.summary.url));
-  panel.append(body);
+  panel.append(status, body);
   heading.focus();
-  try {
-    const text = await article.read();
-    if (body.isConnected) body.textContent = text ?? unavailable;
-  } catch {
-    if (body.isConnected) body.textContent = unavailable;
+  const text = await article.read().catch(() => undefined);
+  if (!status.isConnected) return;
+  if (text === undefined) {
+    status.textContent = unavailable;
+    return;
   }
+  status.textContent = "";
+  body.textContent = text;
+  body.hidden = false;
 }
 
 /**
