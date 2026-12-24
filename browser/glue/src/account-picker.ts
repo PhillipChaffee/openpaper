@@ -6,6 +6,8 @@ import {
   valid_replica,
 } from "./account-actions";
 import { showArticles } from "./articles";
+import { downloadArticles } from "./article-download";
+import { csrfFor, type SessionIdentity } from "./session";
 import { confirmedScope, type Binding } from "./confirmed";
 import { readRow } from "./storage";
 
@@ -15,6 +17,8 @@ export type Controls = {
   articles: HTMLElement;
   items: HTMLElement;
   create: HTMLButtonElement;
+  download: HTMLButtonElement;
+  downloadStatus: HTMLOutputElement;
 };
 type Choice = Parameters<typeof selectReplica>[1];
 
@@ -120,6 +124,103 @@ async function discover(
 }
 
 /**
+ * Connect an explicit download to the independently selected device and visible view.
+ * @param db - Authoritative reader database.
+ * @param controls - Download button and status display.
+ * @param selection - Verified device, binding, and the view-owned liveness fence.
+ * @param selection.identity - Session identity available for revalidation.
+ * @param selection.binding - Current selected browser replica.
+ * @param selection.current - Whether the selected view still owns its controls.
+ * @param selection.reader - Promise of the in-place reader refresh callback.
+ */
+function enableDownload(
+  db: IDBDatabase,
+  controls: Controls,
+  selection: {
+    identity: SessionIdentity;
+    binding: Binding;
+    current: () => boolean;
+    reader: ReturnType<typeof showArticles>;
+  },
+) {
+  const { download, downloadStatus } = controls;
+  const { identity, binding, current, reader } = selection;
+  const csrf = csrfFor(identity);
+  if (!csrf) return;
+  download.disabled = false;
+  download.onclick = async () => {
+    download.disabled = true;
+    downloadStatus.value = "Downloading articles…";
+    const check = () => {
+      if (!current() || !download.isConnected || csrfFor(identity) !== csrf)
+        throw Error("Library selection changed.");
+    };
+    try {
+      check();
+      const complete = await downloadArticles(db, { binding, identity, check });
+      check();
+      downloadStatus.value = complete
+        ? "Available articles downloaded."
+        : "Download paused at its page limit. Download again to continue.";
+    } catch {
+      if (current())
+        downloadStatus.value =
+          "Download stopped. Saved articles are retained. The connection, session or feed may be unavailable or unsupported.";
+    } finally {
+      if (current() && download.isConnected) {
+        await (
+          await reader
+        )();
+        if (current()) download.disabled = false;
+      }
+    }
+  };
+}
+
+/**
+ * Queue a local folder and reconcile the view only while it owns the controls.
+ * @param db - Authoritative reader database.
+ * @param action - Local edit and its view fence.
+ * @param action.create - Selected replica's folder button.
+ * @param action.status - Visible replica status.
+ * @param action.replica - Independently selected authoring replica.
+ * @param action.current - Predicate for whether the view is still active.
+ * @param action.refresh - Reconcile the selected replica in place.
+ */
+async function createFolder(
+  db: IDBDatabase,
+  action: {
+    create: HTMLButtonElement;
+    status: HTMLOutputElement;
+    replica: Awaited<ReturnType<typeof selectedView>>["replica"];
+    current: () => boolean;
+    refresh: () => Promise<void>;
+  },
+) {
+  action.create.disabled = true;
+  try {
+    await createReplicaFolder(db, action.replica);
+  } catch (error) {
+    if (action.current()) action.status.value = String(error);
+    return;
+  }
+  if (action.current()) await action.refresh();
+}
+
+/**
+ * Cancel handlers and visible status from the previously selected replica.
+ * @param controls - Account picker controls that persist through selection changes.
+ */
+function resetActions(controls: Controls) {
+  const { create, download, downloadStatus, status, items } = controls;
+  status.value = "";
+  items.textContent = "";
+  create.disabled = download.disabled = true;
+  create.onclick = download.onclick = null;
+  downloadStatus.value = "";
+}
+
+/**
  * Show confirmed contents and queue new edits under the selected local replica.
  * @param db - Reader database.
  * @param controls - Account selection, visible contents and local edit controls.
@@ -128,19 +229,17 @@ async function discover(
 export async function mountAccountPicker(
   db: IDBDatabase,
   controls: Controls,
-  active?: Choice,
+  active?: Choice & { identity?: SessionIdentity },
 ) {
   const { picker, status, items, articles, create } = controls;
   const choices = await discover(db, picker, active?.destination);
   picker.disabled = !choices.size;
   let generation = 0;
+  let reader: ReturnType<typeof showArticles>;
   const refresh = async (choice: Choice | undefined, reading?: Binding) => {
     const current = ++generation;
-    status.value = "";
-    items.textContent = "";
+    resetActions(controls);
     if (!reading) articles.replaceChildren();
-    create.disabled = true;
-    create.onclick = null;
     if (!choice) return;
     try {
       const view = await selectedView(db, choice);
@@ -151,21 +250,26 @@ export async function mountAccountPicker(
         JSON.stringify(confirmedScope(reading)) !==
           JSON.stringify(confirmedScope(binding))
       )
-        void showArticles(articles, db, binding);
+        reader = showArticles(articles, db, binding);
       items.textContent = confirmedLibraryItems(view.replica).join("\n");
       status.value = view.status;
       if (active && active.local !== choice.local) return;
+      if (active?.identity)
+        enableDownload(db, controls, {
+          identity: active.identity,
+          binding,
+          current: () => current === generation,
+          reader,
+        });
       create.disabled = false;
-      create.onclick = async () => {
-        create.disabled = true;
-        try {
-          await createReplicaFolder(db, view.replica);
-        } catch (error) {
-          if (current === generation) status.value = String(error);
-          return;
-        }
-        if (current === generation) await refresh(choice, binding);
-      };
+      create.onclick = () =>
+        createFolder(db, {
+          create,
+          status,
+          replica: view.replica,
+          current: () => current === generation,
+          refresh: () => refresh(choice, binding),
+        });
     } catch (error) {
       if (current === generation) {
         if (reading) articles.replaceChildren();

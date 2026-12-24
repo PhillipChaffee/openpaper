@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { once } from "node:events";
+import { checkArticleDownload } from "./article-download.mjs";
 
 export async function run(engine, expect) {
   const root = new URL("../../../", import.meta.url);
@@ -263,6 +264,7 @@ export async function run(engine, expect) {
     await expect(contents).toHaveText(a.item);
     await expect(status).toHaveText(original);
     await context.setOffline(false);
+    await checkArticleDownload({ page, context, origin, expect, confirmed });
     const sibling = await context.newPage();
     await sibling.goto(origin + "/sibling/");
     await sibling.evaluate(async () =>

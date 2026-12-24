@@ -66,11 +66,41 @@ async function openArticle(
 }
 
 /**
+ * Build a row that keeps its identity and focus target through a later download.
+ * @param panel - Reading region for this selected replica.
+ * @param list - Original list retained while reading an article.
+ * @param article - Summary, ordinal and independently scoped body reader.
+ * @param article.summary - Confirmed metadata.
+ * @param article.index - Zero-based feed order.
+ * @param article.read - Deferred read for this exact item ID.
+ * @returns Row for one confirmed item.
+ */
+function articleRow(
+  panel: HTMLElement,
+  list: HTMLElement,
+  article: Omit<Article, "button"> & { index: number },
+) {
+  const { summary, index, read } = article;
+  const row = document.createElement("li");
+  const button = document.createElement("button");
+  button.type = "button";
+  button.append(
+    label("span", String(index + 1).padStart(ordinalDigits, "0")),
+    label("strong", summary.title?.trim() ? summary.title : "Untitled article"),
+  );
+  if (summary.url) button.append(label("small", summary.url));
+  button.onclick = () => openArticle(panel, list, { summary, button, read });
+  row.append(button);
+  return row;
+}
+
+/**
  * Render the selected replica in its own subtree so discarded reads cannot
  * change the next account or restore a signed-out view.
  * @param host - Library region cleared on account changes.
  * @param db - Local reader database.
  * @param binding - Independently selected saved account and library.
+ * @returns A callback that appends newly verified immutable article identities in place.
  */
 export async function showArticles(
   host: HTMLElement,
@@ -85,38 +115,34 @@ export async function showArticles(
   list.append(heading, status);
   panel.append(list);
   host.replaceChildren(panel);
-  try {
-    const summaries = await listResourceSummaries(db, binding);
-    if (!panel.isConnected) return;
-    if (!summaries.length) {
-      status.textContent = "No offline articles in this library.";
-      return;
+  const rows = document.createElement("ol");
+  const displayed = new Set<string>();
+  const refresh = async () => {
+    try {
+      const summaries = await listResourceSummaries(db, binding);
+      if (!panel.isConnected) return;
+      if (!summaries.length) {
+        status.textContent = "No offline articles in this library.";
+        return;
+      }
+      if (!displayed.size) list.replaceChildren(heading, rows);
+      for (const [index, summary] of summaries.entries()) {
+        if (displayed.has(summary.id)) continue;
+        rows.append(
+          articleRow(panel, list, {
+            summary,
+            index,
+            read: async () =>
+              (await readResources(db, binding, summary.id)).text,
+          }),
+        );
+        displayed.add(summary.id);
+      }
+    } catch {
+      if (panel.isConnected)
+        status.textContent = "Offline articles are unavailable.";
     }
-    const rows = document.createElement("ol");
-    for (const [index, summary] of summaries.entries()) {
-      const row = document.createElement("li");
-      const button = document.createElement("button");
-      button.type = "button";
-      button.append(
-        label("span", String(index + 1).padStart(ordinalDigits, "0")),
-        label(
-          "strong",
-          summary.title?.trim() ? summary.title : "Untitled article",
-        ),
-      );
-      if (summary.url) button.append(label("small", summary.url));
-      button.onclick = () =>
-        openArticle(panel, list, {
-          summary,
-          button,
-          read: async () => (await readResources(db, binding, summary.id)).text,
-        });
-      row.append(button);
-      rows.append(row);
-    }
-    list.replaceChildren(heading, rows);
-  } catch {
-    if (panel.isConnected)
-      status.textContent = "Offline articles are unavailable.";
-  }
+  };
+  await refresh();
+  return refresh;
 }

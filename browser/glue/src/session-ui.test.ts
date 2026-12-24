@@ -47,7 +47,12 @@ function controls() {
   const logout = { ...node("button"), onclick: async () => {} };
   const status = node("output"),
     view = { ...node("section"), replaceChildren: vi.fn() };
-  const fragment = { querySelector: (s: string) => node(s) };
+  const fragment = {
+    querySelector: (s: string) =>
+      node(
+        s.startsWith("#") ? (s.endsWith("status") ? "output" : "button") : s,
+      ),
+  };
   const template = {
     localName: "template",
     content: { cloneNode: () => fragment },

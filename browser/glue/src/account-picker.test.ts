@@ -102,10 +102,22 @@ function makeControls() {
     disabled: true,
     onclick: null as null | (() => Promise<void>),
   };
+  const download = { ...create, isConnected: true };
+  const downloadStatus = { value: "" } as HTMLOutputElement;
   const clearArticles = vi.fn();
   const articles = { replaceChildren: clearArticles } as unknown as HTMLElement;
   const items = { textContent: "" };
-  return { picker, added, status, items, articles, create, clearArticles };
+  return {
+    picker,
+    added,
+    status,
+    items,
+    articles,
+    create,
+    clearArticles,
+    download,
+    downloadStatus,
+  };
 }
 
 /**
@@ -150,7 +162,16 @@ async function switchDuringCommit(
 
 it("shows the pending edit only for the account selected in the reader", async () => {
   const db = await openStore("picker", () => {});
-  const { picker, added, status, items, articles, create } = makeControls();
+  const {
+    picker,
+    added,
+    status,
+    items,
+    articles,
+    create,
+    download,
+    downloadStatus,
+  } = makeControls();
   try {
     await seed(db);
     await publish(db);
@@ -160,6 +181,8 @@ it("shows the pending edit only for the account selected in the reader", async (
       articles,
       items: items as HTMLElement,
       create: create as unknown as HTMLButtonElement,
+      download: download as unknown as HTMLButtonElement,
+      downloadStatus,
     });
     expect(picker.disabled).toBe(false);
     expect([...added.keys()].sort()).toEqual([empty, library].sort());
@@ -200,8 +223,16 @@ it("shows the pending edit only for the account selected in the reader", async (
 
 it("preserves the reader subtree while a folder write refreshes its library", async () => {
   const db = await openStore("picker-reader", () => {});
-  const { picker, status, items, articles, create, clearArticles } =
-    makeControls();
+  const {
+    picker,
+    status,
+    items,
+    articles,
+    create,
+    clearArticles,
+    download,
+    downloadStatus,
+  } = makeControls();
   try {
     await seed(db);
     await mountAccountPicker(db, {
@@ -210,6 +241,8 @@ it("preserves the reader subtree while a folder write refreshes its library", as
       articles,
       items: items as HTMLElement,
       create: create as unknown as HTMLButtonElement,
+      download: download as unknown as HTMLButtonElement,
+      downloadStatus,
     });
     picker.value = empty;
     await picker.onchange();
@@ -259,6 +292,8 @@ it("scopes authenticated choices to the server, account and library and fences p
         articles: view.articles,
         items: view.items as HTMLElement,
         create: view.create as unknown as HTMLButtonElement,
+        download: view.download as unknown as HTMLButtonElement,
+        downloadStatus: view.downloadStatus,
       },
       { local: empty, destination: remote },
     );

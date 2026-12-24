@@ -30,6 +30,17 @@ function element<K extends keyof HTMLElementTagNameMap>(
 }
 
 /**
+ * Recover only a saved identity whose device still owns the browser grant.
+ * @returns Offline identity when a corresponding local grant exists.
+ */
+function savedIdentity() {
+  const cached = JSON.parse(
+    localStorage.getItem(cacheKey) ?? "null",
+  ) as SessionIdentity | null;
+  return cached && csrfFor(cached) ? cached : null;
+}
+
+/**
  * Distinguish rejected sessions from a disconnected local reader.
  * @returns Current session and connectivity state.
  */
@@ -38,12 +49,10 @@ async function readIdentity() {
     return { identity: await currentSession(), offline: false };
   } catch (error) {
     if (!(error instanceof TypeError)) throw error;
-    const cached = JSON.parse(
-      localStorage.getItem(cacheKey) ?? "null",
-    ) as SessionIdentity | null;
+    const cached = savedIdentity();
     return {
       offline: true,
-      identity: cached && csrfFor(cached) ? cached : null,
+      identity: cached,
     };
   }
 }
@@ -65,14 +74,17 @@ async function showLibrary(
     "template",
   ).content.cloneNode(true) as DocumentFragment;
   const picker = element(fragment, "select", "select");
-  const status = element(fragment, "output", "output");
+  const status = element(fragment, "#replica-status", "output");
+  const download = element(fragment, "#download-articles", "button");
+  const downloadStatus = element(fragment, "#download-status", "output");
   const articles = element(fragment, "section", "section");
   const items = element(fragment, "pre", "pre");
-  const create = element(fragment, "button", "button");
+  const create = element(fragment, "#replica-create", "button");
   view.replaceChildren(fragment);
   const active = identity
     ? {
         local: await sessionReplica(db, identity),
+        identity,
         destination: {
           server: identity.server,
           account: identity.account,
@@ -82,7 +94,7 @@ async function showLibrary(
     : undefined;
   await mountAccountPicker(
     db,
-    { picker, status, items, articles, create },
+    { picker, status, items, articles, create, download, downloadStatus },
     active,
   );
 }
@@ -146,37 +158,66 @@ function subscribe(refresh: () => Promise<void>) {
 }
 
 /**
+ * Show the cached replica while checking the cookie, then keep the same view
+ * when the server confirms its identity.
+ * @param db - Authoritative browser store.
+ * @param controls - Session and library controls.
+ * @param current - Predicate that rejects superseded session reads.
+ * @returns The identity resolved for this reconciliation.
+ */
+async function reconcileSession(
+  db: IDBDatabase,
+  controls: ReturnType<typeof sessionControls>,
+  current: () => boolean,
+) {
+  const { form, logout, status, view } = controls;
+  const grant = localStorage.getItem(sessionKey);
+  view.replaceChildren();
+  logout.hidden = true;
+  const cached = savedIdentity();
+  const cachedView = cached ? showLibrary(db, view, cached) : undefined;
+  if (cached) setStatus({ form, logout, status }, cached, true);
+  let resolved;
+  try {
+    resolved = await readIdentity();
+  } catch (error) {
+    if (current()) {
+      view.replaceChildren();
+      status.value = String(error);
+    }
+    return null;
+  }
+  const { identity, offline } = resolved;
+  if (!current() || grant !== localStorage.getItem(sessionKey)) return null;
+  const active = identity ?? null;
+  if (!offline && identity !== undefined) {
+    localStorage.setItem(cacheKey, JSON.stringify(active));
+  }
+  setStatus({ form, logout, status }, identity, offline);
+  if (active && JSON.stringify(active) === JSON.stringify(cached))
+    await cachedView;
+  else if (active) await showLibrary(db, view, active);
+  else view.replaceChildren();
+  if (!active && !knownService() && (identity === undefined || offline))
+    await showLibrary(db, view);
+  return active;
+}
+
+/**
  * Connect the packaged reader's sign-in, sign-out and saved-library controls.
  * @param db - Authoritative browser store.
  */
 export async function mountSession(db: IDBDatabase) {
-  const { form, name, secret, submit, logout, status, view } =
-    sessionControls();
+  const controls = sessionControls();
+  const { form, name, secret, submit, logout, status, view } = controls;
   let active: SessionIdentity | null = null;
   let revision = 0;
   const refresh = async () => {
     const now = ++revision;
-    const grant = localStorage.getItem(sessionKey);
-    view.replaceChildren();
     active = null;
-    logout.hidden = true;
-    let current;
-    try {
-      current = await readIdentity();
-    } catch (error) {
-      if (now === revision) status.value = String(error);
-      return;
-    }
-    const { identity, offline } = current;
-    if (now !== revision || grant !== localStorage.getItem(sessionKey)) return;
-    active = identity ?? null;
-    if (!offline && identity !== undefined) {
-      localStorage.setItem(cacheKey, JSON.stringify(active));
-    }
-    setStatus({ form, logout, status }, identity, offline);
-    if (active) await showLibrary(db, view, active);
-    else if (!knownService() && (identity === undefined || offline))
-      await showLibrary(db, view);
+    const current = () => now === revision;
+    const identity = await reconcileSession(db, controls, current);
+    if (current()) active = identity;
   };
   form.onsubmit = async (event) => {
     event.preventDefault();

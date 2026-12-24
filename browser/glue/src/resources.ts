@@ -49,11 +49,13 @@ type ResourceRequest = {
  * Verify a V2 page and atomically publish its new image and cursor.
  * @param db - Authoritative browser store.
  * @param request - Replica, generation and cursor selected before fetching the frame.
+ * @param guard - Optional liveness fence checked immediately before staging the page.
  * @returns Committed storage revision and durability.
  */
 export async function applyResourcePage(
   db: IDBDatabase,
   request: ResourceRequest,
+  guard?: () => void,
 ) {
   const { binding, expectedGeneration, expectedCursor, frame } =
     structuredClone(request);
@@ -67,6 +69,7 @@ export async function applyResourcePage(
   try {
     return await commitRows(db, scope, {
       expected: generation,
+      ...(guard ? { guard } : {}),
       rows: [
         ["state", next.state],
         ["cursor", next.cursor],

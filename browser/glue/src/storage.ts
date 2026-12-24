@@ -64,6 +64,7 @@ export function readRow(
  * @param change.expected - Generation read before proposing this edit.
  * @param change.rows - Verified records to publish together.
  * @param change.claim - Identity that must be unique across destination namespaces.
+ * @param change.guard - Optional view-owned fence, checked immediately before staging writes.
  * @returns Committed generation and effective durability.
  */
 export function commitRows(
@@ -73,6 +74,7 @@ export function commitRows(
     expected: number;
     rows: ReadonlyArray<readonly [string, unknown]>;
     claim?: string;
+    guard?: () => void;
   },
 ): Promise<{ revision: number; durability: IDBTransactionDurability }> {
   return new Promise((resolve, reject) => {
@@ -89,6 +91,7 @@ export function commitRows(
     const request = revisions.get(key);
     request.onsuccess = () => {
       try {
+        change.guard?.();
         if ((request.result ?? 0) !== expected) {
           throw new Error("Storage generation changed");
         }
