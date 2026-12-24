@@ -1,0 +1,164 @@
+/// <reference lib="dom" />
+
+import {
+  prepare_resources,
+  resource_poll,
+  restore_resources,
+  valid_replica,
+} from "../../../target/browser-store/openpaper_browser";
+import { confirmedScope, type Binding } from "./confirmed";
+import { commitRows, readCheckpoint } from "./storage";
+
+/**
+ * Read the cursor and image at one generation in a V2-only namespace.
+ * @param db - Authoritative browser store.
+ * @param binding - Selected replica, independent of the server page.
+ * @returns Frozen binding, storage location and the corresponding checkpoint.
+ */
+async function checkpoint(db: IDBDatabase, binding: Binding) {
+  const saved = JSON.stringify(binding);
+  if (!valid_replica(binding.local, saved))
+    throw new Error("Invalid V2 binding");
+  const scope = ["resources-v2", ...confirmedScope(binding)];
+  const {
+    generation,
+    values: [state, cursor],
+  } = await readCheckpoint(db, scope, ["state", "cursor"]);
+  if (generation === 0 && state === undefined && cursor === undefined)
+    return { scope, saved, generation, state: new Uint8Array(), cursor: null };
+  if (
+    !Number.isSafeInteger(generation) ||
+    generation < 1 ||
+    !(state instanceof Uint8Array) ||
+    !state.length ||
+    typeof cursor !== "string" ||
+    !cursor.length
+  )
+    throw new Error("Incomplete V2 checkpoint");
+  return { scope, saved, generation, state, cursor };
+}
+
+type ResourceRequest = {
+  binding: Binding;
+  expectedGeneration: number;
+  expectedCursor: string | null;
+  frame: Uint8Array;
+};
+
+/**
+ * Verify a V2 page and atomically publish its new image and cursor.
+ * @param db - Authoritative browser store.
+ * @param request - Replica, generation and cursor selected before fetching the frame.
+ * @returns Committed storage revision and durability.
+ */
+export async function applyResourcePage(
+  db: IDBDatabase,
+  request: ResourceRequest,
+) {
+  const { binding, expectedGeneration, expectedCursor, frame } =
+    structuredClone(request);
+  const { scope, saved, generation, state, cursor } = await checkpoint(
+    db,
+    binding,
+  );
+  if (generation !== expectedGeneration || cursor !== expectedCursor)
+    throw new Error("V2 checkpoint changed");
+  const next = prepare_resources(saved, cursor ?? "", state, frame);
+  try {
+    return await commitRows(db, scope, {
+      expected: generation,
+      rows: [
+        ["state", next.state],
+        ["cursor", next.cursor],
+      ],
+    });
+  } finally {
+    next.free();
+  }
+}
+
+/**
+ * Inspect confirmed V2 items without exposing pending bodies.
+ * @param db - Authoritative browser store.
+ * @param binding - Independently selected replica.
+ * @param item - Optional item whose exact plaintext is requested.
+ * @returns A checked checkpoint summary and optional confirmed plaintext.
+ */
+export async function readResources(
+  db: IDBDatabase,
+  binding: Binding,
+  item?: string,
+) {
+  const { saved, generation, state, cursor } = await checkpoint(db, binding);
+  if (cursor === null)
+    return {
+      generation,
+      cursor,
+      position: 0,
+      typedPosition: 0,
+      highWater: 0,
+      items: [],
+      text: undefined,
+    };
+  const view = restore_resources(saved, cursor, state);
+  try {
+    return {
+      generation,
+      cursor,
+      position: view.position,
+      typedPosition: view.typed_position,
+      highWater: view.high_water,
+      items: view.items,
+      text: item === undefined ? undefined : view.text(item),
+    };
+  } finally {
+    view.free();
+  }
+}
+
+/**
+ * Prepare a bounded V2 changes request without sending it.
+ * @param db - Authoritative browser store.
+ * @param selection - Replica selected before reading the checkpoint.
+ * @returns Encoded request body and the binding, cursor and generation to
+ * pass to applyResourcePage with the response frame.
+ */
+export async function prepareResourcePoll(db: IDBDatabase, selection: Binding) {
+  const binding = structuredClone(selection);
+  const { saved, generation, state, cursor } = await checkpoint(db, binding);
+  return {
+    binding,
+    expectedGeneration: generation,
+    expectedCursor: cursor,
+    body: resource_poll(saved, cursor ?? "", state),
+  };
+}
+
+/**
+ * List confirmed item metadata in feed order without returning article text.
+ * @param db - Authoritative browser store.
+ * @param binding - Independently selected replica.
+ * @returns Item IDs with nullable titles and observed URLs for display.
+ */
+export async function listResourceSummaries(
+  db: IDBDatabase,
+  binding: Binding,
+): Promise<{ id: string; title: string | null; url: string | null }[]> {
+  const { saved, state, cursor } = await checkpoint(db, binding);
+  if (cursor === null) return [];
+  const view = restore_resources(saved, cursor, state);
+  try {
+    const rows = view.summaries();
+    try {
+      return rows.map(({ id, title, url }) => ({
+        id,
+        title: title ?? null,
+        url: url ?? null,
+      }));
+    } finally {
+      for (const row of rows) row.free();
+    }
+  } finally {
+    view.free();
+  }
+}
