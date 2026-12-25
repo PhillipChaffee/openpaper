@@ -447,13 +447,21 @@ export async function checkArticleDownload({
   await expect(articles).toContainText("No offline articles");
   await expect(articles).toContainText("0 confirmed articles.");
   await expect(order).toHaveValue("recorded");
-  await checkContrast(page, [
+  const libraryContrast = [
     ["#saved-account", "#saved-account"],
+    ["#saved-account", ".library-picker", "borderTopColor"],
     ["#download-articles", "#download-articles"],
     ["#replica-status", ".confirmed-panel"],
     ["#offline-articles input", "#offline-articles input"],
+    ["#offline-articles input", "#offline-articles", "borderTopColor"],
     ["#offline-articles select", "#offline-articles select"],
-  ]);
+    ["#offline-articles select", "#offline-articles", "borderTopColor"],
+  ];
+  await checkContrast(page, libraryContrast);
+  await appearance.selectOption("light");
+  await checkPalette(page, expect, "light", "light");
+  await checkContrast(page, libraryContrast);
+  await appearance.selectOption("dark");
   assert.equal(polls.length, 0);
   const otherTab = await context.newPage();
   await otherTab.goto(page.url());

@@ -15,24 +15,42 @@ function luminance(color) {
   return linear[0] * 0.2126 + linear[1] * 0.7152 + linear[2] * 0.0722;
 }
 
-// Compare rendered text and focus colors against their actual painted surfaces.
+// Compare rendered text, border and focus colors against their painted surfaces.
 export async function checkContrast(page, pairs) {
-  const measured = await page.evaluate((pairs) => pairs.map(([selector, surface, property]) => ({
-    foreground: getComputedStyle(document.querySelector(selector))[property ?? "color"],
-    background: getComputedStyle(document.querySelector(surface)).backgroundColor,
-  })), pairs);
-  for (const [index, { foreground, background }] of measured.entries()) {
+  const measured = await page.evaluate(
+    (pairs) =>
+      pairs.map(([selector, surface, property]) => {
+        const style = getComputedStyle(document.querySelector(selector));
+        return {
+          foreground: style[property ?? "color"],
+          background: getComputedStyle(document.querySelector(surface))
+            .backgroundColor,
+          line: property === "borderTopColor" ? style.borderTopStyle : null,
+        };
+      }),
+    pairs,
+  );
+  for (const [index, { foreground, background, line }] of measured.entries()) {
     const a = luminance(foreground);
     const b = luminance(background);
-    const minimum = pairs[index][2] === "outlineColor" ? 3 : 4.5;
-    assert.ok((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) >= minimum,
-      `${pairs[index][0]} contrast: ${foreground} on ${background}`);
+    const minimum = pairs[index][2] ? 3 : 4.5;
+    if (line !== null) assert.equal(line, "solid");
+    assert.ok(
+      (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) >= minimum,
+      `${pairs[index][0]} contrast: ${foreground} on ${background}`,
+    );
   }
 }
 
 export async function checkPalette(page, expect, choice, theme) {
   await expect(page.getByLabel("Appearance")).toHaveValue(choice);
-  await expect.poll(() => page.locator("html").evaluate((node) => getComputedStyle(node).backgroundColor)).toBe(colors[theme].page);
+  await expect
+    .poll(() =>
+      page
+        .locator("html")
+        .evaluate((node) => getComputedStyle(node).backgroundColor),
+    )
+    .toBe(colors[theme].page);
 }
 
 export async function checkAppearance({ page, context, expect }) {
@@ -40,9 +58,11 @@ export async function checkAppearance({ page, context, expect }) {
   const signInContrast = [
     [".masthead p", ".masthead"],
     ["#appearance", "#appearance"],
+    ["#appearance", "#appearance", "borderTopColor"],
     ["h1", "html"],
     ["#session-status", "html"],
     ["#session-login input", "#session-login input"],
+    ["#session-login input", "#session-login", "borderTopColor"],
     ["#session-login button", "#session-login button"],
     ["#storage-status", ".storage-panel"],
   ];
@@ -57,7 +77,9 @@ export async function checkAppearance({ page, context, expect }) {
   await control.selectOption("dark");
   await page.emulateMedia({ colorScheme: "light" });
   await checkPalette(page, expect, "dark", "dark");
-  await page.evaluate(async () => { await navigator.serviceWorker.ready; });
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+  });
   await page.reload();
   await context.setOffline(true);
   await page.reload();
@@ -73,8 +95,14 @@ export async function checkAppearance({ page, context, expect }) {
 export async function checkArticlePalette(page, expect, choice, theme) {
   await checkPalette(page, expect, choice, theme);
   const articles = page.locator("#offline-articles");
-  await expect.poll(() => articles.evaluate((node) => getComputedStyle(node).backgroundColor)).toBe(colors[theme].article);
-  const large = await articles.getByRole("button", { name: "Large type" }).getAttribute("aria-pressed");
+  await expect
+    .poll(() =>
+      articles.evaluate((node) => getComputedStyle(node).backgroundColor),
+    )
+    .toBe(colors[theme].article);
+  const large = await articles
+    .getByRole("button", { name: "Large type" })
+    .getAttribute("aria-pressed");
   await checkContrast(page, [
     [".article-text", "#offline-articles"],
     ["#offline-articles h2", "#offline-articles"],
@@ -82,6 +110,7 @@ export async function checkArticlePalette(page, expect, choice, theme) {
     [".article-progress", "#offline-articles"],
     [".article-size", large === "true" ? ".article-size" : "#offline-articles"],
     [".article-save", "#offline-articles"],
+    [".article-save", "#offline-articles", "borderTopColor"],
     [".article-print", "#offline-articles"],
   ]);
 }

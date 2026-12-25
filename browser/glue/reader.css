@@ -5,7 +5,7 @@
   --reader-surface: light-dark(white, #202a26);
   --reader-muted: light-dark(#50625e, #b4c3bc);
   --reader-border: light-dark(#d7d4c9, #64766c);
-  --reader-control-border: light-dark(#8f9d96, #9ba9a0);
+  --reader-control-border: light-dark(#74857c, #9ba9a0);
   --reader-accent: light-dark(#166357, #95ddcd);
   --reader-action-text: light-dark(white, #132f2a);
   --article-text: light-dark(#243432, #e9f0ec);
