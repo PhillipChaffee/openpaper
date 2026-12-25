@@ -302,6 +302,41 @@ fn lists_only_confirmed_summaries_in_resource_order() -> Result {
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
+fn maximum_capture_without_metadata_exports_to_epub() -> Result {
+    use openpaper_browser::article_epub;
+    const CAPTURE_LIMIT: usize = 256 * 1024;
+    let (binding, mut page, item) = fixture()?;
+    let mut body = json!({"id": item, "text": ""});
+    let text = "&".repeat(CAPTURE_LIMIT - body.to_string().len());
+    body["text"] = json!(text);
+    assert_eq!(body.to_string().len(), CAPTURE_LIMIT);
+    page["events"][0]["body"] = body;
+    let scope = binding.to_string();
+    let saved = prepare_resources(&scope, "", &[], &serde_json::to_vec(&page)?)?;
+    let reopened = restore_resources(&scope, &saved.cursor, &saved.state)?;
+    let portable = reopened.portable_article(&item)?.ok_or("export")?;
+    assert_eq!(portable.len(), CAPTURE_LIMIT + 36);
+    assert_eq!(
+        serde_json::from_str::<Value>(&portable)?,
+        json!({
+            "version": 1, "id": item, "title": null, "url": null, "text": text
+        })
+    );
+    let epub = article_epub(&portable, "2026-12-24T18:00:00Z")?;
+    let escaped = "&amp;".repeat(text.len());
+    assert!(epub.len() < 6 * CAPTURE_LIMIT);
+    assert!(
+        epub.windows(escaped.len())
+            .any(|part| part == escaped.as_bytes())
+    );
+    assert!(article_epub(&format!("{portable} "), "2026-12-24T18:00:00Z").is_err());
+    page["events"][0]["body"]["text"] = json!(format!("{text}&"));
+    assert!(prepare_resources(&scope, "", &[], &serde_json::to_vec(&page)?).is_err());
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
 fn searches_only_confirmed_plaintext_from_one_snapshot() -> Result {
     use openpaper_browser::search_resources;
     let (binding, mut page, _) = fixture()?;

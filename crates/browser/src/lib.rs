@@ -9,6 +9,8 @@ fn error_text(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
 
+const CAPTURE_BODY_LIMIT: usize = 256 * 1024;
+
 #[cfg(all(test, target_arch = "wasm32"))]
 use wasm_bindgen_test as _;
 

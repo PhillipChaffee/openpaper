@@ -1,5 +1,5 @@
 //! A bounded EPUB publication of a single portable article.
-use crate::{error_text, resources::article_display_title};
+use crate::{CAPTURE_BODY_LIMIT, error_text, resources::article_display_title};
 use chrono::NaiveDateTime;
 use openpaper_core::ids::ItemId;
 use serde_json::Value;
@@ -7,7 +7,10 @@ use wasm_bindgen::prelude::*;
 
 mod stored_zip;
 
-const MAX_PORTABLE: usize = 256 * 1024;
+// The portable document retains the source ID and text, adds its version, and
+// fills omitted title and URL fields with null. Existing metadata and excluded
+// fields can only reduce this maximum serialized growth.
+const MAX_PORTABLE: usize = CAPTURE_BODY_LIMIT + r#","version":1,"title":null,"url":null"#.len();
 const XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>"#;
 const CONTAINER: &str = r#"<?xml version="1.0" encoding="UTF-8"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="EPUB/package.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#;
 

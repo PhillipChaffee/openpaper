@@ -654,6 +654,32 @@ export async function checkArticleDownload({
   await expect(articles.getByRole("status")).toHaveText("Unable to save this article as EPUB. Some characters cannot be represented in EPUB.");
   await expect(refusedEpub).toBeFocused();
   await context.setOffline(false);
+  await articles.getByRole("button", { name: /Back to articles/u }).click();
+  const emptyItem = "item:550e8400-e29b-41d4-a716-000000000117";
+  const emptyEffect = { command: "Add", item: emptyItem };
+  const emptyRecord = {
+    ...record,
+    position: additions.length + 3,
+    effect: emptyEffect,
+    outcome: {
+      ...record.outcome,
+      operation: "operation:550e8400-e29b-41d4-a716-000000000117",
+      payload_hash: createHash("sha256").update(JSON.stringify(emptyEffect)).digest("hex"),
+    },
+  };
+  const emptyStart = 5 + additions.length * 2;
+  extraPages.set(previous, pageFrame(emptyStart, "empty-article", [
+    { position: emptyStart + 1, action: "put", kind: "items", id: emptyItem, generation: 1, body: { id: emptyItem, text: "", title: "Empty article" } },
+    { position: emptyStart + 2, action: "typed", record: emptyRecord },
+  ], emptyStart + 2));
+  await download.click();
+  await expect(status).toHaveText("Available articles downloaded.");
+  await expect(results).toHaveCount(10);
+  await context.setOffline(true);
+  await articles.getByRole("button", { name: /Empty article/u }).click();
+  await expect(body).toHaveText("");
+  await checkArticleEpub(page, articles, { id: emptyItem, title: "Empty article", url: null, text: "" }, expect);
+  await context.setOffline(false);
   await page.evaluate(() => localStorage.clear());
   await context.unrouteAll({ behavior: "wait" });
 }

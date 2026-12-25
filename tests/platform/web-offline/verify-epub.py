@@ -67,11 +67,16 @@ def verify(path, expected):
     assert article.findtext('h:head/h:title', namespaces=ns) == expected['title']
     body = article.find('h:body', ns)
     assert body.findtext('h:h1', namespaces=ns) == expected['title']
-    assert body.findtext('h:p', namespaces=ns) == expected['url']
+    source = body.find('h:p', ns)
+    if expected['url'] is None:
+        assert source is None
+    else:
+        assert source is not None and (source.text or '') == expected['url']
     content = body.find('h:div', ns)
-    assert content.text == expected['text'] and len(content) == 0
+    assert (content.text or '') == expected['text'] and len(content) == 0
     assert all(not element.attrib.keys() & {'href', 'src', 'onclick'} for element in article.iter())
-    assert [element.tag for element in body] == ['{' + ns['h'] + '}' + tag for tag in ('h1', 'p', 'div')]
+    body_tags = ('h1', 'div') if expected['url'] is None else ('h1', 'p', 'div')
+    assert [element.tag for element in body] == ['{' + ns['h'] + '}' + tag for tag in body_tags]
 
 
 if __name__ == '__main__':

@@ -1,6 +1,6 @@
 //! Read-only V2 plaintext captures. Replay the bounded prefix on restore so
 //! only the original checked events can supply visible text and pending bodies.
-use crate::error_text;
+use crate::{CAPTURE_BODY_LIMIT, error_text};
 use openpaper_core::{
     ids::{ItemId, LibraryId, PayloadHash},
     library::{ConfirmedProjection, LibraryCommand},
@@ -416,7 +416,7 @@ fn plaintext(change: &ResourceChange) -> Result<(ItemId, &str, ResourceSummary),
     else {
         return Err("Expected initial Put".into());
     };
-    if kind != "items" || body["id"] != *id || body.to_string().len() > 256 * 1024 {
+    if kind != "items" || body["id"] != *id || body.to_string().len() > CAPTURE_BODY_LIMIT {
         return Err("Invalid capture resource".into());
     }
     Ok((
