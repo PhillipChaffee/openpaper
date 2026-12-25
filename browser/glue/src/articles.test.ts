@@ -231,13 +231,12 @@ it("hides obsolete rows synchronously and uses visible Back focus after refresh"
   list.mockResolvedValueOnce([first, second]);
   const refresh = await show();
   const input = root.at("input");
-  const submit = (value: string) => submitQuery(root, value);
   const row = root.at("li");
   const button = row.at("button");
   search.mockResolvedValueOnce(snapshot([first.id]));
-  await submit("first");
+  await submitQuery(root, "first");
   const resolve = delaySearch();
-  const next = submit("second");
+  const next = submitQuery(root, "second");
   expect(row.hidden).toBe(true);
   await button.onclick();
   expect(read).not.toHaveBeenCalled();
