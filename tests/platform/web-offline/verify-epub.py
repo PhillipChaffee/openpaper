@@ -37,7 +37,7 @@ def verify(path, expected):
         container, package, nav, article = [ET.fromstring(archive.read(name)) for name in names[1:]]
     ns = {
         'c': 'urn:oasis:names:tc:opendocument:xmlns:container',
-        'opf': 'http://www.idpf.org/2007/opf',
+        'package': 'http://www.idpf.org/2007/opf',
         'dc': 'http://purl.org/dc/elements/1.1/',
         'h': 'http://www.w3.org/1999/xhtml',
     }
@@ -45,21 +45,21 @@ def verify(path, expected):
         'full-path': 'EPUB/package.opf', 'media-type': 'application/oebps-package+xml',
     }
     assert package.attrib == {'version': '3.0', 'unique-identifier': 'publication'}
-    metadata = package.find('opf:metadata', ns)
+    metadata = package.find('package:metadata', ns)
     identifier = metadata.find('dc:identifier', ns)
     assert identifier.attrib == {'id': 'publication'}
     assert identifier.text == 'urn:uuid:' + expected['id'].removeprefix('item:')
     assert metadata.findtext('dc:title', namespaces=ns) == expected['title']
     assert metadata.findtext('dc:language', namespaces=ns) == 'und'
-    modified = metadata.find('opf:meta', ns)
+    modified = metadata.find('package:meta', ns)
     assert modified.attrib == {'property': 'dcterms:modified'}
     stamp = datetime.datetime.strptime(modified.text, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=datetime.timezone.utc)
     assert abs((datetime.datetime.now(datetime.timezone.utc) - stamp).total_seconds()) < 120
-    assert [item.attrib for item in package.findall('opf:manifest/opf:item', ns)] == [
+    assert [item.attrib for item in package.findall('package:manifest/package:item', ns)] == [
         {'id': 'navigation', 'href': 'nav.xhtml', 'media-type': 'application/xhtml+xml', 'properties': 'nav'},
         {'id': 'article', 'href': 'article.xhtml', 'media-type': 'application/xhtml+xml'},
     ]
-    assert [item.attrib for item in package.findall('opf:spine/opf:itemref', ns)] == [{'idref': 'article'}]
+    assert [item.attrib for item in package.findall('package:spine/package:itemref', ns)] == [{'idref': 'article'}]
     contents = nav.find('h:body/h:nav', ns)
     assert contents.attrib == {'{http://www.idpf.org/2007/ops}type': 'toc'}
     link = contents.find('h:ol/h:li/h:a', ns)
