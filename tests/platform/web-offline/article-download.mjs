@@ -116,6 +116,7 @@ export async function checkArticleDownload({
   const text =
     "Downloaded article 雪 😀\nLiteral <b>text</b>\n" +
     repeatedLine.repeat(140);
+  const secondText = text + "\nUnique greenhouse CAFÉ lantern.";
   const stream = "synthetic-feed";
   const pageFrame = (start, cursor, events, high_water = 5) => ({
     version: 2,
@@ -142,7 +143,7 @@ export async function checkArticleDownload({
       kind: "items",
       id: item,
       generation: 1,
-      body: { id: item, text, title: "Downloaded article" },
+      body: { id: item, text, title: "Downloaded article", url: "https://example.invalid/first" },
     },
   ]);
   const secondItem = "item:550e8400-e29b-41d4-a716-446655440099";
@@ -169,8 +170,9 @@ export async function checkArticleDownload({
       generation: 1,
       body: {
         id: secondItem,
-        text,
-        title: "Second article",
+        text: secondText,
+        title: "Downloaded article",
+        url: "https://example.invalid/second",
       },
     },
   ]);
@@ -190,6 +192,7 @@ export async function checkArticleDownload({
   const polls = [];
   let delayed;
   let rejectPage = false;
+  let pauseSecond = true;
   const csrf = "synthetic-csrf";
   await context.route("**/v1/login", async (route) => {
     signedIn = true;
@@ -217,6 +220,10 @@ export async function checkArticleDownload({
       await route.fulfill({ status: 401 });
       return;
     }
+    if (pauseSecond && poll.cursor === "pending-second") {
+      await route.fulfill({ status: 503 });
+      return;
+    }
     const waiting = delayed;
     if (waiting) await waiting;
     const frame = waiting
@@ -238,6 +245,12 @@ export async function checkArticleDownload({
   const download = page.getByRole("button", { name: "Download articles" });
   const status = page.locator("#download-status");
   const articles = page.locator("#offline-articles");
+  const search = articles.getByRole("searchbox", { name: "Search offline articles" });
+  const results = articles.locator("li:visible");
+  const submitSearch = async (query) => {
+    await search.fill(query);
+    await search.press("Enter");
+  };
   await page.getByLabel("Username").fill("synthetic-user");
   await page.getByLabel("Password").fill("synthetic-password");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
@@ -245,16 +258,38 @@ export async function checkArticleDownload({
   await expect(articles).toContainText("No offline articles");
   assert.equal(polls.length, 0);
   await download.click();
+  await expect(status).toContainText("Saved articles are retained");
+  await submitSearch('"café lantern"');
+  await expect(articles).toContainText("No matching offline articles.");
+  await expect(results).toHaveCount(0);
+  pauseSecond = false;
+  await download.click();
   await expect(status).toHaveText("Available articles downloaded.");
+  await expect(results).toHaveCount(1);
+  const secondRow = articles.getByRole("button", { name: /example\.invalid\/second/u });
+  await secondRow.focus();
+  await page.keyboard.press("Enter");
+  await expect(articles.locator(".article-text")).toHaveText(secondText);
+  await articles.getByRole("button", { name: /Back to articles/u }).click();
+  await expect(secondRow).toBeFocused();
+  await submitSearch('"downloaded article"');
+  await expect(results).toHaveCount(2);
+  await submitSearch('"lantern café"');
+  await expect(results).toHaveCount(0);
+  await submitSearch('"unterminated');
+  await expect(articles).toContainText("Invalid search");
+  await articles.getByRole("button", { name: "Clear search" }).click();
+  await expect(results).toHaveCount(2);
+  await expect(search).toBeFocused();
   assert.deepEqual(
     polls,
-    [null, "pending", "pending-second"].map((cursor) => ({
+    [null, "pending", "pending-second", "pending-second"].map((cursor) => ({
       epoch: identity.epoch,
       cursor,
       limit: 2,
     })),
   );
-  const row = articles.getByRole("button", { name: /Downloaded article/u });
+  const row = articles.getByRole("button", { name: /example\.invalid\/first/u });
   await row.click();
   await expect(articles.locator(".article-text")).toHaveText(text);
   await expect(articles.locator("h2")).toBeFocused();
@@ -280,8 +315,8 @@ export async function checkArticleDownload({
   await expect(articles.locator(".article-text")).toHaveText(text);
   await articles.getByRole("button", { name: /Back to articles/u }).click();
   await expect(row).toBeFocused();
-  await articles.getByRole("button", { name: /Second article/u }).click();
-  await expect(body).toHaveText(text);
+  await secondRow.click();
+  await expect(body).toHaveText(secondText);
   await expect(sizeControl).toHaveAttribute("aria-pressed", "true");
   await expect.poll(() => body.evaluate((node) => node.scrollTop)).toBe(0);
   await articles.getByRole("button", { name: /Back to articles/u }).click();
@@ -292,6 +327,14 @@ export async function checkArticleDownload({
   online = false;
   await context.setOffline(true);
   await page.reload();
+  await submitSearch("greenhouse");
+  await expect(results).toHaveCount(1);
+  await secondRow.focus();
+  await page.keyboard.press("Enter");
+  await expect(body).toHaveText(secondText);
+  await articles.getByRole("button", { name: /Back to articles/u }).click();
+  await expect(secondRow).toBeFocused();
+  await articles.getByRole("button", { name: "Clear search" }).click();
   await row.click();
   await expect(articles.locator(".article-text")).toHaveText(text);
   await expect(sizeControl).toHaveAttribute("aria-pressed", "true");
@@ -339,7 +382,7 @@ export async function checkArticleDownload({
     .toBeGreaterThan(0);
   await articles.getByRole("button", { name: /Back to articles/u }).click();
   await expect(row).toBeFocused();
-  assert.equal(polls.length, 4);
+  assert.equal(polls.length, 5);
   await context.setOffline(false);
   online = true;
   await page.reload();
@@ -407,10 +450,12 @@ export async function checkArticleDownload({
     release = resolve;
   });
   await download.click();
-  await expect.poll(() => polls.length).toBe(5);
+  await expect.poll(() => polls.length).toBe(6);
   await picker.selectOption(older);
   await expect(download).toBeDisabled();
   await expect(articles).toContainText("No offline articles");
+  await submitSearch("greenhouse");
+  await expect(articles).toContainText("No matching offline articles.");
   await finish();
   await expect(status).toHaveText("");
   assert.equal(await cursor(), "complete");
@@ -421,7 +466,7 @@ export async function checkArticleDownload({
     release = resolve;
   });
   await download.click();
-  await expect.poll(() => polls.length).toBe(6);
+  await expect.poll(() => polls.length).toBe(7);
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(articles).toHaveCount(0);
   await finish();

@@ -4,6 +4,7 @@ import {
   prepare_resources,
   resource_poll,
   restore_resources,
+  search_resources,
   valid_replica,
 } from "../../../target/browser-store/openpaper_browser";
 import { confirmedScope, type Binding } from "./confirmed";
@@ -164,4 +165,20 @@ export async function listResourceSummaries(
   } finally {
     view.free();
   }
+}
+
+/**
+ * Search the verified title and body fields in one selected V2 checkpoint.
+ * @param db - Authoritative browser store.
+ * @param binding - Independently selected replica.
+ * @param query - Literal words and double-quoted phrases.
+ * @returns Matching item IDs in feed order, or undefined for an invalid query.
+ */
+export async function searchResourceIds(
+  db: IDBDatabase,
+  binding: Binding,
+  query: string,
+): Promise<string[] | undefined> {
+  const { saved, state, cursor } = await checkpoint(db, binding);
+  return search_resources(saved, cursor ?? "", state, query);
 }

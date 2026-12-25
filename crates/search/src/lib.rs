@@ -145,29 +145,58 @@ impl Indexed<'_> {
         scope: Field,
         phrase: &'a [String],
     ) -> impl Iterator<Item = Occurrence> + 'a {
-        use openpaper_core::ids::ScalarOffset;
         self.fields()
             .filter(move |(field, _, _)| scope == Field::Any || *field == scope)
             .flat_map(move |(field, annotation, text)| {
-                let mut window = std::collections::VecDeque::with_capacity(phrase.len());
-                tokens(text).filter_map(move |word| {
-                    if window.len() == phrase.len() {
-                        window.pop_front();
-                    }
-                    let end = word.end;
-                    window.push_back(word);
-                    if !window.iter().map(|word| &word.term).eq(phrase) {
-                        return None;
-                    }
-                    let start = window.front()?.start;
-                    Some(Occurrence {
-                        field,
-                        annotation,
-                        range: ScalarRange::new(ScalarOffset::new(start), ScalarOffset::new(end))?,
-                    })
-                })
+                phrase_occurrences(field, annotation, text, phrase)
             })
     }
+}
+
+fn phrase_occurrences<'a>(
+    field: Field,
+    annotation: Option<AnnotationId>,
+    text: &'a str,
+    phrase: &'a [String],
+) -> impl Iterator<Item = Occurrence> + 'a {
+    use openpaper_core::ids::ScalarOffset;
+    let mut window = std::collections::VecDeque::with_capacity(phrase.len());
+    tokens(text).filter_map(move |word| {
+        if window.len() == phrase.len() {
+            window.pop_front();
+        }
+        let end = word.end;
+        window.push_back(word);
+        if !window.iter().map(|word| &word.term).eq(phrase) {
+            return None;
+        }
+        let start = window.front()?.start;
+        Some(Occurrence {
+            field,
+            annotation,
+            range: ScalarRange::new(ScalarOffset::new(start), ScalarOffset::new(end))?,
+        })
+    })
+}
+
+/// Check a parsed query against confirmed title and body text with no revision or annotation
+/// coordinates.
+///
+/// Archive restrictions cannot be evaluated by this plaintext view.
+/// The caller bounds the title and body size before scanning.
+#[must_use]
+pub fn matches_plaintext(title: &str, body: &str, query: &Query) -> bool {
+    query.archived.is_none()
+        && query.groups.iter().all(|phrase| {
+            [(Field::Title, title), (Field::Body, body)]
+                .into_iter()
+                .filter(|(field, _)| query.field == Field::Any || *field == query.field)
+                .any(|(field, text)| {
+                    phrase_occurrences(field, None, text, phrase)
+                        .next()
+                        .is_some()
+                })
+        })
 }
 
 /// Evaluates the complete query and returns source-linked ranges.

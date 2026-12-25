@@ -288,6 +288,39 @@ fn lists_only_confirmed_summaries_in_resource_order() -> Result {
     Ok(())
 }
 
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn searches_only_confirmed_plaintext_from_one_snapshot() -> Result {
+    use openpaper_browser::search_resources;
+    let (binding, mut page, _) = fixture()?;
+    populate(&mut page, 1, 3)?;
+    page["events"][0]["body"]["title"] = json!("Café lantern");
+    page["events"][2]["body"]["title"] = json!("Café lantern");
+    page["events"][2]["body"]["text"] = json!("Deep greenhouse");
+    page["events"][4]["body"]["title"] = json!("Pending lantern");
+    page["events"][4]["body"]["text"] = json!("Secret greenhouse");
+    page["events"].as_array_mut().ok_or("events")?.pop();
+    let scope = binding.to_string();
+    let saved = prepare_resources(&scope, "", &[], &serde_json::to_vec(&page)?)?;
+    let search = |query: &str| search_resources(&scope, &saved.cursor, &saved.state, query);
+    assert_eq!(
+        search("\"CAFE\u{301} lantern\"")?,
+        Some(saved.items.clone())
+    );
+    assert_eq!(
+        search("greenhouse café")?,
+        Some(vec![saved.items[1].clone()])
+    );
+    assert_eq!(search("\"lantern greenhouse\"")?, Some(vec![]));
+    assert_eq!(search("pending")?, Some(vec![]));
+    assert_eq!(search("secret")?, Some(vec![]));
+    assert_eq!(search("\"broken")?, None);
+    assert_eq!(search_resources(&scope, "", &[], "lantern")?, Some(vec![]));
+    assert!(search_resources(&scope, "foreign", &saved.state, "lantern").is_err());
+    assert!(search_resources("{}", "", &[], "lantern").is_err());
+    Ok(())
+}
+
 fn legacy_image(binding: &Value, page: &Value) -> Result<Vec<u8>> {
     use openpaper_core::{resource_feed::ResourcePageV2, wire::ReplicaBinding};
     use sha2::{Digest as _, Sha256};

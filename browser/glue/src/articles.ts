@@ -1,4 +1,8 @@
-import { listResourceSummaries, readResources } from "./resources";
+import {
+  listResourceSummaries,
+  readResources,
+  searchResourceIds,
+} from "./resources";
 import type { Binding } from "./confirmed";
 import { bindReadingPosition, positionKey } from "./reading-position";
 
@@ -107,6 +111,84 @@ function articleRow(
 }
 
 /**
+ * Own the submitted search and its results for the life of a selected panel.
+ * @param view - Root and rows of this selected reader.
+ * @param view.panel - Panel disconnected when the selection changes.
+ * @param view.displayed - Rows keyed by confirmed item identity.
+ * @param find - Read matching IDs from the selected checkpoint.
+ * @returns Form, status and a callback to reconcile results after downloads.
+ */
+function articleSearch(
+  view: { panel: HTMLElement; displayed: Map<string, HTMLElement> },
+  find: (query: string) => Promise<string[] | undefined>,
+) {
+  const { panel, displayed } = view;
+  const form = document.createElement("form");
+  form.className = "article-search";
+  const input = document.createElement("input");
+  input.type = "search";
+  const caption = label("label", "Search offline articles");
+  caption.append(input);
+  const submit = label("button", "Search");
+  submit.type = "submit";
+  const clear = label("button", "Clear search");
+  clear.type = "button";
+  const notice = label("p", "");
+  notice.setAttribute("role", "status");
+  form.append(caption, submit, clear);
+  let query = "";
+  let searchGeneration = 0;
+  const filter = (matches?: Set<string>) => {
+    for (const [id, row] of displayed)
+      row.hidden = !!matches && !matches.has(id);
+  };
+  const search = async () => {
+    const generation = ++searchGeneration;
+    const current = () => panel.isConnected && generation === searchGeneration;
+    if (!query) {
+      filter();
+      notice.textContent = "";
+      return;
+    }
+    notice.textContent = "Searching offline articles…";
+    try {
+      const matches = await find(query);
+      if (!current()) return;
+      filter(new Set(matches));
+      notice.textContent = searchNotice(matches);
+    } catch {
+      if (current()) {
+        filter(new Set());
+        notice.textContent = "Offline search is unavailable.";
+      }
+    }
+  };
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    query = input.value.trim();
+    return search();
+  };
+  clear.onclick = () => {
+    input.value = query = "";
+    input.focus();
+    return search();
+  };
+  return { form, notice, search, active: () => !!query };
+}
+
+/**
+ * Describe the outcome of a completed local search.
+ * @param matches - Matching confirmed IDs, omitted for invalid query syntax.
+ * @returns Text for the reader's live status region.
+ */
+function searchNotice(matches?: string[]) {
+  if (matches === undefined)
+    return "Invalid search. Enter words or double-quoted phrases.";
+  if (!matches.length) return "No matching offline articles.";
+  return `${String(matches.length)} matching ${matches.length === 1 ? "article" : "articles"}.`;
+}
+
+/**
  * Render the selected replica in its own subtree so discarded reads cannot
  * change the next account or restore a signed-out view.
  * @param host - Library region cleared on account changes.
@@ -124,36 +206,38 @@ export async function showArticles(
   const heading = label("h2", "Offline articles");
   const status = label("p", "Loading articles…");
   status.setAttribute("role", "status");
-  list.append(heading, status);
+  const rows = document.createElement("ol");
+  const displayed = new Map<string, HTMLElement>();
+  const filter = articleSearch({ panel, displayed }, (query) =>
+    searchResourceIds(db, binding, query),
+  );
+  list.append(heading, filter.form, filter.notice, status, rows);
   panel.append(list);
   host.replaceChildren(panel);
-  const rows = document.createElement("ol");
-  const displayed = new Set<string>();
   const refresh = async () => {
     try {
       const summaries = await listResourceSummaries(db, binding);
       if (!panel.isConnected) return;
-      if (!summaries.length) {
-        status.textContent = "No offline articles in this library.";
-        return;
-      }
-      if (!displayed.size) list.replaceChildren(heading, rows);
+      status.textContent = summaries.length
+        ? ""
+        : "No offline articles in this library.";
       for (const [index, summary] of summaries.entries()) {
         if (displayed.has(summary.id)) continue;
-        rows.append(
-          articleRow(panel, list, {
-            summary,
-            index,
-            read: async () => {
-              const { text } = await readResources(db, binding, summary.id);
-              if (text === undefined) return undefined;
-              const key = await positionKey(binding, summary.id, text);
-              return { text, ...(key ? { key } : {}) };
-            },
-          }),
-        );
-        displayed.add(summary.id);
+        const row = articleRow(panel, list, {
+          summary,
+          index,
+          read: async () => {
+            const { text } = await readResources(db, binding, summary.id);
+            if (text === undefined) return undefined;
+            const key = await positionKey(binding, summary.id, text);
+            return { text, ...(key ? { key } : {}) };
+          },
+        });
+        row.hidden = filter.active();
+        rows.append(row);
+        displayed.set(summary.id, row);
       }
+      if (filter.active()) await filter.search();
     } catch {
       if (panel.isConnected)
         status.textContent = "Offline articles are unavailable.";

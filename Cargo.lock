@@ -2830,6 +2830,7 @@ name = "openpaper-browser"
 version = "0.1.0"
 dependencies = [
  "openpaper-core",
+ "openpaper-search",
  "serde_json",
  "sha2 0.11.3",
  "wasm-bindgen",

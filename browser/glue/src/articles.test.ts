@@ -1,7 +1,11 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { showArticles } from "./articles";
 import type { Binding } from "./confirmed";
-const { list, read } = vi.hoisted(() => ({ list: vi.fn(), read: vi.fn() }));
+const { list, read, search } = vi.hoisted(() => ({
+  list: vi.fn(),
+  read: vi.fn(),
+  search: vi.fn(),
+}));
 const { position, close } = vi.hoisted(() => ({
   position: vi.fn(),
   close: vi.fn(),
@@ -13,6 +17,7 @@ vi.mock("./reading-position", () => ({
 vi.mock("./resources", () => ({
   listResourceSummaries: list,
   readResources: read,
+  searchResourceIds: search,
 }));
 const db = {} as IDBDatabase;
 const binding = { local: "selected" } as Binding;
@@ -24,6 +29,9 @@ const untitled = { id: "third", title: null, url: null };
 class Control {
   children: Control[] = [];
   textContent = "";
+  value = "";
+  onsubmit: (event: { preventDefault: () => void }) => Promise<void> | void =
+    () => {};
   hidden = false;
   tabIndex = -1;
   focus = vi.fn();
@@ -73,8 +81,8 @@ it("opens duplicate titles by ID, keeps text literal and returns focus to the cl
   const { root, show } = setup();
   list.mockResolvedValueOnce([first, second, untitled]);
   await show();
-  const button = root.at("button", 1);
-  expect(root.find("button")).toHaveLength(3);
+  const button = root.at("li", 1).at("button");
+  expect(root.find("li")).toHaveLength(3);
   expect(root.at("strong", 2).textContent).toBe("Untitled article");
   const literal = "<img src=x>\n" + title;
   read.mockResolvedValueOnce({ text: literal });
@@ -100,7 +108,7 @@ it("opens duplicate titles by ID, keeps text literal and returns focus to the cl
   expect(close).toHaveBeenCalledOnce();
   expect(button.focus).toHaveBeenCalled();
   read.mockResolvedValueOnce({ text: "" });
-  await root.at("button").onclick();
+  await root.at("li").at("button").onclick();
   expect(root.at("div", 2).textContent).toBe("");
   expect(root.at("small").textContent).toBe(first.url);
 });
@@ -109,14 +117,14 @@ it("shows no unconfirmed rows and handles missing or unreadable local checkpoint
   const { root, show } = setup();
   list.mockResolvedValueOnce([]);
   await show();
-  expect(root.find("button")).toHaveLength(0);
+  expect(root.find("li")).toHaveLength(0);
   list.mockRejectedValueOnce(Error());
   await show();
-  expect(root.at("p").textContent).toContain("unavailable");
+  expect(root.at("p", 1).textContent).toContain("unavailable");
   list.mockResolvedValueOnce([untitled]);
   await show();
   read.mockResolvedValueOnce({ text: undefined });
-  await root.at("button").onclick();
+  await root.at("li").at("button").onclick();
   expect(root.at("div", 1).textContent).toContain("unavailable");
 });
 
@@ -125,7 +133,7 @@ it("announces a read failure after focusing the article heading", async () => {
   list.mockResolvedValueOnce([first]);
   await show();
   read.mockRejectedValueOnce(Error());
-  const opening = root.at("button").onclick();
+  const opening = root.at("li").at("button").onclick();
   const notice = root.at("div", 1);
   expect(root.at("h2").focus).toHaveBeenCalledOnce();
   expect(notice.setAttribute).toHaveBeenCalledWith("role", "status");
@@ -146,7 +154,7 @@ it("ignores late list and body reads after switching or leaving the selection", 
   list.mockResolvedValueOnce([second]);
   await show();
   read.mockResolvedValueOnce({ text: "old account" });
-  const late = root.at("button").onclick();
+  const late = root.at("li").at("button").onclick();
   const body = root.at("div", 2);
   root.replaceChildren();
   await late;
@@ -158,14 +166,14 @@ it("ignores late errors after leaving the library", async () => {
   const { root, show } = setup();
   list.mockRejectedValueOnce(Error());
   const early = show();
-  const status = root.at("p");
+  const status = root.at("p", 1);
   root.replaceChildren();
   await early;
   expect(status.textContent).not.toContain("unavailable");
   list.mockResolvedValueOnce([first]);
   await show();
   read.mockRejectedValueOnce(Error());
-  const late = root.at("button").onclick();
+  const late = root.at("li").at("button").onclick();
   const notice = root.at("div", 1);
   await root.at("button").onclick();
   await late;
@@ -176,7 +184,7 @@ it("adds newly verified rows without replacing an open article or its return foc
   const { root, show } = setup();
   list.mockResolvedValueOnce([first]);
   const refresh = await show();
-  const original = root.at("button");
+  const original = root.at("li").at("button");
   read.mockResolvedValueOnce({ text: "Saved body" });
   await original.onclick();
   const heading = root.at("h2");
@@ -185,7 +193,58 @@ it("adds newly verified rows without replacing an open article or its return foc
   expect(root.at("h2")).toBe(heading);
   expect(root.at("div", 2).textContent).toBe("Saved body");
   await root.at("button").onclick();
-  expect(root.at("button")).toBe(original);
+  expect(root.at("li").at("button")).toBe(original);
   expect(original.focus).toHaveBeenCalledOnce();
-  expect(root.find("button")).toHaveLength(2);
+  expect(root.find("li")).toHaveLength(2);
+});
+
+it("filters IDs, clears invalid searches and fences obsolete results", async () => {
+  const { root, show } = setup();
+  list.mockResolvedValueOnce([first, second]);
+  const refresh = await show();
+  const form = root.at("form");
+  const input = root.at("input");
+  const submit = (value: string) => {
+    input.value = value;
+    return form.onsubmit({ preventDefault() {} });
+  };
+  const hidden = () => root.find("li").map((row) => row.hidden);
+  search.mockResolvedValueOnce([second.id]);
+  await submit("title");
+  expect(hidden()).toEqual([true, false]);
+  expect(root.at("p").textContent).toBe("1 matching article.");
+  search.mockResolvedValueOnce(undefined);
+  await submit('"');
+  expect(hidden()).toEqual([true, true]);
+  expect(root.at("p").textContent).toContain("Invalid search");
+  search.mockResolvedValueOnce([]);
+  await submit("no match");
+  expect(root.at("p").textContent).toContain("No matching");
+  await root.at("button", 1).onclick();
+  expect(hidden()).toEqual([false, false]);
+  let resolve!: (ids: string[]) => void;
+  search.mockImplementationOnce(
+    () =>
+      new Promise<string[]>((done) => {
+        resolve = done;
+      }),
+  );
+  const obsolete = submit("old");
+  search.mockResolvedValueOnce([first.id]);
+  await submit("new");
+  resolve([second.id]);
+  await obsolete;
+  expect(hidden()).toEqual([false, true]);
+  list.mockResolvedValueOnce([first, second, untitled]);
+  search.mockResolvedValueOnce([first.id, untitled.id]);
+  await refresh();
+  expect(hidden()).toEqual([false, true, false]);
+  search.mockRejectedValueOnce(Error());
+  await submit("failed");
+  expect(root.at("p").textContent).toContain("unavailable");
+  search.mockResolvedValueOnce([first.id]);
+  const stale = submit("stale");
+  root.replaceChildren();
+  await stale;
+  expect(root.children).toEqual([]);
 });

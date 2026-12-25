@@ -8,6 +8,7 @@ use openpaper_core::{
     resource_feed::{ResourceChange, ResourcePageV2},
     wire::{ChangeBatch, ChangeBatchV1, ReplicaBinding, WireMessage},
 };
+use openpaper_search::{Field, Query, matches_plaintext};
 use sha2::{Digest as _, Sha256};
 use std::collections::{HashMap, HashSet};
 use wasm_bindgen::prelude::*;
@@ -109,6 +110,41 @@ pub fn restore_resources(
     let scope = binding(binding_json)?;
     let page = decode(&scope, cursor, image)?;
     project(scope, page)
+}
+
+/// Search a single verified checkpoint in feed order.
+///
+/// The existing V2 prefix bounds
+/// the scan to 256 articles and a 4 MiB image. Only confirmed title and body fields
+/// participate. An invalid literal query returns no value; no matches return an empty list.
+///
+/// # Errors
+/// Rejects invalid bindings and incomplete, corrupt, foreign or unsupported checkpoints.
+#[wasm_bindgen]
+pub fn search_resources(
+    binding_json: &str,
+    cursor: &str,
+    image: &[u8],
+    raw: &str,
+) -> Result<Option<Vec<String>>, String> {
+    let Ok(query) = Query::parse(raw, Field::Any, None) else {
+        return Ok(None);
+    };
+    let scope = binding(binding_json)?;
+    if cursor.is_empty() && image.is_empty() {
+        return Ok(Some(Vec::new()));
+    }
+    let page = decode(&scope, cursor, image)?;
+    let view = project(scope, page)?;
+    let mut hits = Vec::new();
+    for summary in &view.summaries {
+        let item = summary.id.parse::<ItemId>().map_err(error_text)?;
+        let body = view.text.get(&item).ok_or("Missing confirmed text")?;
+        if matches_plaintext(summary.title.as_deref().unwrap_or_default(), body, &query) {
+            hits.push(summary.id.clone());
+        }
+    }
+    Ok(Some(hits))
 }
 
 /// Encode the JSON request body for POST /v2/changes without sending it.
