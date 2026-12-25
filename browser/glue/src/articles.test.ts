@@ -62,6 +62,7 @@ it("prints only a ready selected article in response to its connected control", 
   const opening = root.at("li").at("button").onclick();
   const control = root.at("button", 3);
   expect(control.hidden).toBe(true);
+  await control.onclick();
   await opening;
   expect(control.hidden).toBe(false);
   expect(control.textContent).toBe("Print article");

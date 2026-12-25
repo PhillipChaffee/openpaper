@@ -35,6 +35,21 @@ function label<K extends keyof HTMLElementTagNameMap>(tag: K, text: string) {
 }
 
 /**
+ * Keep printing unavailable until this article's confirmed body is shown.
+ * @returns An initially hidden control that prints only its connected view.
+ */
+function printControl() {
+  const print = label("button", "Print article");
+  print.type = "button";
+  print.className = "article-print";
+  print.hidden = true;
+  print.onclick = () => {
+    if (!print.hidden && print.isConnected) window.print();
+  };
+  return print;
+}
+
+/**
  * Read the selected body while retaining its original list and focus target.
  * @param panel - Container owned by this selection only.
  * @param list - Original library contents.
@@ -59,10 +74,7 @@ async function openArticle(
   save.type = "button";
   save.className = "article-save";
   save.hidden = true;
-  const print = label("button", "Print article");
-  print.type = "button";
-  print.className = "article-print";
-  print.hidden = true;
+  const print = printControl();
   const body = label("div", "");
   body.className = "article-text";
   body.hidden = true;
@@ -91,9 +103,6 @@ async function openArticle(
   size.hidden = false;
   bindArticleExport(save, status, result.portable);
   print.hidden = false;
-  print.onclick = () => {
-    if (print.isConnected) window.print();
-  };
   close = bindReadingPosition(body, result.key, size);
 }
 
