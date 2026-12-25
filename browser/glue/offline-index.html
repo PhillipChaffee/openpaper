@@ -11,7 +11,17 @@
     <link rel="stylesheet" href="./reader.css" />
   </head>
   <body>
-    <header class="masthead"><p>Openpaper</p></header>
+    <header class="masthead">
+      <p>Openpaper</p>
+      <label class="appearance-control"
+        >Appearance
+        <select id="appearance" disabled>
+          <option value="system">System</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </label>
+    </header>
     <main>
       <h1>Your library</h1>
       <output id="session-status" aria-live="polite"

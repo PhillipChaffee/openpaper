@@ -5,6 +5,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { checkAfterShellUpdate, checkArticleDownload, saveBeforeShellUpdate } from "./article-download.mjs";
+import { checkAppearance, checkContrast } from "./appearance.mjs";
 import { checkSearchResponsiveness } from "./search-responsiveness.mjs";
 
 export async function run(engine, expect) {
@@ -54,6 +55,8 @@ export async function run(engine, expect) {
   assert.notEqual(originalVersion, version);
   assert.ok(proofAssets.has("/reader.js"));
   assert.ok(proofAssets.has("/assets/glaze-0.png"));
+  assert.ok(!proofAssets.has("/appearance.js"));
+  assert.ok(readerAssets.has("/appearance.js"));
   for (const path of readerAssets.keys()) {
     assert.ok(!/\/(assets\/|reader\.js$|openpaper_ui|captured-reader\.js$)/u.test(path), path);
   }
@@ -125,12 +128,20 @@ export async function run(engine, expect) {
     const tabKey = engine.name() === "webkit" && process.platform === "darwin" ? "Alt+Tab" : "Tab";
     await page.setViewportSize({ width: 320, height: 640 });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-    await page.getByLabel("Username").focus();
+    const appearance = page.getByLabel("Appearance");
+    await expect(appearance).toBeEnabled();
+    await appearance.focus();
+    await expect(appearance).toBeFocused();
+    await expect.poll(() => appearance.evaluate((node) => getComputedStyle(node).outlineWidth)).toBe("3px");
+    await checkContrast(page, [["#appearance", ".masthead", "outlineColor"]]);
+    await page.keyboard.press(tabKey);
+    await expect(page.getByLabel("Username")).toBeFocused();
     await page.keyboard.press(tabKey);
     await expect(page.getByLabel("Password")).toBeFocused();
     await page.keyboard.press(tabKey);
     await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeFocused();
     await page.setViewportSize(viewport);
+    await checkAppearance({ page, context, expect });
     await page.evaluate(async (version) => {
       const registration = await navigator.serviceWorker.ready;
       await registration.unregister();

@@ -266,6 +266,13 @@ listener on loopback. See [service identity and ownership](decisions/service-aut
 for cookie and proxy requirements. This is the package and API arrangement for
 self-hosting. The quick start above checks the standalone API.
 
+The web reader's Appearance control follows the system setting by default.
+Choose Light or Dark to keep an explicit appearance in this browser's local
+storage for the same origin, including offline. If preference storage is
+unavailable, a selection takes effect for the open page. Printed articles use
+black text on white. Appearance requires a browser with CSS `light-dark()`
+support.
+
 The browser's offline data lives in origin-scoped browser storage, including
 its downloaded articles and local work. Changing the HTTPS origin or clearing
 browser data affects access to that storage. Server backups cover synchronized

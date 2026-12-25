@@ -72,6 +72,7 @@ const sources = await packageModules(app, [
   "web",
   "session-ui",
   "article-search-worker",
+  ...(proof ? [] : ["appearance"]),
 ]);
 const generated = ["openpaper_browser.js", "openpaper_browser_bg.wasm"];
 const modules = [...sources, ...generated];
@@ -79,7 +80,10 @@ for (const name of generated)
   await cp(new URL("target/browser-store/" + name, root), new URL(name, app));
 await writeFile(
   new URL("offline.js", app),
-  'import {bootOffline} from "./web.js"; import {mountSession} from "./session-ui.js"; await mountSession(await bootOffline());\n',
+  (proof
+    ? ""
+    : 'import {mountAppearance} from "./appearance.js"; mountAppearance();\n') +
+    'import {bootOffline} from "./web.js"; import {mountSession} from "./session-ui.js"; await mountSession(await bootOffline());\n',
 );
 const digest = (data) => createHash("sha256").update(data).digest("base64");
 const assets = await Promise.all(

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { checkArticleEpub } from "./article-epub.mjs";
 import { checkArticlePrint, watchArticlePrint } from "./article-print.mjs";
+import { checkArticlePalette, checkContrast, checkPalette } from "./appearance.mjs";
 import { createHash } from "node:crypto";
 
 const preferencePrefix = "openpaper:browser:position:1:";
@@ -436,12 +437,23 @@ export async function checkArticleDownload({
   await page.getByLabel("Password").fill("synthetic-password");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(download).toBeEnabled();
+  const appearance = page.getByLabel("Appearance");
+  await page.emulateMedia({ colorScheme: "light" });
+  await appearance.selectOption("dark");
+  await checkPalette(page, expect, "dark", "dark");
   await page.setViewportSize({ width: 320, height: 640 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
   await page.setViewportSize(viewport);
   await expect(articles).toContainText("No offline articles");
   await expect(articles).toContainText("0 confirmed articles.");
   await expect(order).toHaveValue("recorded");
+  await checkContrast(page, [
+    ["#saved-account", "#saved-account"],
+    ["#download-articles", "#download-articles"],
+    ["#replica-status", ".confirmed-panel"],
+    ["#offline-articles input", "#offline-articles input"],
+    ["#offline-articles select", "#offline-articles select"],
+  ]);
   assert.equal(polls.length, 0);
   const otherTab = await context.newPage();
   await otherTab.goto(page.url());
@@ -470,6 +482,10 @@ export async function checkArticleDownload({
   await expect(results).toHaveCount(2);
   await expect(articles).toContainText("2 confirmed articles.");
   await expect(articles).toContainText("2 matching articles.");
+  await checkContrast(page, [
+    ["#offline-articles li strong", "#offline-articles"],
+    ["#offline-articles li small", "#offline-articles"],
+  ]);
   await expect(results.first()).toContainText("example.invalid/second");
   await order.focus();
   await order.selectOption("title");
@@ -494,6 +510,15 @@ export async function checkArticleDownload({
   await row.click();
   await expect(articles.locator(".article-text")).toHaveText(text);
   await expect(articles.locator("h2")).toBeFocused();
+  await checkArticlePalette(page, expect, "dark", "dark");
+  await appearance.selectOption("system");
+  await checkArticlePalette(page, expect, "system", "light");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await checkArticlePalette(page, expect, "system", "dark");
+  await appearance.selectOption("dark");
+  await page.emulateMedia({ colorScheme: "light" });
+  await checkArticlePalette(page, expect, "dark", "dark");
+  await articles.locator("h2").focus();
   const body = articles.getByRole("region", {
     name: "Article text",
     exact: true,
@@ -556,11 +581,13 @@ export async function checkArticleDownload({
   await context.setOffline(true);
   await watchArticlePrint(page);
   await page.reload();
+  await checkPalette(page, expect, "dark", "dark");
   await submitSearch("greenhouse");
   await expect(results).toHaveCount(1);
   await secondRow.focus();
   await page.keyboard.press("Enter");
   await expect(body).toHaveText(secondText);
+  await checkArticlePalette(page, expect, "dark", "dark");
   const save = articles.getByRole("button", { name: "Save article JSON" });
   await save.focus();
   const downloadEvent = page.waitForEvent("download");

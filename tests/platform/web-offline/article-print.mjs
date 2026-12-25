@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { checkPalette } from "./appearance.mjs";
 
 // Use the actual packaged reader; the stub only prevents dispatch to a real printer.
 export async function watchArticlePrint(page) {
@@ -34,6 +35,13 @@ export async function checkArticlePrint({ page, chromium, articles, body, text, 
     await expect(page.locator("#saved-account")).toBeHidden();
     await expect(page.locator("#replica-items")).toBeHidden();
     await expect(page.locator("#session-logout")).toBeHidden();
+    await expect(page.getByLabel("Appearance")).toBeHidden();
+    assert.deepEqual(await page.evaluate(() => [
+      getComputedStyle(document.documentElement).backgroundColor,
+      getComputedStyle(document.documentElement).colorScheme,
+      getComputedStyle(document.querySelector("#offline-articles")).backgroundColor,
+      getComputedStyle(document.querySelector(".article-text")).color,
+    ]), ["rgb(255, 255, 255)", "light", "rgb(255, 255, 255)", "rgb(0, 0, 0)"]);
     const layout = await body.evaluate((node) => {
       const source = node.firstChild;
       const points = [0, Math.floor(source.length / 2), source.length - 1];
@@ -79,6 +87,7 @@ export async function checkArticlePrint({ page, chromium, articles, body, text, 
   } finally {
     await page.emulateMedia({ media: "screen" });
   }
+  await checkPalette(page, expect, "dark", "dark");
   await expect.poll(() => body.evaluate((node) => node.clientHeight)).toBe(screen.height);
   await expect.poll(() => visibleAnchor(body, savedAnchor)).toBe(true);
   // Allow any deferred reading-position write from the screen transition to settle.
