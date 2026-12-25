@@ -17,8 +17,8 @@ vi.mock("./reading-position", () => ({
 vi.mock("./resources", () => ({
   listResourceSummaries: list,
   readResources: read,
-  searchResources: search,
 }));
+vi.mock("./article-search-client", () => ({ searchInWorker: search }));
 const db = {} as IDBDatabase;
 const binding = { local: "selected" } as Binding;
 const title = "雪 😀 e\u0301";

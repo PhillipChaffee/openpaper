@@ -186,17 +186,43 @@ fn phrase_occurrences<'a>(
 /// The caller bounds the title and body size before scanning.
 #[must_use]
 pub fn matches_plaintext(title: &str, body: &str, query: &Query) -> bool {
-    query.archived.is_none()
-        && query.groups.iter().all(|phrase| {
-            [(Field::Title, title), (Field::Body, body)]
-                .into_iter()
-                .filter(|(field, _)| query.field == Field::Any || *field == query.field)
-                .any(|(field, text)| {
+    if query.archived.is_some() {
+        return false;
+    }
+    let fields = [(Field::Title, title), (Field::Body, body)];
+    let available = || {
+        fields
+            .into_iter()
+            .filter(|(field, _)| query.field == Field::Any || *field == query.field)
+    };
+    let mut remaining: std::collections::BTreeSet<_> = query
+        .groups
+        .iter()
+        .filter_map(|group| match group.as_slice() {
+            [word] => Some(word.as_str()),
+            _ => None,
+        })
+        .collect();
+    if !remaining.is_empty() {
+        for word in available().flat_map(|(_, text)| tokens(text)) {
+            remaining.remove(word.term.as_str());
+            if remaining.is_empty() {
+                break;
+            }
+        }
+    }
+    remaining.is_empty()
+        && query
+            .groups
+            .iter()
+            .filter(|phrase| phrase.len() > 1)
+            .all(|phrase| {
+                available().any(|(field, text)| {
                     phrase_occurrences(field, None, text, phrase)
                         .next()
                         .is_some()
                 })
-        })
+            })
 }
 
 /// Evaluates the complete query and returns source-linked ranges.

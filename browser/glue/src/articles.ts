@@ -1,8 +1,5 @@
-import {
-  listResourceSummaries,
-  readResources,
-  searchResources,
-} from "./resources";
+import { listResourceSummaries, readResources } from "./resources";
+import { searchInWorker } from "./article-search-client";
 import type { Binding } from "./confirmed";
 import { bindReadingPosition, positionKey } from "./reading-position";
 
@@ -161,18 +158,23 @@ function articleSearch(
     controls: ReturnType<typeof searchControls>;
     reconcile: (summaries: Summary[], hideNew: boolean) => void;
   },
-  find: (query: string) => ReturnType<typeof searchResources>,
+  find: (
+    query: string,
+    signal: AbortSignal,
+  ) => ReturnType<typeof searchInWorker>,
 ) {
   const { panel, displayed, reconcile, controls } = view;
   const { form, input, clear, notice } = controls;
   let query = "";
   let searchGeneration = 0;
+  let pending: AbortController | undefined;
   const filter = (matches?: Set<string>) => {
     for (const [id, row] of displayed)
       row.hidden = !!matches && !matches.has(id);
   };
   const search = async () => {
     const generation = ++searchGeneration;
+    pending?.abort();
     const current = () => panel.isConnected && generation === searchGeneration;
     if (!query) {
       filter();
@@ -180,8 +182,9 @@ function articleSearch(
       return;
     }
     notice.textContent = "Searching offline articles…";
+    pending = new AbortController();
     try {
-      const result = await find(query);
+      const result = await find(query, pending.signal);
       if (!current()) return;
       if (result) reconcile(result.summaries, true);
       const matches = result?.matches;
@@ -266,7 +269,8 @@ export async function showArticles(
   };
   const filter = articleSearch(
     { panel, displayed, controls, reconcile },
-    (query) => searchResources(db, binding, query),
+    (query, signal) =>
+      searchInWorker({ database: db.name, binding, query }, panel, signal),
   );
   list.append(heading, controls.form, controls.notice, status, rows);
   panel.append(list);

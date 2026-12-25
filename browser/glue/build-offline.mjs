@@ -40,7 +40,11 @@ await appendFile(
   new URL("reader.css", app),
   await readFile(new URL("articles.css", import.meta.url)),
 );
-const sources = await packageModules(app, ["web", "session-ui"]);
+const sources = await packageModules(app, [
+  "web",
+  "session-ui",
+  "article-search-worker",
+]);
 const generated = ["openpaper_browser.js", "openpaper_browser_bg.wasm"];
 const modules = [...sources, ...generated];
 for (const name of generated)

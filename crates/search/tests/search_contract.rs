@@ -71,6 +71,39 @@ fn query_edges_and_original_fields() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn plaintext_membership_agrees_with_indexed_matching() -> Result<(), Box<dyn Error>> {
+    use openpaper_search::matches_plaintext;
+    let mut doc = document(4, "Café mixed", "東京 repeated word repeated", false)?;
+    doc.notes.clear();
+    let indexed = compile(&doc)?;
+    for raw in [
+        "cafe 東京 repeated repeated",
+        "\"cafe mixed\" 東京",
+        "\"repeated word\" \"word repeated\"",
+        "\"mixed 東京\"",
+        "\"word missing\" repeated",
+        "unseen repeated",
+        "\"repeated\"",
+        "東京",
+    ] {
+        for field in [Field::Any, Field::Title, Field::Body, Field::Note] {
+            let query = Query::parse(raw, field, None)?;
+            assert_eq!(
+                matches_plaintext(&doc.title, &doc.body, &query),
+                matches(&indexed, &query).is_some()
+            );
+        }
+    }
+    assert!(!matches_plaintext(
+        &doc.title,
+        &doc.body,
+        &Query::parse("cafe", Field::Any, Some(false))?
+    ));
+    Ok(())
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn sqlite_reopen_rebuild_update_and_continuation() -> Result<(), Box<dyn Error>> {
