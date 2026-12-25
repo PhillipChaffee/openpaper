@@ -1,0 +1,13 @@
+[package]
+name = "openpaper-sync"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "MIT"
+description = "Pure transitions for ordered Openpaper library changes"
+
+[dependencies]
+openpaper-core = { path = "../.." }
+
+[lints]
+workspace = true
