@@ -214,10 +214,18 @@ async function checkFocusAfterRefresh(page, local) {
       outside.focus();
       window.Worker = failedWorker;
       await refresh();
+      const outsidePreserved = document.activeElement === outside;
+      window.Worker = nativeWorker;
+      await refresh();
+      await row.onclick();
+      const heading = host.querySelector("h2");
+      window.Worker = failedWorker;
+      await refresh();
       return {
         preserved,
         fallback,
-        outside: document.activeElement === outside,
+        outsidePreserved,
+        readingPreserved: document.activeElement === heading,
       };
     } finally {
       window.Worker = nativeWorker;
@@ -226,7 +234,12 @@ async function checkFocusAfterRefresh(page, local) {
       db.close();
     }
   }, local);
-  assert.deepEqual(result, { preserved: true, fallback: true, outside: true });
+  assert.deepEqual(result, {
+    preserved: true,
+    fallback: true,
+    outsidePreserved: true,
+    readingPreserved: true,
+  });
 }
 
 // The same near-limit fixture is searched by the actual cached reader using a real worker.
