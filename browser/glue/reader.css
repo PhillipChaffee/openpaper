@@ -1,0 +1,219 @@
+:root {
+  color-scheme: light dark;
+  --reader-text: light-dark(#233431, #e9f0ec);
+  --reader-page: light-dark(#f6f5ef, #18201e);
+  --reader-surface: light-dark(white, #202a26);
+  --reader-muted: light-dark(#50625e, #b4c3bc);
+  --reader-border: light-dark(#d7d4c9, #64766c);
+  --reader-control-border: light-dark(#74857c, #9ba9a0);
+  --reader-accent: light-dark(#166357, #95ddcd);
+  --reader-action-text: light-dark(white, #132f2a);
+  --article-text: light-dark(#243432, #e9f0ec);
+  --article-surface: light-dark(#fcfaf5, #242e29);
+  --article-active-text: light-dark(#fcfaf5, #132f2a);
+  --article-hover: light-dark(#eef2eb, #36453e);
+  color: var(--reader-text);
+  background: var(--reader-page);
+  font:
+    1rem/1.5 system-ui,
+    sans-serif;
+}
+@media screen {
+  :root[data-appearance="light"] {
+    color-scheme: light;
+  }
+  :root[data-appearance="dark"] {
+    color-scheme: dark;
+  }
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+}
+.masthead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  padding: 1rem max(1rem, calc((100% - 64rem) / 2));
+  background: light-dark(#233431, #13201d);
+  color: #fcfaf5;
+}
+.masthead p {
+  margin: 0;
+  font:
+    bold 1.5rem/1.3 Georgia,
+    serif;
+  letter-spacing: 0.02em;
+}
+.appearance-control {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.appearance-control select {
+  color: var(--reader-text);
+}
+.masthead :focus-visible {
+  outline-color: #fcfaf5;
+}
+main {
+  width: min(100%, 66rem);
+  margin: auto;
+  padding: clamp(1rem, 4vw, 3rem) 1rem;
+  overflow-wrap: anywhere;
+}
+h1,
+h2 {
+  font-family: Georgia, serif;
+  line-height: 1.2;
+}
+h1 {
+  font-size: clamp(2rem, 5vw, 3.5rem);
+  margin: 0 0 0.4rem;
+  letter-spacing: -0.025em;
+}
+h2 {
+  font-size: 1.4rem;
+  margin: 0 0 1rem;
+}
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+  border-radius: 0.35rem;
+  min-height: 2.75rem;
+  max-width: 100%;
+}
+button {
+  background: var(--reader-accent);
+  color: var(--reader-action-text);
+  border: 1px solid var(--reader-accent);
+  padding: 0.6rem 1rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+button:disabled,
+input:disabled,
+select:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+input,
+select {
+  border: 1px solid var(--reader-control-border);
+  background: var(--reader-surface);
+  padding: 0.5rem;
+}
+:focus-visible {
+  outline: 3px solid var(--reader-accent);
+  outline-offset: 3px;
+}
+[hidden] {
+  display: none !important;
+}
+output {
+  display: block;
+  color: var(--reader-muted);
+  font-size: 0.94rem;
+}
+#session-status {
+  margin-bottom: 1rem;
+}
+#session-login,
+.storage-panel,
+.confirmed-panel,
+.library-picker {
+  border: 1px solid var(--reader-border);
+  border-radius: 0.6rem;
+  background: var(--reader-surface);
+  padding: clamp(1rem, 3vw, 1.5rem);
+  margin-block: 1rem;
+}
+#session-login,
+.storage-panel {
+  max-width: 29rem;
+}
+#session-login label,
+#session-login input {
+  display: block;
+  width: 100%;
+}
+#session-login input {
+  margin-block: 0.25rem 1rem;
+}
+#storage-status,
+#download-status,
+#replica-status {
+  margin-block: 0.5rem;
+}
+.library-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.5rem 1rem;
+}
+.library-picker label {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+.library-picker select {
+  width: 100%;
+}
+.library-picker output {
+  flex-basis: 100%;
+  margin: 0;
+}
+pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* The distributable reader shares article layout with the proof shell. */
+@media screen {
+  :root #offline-articles:not(:empty) {
+    color: var(--article-text);
+    background: var(--article-surface);
+    border-color: var(--reader-border);
+  }
+  :root #offline-articles button {
+    color: var(--reader-accent);
+  }
+  :root #offline-articles button:hover {
+    background: var(--article-hover);
+  }
+  :root #offline-articles :is(.article-size, .article-save, .article-print) {
+    border-color: var(--reader-accent);
+  }
+  :root #offline-articles .article-size[aria-pressed="true"] {
+    color: var(--article-active-text);
+    background: var(--reader-accent);
+  }
+  :root #offline-articles :focus-visible {
+    outline-color: var(--reader-accent);
+  }
+  :root #offline-articles li button {
+    border-color: var(--reader-border);
+  }
+  :root #offline-articles strong {
+    color: var(--article-text);
+  }
+  :root #offline-articles :is(span, small) {
+    color: var(--reader-muted);
+  }
+}
+@media print {
+  :root {
+    color-scheme: light;
+    color: black;
+    background: white;
+  }
+  main {
+    width: auto;
+    margin: 0;
+    padding: 0;
+  }
+}

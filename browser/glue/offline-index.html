@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>Openpaper</title>
+    <link rel="stylesheet" href="./reader.css" />
+  </head>
+  <body>
+    <header class="masthead">
+      <p>Openpaper</p>
+      <label class="appearance-control"
+        >Appearance
+        <select id="appearance" disabled>
+          <option value="system">System</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </label>
+    </header>
+    <main>
+      <h1>Your library</h1>
+      <output id="session-status" aria-live="polite"
+        >Opening your library…</output
+      >
+      <form id="session-login" method="post">
+        <h2>Sign in to your library</h2>
+        <label
+          >Username
+          <input name="username" disabled autocomplete="username" required
+        /></label>
+        <label
+          >Password
+          <input
+            name="password"
+            disabled
+            type="password"
+            autocomplete="current-password"
+            required
+        /></label>
+        <button disabled>Sign in</button>
+      </form>
+      <button id="session-logout" hidden>Sign out</button>
+      <section id="session-library" aria-label="Saved library"></section>
+      <section class="storage-panel" aria-labelledby="storage-heading">
+        <h2 id="storage-heading">Offline storage</h2>
+        <output id="storage-status" aria-live="polite"
+          >Browser eviction or data removal can delete local-only work.</output
+        >
+        <button id="keep-storage">Keep offline data</button>
+      </section>
+      <template id="library-controls">
+        <div class="library-picker">
+          <label
+            >Saved account and library
+            <select id="saved-account" disabled>
+              <option value="">Choose a saved account</option>
+            </select></label
+          >
+          <button id="download-articles" disabled>Download articles</button>
+          <output id="download-status" aria-live="polite"></output>
+        </div>
+        <section id="offline-articles" aria-label="Offline articles"></section>
+        <div class="confirmed-panel">
+          <h2>Confirmed library items</h2>
+          <pre id="replica-items" aria-label="First 256 confirmed items"></pre>
+          <button id="replica-create" disabled>Create folder</button>
+          <output id="replica-status" aria-live="polite"></output>
+        </div>
+      </template>
+    </main>
+    <script type="module" src="./offline.js"></script>
+  </body>
+</html>
