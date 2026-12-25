@@ -345,8 +345,8 @@ export async function run(engine, expect) {
       originalVersion;
     const scope = origin + "/reader/";
     const timeline = [];
-    await watchUpgrade(page, scope);
-    timeline.push({ event: "before update", state: await upgradeState(page, scope) });
+    const watch = await watchUpgrade(page, scope);
+    timeline.push({ event: "before update", watch, state: await upgradeState(page, scope) });
     upgraded = true;
     await waitForWaitingShell({ page, context, scope, timeline, workerRequests, expectedCaches: [
       prefix + originalVersion, siblingCache, prefix + version,

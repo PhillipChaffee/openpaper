@@ -19,8 +19,27 @@ self.addEventListener("message", event => {
 });
 `;
 
-export async function watchUpgrade(page, scope) {
-  await page.evaluate(async (scope) => {
+const diagnosticBudgetMs = 2000;
+
+async function observeDiagnostic(observe, timeout = diagnosticBudgetMs) {
+  let timer;
+  try {
+    return await Promise.race([
+      Promise.resolve().then(observe),
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve({ unavailable: "Diagnostic observation timed out" }), timeout);
+      }),
+    ]);
+  } catch (error) {
+    try { return { unavailable: String(error) }; }
+    catch { return { unavailable: "Diagnostic observation failed" }; }
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function watchUpgrade(page, scope, timeout) {
+  return observeDiagnostic(() => page.evaluate(async (scope) => {
     const registration = await navigator.serviceWorker.ready;
     if (registration.scope !== scope) throw Error("Unexpected reader scope: " + registration.scope);
     const events = [];
@@ -42,11 +61,12 @@ export async function watchUpgrade(page, scope) {
     });
     navigator.serviceWorker.addEventListener("controllerchange", () =>
       record("controllerchange", navigator.serviceWorker.controller));
-  }, scope);
+    return { scope: registration.scope, events };
+  }, scope), timeout);
 }
 
-export async function upgradeState(page, scope, probe = false) {
-  return page.evaluate(async ({ scope, probe }) => {
+export async function upgradeState(page, scope, probe = false, timeout) {
+  return observeDiagnostic(() => page.evaluate(async ({ scope, probe }) => {
     const describe = (worker) => worker ? { script: worker.scriptURL, state: worker.state } : null;
     const request = async (worker) => {
       if (!worker) return null;
@@ -84,27 +104,35 @@ export async function upgradeState(page, scope, probe = false) {
       registrations, ready, caches: await caches.keys(),
       events: window.fixtureUpgradeEvents ?? [],
     };
-  }, { scope, probe });
+  }, { scope, probe }), timeout);
 }
 
-async function upgradeFailure(message, error, { page, context, scope, expectedCaches, timeline, workerRequests }) {
-  const state = await upgradeState(page, scope, true).catch((failure) => ({ unavailable: String(failure) }));
-  const pages = context.pages().map((client) => ({ url: client.url(), frames: client.frames().map((frame) => frame.url()) }));
-  return new Error(message + " " + JSON.stringify({ scope, expectedCaches, pages, state, timeline, workerRequests }), { cause: error });
+async function upgradeFailure(message, error, { page, context, scope, expectedCaches, timeline, workerRequests, diagnosticTimeout }) {
+  const [state, pages] = await Promise.all([
+    upgradeState(page, scope, true, diagnosticTimeout),
+    observeDiagnostic(async () => Promise.all((await context.pages()).map(async (client) => ({
+      url: await client.url(),
+      frames: await Promise.all((await client.frames()).map((frame) => frame.url())),
+    }))), diagnosticTimeout),
+  ]);
+  let details;
+  try { details = JSON.stringify({ scope, expectedCaches, pages, state, timeline, workerRequests }); }
+  catch { details = "Diagnostic state could not be serialized."; }
+  return new Error(message + " " + details, { cause: error });
 }
 
 export async function waitForWaitingShell(options) {
-  const { page, scope, timeline } = options;
+  const { page, scope, timeline, diagnosticTimeout } = options;
   try {
     await page.evaluate(async () => {
       const registration = await navigator.serviceWorker.ready;
       await registration.update();
     });
     await page.waitForFunction(async () => Boolean((await navigator.serviceWorker.ready).waiting));
-    timeline.push({ event: "waiting worker observed", state: await upgradeState(page, scope) });
   } catch (error) {
     throw await upgradeFailure("Reader shell did not reach its waiting worker.", error, options);
   }
+  timeline.push({ event: "waiting worker observed", state: await upgradeState(page, scope, false, diagnosticTimeout) });
 }
 
 export async function waitForRetiredShell(options) {
