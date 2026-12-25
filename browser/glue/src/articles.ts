@@ -73,6 +73,9 @@ async function openArticle(
   save.className = "article-save";
   save.hidden = true;
   const print = printControl();
+  const indicator = label("p", "");
+  indicator.className = "article-progress";
+  indicator.hidden = true;
   const body = label("div", "");
   body.className = "article-text";
   body.hidden = true;
@@ -84,7 +87,7 @@ async function openArticle(
   };
   panel.replaceChildren(back, heading);
   if (article.summary.url) panel.append(label("small", article.summary.url));
-  panel.append(status, size, save, print, body);
+  panel.append(status, size, save, print, indicator, body);
   heading.focus();
   const result = await article.read().catch(() => undefined);
   if (!status.isConnected) return;
@@ -99,9 +102,10 @@ async function openArticle(
   body.setAttribute("role", "region");
   body.setAttribute("aria-label", "Article text");
   size.hidden = false;
+  indicator.hidden = false;
   bindArticleExport(save, status, result.portable);
   bindArticlePrint(print, status);
-  close = bindReadingPosition(body, result.key, size);
+  close = bindReadingPosition(body, result.key, { button: size, indicator });
 }
 
 /**
