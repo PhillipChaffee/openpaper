@@ -21,6 +21,7 @@ umask 077
 data="$HOME/openpaper-data"
 mkdir -m 700 "$data" &&
   export OPENPAPER_DATABASE="$data/service.db" &&
+  export OPENPAPER_MODE=single &&
   cargo run --locked -p openpaper-server
 ```
 
@@ -73,9 +74,77 @@ with open(sys.argv[1], "xb") as output:
 Expect `HTTP 200`. The response JSON contains `recovery_code`. Save it in a
 protected offline location and remove the temporary response file once you
 have verified the saved code. The service does not send email. Keep your
-password and recovery code safe. If registration fails before completing, the
-script may leave an empty response file. Check the result before retrying.
+password and recovery code safe. If the registration request disconnects or the
+response cannot be saved, the service may already have created your account.
+Use the sign-in check below before retrying. A successful sign-in means that
+registration committed. If it did, a missing one-time recovery code cannot be
+retrieved by repeating registration. Keep your password safe. If sign-in fails,
+check the credentials and service status before retrying registration with a
+new response filename.
 See [service identity and ownership](decisions/service-auth.md) for details.
+
+## Verify account identity
+
+Save this helper in your private data directory. It prompts for credentials,
+uses an authenticated session to read the server, account and library IDs, then
+signs out. The password, session cookie and CSRF token stay in memory. The
+helper prints a status message and can save an identity reference for recovery
+checks. Adjust `base` if you changed the local port.
+
+```sh
+umask 077
+cat > "$data/verify-identity.py" <<'PY'
+import getpass
+import json
+from pathlib import Path
+import sys
+import urllib.error
+import urllib.request
+
+base = "http://127.0.0.1:8742/v1/"
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+credentials = json.dumps({
+    "username": input("Username: "),
+    "password": getpass.getpass("Password: "),
+}).encode()
+try:
+    login = urllib.request.Request(base + "login", data=credentials,
+                                   headers={"Content-Type": "application/json"})
+    with opener.open(login, timeout=10) as response:
+        cookie = response.headers["Set-Cookie"].split(";", 1)[0]
+        csrf = json.load(response)["csrf"]
+    try:
+        session = urllib.request.Request(base + "session", headers={"Cookie": cookie})
+        with opener.open(session, timeout=10) as response:
+            info = json.load(response)
+        identity = {key: info[key] for key in ("server", "account", "library")}
+    finally:
+        logout = urllib.request.Request(base + "logout", data=b"{}", headers={
+            "Cookie": cookie, "X-CSRF-Token": csrf,
+            "Content-Type": "application/json",
+        })
+        with opener.open(logout, timeout=10):
+            pass
+except urllib.error.HTTPError as error:
+    sys.exit(f"Account check failed (HTTP {error.code}).")
+
+mode = sys.argv[1]
+if mode == "record":
+    with Path(sys.argv[2]).open("x") as output:
+        json.dump(identity, output)
+    print("Authenticated identity recorded.")
+elif mode == "compare":
+    with Path(sys.argv[2]).open() as saved:
+        if json.load(saved) != identity:
+            sys.exit("Identity differs from the recorded account.")
+    print("Authenticated server, account and library match.")
+elif mode == "check":
+    print("Authenticated account verified.")
+else:
+    sys.exit("Choose check, record or compare.")
+PY
+python3 "$data/verify-identity.py" check
+```
 
 ## Stop and reopen
 
@@ -86,12 +155,12 @@ path before launching.
 ```sh
 umask 077
 export OPENPAPER_DATABASE="$HOME/openpaper-data/service.db"
+export OPENPAPER_MODE=single
 cargo run --locked -p openpaper-server
 ```
 
 The account and library persist in this file across process restarts. Repeat
-the capabilities status check. If you later sign in through your reader, use
-your existing account credentials.
+the authenticated account check above using your existing credentials.
 
 ## Back up and restore your server data
 
@@ -101,15 +170,29 @@ consistent snapshot. Copying the database file alone can omit those changes.
 See [SQLite backup documentation](https://www.sqlite.org/backup.html) and
 [WAL documentation](https://www.sqlite.org/wal.html).
 
-Stop the API with Ctrl+C and make the backup from its server terminal with
-`OPENPAPER_DATABASE` still set. Create a fresh directory for each backup.
+Before stopping the API, run the helper in the second terminal to capture
+an authenticated identity reference in your chosen private data directory.
+Use a new filename for each backup and keep the reference with that backup.
 
 ```sh
 umask 077
+python3 "$data/verify-identity.py" record "$data/pre-backup-identity.json"
+```
+
+Expect `Authenticated identity recorded.` Stop the API with Ctrl+C and make
+the backup from its server terminal with `OPENPAPER_DATABASE` still set. Set
+`data` to your original private directory if needed. Create a fresh directory
+for each backup.
+
+```sh
+umask 077
+data="$HOME/openpaper-data"
 test -s "$OPENPAPER_DATABASE" &&
   backup_dir=$(mktemp -d "$HOME/openpaper-backup.XXXXXXXX") &&
   (cd "$backup_dir" && sqlite3 "$OPENPAPER_DATABASE" '.backup service.db') &&
-  sqlite3 "$backup_dir/service.db" 'PRAGMA integrity_check;'
+  sqlite3 "$backup_dir/service.db" 'PRAGMA integrity_check;' &&
+  cp "$data/pre-backup-identity.json" "$backup_dir/identity.json" &&
+  cp "$data/verify-identity.py" "$backup_dir/verify-identity.py"
 ```
 
 The backup command must succeed and the integrity check must return `ok`.
@@ -134,11 +217,21 @@ against the recovered database. Keep the restored path for subsequent starts.
 
 ```sh
 export OPENPAPER_DATABASE="$restored/service.db"
+export OPENPAPER_MODE=single
 cargo run --locked -p openpaper-server
 ```
 
-Your restored account and library state reflect the time of that backup.
-Keep the prior data directory until you have verified the recovered state.
+In the second terminal, set `backup_dir` to the absolute path of the selected
+backup. Sign in with your original account credentials and compare the restored
+identity against the reference in the backup.
+
+```sh
+python3 "$backup_dir/verify-identity.py" compare "$backup_dir/identity.json"
+```
+
+Expect `Authenticated server, account and library match.` Your restored account
+and library state reflect the time of that backup. Keep the prior data
+directory until you have verified the recovered state.
 
 ## Package the browser reader
 
