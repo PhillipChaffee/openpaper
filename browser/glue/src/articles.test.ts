@@ -1,90 +1,20 @@
-import { afterEach, expect, it, vi } from "vitest";
-import { showArticles } from "./articles";
-import type { Binding } from "./confirmed";
-const { list, read, search, titleOrder } = vi.hoisted(() => ({
-  list: vi.fn(),
-  read: vi.fn(),
-  search: vi.fn(),
-  titleOrder: vi.fn(),
-}));
-const { position, close } = vi.hoisted(() => ({
-  position: vi.fn(),
-  close: vi.fn(),
-}));
-vi.mock("./reading-position", () => ({
-  positionKey: vi.fn(() => Promise.resolve("position-key")),
-  bindReadingPosition: position,
-}));
-vi.mock("./resources", () => ({
-  listResourceSummaries: list,
-  titleOrder,
-  readResources: read,
-}));
-vi.mock("./article-search-client", () => ({ searchInWorker: search }));
-const db = {} as IDBDatabase;
-const binding = { local: "selected" } as Binding;
-const title = "雪 😀 e\u0301";
-const savedBody = "Saved body";
-const first = { id: "first", title, url: "https://example.invalid/雪" };
-const second = { id: "second", title, url: null };
-const untitled = { id: "third", title: null, url: null };
-
-class Control {
-  children: Control[] = [];
-  textContent = "";
-  value = "";
-  onchange: () => void = () => {};
-  onsubmit: (event: { preventDefault: () => void }) => Promise<void> | void =
-    () => {};
-  hidden = false;
-  tabIndex = -1;
-  focus = vi.fn();
-  contains = vi.fn(
-    (node: Control): boolean =>
-      node === this || this.children.some((child) => child.contains(node)),
-  );
-  parent?: Control;
-  onclick: () => Promise<void> | void = () => {};
-  constructor(public tag: string) {}
-  get isConnected(): boolean {
-    return this.tag === "root" || !!this.parent?.isConnected;
-  }
-  setAttribute = vi.fn();
-  append(...nodes: Control[]) {
-    for (const node of nodes) node.parent = this;
-    this.children.push(...nodes);
-  }
-  replaceChildren(...nodes: Control[]) {
-    for (const node of this.children) delete node.parent;
-    this.children = [];
-    this.append(...nodes);
-  }
-  find(tag: string): Control[] {
-    return [
-      ...(this.tag === tag ? [this] : []),
-      ...this.children.flatMap((c) => c.find(tag)),
-    ];
-  }
-  at(tag: string, index = 0) {
-    const node = this.find(tag)[index];
-    if (!node) throw Error("Missing " + tag);
-    return node;
-  }
-}
-const setup = () => {
-  position.mockReturnValue(close);
-  vi.stubGlobal("document", {
-    createElement: (tag: string) => new Control(tag),
-  });
-  vi.stubGlobal("HTMLElement", Control);
-  const root = new Control("root");
-  const show = () => showArticles(root as unknown as HTMLElement, db, binding);
-  return { root, show };
-};
-afterEach(() => {
-  vi.unstubAllGlobals();
-  vi.clearAllMocks();
-});
+import { expect, it } from "vitest";
+import {
+  binding,
+  close,
+  type Control,
+  db,
+  first,
+  list,
+  position,
+  read,
+  savedBody,
+  search,
+  second,
+  setup,
+  title,
+  untitled,
+} from "./articles-fixture";
 
 it("opens duplicate titles by ID, keeps text literal and returns focus to the clicked row", async () => {
   const { root, show } = setup();
@@ -317,47 +247,4 @@ it("filters IDs, clears invalid searches and fences obsolete results", async () 
   root.replaceChildren();
   await stale;
   expect(root.children).toEqual([]);
-});
-
-it("orders existing rows, counts the library, and places new search summaries in the active order", async () => {
-  const { root, show } = setup();
-  list.mockResolvedValueOnce([first, second, untitled]);
-  const refresh = await show();
-  const original = root.find("li");
-  const select = root.at("select");
-  const count = root.at("p", 2);
-  expect(count.textContent).toBe("3 confirmed articles.");
-  const focused = root.at("li").at("button");
-  Object.assign(document, { activeElement: focused });
-  select.value = "recent";
-  select.onchange();
-  expect(root.find("li")).toEqual([...original].reverse());
-  expect(focused.focus).toHaveBeenCalledOnce();
-  select.value = "title";
-  titleOrder.mockReturnValueOnce(Uint32Array.of(0, 1, 2));
-  select.onchange();
-  expect(root.find("li")).toEqual(original);
-  const added = { id: "added", title: "Alpha", url: null };
-  titleOrder.mockReturnValue(Uint32Array.of(3, 0, 1, 2));
-  const form = root.at("form");
-  root.at("input").value = "alpha";
-  search.mockResolvedValueOnce({
-    summaries: [first, second, untitled, added],
-    matches: [added.id],
-  });
-  await form.onsubmit({ preventDefault: vi.fn() });
-  expect(root.find("li").slice(1)).toEqual(original);
-  expect(root.at("li").at("strong").textContent).toBe("Alpha");
-  expect(original.every((row) => row.hidden)).toBe(true);
-  expect(count.textContent).toBe("4 confirmed articles.");
-  expect(root.at("p").textContent).toBe("1 matching article.");
-  search.mockResolvedValueOnce({
-    summaries: [first, second, untitled, added],
-    matches: [added.id],
-  });
-  await refresh();
-  expect(root.find("li").slice(1)).toEqual(original);
-  select.value = "recorded";
-  select.onchange();
-  expect(root.find("li").slice(0, 3)).toEqual(original);
 });

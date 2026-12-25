@@ -1,0 +1,105 @@
+import { afterEach, vi } from "vitest";
+import { showArticles } from "./articles";
+import type { Binding } from "./confirmed";
+const { list, read, search, titleOrder } = vi.hoisted(() => ({
+  list: vi.fn(),
+  read: vi.fn(),
+  search: vi.fn(),
+  titleOrder: vi.fn(),
+}));
+const { position, close } = vi.hoisted(() => ({
+  position: vi.fn(),
+  close: vi.fn(),
+}));
+vi.mock("./reading-position", () => ({
+  positionKey: vi.fn(() => Promise.resolve("position-key")),
+  bindReadingPosition: position,
+}));
+vi.mock("./resources", () => ({
+  listResourceSummaries: list,
+  titleOrder,
+  readResources: read,
+}));
+vi.mock("./article-search-client", () => ({ searchInWorker: search }));
+const db = {} as IDBDatabase;
+const binding = { local: "selected" } as Binding;
+const title = "雪 😀 e\u0301";
+const savedBody = "Saved body";
+const first = { id: "first", title, url: "https://example.invalid/雪" };
+const second = { id: "second", title, url: null };
+const untitled = { id: "third", title: null, url: null };
+
+class Control {
+  children: Control[] = [];
+  textContent = "";
+  value = "";
+  onchange: () => void = () => {};
+  onsubmit: (event: { preventDefault: () => void }) => Promise<void> | void =
+    () => {};
+  hidden = false;
+  tabIndex = -1;
+  focus = vi.fn();
+  contains = vi.fn(
+    (node: Control): boolean =>
+      node === this || this.children.some((child) => child.contains(node)),
+  );
+  parent?: Control;
+  onclick: () => Promise<void> | void = () => {};
+  constructor(public tag: string) {}
+  get isConnected(): boolean {
+    return this.tag === "root" || !!this.parent?.isConnected;
+  }
+  setAttribute = vi.fn();
+  append(...nodes: Control[]) {
+    for (const node of nodes) node.parent = this;
+    this.children.push(...nodes);
+  }
+  replaceChildren(...nodes: Control[]) {
+    for (const node of this.children) delete node.parent;
+    this.children = [];
+    this.append(...nodes);
+  }
+  find(tag: string): Control[] {
+    return [
+      ...(this.tag === tag ? [this] : []),
+      ...this.children.flatMap((c) => c.find(tag)),
+    ];
+  }
+  at(tag: string, index = 0) {
+    const node = this.find(tag)[index];
+    if (!node) throw Error("Missing " + tag);
+    return node;
+  }
+}
+const setup = () => {
+  position.mockReturnValue(close);
+  vi.stubGlobal("document", {
+    createElement: (tag: string) => new Control(tag),
+  });
+  vi.stubGlobal("HTMLElement", Control);
+  const root = new Control("root");
+  const show = () => showArticles(root as unknown as HTMLElement, db, binding);
+  return { root, show };
+};
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+});
+
+export {
+  binding,
+  close,
+  Control,
+  db,
+  first,
+  list,
+  position,
+  read,
+  savedBody,
+  search,
+  second,
+  setup,
+  title,
+  titleOrder,
+  untitled,
+};

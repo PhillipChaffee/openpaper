@@ -1,4 +1,5 @@
-import { listResourceSummaries, readResources, titleOrder } from "./resources";
+import { listResourceSummaries, readResources } from "./resources";
+import { articleLibraryRows } from "./article-library";
 import { searchInWorker } from "./article-search-client";
 import type { Binding } from "./confirmed";
 import { bindReadingPosition, positionKey } from "./reading-position";
@@ -258,53 +259,6 @@ function searchNotice(matches?: string[]) {
 }
 
 /**
- * Provide a native keyboard-accessible choice scoped to the selected library.
- * @returns Labeled ordering selector.
- */
-function orderControl() {
-  const caption = label("label", "Order articles");
-  caption.className = "article-order";
-  const select = document.createElement("select");
-  for (const [value, text] of [
-    ["recorded", "Recorded order"],
-    ["recent", "Most recently confirmed first"],
-    ["title", "Title A–Z"],
-  ] as const) {
-    const option = label("option", text);
-    option.value = value;
-    select.append(option);
-  }
-  caption.append(select);
-  return { caption, select };
-}
-
-/**
- * Move existing elements as needed and preserve focus on any moved control.
- * @param rows - Original list element.
- * @param entries - Rows and titles in feed order.
- * @param order - Selected display order.
- */
-function orderRows(
-  rows: HTMLElement,
-  entries: { row: HTMLElement; title: string | null }[],
-  order: string,
-) {
-  let ordered = entries.map(({ row }) => row);
-  if (order === "recent") ordered.reverse();
-  if (order === "title") {
-    const indices = titleOrder(entries.map(({ title }) => title));
-    ordered = Array.from(indices, (index) => ordered[index]).filter(
-      (row) => row !== undefined,
-    );
-  }
-  const focused = document.activeElement;
-  if (ordered.every((row, index) => rows.children[index] === row)) return;
-  rows.replaceChildren(...ordered);
-  if (focused && focused instanceof HTMLElement && rows.contains(focused))
-    focused.focus();
-}
-
-/**
  * Render the selected replica in its own subtree so discarded reads cannot
  * change the next account or restore a signed-out view.
  * @param host - Library region cleared on account changes.
@@ -320,17 +274,8 @@ export async function showArticles(
   const panel = document.createElement("div");
   const list = document.createElement("div");
   const heading = label("h2", "Offline articles");
-  const status = label("p", "Loading articles…");
-  status.setAttribute("role", "status");
-  const rows = document.createElement("ol");
-  const displayed = new Map<string, HTMLElement>();
   const controls = searchControls();
-  const order = orderControl();
-  const count = label("p", "");
-  count.setAttribute("role", "status");
-  const entries: { row: HTMLElement; title: string | null }[] = [];
-  const reorder = () => orderRows(rows, entries, order.select.value);
-  order.select.onchange = reorder;
+  const { displayed, status, elements, append, update } = articleLibraryRows();
   const reconcile = (summaries: Summary[], hideNew: boolean) => {
     const previous = displayed.size;
     for (const [index, summary] of summaries.entries()) {
@@ -351,31 +296,16 @@ export async function showArticles(
         },
       });
       row.hidden = hideNew;
-      rows.append(row);
-      displayed.set(summary.id, row);
-      entries.push({ row, title: summary.title });
+      append(summary, row);
     }
-    if (previous !== displayed.size || !count.textContent)
-      count.textContent = `${String(displayed.size)} confirmed ${displayed.size === 1 ? "article" : "articles"}.`;
-    if (previous !== displayed.size) reorder();
-    status.textContent = displayed.size
-      ? ""
-      : "No offline articles in this library.";
+    update(previous);
   };
   const filter = articleSearch(
     { panel, displayed, controls, reconcile },
     (query, signal) =>
       searchInWorker({ database: db.name, binding, query }, panel, signal),
   );
-  list.append(
-    heading,
-    controls.form,
-    controls.notice,
-    status,
-    order.caption,
-    count,
-    rows,
-  );
+  list.append(heading, controls.form, controls.notice, ...elements);
   panel.append(list);
   host.replaceChildren(panel);
   const refresh = async () => {
