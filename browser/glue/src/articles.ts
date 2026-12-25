@@ -1,4 +1,8 @@
-import { listResourceSummaries, readResources } from "./resources";
+import {
+  displayTitle,
+  listResourceSummaries,
+  readResources,
+} from "./resources";
 import { articleLibraryRows } from "./article-library";
 import { searchInWorker } from "./article-search-client";
 import type { Binding } from "./confirmed";
@@ -43,10 +47,7 @@ async function openArticle(
 ) {
   const back = label("button", "← Back to articles");
   back.type = "button";
-  const heading = label(
-    "h2",
-    article.summary.title?.trim() ? article.summary.title : "Untitled article",
-  );
+  const heading = label("h2", displayTitle(article.summary.title));
   heading.tabIndex = -1;
   const status = label("div", "Opening article…");
   status.setAttribute("role", "status");
@@ -113,7 +114,7 @@ function articleRow(
   button.type = "button";
   button.append(
     label("span", String(index + 1).padStart(ordinalDigits, "0")),
-    label("strong", summary.title?.trim() ? summary.title : "Untitled article"),
+    label("strong", displayTitle(summary.title)),
   );
   if (summary.url) button.append(label("small", summary.url));
   button.onclick = () => {

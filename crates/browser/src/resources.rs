@@ -29,10 +29,24 @@ pub struct ResourceSummary {
     pub url: Option<String>,
 }
 
+fn trim_title(title: &str) -> &str {
+    title.trim_matches(|character: char| character.is_whitespace() || character == '\u{feff}')
+}
+
+/// Determine whether a captured title contains displayable title content.
+///
+/// Unicode whitespace and the byte order mark are ignored at both ends.
+#[wasm_bindgen]
+#[must_use]
+pub fn article_title_present(title: &str) -> bool {
+    !trim_title(title).is_empty()
+}
+
 /// Return confirmed-title indices in ascending Unicode scalar order.
 ///
-/// Compares trimmed, lowercased and canonically normalized titles. Blank titles sort last;
-/// equal keys keep their original confirmed feed order.
+/// Uses the same trimming policy as [`article_title_present`], then lowercases
+/// and canonically normalizes titles to NFC. Blank titles sort last and equal
+/// keys keep their original confirmed feed order.
 #[wasm_bindgen]
 #[must_use]
 pub fn article_title_order(titles: Vec<String>) -> Vec<u32> {
@@ -40,8 +54,7 @@ pub fn article_title_order(titles: Vec<String>) -> Vec<u32> {
         .into_iter()
         .zip(0..)
         .map(|(title, ordinal)| {
-            let key: String = title
-                .trim()
+            let key: String = trim_title(&title)
                 .chars()
                 .flat_map(char::to_lowercase)
                 .nfc()

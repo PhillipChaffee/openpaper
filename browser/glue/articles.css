@@ -128,3 +128,7 @@
   color: inherit;
   font: inherit;
 }
+#offline-articles .article-order-note {
+  display: block;
+  margin-top: 0.25rem;
+}

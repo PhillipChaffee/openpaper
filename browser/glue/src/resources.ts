@@ -2,6 +2,7 @@
 
 import {
   article_title_order,
+  article_title_present,
   prepare_resources,
   resource_poll,
   restore_resources,
@@ -169,6 +170,17 @@ export async function listResourceSummaries(
  */
 export function titleOrder(titles: (string | null)[]) {
   return article_title_order(titles.map((title) => title ?? ""));
+}
+
+/**
+ * Use the domain's title-presence policy while keeping captured display text literal.
+ * @param title - Original nullable title from the confirmed article.
+ * @returns Captured title or the untitled display label.
+ */
+export function displayTitle(title: string | null) {
+  return title !== null && article_title_present(title)
+    ? title
+    : "Untitled article";
 }
 
 /**

@@ -18,6 +18,7 @@ vi.mock("./reading-position", () => ({
 vi.mock("./resources", () => ({
   listResourceSummaries: list,
   titleOrder,
+  displayTitle: (title: string | null) => title ?? "Untitled article",
   readResources: read,
 }));
 vi.mock("./article-search-client", () => ({ searchInWorker: search }));

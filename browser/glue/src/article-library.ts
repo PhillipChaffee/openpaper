@@ -60,6 +60,9 @@ export function articleLibraryRows() {
   const rows = document.createElement("ol");
   const displayed = new Map<string, HTMLElement>();
   const order = orderControl();
+  const note = document.createElement("small");
+  note.className = "article-order-note";
+  note.textContent = "Row numbers show recorded order.";
   const count = document.createElement("p");
   count.setAttribute("role", "status");
   const entries: { row: HTMLElement; title: string | null }[] = [];
@@ -86,7 +89,7 @@ export function articleLibraryRows() {
   return {
     displayed,
     status,
-    elements: [status, order.caption, count, rows],
+    elements: [status, order.caption, note, count, rows],
     append,
     update,
   };

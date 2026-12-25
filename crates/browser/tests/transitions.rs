@@ -1,6 +1,7 @@
 //! Native and browser fixtures for the durable store boundary.
 use openpaper_browser::{
-    CapturePlan, article_title_order, confirmed_items, prepare_edit, prepare_page, valid_replica,
+    CapturePlan, article_title_order, article_title_present, confirmed_items, prepare_edit,
+    prepare_page, valid_replica,
 };
 use serde_json::{Value, json};
 use std::error::Error;
@@ -362,4 +363,25 @@ fn article_titles_follow_scalar_order_with_stable_normalized_ties() {
         [3, 5, 0, 2, 4, 7, 1, 6]
     );
     assert!(article_title_order(Vec::new()).is_empty());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn title_presence_and_order_share_unicode_whitespace_and_bom() {
+    let titles = [
+        "zebra",
+        "\u{feff}",
+        "\u{85}",
+        "\u{85} Alpha \u{feff}",
+        "\u{feff}ALPHA\u{85}",
+        " \u{feff}\u{85} ",
+    ];
+    assert_eq!(
+        titles.map(article_title_present),
+        [true, false, false, true, true, false]
+    );
+    assert_eq!(
+        article_title_order(titles.map(str::to_owned).to_vec()),
+        [3, 4, 0, 1, 2, 5]
+    );
 }

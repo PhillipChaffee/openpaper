@@ -555,7 +555,9 @@ export async function checkArticleDownload({
   await articles.getByRole("button", { name: /Back to articles/u }).click();
   await expect(order).toHaveValue("recorded");
   await order.selectOption("title");
-  const additions = ["zebra", null, " alpha ", "ALPHA", "  "];
+  const leadingBom = "\uFEFF alpha \u0085";
+  const leadingNel = "\u0085ALPHA\uFEFF";
+  const additions = ["zebra", null, leadingBom, leadingNel, "  ", "\uFEFF", "\u0085"];
   let previous = "complete";
   for (const [index, title] of additions.entries()) {
     const suffix = String(index + 110).padStart(12, "0");
@@ -590,26 +592,45 @@ export async function checkArticleDownload({
   releaseSort();
   sortPending = undefined;
   await expect(status).toHaveText("Available articles downloaded.");
-  await expect(articles).toContainText("7 confirmed articles.");
+  await expect(articles).toContainText("9 confirmed articles.");
+  await expect(articles).toContainText("Row numbers show recorded order.");
   await expect(row).toBeFocused();
   await expect(titles).toHaveText([
-    "alpha", "ALPHA", "Downloaded article handbook", "Downloaded article handbook", "zebra", "Untitled article", "Untitled article",
+    leadingBom, leadingNel, "Downloaded article handbook", "Downloaded article handbook", "zebra", "Untitled article", "Untitled article", "Untitled article", "Untitled article",
   ]);
+  await expect(results.locator("span")).toHaveText(["05", "06", "01", "02", "03", "04", "07", "08", "09"]);
   await expect(results.nth(2)).toContainText("example.invalid/first");
   await expect(results.nth(3)).toContainText("example.invalid/second");
   await expect(results.nth(5)).toContainText("000000000111");
   await expect(results.nth(6)).toContainText("000000000114");
+  await expect(results.nth(7)).toContainText("000000000115");
+  await expect(results.nth(8)).toContainText("000000000116");
+  for (const suffix of ["115", "116"]) {
+    const untitledRow = articles.getByRole("button", { name: new RegExp(`000000000${suffix}`, "u") });
+    await untitledRow.click();
+    await expect(articles.getByRole("heading", { name: "Untitled article" })).toBeVisible();
+    await articles.getByRole("button", { name: /Back to articles/u }).click();
+    await expect(untitledRow).toBeFocused();
+  }
+  for (const suffix of ["112", "113"]) {
+    const titledRow = articles.getByRole("button", { name: new RegExp(`000000000${suffix}`, "u") });
+    const captured = suffix === "112" ? leadingBom : leadingNel;
+    await titledRow.click();
+    await expect(articles.locator("h2")).toHaveText(captured);
+    await articles.getByRole("button", { name: /Back to articles/u }).click();
+    await expect(titledRow).toBeFocused();
+  }
   await submitSearch("fixture");
-  await expect(titles).toHaveText(["alpha", "ALPHA", "zebra", "Untitled article", "Untitled article"]);
-  await expect(articles).toContainText("7 confirmed articles.");
-  await expect(articles).toContainText("5 matching articles.");
+  await expect(titles).toHaveText([leadingBom, leadingNel, "zebra", "Untitled article", "Untitled article", "Untitled article", "Untitled article"]);
+  await expect(articles).toContainText("9 confirmed articles.");
+  await expect(articles).toContainText("7 matching articles.");
   await order.selectOption("recorded");
-  await expect(titles).toHaveText(["zebra", "Untitled article", "alpha", "ALPHA", "Untitled article"]);
+  await expect(titles).toHaveText(["zebra", "Untitled article", leadingBom, leadingNel, "Untitled article", "Untitled article", "Untitled article"]);
   await order.selectOption("recent");
-  await expect(titles).toHaveText(["Untitled article", "ALPHA", "alpha", "Untitled article", "zebra"]);
+  await expect(titles).toHaveText(["Untitled article", "Untitled article", "Untitled article", leadingNel, leadingBom, "Untitled article", "zebra"]);
   await articles.getByRole("button", { name: "Clear search" }).click();
-  await expect(results).toHaveCount(7);
-  await expect(results.first()).toContainText("000000000114");
+  await expect(results).toHaveCount(9);
+  await expect(results.first()).toContainText("000000000116");
   await expect(search).toBeFocused();
   await page.evaluate(() => localStorage.clear());
   await context.unrouteAll({ behavior: "wait" });
