@@ -55,7 +55,18 @@ it("opens duplicate titles by ID, keeps text literal and returns focus to the cl
 it("prints only a ready selected article in response to its connected control", async () => {
   const { root, show } = setup();
   const print = vi.fn();
-  vi.stubGlobal("window", { print });
+  const listeners: (() => void)[] = [];
+  const addEventListener = (_event: string, listener: () => void) => {
+    listeners.push(listener);
+  };
+  const removeEventListener = vi.fn();
+  const media = { matches: true, addEventListener, removeEventListener };
+  vi.stubGlobal("window", {
+    print,
+    matchMedia: () => media,
+    addEventListener,
+    removeEventListener,
+  });
   list.mockResolvedValueOnce([first]);
   await show();
   read.mockResolvedValueOnce({ text: savedBody });
@@ -69,7 +80,16 @@ it("prints only a ready selected article in response to its connected control", 
   expect(print).not.toHaveBeenCalled();
   await control.onclick();
   expect(print).toHaveBeenCalledOnce();
+  Object.assign(document, { activeElement: root, body: root });
+  listeners[0]?.();
+  expect(control.focus).not.toHaveBeenCalled();
+  media.matches = false;
+  listeners[1]?.();
+  expect(control.focus).toHaveBeenCalledOnce();
+  expect(removeEventListener).toHaveBeenCalledTimes(2);
   await root.at("button").onclick();
+  listeners[0]?.();
+  expect(control.focus).toHaveBeenCalledOnce();
   await control.onclick();
   expect(print).toHaveBeenCalledOnce();
 });

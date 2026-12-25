@@ -8,8 +8,18 @@ export async function watchArticlePrint(page) {
   });
 }
 
-export async function checkArticlePrint({ page, chromium, articles, body, text, expect }) {
+export async function checkArticlePrint({ page, chromium, articles, body, text, item, visibleAnchor, expect }) {
   const print = articles.getByRole("button", { name: "Print article", exact: true });
+  const anchor = () => page.evaluate((id) => {
+    const key = Object.keys(localStorage).find((name) =>
+      name.startsWith("openpaper:browser:position:1:") && name.includes(id),
+    );
+    return key ? Number(localStorage.getItem(key)) : 0;
+  }, item);
+  await body.evaluate((node) => { node.scrollTop = node.scrollHeight * 0.55; });
+  await expect.poll(anchor).toBeGreaterThan(100);
+  const savedAnchor = await anchor();
+  await expect.poll(() => visibleAnchor(body, savedAnchor)).toBe(true);
   assert.equal(await page.evaluate(() => window.articlePrintCalls), 0);
   await print.focus();
   await page.keyboard.press("Space");
@@ -67,5 +77,12 @@ export async function checkArticlePrint({ page, chromium, articles, body, text, 
   } finally {
     await page.emulateMedia({ media: "screen" });
   }
-  assert.deepEqual(await body.evaluate((node) => ({ height: node.clientHeight, scroll: node.scrollTop })), screen);
+  await expect.poll(() => body.evaluate((node) => node.clientHeight)).toBe(screen.height);
+  await expect.poll(() => visibleAnchor(body, savedAnchor)).toBe(true);
+  // Allow any deferred reading-position write from the screen transition to settle.
+  await page.waitForTimeout(350);
+  assert.equal(await anchor(), savedAnchor);
+  await expect(body).toHaveText(text);
+  await expect(print).toBeFocused();
+  console.log(`offline article print preserved scalar anchor ${savedAnchor}`);
 }

@@ -35,6 +35,24 @@ function label<K extends keyof HTMLElementTagNameMap>(tag: K, text: string) {
 }
 
 /**
+ * Recover keyboard focus when the print-only layout hides the invoking button.
+ * @param button - Control owning this print request and its current article.
+ */
+function printArticle(button: HTMLButtonElement) {
+  const media = window.matchMedia("print");
+  const restore = () => {
+    if (media.matches) return;
+    media.removeEventListener("change", restore);
+    window.removeEventListener("afterprint", restore);
+    if (button.isConnected && document.activeElement === document.body)
+      button.focus({ preventScroll: true });
+  };
+  media.addEventListener("change", restore);
+  window.addEventListener("afterprint", restore);
+  window.print();
+}
+
+/**
  * Keep printing unavailable until this article's confirmed body is shown.
  * @returns An initially hidden control that prints only its connected view.
  */
@@ -44,7 +62,7 @@ function printControl() {
   print.className = "article-print";
   print.hidden = true;
   print.onclick = () => {
-    if (!print.hidden && print.isConnected) window.print();
+    if (!print.hidden && print.isConnected) printArticle(print);
   };
   return print;
 }

@@ -376,7 +376,7 @@ export async function checkArticleDownload({
     text: secondText,
   });
   await expect(save).toBeFocused();
-  await checkArticlePrint({ page, chromium, articles, body, text: secondText, expect });
+  await checkArticlePrint({ page, chromium, articles, body, text: secondText, item: secondItem, visibleAnchor, expect });
   await expect(sizeControl).toHaveAttribute("aria-pressed", "true");
   await articles.getByRole("button", { name: /Back to articles/u }).click();
   await expect(secondRow).toBeFocused();
