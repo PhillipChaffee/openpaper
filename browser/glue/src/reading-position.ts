@@ -1,0 +1,189 @@
+import { confirmedScope, type Binding } from "./confirmed";
+
+const prefix = "openpaper:browser:position:1:";
+const saveDelay = 250;
+const hexRadix = 16;
+const hexDigits = 2;
+const halves = 2;
+
+/**
+ * Name a reading preference using the verified replica and exact plaintext revision.
+ * @param binding - Confirmed local and remote replica identity.
+ * @param item - Immutable article identity within that binding.
+ * @param text - Verified plaintext, hashed once and never written to preferences.
+ * @returns An isolated preference key, or undefined if hashing is unavailable.
+ */
+export async function positionKey(
+  binding: Binding,
+  item: string,
+  text: string,
+) {
+  try {
+    const digest = await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(text),
+    );
+    const revision = Array.from(new Uint8Array(digest), (byte) =>
+      byte.toString(hexRadix).padStart(hexDigits, "0"),
+    ).join("");
+    return (
+      prefix + JSON.stringify([...confirmedScope(binding), item, revision])
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Read a bounded Unicode scalar offset from the preference store.
+ * @param key - Isolated preference namespace.
+ * @param length - Scalar count in this exact revision.
+ * @returns Previous anchor or the beginning of the text.
+ */
+function remembered(key: string | undefined, length: number) {
+  if (!key) return 0;
+  try {
+    const value = localStorage.getItem(key);
+    const offset = Number(value);
+    if (
+      value === String(offset) &&
+      Number.isSafeInteger(offset) &&
+      offset >= 0 &&
+      offset < length
+    )
+      return offset;
+  } catch {
+    // The plaintext remains available when preferences are blocked.
+  }
+  return 0;
+}
+
+/**
+ * Map logical Unicode scalar indexes to the UTF-16 offsets used by DOM ranges.
+ * @param node - The single canonical plaintext text node.
+ * @returns Scalar count and reusable character geometry lookup.
+ */
+function textGeometry(node: Text) {
+  const offsets = new Uint32Array(node.length + 1);
+  let length = 0;
+  let units = 0;
+  for (const scalar of node.data) {
+    units += scalar.length;
+    offsets[length + 1] = units;
+    length++;
+  }
+  const range = document.createRange();
+  return {
+    length,
+    rect(index: number) {
+      range.setStart(node, offsets[index] ?? 0);
+      range.setEnd(node, offsets[index + 1] ?? 0);
+      return range.getBoundingClientRect();
+    },
+  };
+}
+
+/**
+ * Find the first scalar on the visible top line with logarithmic range queries.
+ * @param geometry - Cached logical character mapping for the revision.
+ * @param edge - The top edge of the scrolling viewport.
+ * @returns A logical scalar index, independent of repeated text and line widths.
+ */
+function firstVisible(geometry: ReturnType<typeof textGeometry>, edge: number) {
+  let low = 0;
+  let high = geometry.length - 1;
+  while (low < high) {
+    const middle = Math.floor((high + low) / halves);
+    if (geometry.rect(middle).bottom <= edge) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
+/**
+ * Track the scalar anchor across changes in scroll and line wrapping.
+ * @param body - Dedicated article viewport.
+ * @param node - Canonical text node in the viewport.
+ * @param key - Isolated preference namespace, if available.
+ * @returns Operations for recording, restoring and saving the visible position.
+ */
+function progress(body: HTMLElement, node: Text, key?: string) {
+  const geometry = textGeometry(node);
+  let anchor = remembered(key, geometry.length);
+  let saved = anchor;
+  let top = 0;
+  let width = 0;
+  let height = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const layoutChanged = () =>
+    body.clientWidth !== width || body.clientHeight !== height;
+  const edge = () => body.getBoundingClientRect().top + body.clientTop;
+  const persist = () => {
+    if (timer !== undefined) clearTimeout(timer);
+    timer = undefined;
+    if (!key || saved === anchor) return;
+    saved = anchor;
+    try {
+      localStorage.setItem(key, String(anchor));
+    } catch {
+      /* A blocked preference store cannot block reading. */
+    }
+  };
+  const restore = () => {
+    if (!body.isConnected) return;
+    if (anchor) body.scrollTop += geometry.rect(anchor).top - edge();
+    else body.scrollTop = 0;
+    top = body.scrollTop;
+    width = body.clientWidth;
+    height = body.clientHeight;
+  };
+  const checkpoint = () => {
+    if (!body.isConnected) return;
+    if (layoutChanged()) {
+      restore();
+      return;
+    }
+    if (top === body.scrollTop) return;
+    anchor = body.scrollTop === 0 ? 0 : firstVisible(geometry, edge());
+    top = body.scrollTop;
+    timer ??= setTimeout(persist, saveDelay);
+  };
+  const flush = () => {
+    checkpoint();
+    persist();
+  };
+  const resized = () => {
+    if (layoutChanged()) restore();
+  };
+  restore();
+  return { checkpoint, flush, resized };
+}
+
+/**
+ * Observe a single article until Back, page exit or its scope's DOM removal.
+ * @param body - Dedicated article scroll viewport containing one literal text node.
+ * @param key - Revision-specific preference key when available.
+ * @returns Cleanup that checkpoints before Back detaches the viewport.
+ */
+export function bindReadingPosition(body: HTMLElement, key?: string) {
+  if (!(body.firstChild instanceof Text)) return () => {};
+  const { checkpoint, flush, resized } = progress(body, body.firstChild, key);
+  const layout = new ResizeObserver(resized);
+  const removal = new MutationObserver(() => {
+    if (!body.isConnected) stop();
+  });
+  const stop = () => {
+    flush();
+    layout.disconnect();
+    removal.disconnect();
+    body.removeEventListener("scroll", checkpoint);
+    window.removeEventListener("pagehide", flush);
+    window.removeEventListener("resize", resized);
+  };
+  layout.observe(body);
+  removal.observe(document.body, { childList: true, subtree: true });
+  body.addEventListener("scroll", checkpoint);
+  window.addEventListener("pagehide", flush);
+  window.addEventListener("resize", resized);
+  return stop;
+}
