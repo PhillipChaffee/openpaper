@@ -42,6 +42,17 @@ pub fn article_title_present(title: &str) -> bool {
     !trim_title(title).is_empty()
 }
 
+/// Return the literal captured title or the shared untitled display label.
+#[wasm_bindgen]
+#[must_use]
+pub fn article_display_title(title: &str) -> String {
+    if article_title_present(title) {
+        title.into()
+    } else {
+        "Untitled article".into()
+    }
+}
+
 /// Return confirmed-title indices in ascending Unicode scalar order.
 ///
 /// Uses the same trimming policy as [`article_title_present`], then lowercases

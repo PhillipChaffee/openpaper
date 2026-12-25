@@ -7,7 +7,7 @@ import { articleLibraryRows } from "./article-library";
 import { searchInWorker } from "./article-search-client";
 import type { Binding } from "./confirmed";
 import { bindReadingPosition, positionKey } from "./reading-position";
-import { bindArticleExport } from "./article-export";
+import { bindArticleEpub, bindArticleExport } from "./article-export";
 import { bindArticlePrint } from "./article-print";
 
 type Summary = Awaited<ReturnType<typeof listResourceSummaries>>[number];
@@ -73,6 +73,10 @@ async function openArticle(
   save.className = "article-save";
   save.hidden = true;
   const print = printControl();
+  const epub = label("button", "Save EPUB");
+  epub.type = "button";
+  epub.className = "article-save";
+  epub.hidden = true;
   const body = label("div", "");
   body.className = "article-text";
   body.hidden = true;
@@ -84,7 +88,7 @@ async function openArticle(
   };
   panel.replaceChildren(back, heading);
   if (article.summary.url) panel.append(label("small", article.summary.url));
-  panel.append(status, size, save, print, body);
+  panel.append(status, size, save, print, epub, body);
   heading.focus();
   const result = await article.read().catch(() => undefined);
   if (!status.isConnected) return;
@@ -101,6 +105,7 @@ async function openArticle(
   size.hidden = false;
   bindArticleExport(save, status, result.portable);
   bindArticlePrint(print, status);
+  bindArticleEpub(epub, status, result.portable);
   close = bindReadingPosition(body, result.key, size);
 }
 

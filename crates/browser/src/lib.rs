@@ -20,6 +20,9 @@ pub use replica::{confirmed_items, valid_replica};
 
 mod resources;
 pub use resources::{
-    PreparedResources, ResourceSearch, ResourceSummary, article_title_order, article_title_present,
-    prepare_resources, resource_poll, restore_resources, search_resources,
+    PreparedResources, ResourceSearch, ResourceSummary, article_display_title, article_title_order,
+    article_title_present, prepare_resources, resource_poll, restore_resources, search_resources,
 };
+
+mod epub;
+pub use epub::article_epub;

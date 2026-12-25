@@ -2,7 +2,7 @@
 
 import {
   article_title_order,
-  article_title_present,
+  article_display_title,
   prepare_resources,
   resource_poll,
   restore_resources,
@@ -178,9 +178,7 @@ export function titleOrder(titles: (string | null)[]) {
  * @returns Captured title or the untitled display label.
  */
 export function displayTitle(title: string | null) {
-  return title !== null && article_title_present(title)
-    ? title
-    : "Untitled article";
+  return article_display_title(title ?? "");
 }
 
 /**
