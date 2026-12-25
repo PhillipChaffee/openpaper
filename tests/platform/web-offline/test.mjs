@@ -5,6 +5,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { checkArticleDownload } from "./article-download.mjs";
+import { checkSearchResponsiveness } from "./search-responsiveness.mjs";
 
 export async function run(engine, expect) {
   const root = new URL("../../../", import.meta.url);
@@ -263,6 +264,14 @@ export async function run(engine, expect) {
     await picker.selectOption(a.local);
     await expect(contents).toHaveText(a.item);
     await expect(status).toHaveText(original);
+    if (engine.name() === "chromium")
+      await checkSearchResponsiveness({
+        page,
+        context,
+        expect,
+        mutation: edit,
+        confirmed,
+      });
     await context.setOffline(false);
     await checkArticleDownload({ page, context, origin, expect, confirmed });
     const sibling = await context.newPage();
