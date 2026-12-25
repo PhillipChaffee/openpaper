@@ -30,6 +30,7 @@ export async function checkArticlePrint({ page, chromium, articles, body, text, 
   try {
     await expect(print).toBeHidden();
     await expect(articles.locator(".article-progress")).toBeHidden();
+    await expect(articles.locator(".article-estimate")).toBeHidden();
     await expect(page.locator("#saved-account")).toBeHidden();
     await expect(page.locator("#replica-items")).toBeHidden();
     await expect(page.locator("#session-logout")).toBeHidden();

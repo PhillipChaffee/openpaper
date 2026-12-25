@@ -28,3 +28,6 @@ pub use resources::{
 
 mod epub;
 pub use epub::article_epub;
+
+mod reading_time;
+pub use reading_time::article_word_ends;

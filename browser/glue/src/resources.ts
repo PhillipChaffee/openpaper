@@ -3,6 +3,7 @@
 import {
   article_title_order,
   article_display_title,
+  article_word_ends,
   prepare_resources,
   resource_poll,
   restore_resources,
@@ -89,7 +90,7 @@ export async function applyResourcePage(
  * @param db - Authoritative browser store.
  * @param binding - Independently selected replica.
  * @param item - Optional item whose exact plaintext is requested.
- * @returns A checked checkpoint summary and optional confirmed plaintext and portable JSON from that same checkpoint.
+ * @returns A checked checkpoint summary and optional confirmed plaintext, word offsets, and portable JSON from that same checkpoint.
  */
 export async function readResources(
   db: IDBDatabase,
@@ -106,10 +107,12 @@ export async function readResources(
       highWater: 0,
       items: [],
       text: undefined,
+      wordEnds: undefined,
       portable: undefined,
     };
   const view = restore_resources(saved, cursor, state);
   try {
+    const text = item === undefined ? undefined : view.text(item);
     return {
       generation,
       cursor,
@@ -117,7 +120,8 @@ export async function readResources(
       typedPosition: view.typed_position,
       highWater: view.high_water,
       items: view.items,
-      text: item === undefined ? undefined : view.text(item),
+      text,
+      wordEnds: text === undefined ? undefined : article_word_ends(text),
       portable: item === undefined ? undefined : view.portable_article(item),
     };
   } finally {

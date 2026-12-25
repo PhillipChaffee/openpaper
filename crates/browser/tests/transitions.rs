@@ -6,6 +6,8 @@ use openpaper_browser::{
 use serde_json::{Value, json};
 use std::error::Error;
 
+mod reading_time;
+
 #[cfg(target_arch = "wasm32")]
 wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
 

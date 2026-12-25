@@ -91,6 +91,7 @@ const pending = {
   highWater: 2,
   items: [],
   text: undefined,
+  wordEnds: undefined,
   portable: undefined,
 };
 it("keeps V2 bodies pending across reopen and preserves the V1 checkpoint", async () => {
@@ -141,6 +142,7 @@ it("keeps V2 bodies pending across reopen and preserves the V1 checkpoint", asyn
       highWater: 2,
       items: [item],
       text: bodyText,
+      wordEnds: Uint32Array.of(4, 9, 11, 16),
       portable: `{"id":"${item}","text":${JSON.stringify(bodyText)},"title":null,"url":null,"version":1}`,
     });
     expect((await readResources(db, binding)).text).toBeUndefined();

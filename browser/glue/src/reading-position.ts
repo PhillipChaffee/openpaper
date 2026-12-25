@@ -1,4 +1,5 @@
 import { confirmedScope, type Binding } from "./confirmed";
+import { readingTime } from "./reading-time";
 
 const prefix = "openpaper:browser:position:1:";
 const sizePreference = "openpaper:browser:large-type:1";
@@ -156,14 +157,21 @@ function firstVisible(geometry: ReturnType<typeof textGeometry>, edge: number) {
  * @param display - Saved anchor namespace and visual readout.
  * @param display.key - Isolated preference namespace, if available.
  * @param display.indicator - Non-live reading progress text.
+ * @param display.estimate - Non-live reading-time text.
+ * @param display.words - Precomputed word-end scalar offsets for this body.
  * @returns Operations for recording, restoring and saving the visible position.
  */
 function progress(
   body: HTMLElement,
   node: Text,
-  display: { key: string | undefined; indicator: HTMLElement },
+  display: {
+    key: string | undefined;
+    indicator: HTMLElement;
+    estimate: HTMLElement;
+    words: Uint32Array;
+  },
 ) {
-  const { key, indicator } = display;
+  const { key, indicator, estimate, words } = display;
   const geometry = textGeometry(node);
   let anchor = remembered(key, geometry.length);
   let saved = anchor;
@@ -174,6 +182,13 @@ function progress(
   const layoutChanged = () =>
     body.clientWidth !== width || body.clientHeight !== height;
   const edge = () => body.getBoundingClientRect().top + body.clientTop;
+  const visible = () =>
+    body.scrollTop === 0 ? 0 : firstVisible(geometry, edge());
+  const update = (start: number) => {
+    showProgress(body, indicator);
+    const time = readingTime(words, start);
+    if (estimate.textContent !== time) estimate.textContent = time;
+  };
   const persist = () => {
     if (timer !== undefined) clearTimeout(timer);
     timer = undefined;
@@ -192,7 +207,7 @@ function progress(
     top = body.scrollTop;
     width = body.clientWidth;
     height = body.clientHeight;
-    showProgress(body, indicator);
+    update(visible());
   };
   const checkpoint = () => {
     if (!body.isConnected) return;
@@ -201,9 +216,9 @@ function progress(
       return;
     }
     if (top === body.scrollTop) return;
-    anchor = body.scrollTop === 0 ? 0 : firstVisible(geometry, edge());
+    anchor = visible();
     top = body.scrollTop;
-    showProgress(body, indicator);
+    update(anchor);
     timer ??= setTimeout(persist, saveDelay);
   };
   const flush = () => {
@@ -224,19 +239,27 @@ function progress(
  * @param controls - Current article's display controls.
  * @param controls.button - Device-local large-type toggle.
  * @param controls.indicator - Non-live reading progress text.
+ * @param controls.estimate - Non-live reading-time text.
+ * @param controls.words - Precomputed word ends from the exact confirmed body.
  * @returns Cleanup that checkpoints before Back detaches the viewport.
  */
 export function bindReadingPosition(
   body: HTMLElement,
   key: string | undefined,
-  controls: { button: HTMLButtonElement; indicator: HTMLElement },
+  controls: {
+    button: HTMLButtonElement;
+    indicator: HTMLElement;
+    estimate: HTMLElement;
+    words: Uint32Array;
+  },
 ) {
-  const { button, indicator } = controls;
+  const { button, indicator, estimate, words } = controls;
   const toggle = textSize(body, button);
   indicator.textContent = "Reading progress: No text";
+  estimate.textContent = readingTime(words, 0);
   const tracking =
     body.firstChild instanceof Text
-      ? progress(body, body.firstChild, { key, indicator })
+      ? progress(body, body.firstChild, { key, indicator, estimate, words })
       : undefined;
   button.onclick = () => {
     if (!body.isConnected) return;

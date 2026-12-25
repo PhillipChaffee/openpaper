@@ -108,6 +108,7 @@ function viewport(value: string | null, size: string | null = null) {
   };
   const body = new ScrollPane(node);
   const indicator = { textContent: "" };
+  const estimate = { textContent: "" };
   let start = 0;
   const range = {
     setStart: (_node: Plaintext, offset: number) => {
@@ -134,6 +135,8 @@ function viewport(value: string | null, size: string | null = null) {
     bindReadingPosition(body as unknown as HTMLElement, key, {
       button: button as unknown as HTMLButtonElement,
       indicator: indicator as HTMLElement,
+      estimate: estimate as HTMLElement,
+      words: Uint32Array.of(3, 7, 11, 15, 19, 23, 27, 31, 35, 39),
     });
   const scroll = (top: number) => {
     body.scrollTop = top;
@@ -143,6 +146,7 @@ function viewport(value: string | null, size: string | null = null) {
     body,
     button,
     indicator,
+    estimate,
     read,
     write,
     range,
@@ -159,12 +163,15 @@ it("reports current scroll progress without persisting any extra preference", ()
   const view = viewport(null);
   const stop = view.bind();
   expect(view.indicator.textContent).toBe("Reading progress: 0%");
+  expect(view.estimate.textContent).toContain("under 1 min");
   view.scroll(50);
   expect(view.indicator.textContent).toBe("Reading progress: 50%");
+  expect(view.estimate.textContent).toContain("0 min");
   view.scroll(99.5);
   expect(view.indicator.textContent).toBe("Reading progress: 100%");
   view.scroll(-1);
   expect(view.indicator.textContent).toBe("Reading progress: 0%");
+  expect(view.estimate.textContent).toContain("under 1 min");
   view.scroll(0);
   stop();
   expect(view.write).not.toHaveBeenCalled();
@@ -185,7 +192,7 @@ it("restores scalar anchors across reflow, batches writes and removes detached l
   const view = viewport("20");
   const close = view.bind("key");
   expect(view.body.scrollTop).toBe(20);
-  expect(view.range.setEnd).toHaveBeenLastCalledWith(view.body.firstChild, 27);
+  expect(view.range.setEnd).toHaveBeenCalledWith(view.body.firstChild, 27);
   view.scroll(30);
   view.scroll(40);
   expect(view.write).not.toHaveBeenCalled();

@@ -15,7 +15,12 @@ type Article = {
   summary: Summary;
   restoreFocus: () => void;
   read: () => Promise<
-    | { text: string; key: string | undefined; portable: string | undefined }
+    | {
+        text: string;
+        key: string | undefined;
+        portable: string | undefined;
+        wordEnds: Uint32Array;
+      }
     | undefined
   >;
 };
@@ -87,6 +92,9 @@ async function openArticle(
   const indicator = label("p", "");
   indicator.className = "article-progress";
   indicator.hidden = true;
+  const estimate = label("p", "");
+  estimate.className = "article-estimate";
+  estimate.hidden = true;
   const body = articleBody();
   let close = () => {};
   back.onclick = () => {
@@ -96,7 +104,7 @@ async function openArticle(
   };
   panel.replaceChildren(back, heading);
   if (article.summary.url) panel.append(label("small", article.summary.url));
-  panel.append(status, size, save, print, epub, indicator, body);
+  panel.append(status, size, save, print, epub, indicator, estimate, body);
   heading.focus();
   const result = await article.read().catch(() => undefined);
   if (!status.isConnected) return;
@@ -109,10 +117,16 @@ async function openArticle(
   body.hidden = false;
   size.hidden = false;
   indicator.hidden = false;
+  estimate.hidden = false;
   bindArticleExport(save, status, result.portable);
   bindArticlePrint(print, status);
   bindArticleEpub(epub, status, result.portable);
-  close = bindReadingPosition(body, result.key, { button: size, indicator });
+  close = bindReadingPosition(body, result.key, {
+    button: size,
+    indicator,
+    estimate,
+    words: result.wordEnds,
+  });
 }
 
 /**
@@ -312,14 +326,19 @@ export async function showArticles(
         index,
         fallback: controls.input,
         read: async () => {
-          const { text, portable } = await readResources(
+          const { text, portable, wordEnds } = await readResources(
             db,
             binding,
             summary.id,
           );
           if (text === undefined) return undefined;
           const key = await positionKey(binding, summary.id, text);
-          return { text, key, portable };
+          return {
+            text,
+            key,
+            portable,
+            wordEnds: wordEnds ?? new Uint32Array(),
+          };
         },
       });
       row.hidden = hideNew;
