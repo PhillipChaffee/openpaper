@@ -196,6 +196,7 @@ export async function checkArticleDownload({
   let delayed;
   let rejectPage = false;
   let pauseSecond = true;
+  const extraPages = new Map();
   const csrf = "synthetic-csrf";
   await context.route("**/v1/login", async (route) => {
     signedIn = true;
@@ -237,7 +238,7 @@ export async function checkArticleDownload({
           ? next
           : poll.cursor === "pending-second"
             ? complete
-            : unsupported;
+            : extraPages.get(poll.cursor) ?? unsupported;
     const { server, account, library } = selectedIdentity;
     await route.fulfill({
       json: { ...frame, destination: { server, account, library } },
@@ -250,6 +251,8 @@ export async function checkArticleDownload({
   const articles = page.locator("#offline-articles");
   const search = articles.getByRole("searchbox", { name: "Search offline articles" });
   const results = articles.locator("li:visible");
+  const order = articles.getByRole("combobox", { name: "Order articles" });
+  const titles = results.locator("strong");
   const submitSearch = async (query) => {
     await search.fill(query);
     await search.press("Enter");
@@ -259,6 +262,8 @@ export async function checkArticleDownload({
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(download).toBeEnabled();
   await expect(articles).toContainText("No offline articles");
+  await expect(articles).toContainText("0 confirmed articles.");
+  await expect(order).toHaveValue("recorded");
   assert.equal(polls.length, 0);
   const otherTab = await context.newPage();
   await otherTab.goto(page.url());
@@ -273,6 +278,7 @@ export async function checkArticleDownload({
   await expect(articles).toContainText("No matching offline articles.");
   await expect(results).toHaveCount(0);
   pauseSecond = false;
+  await order.selectOption("recent");
   await download.click();
   await expect(status).toHaveText("Available articles downloaded.");
   await expect(results).toHaveCount(1);
@@ -284,6 +290,12 @@ export async function checkArticleDownload({
   await expect(secondRow).toBeFocused();
   await submitSearch('"article handbook"');
   await expect(results).toHaveCount(2);
+  await expect(articles).toContainText("2 confirmed articles.");
+  await expect(articles).toContainText("2 matching articles.");
+  await expect(results.first()).toContainText("example.invalid/second");
+  await order.selectOption("title");
+  await expect(results.first()).toContainText("example.invalid/first");
+  await expect(order).toBeFocused();
   await submitSearch('"lantern café"');
   await expect(results).toHaveCount(0);
   await submitSearch('"unterminated');
@@ -537,6 +549,55 @@ export async function checkArticleDownload({
   await row.click();
   await expect(body).toHaveText(text);
   await expect.poll(() => body.evaluate((node) => node.scrollTop)).toBe(0);
+  await articles.getByRole("button", { name: /Back to articles/u }).click();
+  await expect(order).toHaveValue("recorded");
+  await order.selectOption("title");
+  const additions = ["zebra", null, " alpha ", "ALPHA", "  "];
+  let previous = "complete";
+  for (const [index, title] of additions.entries()) {
+    const suffix = String(index + 110).padStart(12, "0");
+    const id = "item:550e8400-e29b-41d4-a716-" + suffix;
+    const command = { command: "Add", item: id };
+    const nextCursor = `sort-${String(index)}`;
+    const typed = {
+      ...record,
+      position: index + 3,
+      effect: command,
+      outcome: {
+        ...record.outcome,
+        operation: "operation:550e8400-e29b-41d4-a716-" + suffix,
+        payload_hash: createHash("sha256").update(JSON.stringify(command)).digest("hex"),
+      },
+    };
+    const start = 5 + index * 2;
+    extraPages.set(previous, pageFrame(start, nextCursor, [
+      { position: start + 1, action: "put", kind: "items", id, generation: 1, body: { id, text: "Sort fixture", title, url: `https://example.invalid/${suffix}` } },
+      { position: start + 2, action: "typed", record: typed },
+    ], 5 + additions.length * 2));
+    previous = nextCursor;
+  }
+  await download.click();
+  await expect(status).toHaveText("Available articles downloaded.");
+  await expect(articles).toContainText("7 confirmed articles.");
+  await expect(titles).toHaveText([
+    "alpha", "ALPHA", "Downloaded article handbook", "Downloaded article handbook", "zebra", "Untitled article", "Untitled article",
+  ]);
+  await expect(results.nth(2)).toContainText("example.invalid/first");
+  await expect(results.nth(3)).toContainText("example.invalid/second");
+  await expect(results.nth(5)).toContainText("000000000111");
+  await expect(results.nth(6)).toContainText("000000000114");
+  await submitSearch("fixture");
+  await expect(titles).toHaveText(["alpha", "ALPHA", "zebra", "Untitled article", "Untitled article"]);
+  await expect(articles).toContainText("7 confirmed articles.");
+  await expect(articles).toContainText("5 matching articles.");
+  await order.selectOption("recorded");
+  await expect(titles).toHaveText(["zebra", "Untitled article", "alpha", "ALPHA", "Untitled article"]);
+  await order.selectOption("recent");
+  await expect(titles).toHaveText(["Untitled article", "ALPHA", "alpha", "Untitled article", "zebra"]);
+  await articles.getByRole("button", { name: "Clear search" }).click();
+  await expect(results).toHaveCount(7);
+  await expect(results.first()).toContainText("000000000114");
+  await expect(search).toBeFocused();
   await page.evaluate(() => localStorage.clear());
   await context.unrouteAll({ behavior: "wait" });
 }

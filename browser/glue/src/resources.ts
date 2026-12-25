@@ -1,6 +1,7 @@
 /// <reference lib="dom" />
 
 import {
+  article_title_order,
   prepare_resources,
   resource_poll,
   restore_resources,
@@ -159,6 +160,15 @@ export async function listResourceSummaries(
   } finally {
     view.free();
   }
+}
+
+/**
+ * Order confirmed rows by normalized title, preserving their feed ordinal on ties.
+ * @param titles - Captured titles in recorded order, including absent values.
+ * @returns Row indices in title order.
+ */
+export function titleOrder(titles: (string | null)[]) {
+  return article_title_order(titles.map((title) => title ?? ""));
 }
 
 /**

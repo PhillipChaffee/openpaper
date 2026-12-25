@@ -2833,6 +2833,7 @@ dependencies = [
  "openpaper-search",
  "serde_json",
  "sha2 0.11.3",
+ "unicode-normalization",
  "wasm-bindgen",
  "wasm-bindgen-test",
 ]

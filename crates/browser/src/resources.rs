@@ -11,6 +11,7 @@ use openpaper_core::{
 use openpaper_search::{Field, Query, matches_plaintext};
 use sha2::{Digest as _, Sha256};
 use std::collections::{HashMap, HashSet};
+use unicode_normalization::UnicodeNormalization;
 use wasm_bindgen::prelude::*;
 
 const IMAGE_LIMIT: usize = 4 * WireMessage::MAX_BYTES;
@@ -26,6 +27,29 @@ pub struct ResourceSummary {
     pub title: Option<String>,
     /// Observed URL as supplied within its text limit, without navigation or normalization.
     pub url: Option<String>,
+}
+
+/// Return confirmed-title indices in ascending Unicode scalar order, comparing
+/// trimmed, lowercased and canonically normalized titles. Blank titles sort last;
+/// equal keys keep their original confirmed feed order.
+#[wasm_bindgen]
+#[must_use]
+pub fn article_title_order(titles: Vec<String>) -> Vec<u32> {
+    let mut entries: Vec<_> = titles
+        .into_iter()
+        .zip(0..)
+        .map(|(title, ordinal)| {
+            let key: String = title
+                .trim()
+                .chars()
+                .flat_map(char::to_lowercase)
+                .nfc()
+                .collect();
+            (key.is_empty(), key, ordinal)
+        })
+        .collect();
+    entries.sort_unstable();
+    entries.into_iter().map(|(_, _, ordinal)| ordinal).collect()
 }
 
 /// Result of one verified plaintext search snapshot.

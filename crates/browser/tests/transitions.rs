@@ -1,5 +1,7 @@
 //! Native and browser fixtures for the durable store boundary.
-use openpaper_browser::{CapturePlan, confirmed_items, prepare_edit, prepare_page, valid_replica};
+use openpaper_browser::{
+    CapturePlan, article_title_order, confirmed_items, prepare_edit, prepare_page, valid_replica,
+};
 use serde_json::{Value, json};
 use std::error::Error;
 
@@ -341,3 +343,23 @@ fn connected_receipts_never_prove_a_local_item_binding() -> Result {
 
 #[path = "transitions/resources.rs"]
 mod resources;
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn article_titles_follow_scalar_order_with_stable_normalized_ties() {
+    let titles = [
+        "zebra",
+        "  ",
+        "Éclair",
+        "alpha",
+        "E\u{301}clair",
+        "ALPHA",
+        "",
+        "雪",
+    ];
+    assert_eq!(
+        article_title_order(titles.map(str::to_owned).to_vec()),
+        [3, 5, 0, 2, 4, 7, 1, 6]
+    );
+    assert!(article_title_order(Vec::new()).is_empty());
+}
