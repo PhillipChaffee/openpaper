@@ -339,6 +339,8 @@ export async function run(engine, expect) {
       siblingCache,
       prefix + version,
     ]);
+    // Release the old scope explicitly before closing the last reader client.
+    await page.goto(origin);
     await page.close();
     const fresh = await context.newPage();
     await fresh.goto(origin);
