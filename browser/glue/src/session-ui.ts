@@ -1,0 +1,275 @@
+import { mountAccountPicker } from "./account-picker";
+import {
+  cacheKey,
+  csrfFor,
+  sessionKey,
+  currentSession,
+  knownService,
+  sessionReplica,
+  signIn,
+  signOut,
+  type SessionIdentity,
+} from "./session";
+
+/**
+ * Resolve an element from the packaged reader's markup.
+ * @param root - Parent that owns these controls.
+ * @param selector - Known reader selector.
+ * @param tag - Expected HTML tag.
+ * @returns The required element.
+ */
+function element<K extends keyof HTMLElementTagNameMap>(
+  root: ParentNode,
+  selector: string,
+  tag: K,
+): HTMLElementTagNameMap[K] {
+  const value = root.querySelector<HTMLElementTagNameMap[K]>(selector);
+  if (value?.localName !== tag)
+    throw Error("Missing session control " + selector);
+  return value;
+}
+
+/**
+ * Recover only a saved identity whose device still owns the browser grant.
+ * @returns Offline identity when a corresponding local grant exists.
+ */
+function savedIdentity() {
+  try {
+    const cached = JSON.parse(
+      localStorage.getItem(cacheKey) ?? "null",
+    ) as SessionIdentity | null;
+    return cached && csrfFor(cached) ? cached : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Distinguish rejected sessions from a disconnected local reader.
+ * @returns Current session and connectivity state.
+ */
+async function readIdentity() {
+  try {
+    return { identity: await currentSession(), offline: false };
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    const cached = savedIdentity();
+    return {
+      offline: true,
+      identity: cached,
+    };
+  }
+}
+
+/**
+ * Mount fresh controls so callbacks from an old session cannot render into a new one.
+ * @param db - Browser database.
+ * @param view - Container for the current library.
+ * @param selection - Active identity and session reconciliation callback, when available.
+ * @param selection.identity - Authenticated or explicitly offline selection.
+ * @param selection.recheck - Reconcile an explicitly rejected session.
+ */
+async function showLibrary(
+  db: IDBDatabase,
+  view: HTMLElement,
+  selection?: { identity: SessionIdentity; recheck: () => Promise<void> },
+) {
+  const identity = selection?.identity;
+  const fragment = element(
+    document,
+    "#library-controls",
+    "template",
+  ).content.cloneNode(true) as DocumentFragment;
+  const picker = element(fragment, "select", "select");
+  const status = element(fragment, "#replica-status", "output");
+  const download = element(fragment, "#download-articles", "button");
+  const downloadStatus = element(fragment, "#download-status", "output");
+  const articles = element(fragment, "section", "section");
+  const items = element(fragment, "pre", "pre");
+  const create = element(fragment, "#replica-create", "button");
+  view.replaceChildren(fragment);
+  try {
+    const active = identity
+      ? {
+          local: await sessionReplica(db, identity),
+          identity,
+          recheck: selection.recheck,
+          destination: {
+            server: identity.server,
+            account: identity.account,
+            library: identity.library,
+          },
+        }
+      : undefined;
+    await mountAccountPicker(
+      db,
+      { picker, status, items, articles, create, download, downloadStatus },
+      active,
+    );
+  } catch (error) {
+    status.value = String(error);
+  }
+}
+
+/**
+ * Reflect a verified login or an explicitly offline reader in the session controls.
+ * @param controls - Login, logout and status elements.
+ * @param controls.form - Sign-in form.
+ * @param controls.logout - Sign-out button.
+ * @param controls.status - Session indicator.
+ * @param identity - Identity resolved for this cookie or saved offline session.
+ * @param offline - Whether the identity is cached.
+ */
+function setStatus(
+  controls: {
+    form: HTMLFormElement;
+    logout: HTMLButtonElement;
+    status: HTMLOutputElement;
+  },
+  identity: SessionIdentity | null | undefined,
+  offline: boolean,
+) {
+  const { form, logout, status } = controls;
+  const active = identity;
+  const canRevoke = active && csrfFor(active);
+  form.hidden = !!canRevoke;
+  logout.hidden = !canRevoke;
+  logout.disabled = offline;
+  status.value = active
+    ? (offline ? "Offline saved account " : "Signed in as ") + active.account
+    : offline
+      ? "Service unavailable."
+      : identity === null
+        ? "Signed out."
+        : "Server transport unconfigured.";
+}
+
+/**
+ * Resolve the packaged session controls on initial application load.
+ * @returns Session form and its related controls.
+ */
+function sessionControls() {
+  const form = element(document, "#session-login", "form");
+  const name = element(form, '[name="username"]', "input");
+  const secret = element(form, '[name="password"]', "input");
+  const submit = element(form, "button", "button");
+  const logout = element(document, "#session-logout", "button");
+  const status = element(document, "#session-status", "output");
+  const view = element(document, "#session-library", "section");
+  return { form, name, secret, submit, logout, status, view };
+}
+
+/**
+ * Hide the previous library and recheck the cookie when a sibling tab signs in or out.
+ * @param refresh - Session reconciliation callback.
+ */
+function subscribe(refresh: () => Promise<void>) {
+  window.addEventListener("storage", (event) => {
+    if (event.key === sessionKey) void refresh();
+  });
+}
+
+/**
+ * Resolve the cookie before exposing its library. A disconnected reader can
+ * reopen the saved identity only after the connection fails.
+ * @param db - Authoritative browser store.
+ * @param controls - Session and library controls.
+ * @param session - Revision and identity owned by the current session controls.
+ * @param session.current - Predicate that rejects superseded session reads.
+ * @param session.setActive - Store the current identity before enabling logout.
+ * @param session.recheck - Reconcile a session rejected by the article transport.
+ */
+async function reconcileSession(
+  db: IDBDatabase,
+  controls: ReturnType<typeof sessionControls>,
+  session: {
+    current: () => boolean;
+    setActive: (identity: SessionIdentity | null) => void;
+    recheck: () => Promise<void>;
+  },
+) {
+  const { current, setActive } = session;
+  const { form, logout, status, view } = controls;
+  const grant = localStorage.getItem(sessionKey);
+  view.replaceChildren();
+  logout.hidden = true;
+  let resolved;
+  try {
+    resolved = await readIdentity();
+  } catch (error) {
+    if (current()) {
+      view.replaceChildren();
+      status.value = String(error);
+    }
+    return;
+  }
+  const { identity, offline } = resolved;
+  if (!current() || grant !== localStorage.getItem(sessionKey)) return;
+  const active = identity ?? null;
+  setActive(active);
+  if (!offline && identity !== undefined) {
+    localStorage.setItem(cacheKey, JSON.stringify(active));
+  }
+  setStatus({ form, logout, status }, identity, offline);
+  if (active)
+    await showLibrary(db, view, { identity: active, recheck: session.recheck });
+  else view.replaceChildren();
+  if (!active && !knownService() && (identity === undefined || offline))
+    await showLibrary(db, view);
+}
+
+/**
+ * Connect the packaged reader's sign-in, sign-out and saved-library controls.
+ * @param db - Authoritative browser store.
+ */
+export async function mountSession(db: IDBDatabase) {
+  const controls = sessionControls();
+  const { form, name, secret, submit, logout, status, view } = controls;
+  let active: SessionIdentity | null = null;
+  let revision = 0;
+  const refresh = async (): Promise<void> => {
+    const now = ++revision;
+    active = null;
+    const current = () => now === revision;
+    await reconcileSession(db, controls, {
+      current,
+      setActive: (identity) => {
+        active = identity;
+      },
+      recheck: async () => {
+        localStorage.setItem(cacheKey, "null");
+        await refresh();
+      },
+    });
+  };
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    submit.disabled = true;
+    view.replaceChildren();
+    const password = secret.value;
+    secret.value = "";
+    try {
+      await signIn(name.value, password);
+      await refresh();
+    } catch (error) {
+      status.value = String(error);
+    } finally {
+      submit.disabled = false;
+    }
+  };
+  logout.onclick = async () => {
+    if (!active) return;
+    logout.disabled = true;
+    view.replaceChildren();
+    try {
+      await signOut(active);
+      await refresh();
+    } catch (error) {
+      await refresh();
+      status.value = String(error);
+    }
+  };
+  name.disabled = secret.disabled = submit.disabled = false;
+  subscribe(refresh);
+  await refresh();
+}

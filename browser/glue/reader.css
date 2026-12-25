@@ -1,0 +1,148 @@
+:root {
+  color: #233431;
+  background: #f6f5ef;
+  font:
+    1rem/1.5 system-ui,
+    sans-serif;
+  color-scheme: light;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+}
+.masthead {
+  padding: 1rem max(1rem, calc((100% - 64rem) / 2));
+  background: #233431;
+  color: #fcfaf5;
+}
+.masthead p {
+  margin: 0;
+  font:
+    bold 1.5rem/1.3 Georgia,
+    serif;
+  letter-spacing: 0.02em;
+}
+main {
+  width: min(100%, 66rem);
+  margin: auto;
+  padding: clamp(1rem, 4vw, 3rem) 1rem;
+  overflow-wrap: anywhere;
+}
+h1,
+h2 {
+  font-family: Georgia, serif;
+  line-height: 1.2;
+}
+h1 {
+  font-size: clamp(2rem, 5vw, 3.5rem);
+  margin: 0 0 0.4rem;
+  letter-spacing: -0.025em;
+}
+h2 {
+  font-size: 1.4rem;
+  margin: 0 0 1rem;
+}
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+  border-radius: 0.35rem;
+  min-height: 2.75rem;
+  max-width: 100%;
+}
+button {
+  background: #166357;
+  color: white;
+  border: 1px solid #166357;
+  padding: 0.6rem 1rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+button:disabled,
+input:disabled,
+select:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+input,
+select {
+  border: 1px solid #8f9d96;
+  background: white;
+  padding: 0.5rem;
+}
+:focus-visible {
+  outline: 3px solid #166357;
+  outline-offset: 3px;
+}
+[hidden] {
+  display: none !important;
+}
+output {
+  display: block;
+  color: #50625e;
+  font-size: 0.94rem;
+}
+#session-status {
+  margin-bottom: 1rem;
+}
+#session-login,
+.storage-panel,
+.confirmed-panel,
+.library-picker {
+  border: 1px solid #d7d4c9;
+  border-radius: 0.6rem;
+  background: white;
+  padding: clamp(1rem, 3vw, 1.5rem);
+  margin-block: 1rem;
+}
+#session-login,
+.storage-panel {
+  max-width: 29rem;
+}
+#session-login label,
+#session-login input {
+  display: block;
+  width: 100%;
+}
+#session-login input {
+  margin-block: 0.25rem 1rem;
+}
+#storage-status,
+#download-status,
+#replica-status {
+  margin-block: 0.5rem;
+}
+.library-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.5rem 1rem;
+}
+.library-picker label {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+.library-picker select {
+  width: 100%;
+}
+.library-picker output {
+  flex-basis: 100%;
+  margin: 0;
+}
+pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media print {
+  :root {
+    background: white;
+  }
+  main {
+    width: auto;
+    margin: 0;
+    padding: 0;
+  }
+}
