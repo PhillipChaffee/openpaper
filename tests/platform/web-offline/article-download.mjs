@@ -143,7 +143,7 @@ export async function checkArticleDownload({
       kind: "items",
       id: item,
       generation: 1,
-      body: { id: item, text, title: "Downloaded article", url: "https://example.invalid/first" },
+      body: { id: item, text, title: "Downloaded article handbook", url: "https://example.invalid/first" },
     },
   ]);
   const secondItem = "item:550e8400-e29b-41d4-a716-446655440099";
@@ -171,7 +171,7 @@ export async function checkArticleDownload({
       body: {
         id: secondItem,
         text: secondText,
-        title: "Downloaded article",
+        title: "Downloaded article handbook",
         url: "https://example.invalid/second",
       },
     },
@@ -272,7 +272,7 @@ export async function checkArticleDownload({
   await expect(articles.locator(".article-text")).toHaveText(secondText);
   await articles.getByRole("button", { name: /Back to articles/u }).click();
   await expect(secondRow).toBeFocused();
-  await submitSearch('"downloaded article"');
+  await submitSearch('"article handbook"');
   await expect(results).toHaveCount(2);
   await submitSearch('"lantern café"');
   await expect(results).toHaveCount(0);
@@ -503,6 +503,10 @@ export async function checkArticleDownload({
     device: "device:550e8400-e29b-41d4-a716-446655440009",
   };
   await login();
+  await submitSearch("greenhouse");
+  await expect(articles).toContainText("No matching offline articles.");
+  await expect(results).toHaveCount(0);
+  await articles.getByRole("button", { name: "Clear search" }).click();
   await download.click();
   await expect(status).toHaveText("Available articles downloaded.");
   await row.click();

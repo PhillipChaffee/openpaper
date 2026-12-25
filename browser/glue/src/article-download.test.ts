@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { downloadArticles } from "./article-download";
 import { openStore } from "./storage";
 import { initializeStore } from "./web";
-import { readResources } from "./resources";
+import { readResources, searchResourceIds } from "./resources";
 import { SessionRejected, sessionKey } from "./session";
 import { readFixture } from "../../../tests/contracts/read-fixture.mjs";
 import { browserStoreBinary } from "../../../tests/platform/web-offline/wasm.mjs";
@@ -181,6 +181,30 @@ it("keeps verified articles when the next frame is invalid, unavailable or overs
       await expect(downloadArticles(db, request)).rejects.toBeDefined();
       expect(await readResources(db, binding, item)).toEqual(before);
     }
+  } finally {
+    db.close();
+  }
+});
+
+it("searches the downloaded checkpoint only after its typed Add", async () => {
+  const { f, request } = setup();
+  const db = await openStore("download-search", () => {});
+  try {
+    expect(await searchResourceIds(db, binding, "article")).toEqual([]);
+    f.mockResolvedValueOnce(Response.json(identity))
+      .mockResolvedValueOnce(response(0, [prefix, put], "pending"))
+      .mockRejectedValueOnce(new TypeError("offline"));
+    await expect(downloadArticles(db, request)).rejects.toThrow("offline");
+    expect(await searchResourceIds(db, binding, "article")).toEqual([]);
+    f.mockResolvedValueOnce(Response.json(identity)).mockResolvedValueOnce(
+      response(2, [add], "complete"),
+    );
+    expect(await downloadArticles(db, request)).toBe(true);
+    expect(await searchResourceIds(db, binding, '"test article"')).toEqual([
+      item,
+    ]);
+    expect(await searchResourceIds(db, binding, "PLAINTEXT")).toEqual([item]);
+    expect(await searchResourceIds(db, binding, '"invalid')).toBeUndefined();
   } finally {
     db.close();
   }
