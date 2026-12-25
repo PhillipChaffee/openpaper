@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { checkArticleEpub } from "./article-epub.mjs";
 import { checkArticlePrint, watchArticlePrint } from "./article-print.mjs";
 import { createHash } from "node:crypto";
 
@@ -378,6 +379,7 @@ export async function checkArticleDownload({
     text: secondText,
   });
   await expect(save).toBeFocused();
+  await checkArticleEpub(page, articles, { id: secondItem, title: "Downloaded article handbook", url: "https://example.invalid/second", text: secondText }, expect);
   await checkArticlePrint({ page, chromium, articles, body, text: secondText, item: secondItem, visibleAnchor, expect });
   await expect(sizeControl).toHaveAttribute("aria-pressed", "true");
   await articles.getByRole("button", { name: /Back to articles/u }).click();
@@ -385,6 +387,7 @@ export async function checkArticleDownload({
   await articles.getByRole("button", { name: "Clear search" }).click();
   await row.click();
   await expect(articles.locator(".article-text")).toHaveText(text);
+  await checkArticleEpub(page, articles, { id: item, title: "Downloaded article handbook", url: "https://example.invalid/first", text }, expect);
   await expect(sizeControl).toHaveAttribute("aria-pressed", "true");
   await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
   await articles.getByRole("button", { name: /Back to articles/u }).click();
@@ -584,7 +587,7 @@ export async function checkArticleDownload({
     };
     const start = 5 + index * 2;
     extraPages.set(previous, pageFrame(start, nextCursor, [
-      { position: start + 1, action: "put", kind: "items", id, generation: 1, body: { id, text: "Sort fixture", title, url: `https://example.invalid/${suffix}` } },
+      { position: start + 1, action: "put", kind: "items", id, generation: 1, body: { id, text: index === 0 ? "Sort fixture\u000b" : "Sort fixture", title, url: `https://example.invalid/${suffix}` } },
       { position: start + 2, action: "typed", record: typed },
     ], 5 + additions.length * 2));
     previous = nextCursor;
@@ -640,6 +643,17 @@ export async function checkArticleDownload({
   await expect(results).toHaveCount(9);
   await expect(results.first()).toContainText("000000000116");
   await expect(search).toBeFocused();
+  await context.setOffline(true);
+  await results.first().click();
+  await checkArticleEpub(page, articles, { id: "item:550e8400-e29b-41d4-a716-000000000116", title: "Untitled article", url: "https://example.invalid/000000000116", text: "Sort fixture" }, expect);
+  await articles.getByRole("button", { name: /Back to articles/u }).click();
+  await articles.getByRole("button", { name: /zebra/u }).click();
+  const refusedEpub = articles.getByRole("button", { name: "Save EPUB" });
+  await refusedEpub.focus();
+  await page.keyboard.press("Space");
+  await expect(articles.getByRole("status")).toHaveText("Unable to save this article as EPUB. Some characters cannot be represented in EPUB.");
+  await expect(refusedEpub).toBeFocused();
+  await context.setOffline(false);
   await page.evaluate(() => localStorage.clear());
   await context.unrouteAll({ behavior: "wait" });
 }

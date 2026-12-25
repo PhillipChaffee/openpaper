@@ -36,15 +36,17 @@ function label<K extends keyof HTMLElementTagNameMap>(tag: K, text: string) {
 }
 
 /**
- * Keep printing unavailable until this article's confirmed body is shown.
- * @returns An initially hidden control that prints only its connected view.
+ * Keep an article action unavailable until the confirmed body is shown.
+ * @param name - Accessible action name.
+ * @param className - Reader action styling.
+ * @returns An initially hidden article button.
  */
-function printControl() {
-  const print = label("button", "Print article");
-  print.type = "button";
-  print.className = "article-print";
-  print.hidden = true;
-  return print;
+function articleControl(name: string, className: string) {
+  const button = label("button", name);
+  button.type = "button";
+  button.className = className;
+  button.hidden = true;
+  return button;
 }
 
 /**
@@ -64,19 +66,10 @@ async function openArticle(
   heading.tabIndex = -1;
   const status = label("div", "Opening article…");
   status.setAttribute("role", "status");
-  const size = label("button", "Large type");
-  size.type = "button";
-  size.className = "article-size";
-  size.hidden = true;
-  const save = label("button", "Save article JSON");
-  save.type = "button";
-  save.className = "article-save";
-  save.hidden = true;
-  const print = printControl();
-  const epub = label("button", "Save EPUB");
-  epub.type = "button";
-  epub.className = "article-save";
-  epub.hidden = true;
+  const size = articleControl("Large type", "article-size");
+  const save = articleControl("Save article JSON", "article-save");
+  const print = articleControl("Print article", "article-print");
+  const epub = articleControl("Save EPUB", "article-save");
   const body = label("div", "");
   body.className = "article-text";
   body.hidden = true;

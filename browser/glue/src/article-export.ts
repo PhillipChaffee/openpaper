@@ -71,8 +71,14 @@ export function bindArticleEpub(
         "openpaper-article.epub",
       );
       status.textContent = "";
-    } catch {
+    } catch (error) {
       status.textContent = "Unable to save this article as EPUB.";
+      const reason = error instanceof Error ? error.message : error;
+      if (reason === "Unsupported portable article version") {
+        status.textContent += " Its format version is unsupported.";
+      } else if (reason === "Article contains characters unsupported by XML") {
+        status.textContent += " Some characters cannot be represented in EPUB.";
+      }
     }
   };
 }
