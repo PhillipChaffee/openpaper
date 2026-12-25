@@ -87,7 +87,7 @@ export async function applyResourcePage(
  * @param db - Authoritative browser store.
  * @param binding - Independently selected replica.
  * @param item - Optional item whose exact plaintext is requested.
- * @returns A checked checkpoint summary and optional confirmed plaintext.
+ * @returns A checked checkpoint summary and optional confirmed plaintext and portable JSON from that same checkpoint.
  */
 export async function readResources(
   db: IDBDatabase,
@@ -104,6 +104,7 @@ export async function readResources(
       highWater: 0,
       items: [],
       text: undefined,
+      portable: undefined,
     };
   const view = restore_resources(saved, cursor, state);
   try {
@@ -115,6 +116,7 @@ export async function readResources(
       highWater: view.high_water,
       items: view.items,
       text: item === undefined ? undefined : view.text(item),
+      portable: item === undefined ? undefined : view.portable_article(item),
     };
   } finally {
     view.free();

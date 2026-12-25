@@ -7,7 +7,9 @@ type Summary = Awaited<ReturnType<typeof listResourceSummaries>>[number];
 type Article = {
   summary: Summary;
   restoreFocus: () => void;
-  read: () => Promise<{ text: string; key?: string } | undefined>;
+  read: () => Promise<
+    { text: string; key?: string; portable?: string } | undefined
+  >;
 };
 
 const ordinalDigits = 2;
@@ -23,6 +25,26 @@ function label<K extends keyof HTMLElementTagNameMap>(tag: K, text: string) {
   const node = document.createElement(tag);
   node.textContent = text;
   return node;
+}
+
+/**
+ * Request a browser download of one checked JSON document.
+ * @param portable - UTF-8 article export produced by the confirmed Rust view.
+ */
+function saveArticle(portable: string) {
+  const url = URL.createObjectURL(
+    new Blob([portable], { type: "application/json" }),
+  );
+  try {
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "openpaper-article.json";
+    link.click();
+  } finally {
+    setTimeout(() => {
+      URL.revokeObjectURL(url);
+    }, 1000);
+  }
 }
 
 /**
@@ -49,6 +71,10 @@ async function openArticle(
   size.type = "button";
   size.className = "article-size";
   size.hidden = true;
+  const save = label("button", "Save article JSON");
+  save.type = "button";
+  save.className = "article-save";
+  save.hidden = true;
   const body = label("div", "");
   body.className = "article-text";
   body.hidden = true;
@@ -60,7 +86,7 @@ async function openArticle(
   };
   panel.replaceChildren(back, heading);
   if (article.summary.url) panel.append(label("small", article.summary.url));
-  panel.append(status, size, body);
+  panel.append(status, size, save, body);
   heading.focus();
   const result = await article.read().catch(() => undefined);
   if (!status.isConnected) return;
@@ -75,6 +101,19 @@ async function openArticle(
   body.setAttribute("role", "region");
   body.setAttribute("aria-label", "Article text");
   size.hidden = false;
+  const portable = result.portable;
+  if (portable !== undefined) {
+    save.hidden = false;
+    save.onclick = () => {
+      if (!save.isConnected) return;
+      try {
+        saveArticle(portable);
+        status.textContent = "";
+      } catch {
+        status.textContent = "Unable to save this article.";
+      }
+    };
+  }
   close = bindReadingPosition(body, result.key, size);
 }
 
@@ -253,10 +292,18 @@ export async function showArticles(
         index,
         fallback: controls.input,
         read: async () => {
-          const { text } = await readResources(db, binding, summary.id);
+          const { text, portable } = await readResources(
+            db,
+            binding,
+            summary.id,
+          );
           if (text === undefined) return undefined;
           const key = await positionKey(binding, summary.id, text);
-          return { text, ...(key ? { key } : {}) };
+          return {
+            text,
+            ...(key ? { key } : {}),
+            ...(portable === undefined ? {} : { portable }),
+          };
         },
       });
       row.hidden = hideNew;

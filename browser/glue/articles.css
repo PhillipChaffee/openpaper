@@ -41,10 +41,14 @@
 #offline-articles button:hover {
   background: #eef2eb;
 }
-#offline-articles .article-size {
+#offline-articles .article-size,
+#offline-articles .article-save {
   border: 1px solid #166357;
   border-radius: 0.25rem;
   padding-inline: 0.75rem;
+}
+#offline-articles .article-save {
+  margin-inline-start: 0.75rem;
 }
 #offline-articles .article-size[aria-pressed="true"] {
   color: #fcfaf5;

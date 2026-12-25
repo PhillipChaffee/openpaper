@@ -66,6 +66,32 @@ impl PreparedResources {
         self.summaries.clone()
     }
 
+    /// Serialize a single confirmed article as portable UTF-8 JSON, version 1.
+    /// Includes only its immutable ID, original bounded title and URL (or null),
+    /// and exact plaintext. Pending or absent items return no value.
+    ///
+    /// # Errors
+    /// Rejects a malformed item identifier or a missing confirmed summary.
+    pub fn portable_article(&self, item: &str) -> Result<Option<String>, String> {
+        let Some(text) = self.text.get(&item.parse::<ItemId>().map_err(error_text)?) else {
+            return Ok(None);
+        };
+        let summary = self
+            .summaries
+            .iter()
+            .find(|summary| summary.id == item)
+            .ok_or("Missing confirmed summary")?;
+        serde_json::to_string(&serde_json::json!({
+            "version": 1,
+            "id": summary.id,
+            "title": summary.title,
+            "url": summary.url,
+            "text": text,
+        }))
+        .map(Some)
+        .map_err(error_text)
+    }
+
     /// Read exact plaintext by item ID, or no value for pending or absent items.
     ///
     /// # Errors

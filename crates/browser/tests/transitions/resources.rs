@@ -34,6 +34,7 @@ fn split_capture_survives_restore_and_waits_for_add() -> Result {
     let first = prepare_resources(&scope, "", &[], &serde_json::to_vec(&page)?)?;
     assert_eq!((first.position, first.typed_position), (1, 0));
     assert_eq!(first.text(&item)?, None);
+    assert_eq!(first.portable_article(&item)?, None);
     let reopened = restore_resources(&scope, "next", &first.state)?;
     assert_eq!(reopened.text(&item)?, None);
     page["start"] = json!(1);
@@ -60,6 +61,8 @@ fn split_capture_survives_restore_and_waits_for_add() -> Result {
     assert_eq!(restored.text(&item)?.as_deref(), Some(TEXT));
     assert_eq!(restored.text(&format!("item:{OTHER}"))?, None);
     assert!(restored.text("bad").is_err());
+    assert!(restored.portable_article("bad").is_err());
+    assert_eq!(restored.portable_article(&format!("item:{OTHER}"))?, None);
     page["start"] = json!(2);
     page["events"] = json!([]);
     let empty = prepare_resources(
@@ -285,6 +288,15 @@ fn lists_only_confirmed_summaries_in_resource_order() -> Result {
     assert_eq!(rows[1].url, None);
     assert_eq!(rows[2].title, None);
     assert_eq!(rows[2].url, None);
+    for row in rows {
+        let article = reopened.portable_article(&row.id)?.ok_or("export")?;
+        assert_eq!(
+            serde_json::from_str::<Value>(&article)?,
+            json!({
+                "version":1, "id":row.id, "title":row.title, "url":row.url, "text":TEXT
+            })
+        );
+    }
     Ok(())
 }
 

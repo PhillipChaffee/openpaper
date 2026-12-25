@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 
 const preferencePrefix = "openpaper:browser:position:1:";
@@ -339,6 +340,21 @@ export async function checkArticleDownload({
   await secondRow.focus();
   await page.keyboard.press("Enter");
   await expect(body).toHaveText(secondText);
+  const save = articles.getByRole("button", { name: "Save article JSON" });
+  await save.focus();
+  const downloadEvent = page.waitForEvent("download");
+  await page.keyboard.press("Space");
+  const exported = await downloadEvent;
+  assert.equal(exported.suggestedFilename(), "openpaper-article.json");
+  assert.deepEqual(JSON.parse(await readFile(await exported.path(), "utf8")), {
+    version: 1,
+    id: secondItem,
+    title: "Downloaded article handbook",
+    url: "https://example.invalid/second",
+    text: secondText,
+  });
+  await expect(save).toBeFocused();
+  await expect(sizeControl).toHaveAttribute("aria-pressed", "true");
   await articles.getByRole("button", { name: /Back to articles/u }).click();
   await expect(secondRow).toBeFocused();
   await articles.getByRole("button", { name: "Clear search" }).click();
