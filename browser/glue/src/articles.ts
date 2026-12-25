@@ -332,6 +332,7 @@ export async function showArticles(
   const reorder = () => orderRows(rows, entries, order.select.value);
   order.select.onchange = reorder;
   const reconcile = (summaries: Summary[], hideNew: boolean) => {
+    const previous = displayed.size;
     for (const [index, summary] of summaries.entries()) {
       if (displayed.has(summary.id)) continue;
       const row = articleRow(panel, list, {
@@ -354,8 +355,9 @@ export async function showArticles(
       displayed.set(summary.id, row);
       entries.push({ row, title: summary.title });
     }
-    count.textContent = `${String(displayed.size)} confirmed ${displayed.size === 1 ? "article" : "articles"}.`;
-    reorder();
+    if (previous !== displayed.size || !count.textContent)
+      count.textContent = `${String(displayed.size)} confirmed ${displayed.size === 1 ? "article" : "articles"}.`;
+    if (previous !== displayed.size) reorder();
     status.textContent = displayed.size
       ? ""
       : "No offline articles in this library.";

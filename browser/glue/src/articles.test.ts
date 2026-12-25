@@ -39,7 +39,10 @@ class Control {
   hidden = false;
   tabIndex = -1;
   focus = vi.fn();
-  contains = vi.fn(() => false);
+  contains = vi.fn(
+    (node: Control): boolean =>
+      node === this || this.children.some((child) => child.contains(node)),
+  );
   parent?: Control;
   onclick: () => Promise<void> | void = () => {};
   constructor(public tag: string) {}
@@ -73,6 +76,7 @@ const setup = () => {
   vi.stubGlobal("document", {
     createElement: (tag: string) => new Control(tag),
   });
+  vi.stubGlobal("HTMLElement", Control);
   const root = new Control("root");
   const show = () => showArticles(root as unknown as HTMLElement, db, binding);
   return { root, show };
@@ -323,9 +327,12 @@ it("orders existing rows, counts the library, and places new search summaries in
   const select = root.at("select");
   const count = root.at("p", 2);
   expect(count.textContent).toBe("3 confirmed articles.");
+  const focused = root.at("li").at("button");
+  Object.assign(document, { activeElement: focused });
   select.value = "recent";
   select.onchange();
   expect(root.find("li")).toEqual([...original].reverse());
+  expect(focused.focus).toHaveBeenCalledOnce();
   select.value = "title";
   titleOrder.mockReturnValueOnce(Uint32Array.of(0, 1, 2));
   select.onchange();

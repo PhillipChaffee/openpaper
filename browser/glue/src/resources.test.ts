@@ -12,8 +12,14 @@ import {
 } from "./web";
 import { confirmedScope } from "./confirmed";
 import { commitRows, openStore, readCheckpoint } from "./storage";
+import { titleOrder } from "./resources";
 
 await initializeStore({ module_or_path: browserStoreBinary() });
+it("orders captured titles through the Rust binding", () => {
+  expect(
+    Array.from(titleOrder([null, "Zulu", "alpha", "ALPHA", "  "])),
+  ).toEqual([2, 3, 1, 0, 4]);
+});
 const bytes = (text: string) => new TextEncoder().encode(text);
 const v1 = new TextDecoder()
   .decode(readFixture("../fixtures/wire/valid.ndjson"))

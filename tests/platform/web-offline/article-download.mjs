@@ -197,6 +197,7 @@ export async function checkArticleDownload({
   let rejectPage = false;
   let pauseSecond = true;
   const extraPages = new Map();
+  let sortPending;
   const csrf = "synthetic-csrf";
   await context.route("**/v1/login", async (route) => {
     signedIn = true;
@@ -230,6 +231,7 @@ export async function checkArticleDownload({
     }
     const waiting = delayed;
     if (waiting) await waiting;
+    if (sortPending && extraPages.has(poll.cursor)) await sortPending;
     const frame = waiting
       ? lateFrame
       : poll.cursor === null
@@ -293,6 +295,7 @@ export async function checkArticleDownload({
   await expect(articles).toContainText("2 confirmed articles.");
   await expect(articles).toContainText("2 matching articles.");
   await expect(results.first()).toContainText("example.invalid/second");
+  await order.focus();
   await order.selectOption("title");
   await expect(results.first()).toContainText("example.invalid/first");
   await expect(order).toBeFocused();
@@ -576,9 +579,19 @@ export async function checkArticleDownload({
     ], 5 + additions.length * 2));
     previous = nextCursor;
   }
+  let releaseSort;
+  sortPending = new Promise((resolve) => {
+    releaseSort = resolve;
+  });
+  const pollCount = polls.length;
   await download.click();
+  await expect.poll(() => polls.length).toBe(pollCount + 1);
+  await row.focus();
+  releaseSort();
+  sortPending = undefined;
   await expect(status).toHaveText("Available articles downloaded.");
   await expect(articles).toContainText("7 confirmed articles.");
+  await expect(row).toBeFocused();
   await expect(titles).toHaveText([
     "alpha", "ALPHA", "Downloaded article handbook", "Downloaded article handbook", "zebra", "Untitled article", "Untitled article",
   ]);

@@ -29,8 +29,9 @@ pub struct ResourceSummary {
     pub url: Option<String>,
 }
 
-/// Return confirmed-title indices in ascending Unicode scalar order, comparing
-/// trimmed, lowercased and canonically normalized titles. Blank titles sort last;
+/// Return confirmed-title indices in ascending Unicode scalar order.
+///
+/// Compares trimmed, lowercased and canonically normalized titles. Blank titles sort last;
 /// equal keys keep their original confirmed feed order.
 #[wasm_bindgen]
 #[must_use]
