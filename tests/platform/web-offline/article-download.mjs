@@ -245,6 +245,7 @@ export async function checkAfterShellUpdate({ page, expect, saved }) {
   await expect.poll(() => visibleAnchor(body, saved.anchor)).toBe(true);
   assert.deepEqual(await page.evaluate(({ key, size }) => [localStorage.getItem(key), localStorage.getItem(size)], { key: saved.key, size: sizePreference }), [String(saved.anchor), "true"]);
   console.log(`shell upgrade preserved V2 body, large type, scalar anchor ${saved.anchor} and pending edit`);
+  await articles.getByRole("button", { name: /Back to articles/u }).click();
 }
 
 // Exercise the shipped reader against synthetic same-origin session and feed replies.
