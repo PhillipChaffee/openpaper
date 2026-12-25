@@ -254,7 +254,10 @@ npm --prefix browser/glue run build:offline
 ```
 
 The deployable static reader is in `target/offline-reader/`, including its
-service worker. The Rust API only provides HTTP endpoints. Serve the package
+service worker. Opening the package shows the Openpaper library and sign-in
+controls. The synthetic reader workload is built separately in
+`target/offline-reader-proof/` by `npm --prefix browser/glue run test:web-offline`.
+The Rust API only provides HTTP endpoints. Serve the package
 with a separate web server from the root of an HTTPS origin and proxy requests
 for `/v1/` and `/v2/` at that same origin to `http://127.0.0.1:8742`. The
 browser sign-in uses a Secure, HttpOnly session cookie and same-origin requests.

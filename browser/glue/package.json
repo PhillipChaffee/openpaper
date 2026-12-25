@@ -17,7 +17,7 @@
     "pretypecheck": "node ../../tests/contracts/build-wire.mjs && node ../../tests/contracts/build-wire.mjs search && node ../../tests/contracts/generate-wire.mjs --check && node ../../tests/platform/web-offline/build.mjs",
     "typecheck": "tsc --noEmit -p . && tsc --noEmit -p src/window && tsc --noEmit -p src/worker",
     "test:web-offline": "node web-offline.mjs",
-    "pretest:web-offline": "npm run build:offline",
+    "pretest:web-offline": "npm run build:offline && node build-offline.mjs --proof",
     "build:offline": "node build-offline.mjs",
     "prebuild:offline": "node ../../tests/platform/web-offline/build.mjs",
     "prebuild:extension": "node ../../tests/platform/web-offline/build.mjs",

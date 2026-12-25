@@ -9,6 +9,7 @@ import {
   mkdir,
   readFile,
   readdir,
+  rm,
   writeFile,
 } from "node:fs/promises";
 import { stripTypeScriptTypes } from "node:module";
@@ -16,25 +17,52 @@ import process from "node:process";
 import { URL, fileURLToPath } from "node:url";
 
 const root = new URL("../../", import.meta.url);
-const app = new URL("target/offline-reader/", root);
-execFileSync(
-  process.execPath,
-  [fileURLToPath(new URL("crates/ui/build-reader.mts", root))],
-  { stdio: "inherit" },
+const proof = process.argv.includes("--proof");
+const app = new URL(
+  proof ? "target/offline-reader-proof/" : "target/offline-reader/",
+  root,
 );
-const source = new URL("crates/ui/dist/", root);
+await rm(app, { recursive: true, force: true });
 await mkdir(app, { recursive: true });
-const names = (await readdir(source, { recursive: true, withFileTypes: true }))
-  .filter((entry) => entry.isFile())
-  .map((entry) => {
-    const prefix = fileURLToPath(source);
-    return relative(prefix, join(entry.parentPath, entry.name));
-  })
-  .filter((name) => !name.endsWith(".d.ts"))
-  .sort();
-for (const name of names) {
-  await mkdir(new URL("./", new URL(name, app)), { recursive: true });
-  await cp(new URL(name, source), new URL(name, app));
+let names;
+if (proof) {
+  execFileSync(
+    process.execPath,
+    [fileURLToPath(new URL("crates/ui/build-reader.mts", root))],
+    { stdio: "inherit" },
+  );
+  const source = new URL("crates/ui/dist/", root);
+  names = (await readdir(source, { recursive: true, withFileTypes: true }))
+    .filter((entry) => entry.isFile())
+    .map((entry) => {
+      const prefix = fileURLToPath(source);
+      return relative(prefix, join(entry.parentPath, entry.name));
+    })
+    .filter((name) => !name.endsWith(".d.ts"))
+    .sort();
+  for (const name of names) {
+    await mkdir(new URL("./", new URL(name, app)), { recursive: true });
+    await cp(new URL(name, source), new URL(name, app));
+  }
+  const index = new URL("index.html", app);
+  await writeFile(
+    index,
+    (await readFile(index, "utf8")).replace(
+      "</body>",
+      '<aside><button id="keep-storage">Keep offline data</button> <output id="storage-status">Browser eviction or data removal can delete local-only work.</output> <form id="session-login" method="post"><label>Username <input name="username" disabled autocomplete="username" required></label> <label>Password <input name="password" disabled type="password" autocomplete="current-password" required></label> <button disabled>Sign in</button></form><button id="session-logout" hidden>Sign out</button> <output id="session-status" aria-live="polite"></output><section id="session-library"></section><template id="library-controls"><label>Saved account and library <select id="saved-account" disabled><option value="">Choose a saved account</option></select></label> <button id="download-articles" disabled>Download articles</button> <output id="download-status" aria-live="polite"></output><section id="offline-articles" aria-label="Offline articles"></section><h2>Confirmed library items</h2><pre id="replica-items" aria-label="First 256 confirmed items"></pre><button id="replica-create" disabled>Create folder</button> <output id="replica-status" aria-live="polite"></output></template></aside><script type="module" src="./offline.js"></script>\n</body>',
+    ),
+  );
+} else {
+  names = ["index.html", "reader.css", "reader-dependencies.txt"];
+  await cp(
+    new URL("offline-index.html", import.meta.url),
+    new URL("index.html", app),
+  );
+  await cp(new URL("offline.css", import.meta.url), new URL("reader.css", app));
+  await cp(
+    new URL("licenses/reader-dependencies.txt", root),
+    new URL("reader-dependencies.txt", app),
+  );
 }
 await appendFile(
   new URL("reader.css", app),
@@ -49,14 +77,6 @@ const generated = ["openpaper_browser.js", "openpaper_browser_bg.wasm"];
 const modules = [...sources, ...generated];
 for (const name of generated)
   await cp(new URL("target/browser-store/" + name, root), new URL(name, app));
-const index = new URL("index.html", app);
-await writeFile(
-  index,
-  (await readFile(index, "utf8")).replace(
-    "</body>",
-    '<aside><button id="keep-storage">Keep offline data</button> <output id="storage-status">Browser eviction or data removal can delete local-only work.</output> <form id="session-login" method="post"><label>Username <input name="username" disabled autocomplete="username" required></label> <label>Password <input name="password" disabled type="password" autocomplete="current-password" required></label> <button disabled>Sign in</button></form><button id="session-logout" hidden>Sign out</button> <output id="session-status" aria-live="polite"></output><section id="session-library"></section><template id="library-controls"><label>Saved account and library <select id="saved-account" disabled><option value="">Choose a saved account</option></select></label> <button id="download-articles" disabled>Download articles</button> <output id="download-status" aria-live="polite"></output><section id="offline-articles" aria-label="Offline articles"></section><h2>Confirmed library items</h2><pre id="replica-items" aria-label="First 256 confirmed items"></pre><button id="replica-create" disabled>Create folder</button> <output id="replica-status" aria-live="polite"></output></template></aside><script type="module" src="./offline.js"></script>\n</body>',
-  ),
-);
 await writeFile(
   new URL("offline.js", app),
   'import {bootOffline} from "./web.js"; import {mountSession} from "./session-ui.js"; await mountSession(await bootOffline());\n',

@@ -11,9 +11,11 @@ export async function run(engine, expect) {
   const root = new URL("../../../", import.meta.url);
   const source = (path) => readFile(new URL(path, root), "utf8");
   const shell = "<!doctype html><title>Store fixtures</title>";
-  const worker = await source("target/offline-reader/sw.js");
-  const originalVersion = /"version":"([a-f0-9]{64})"/u.exec(worker)[1];
-  let version = originalVersion;
+  const proofWorker = await source("target/offline-reader-proof/sw.js");
+  const readerWorker = await source("target/offline-reader/sw.js");
+  const originalVersion = /"version":"([a-f0-9]{64})"/u.exec(proofWorker)[1];
+  const version = /"version":"([a-f0-9]{64})"/u.exec(readerWorker)[1];
+  let upgraded = false;
   const assets = new Map([
     ["/", ["text/html", shell]],
     [
@@ -28,7 +30,6 @@ export async function run(engine, expect) {
       ["application/json", await source("tests/fixtures/wire/valid.ndjson")],
     ],
   ]);
-  const packaged = new URL("target/offline-reader/", root);
   const types = {
     html: "text/html",
     css: "text/css",
@@ -37,25 +38,28 @@ export async function run(engine, expect) {
     png: "image/png",
     txt: "text/plain",
   };
-  for (const entry of await readdir(packaged, {
-    recursive: true,
-    withFileTypes: true,
-  })) {
-    if (!entry.isFile()) continue;
-    const path = relative(
-      fileURLToPath(packaged),
-      join(entry.parentPath, entry.name),
-    );
-    const asset = [
-      types[path.split(".").at(-1)],
-      await readFile(new URL(path, packaged)),
-    ];
-    assets.set("/reader/" + path, asset);
-    // Exercise the shipped modules outside the service worker scope, too.
-    if (path.endsWith(".js") || path.endsWith(".wasm"))
-      assets.set("/" + path, asset);
+  const packageAssets = async (name) => {
+    const packaged = new URL("target/" + name + "/", root);
+    const map = new Map();
+    for (const entry of await readdir(packaged, { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile()) continue;
+      const path = relative(fileURLToPath(packaged), join(entry.parentPath, entry.name));
+      map.set("/" + path, [types[path.split(".").at(-1)], await readFile(new URL(path, packaged))]);
+    }
+    map.set("/", map.get("/index.html"));
+    return map;
+  };
+  const proofAssets = await packageAssets("offline-reader-proof");
+  const readerAssets = await packageAssets("offline-reader");
+  assert.notEqual(originalVersion, version);
+  assert.ok(proofAssets.has("/reader.js"));
+  assert.ok(proofAssets.has("/assets/glaze-0.png"));
+  for (const path of readerAssets.keys()) {
+    assert.ok(!/\/(assets\/|reader\.js$|openpaper_ui|captured-reader\.js$)/u.test(path), path);
   }
-  assets.set("/reader/", assets.get("/reader/index.html"));
+  for (const [path, asset] of readerAssets) {
+    if (path.endsWith(".js") || path.endsWith(".wasm")) assets.set(path, asset);
+  }
   let articleService;
   let articleServiceError;
   const setArticleService = (service) => { articleService = service; };
@@ -67,10 +71,13 @@ export async function run(engine, expect) {
       });
       return;
     }
-    const asset =
-      req.url === "/reader/sw.js"
-        ? ["text/javascript", worker.replace(originalVersion, version)]
-        : assets.get(req.url.replace(/^\/sibling\//u, "/reader/"));
+    const reader = req.url.startsWith("/reader/");
+    const sibling = req.url.startsWith("/sibling/");
+    const asset = reader
+      ? (upgraded ? readerAssets : proofAssets).get(req.url.slice("/reader".length))
+      : sibling
+        ? proofAssets.get(req.url.slice("/sibling".length))
+        : assets.get(req.url);
     if (!asset) {
       res.writeHead(404).end();
       return;
@@ -99,7 +106,7 @@ export async function run(engine, expect) {
     const prefix =
       "openpaper-scoped-shell/" + encodeURIComponent(origin + "/reader/") + "/";
     const context = browser;
-    const page = await context.newPage();
+    let page = await context.newPage();
     await page.goto(origin);
 
     if (engine.name() === "chromium") {
@@ -274,18 +281,7 @@ export async function run(engine, expect) {
     await picker.selectOption(a.local);
     await expect(contents).toHaveText(a.item);
     await expect(status).toHaveText(original);
-    if (engine.name() === "chromium")
-      await checkSearchResponsiveness({
-        page,
-        context,
-        expect,
-        mutation: edit,
-        confirmed,
-      });
     await context.setOffline(false);
-    // macOS WebKit uses Option-Tab to traverse every interactive element.
-    const tabKey = engine.name() === "webkit" && process.platform === "darwin" ? "Alt+Tab" : "Tab";
-    await checkArticleDownload({ page, context, chromium: engine.name() === "chromium", origin, expect, confirmed, setArticleService, tabKey });
     const sibling = await context.newPage();
     await sibling.goto(origin + "/sibling/");
     await sibling.evaluate(async () =>
@@ -297,7 +293,7 @@ export async function run(engine, expect) {
       encodeURIComponent(origin + "/sibling/") +
       "/" +
       originalVersion;
-    version = "f".repeat(64);
+    upgraded = true;
     await page.evaluate(async () => {
       const r = await navigator.serviceWorker.ready;
       await r.update();
@@ -330,7 +326,26 @@ export async function run(engine, expect) {
         Promise.all(images.map((image) => image.decode())),
       );
     await fresh.goto(origin + "/reader/");
-    await fresh.locator("article").waitFor();
+    page = fresh;
+    await expect(page).toHaveTitle("Openpaper");
+    await expect(page.getByRole("heading", { level: 1, name: "Your library" })).toBeVisible();
+    await expect(page.locator("article, img")).toHaveCount(0);
+    const restoredPicker = page.getByRole("combobox", { name: "Saved account and library" });
+    await expect(restoredPicker.locator("option")).toHaveCount(3);
+    await restoredPicker.selectOption(a.local);
+    await expect(page.locator("#replica-items")).toHaveText(a.item);
+    await expect(page.locator("#replica-status")).toHaveText(original);
+    const cached = await page.evaluate(async (name) => {
+      return (await (await caches.open(name)).keys()).map((request) => new URL(request.url).pathname);
+    }, prefix + version);
+    assert.ok(cached.every((path) => !/\/(assets\/|reader\.js$|openpaper_ui)/u.test(path)));
+    await sibling.close();
+    if (engine.name() === "chromium")
+      await checkSearchResponsiveness({ page, context, expect, mutation: edit, confirmed });
+    await context.setOffline(false);
+    // macOS WebKit uses Option-Tab to traverse every interactive element.
+    const tabKey = engine.name() === "webkit" && process.platform === "darwin" ? "Alt+Tab" : "Tab";
+    await checkArticleDownload({ page, context, chromium: engine.name() === "chromium", origin, expect, confirmed, setArticleService, tabKey });
 
     console.log(
       engine.name(),

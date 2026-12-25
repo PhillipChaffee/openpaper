@@ -153,9 +153,9 @@
     margin: 0;
     padding: 0;
   }
-  body:has(#offline-articles .article-text:not([hidden])) > :not(aside),
+  body:has(#offline-articles .article-text:not([hidden])) > :not(aside, main),
   body:has(#offline-articles .article-text:not([hidden]))
-    > aside
+    > :is(aside, main)
     > :not(#session-library),
   #session-library:has(.article-text:not([hidden])) > :not(#offline-articles),
   #offline-articles
