@@ -283,7 +283,9 @@ export async function run(engine, expect) {
         confirmed,
       });
     await context.setOffline(false);
-    await checkArticleDownload({ page, context, chromium: engine.name() === "chromium", origin, expect, confirmed, setArticleService });
+    // macOS WebKit uses Option-Tab to traverse every interactive element.
+    const tabKey = engine.name() === "webkit" && process.platform === "darwin" ? "Alt+Tab" : "Tab";
+    await checkArticleDownload({ page, context, chromium: engine.name() === "chromium", origin, expect, confirmed, setArticleService, tabKey });
     const sibling = await context.newPage();
     await sibling.goto(origin + "/sibling/");
     await sibling.evaluate(async () =>

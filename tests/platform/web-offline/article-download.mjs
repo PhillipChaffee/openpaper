@@ -26,7 +26,7 @@ async function visibleAnchor(body, offset) {
   }, offset);
 }
 
-async function readingPosition(page, body, sizeControl, expect) {
+async function readingPosition(page, body, sizeControl, expect, tabKey) {
   const storage = () =>
     page.evaluate((prefix) => {
       const key = Object.keys(localStorage).find((name) =>
@@ -34,16 +34,16 @@ async function readingPosition(page, body, sizeControl, expect) {
       );
       return key ? [key, Number(localStorage.getItem(key))] : null;
     }, preferencePrefix);
-  await page.keyboard.press("Tab");
+  await page.keyboard.press(tabKey);
   await expect(sizeControl).toBeFocused();
   await expect(sizeControl).toHaveAttribute("aria-pressed", "false");
-  await page.keyboard.press("Tab");
+  await page.keyboard.press(tabKey);
   await expect(page.getByRole("button", { name: "Save article JSON" })).toBeFocused();
-  await page.keyboard.press("Tab");
+  await page.keyboard.press(tabKey);
   await expect(page.getByRole("button", { name: "Print article" })).toBeFocused();
-  await page.keyboard.press("Tab");
+  await page.keyboard.press(tabKey);
   await expect(page.getByRole("button", { name: "Save EPUB" })).toBeFocused();
-  await page.keyboard.press("Tab");
+  await page.keyboard.press(tabKey);
   await expect(body).toBeFocused();
   await expect.poll(() => body.evaluate((node) => node.scrollTop)).toBe(0);
   await page.keyboard.press("PageDown");
@@ -156,6 +156,7 @@ export async function checkArticleDownload({
   expect,
   confirmed,
   setArticleService,
+  tabKey,
 }) {
   const record = confirmed.payload.Changes.changes[0];
   const destination = {
@@ -435,6 +436,7 @@ export async function checkArticleDownload({
     body,
     sizeControl,
     expect,
+    tabKey,
   );
   await textSize(page, body, sizeControl, anchor, expect);
   await currentProgress(body, indicator, expect);
