@@ -25,7 +25,7 @@ class Control {
   children: Control[] = [];
   textContent = "";
   hidden = false;
-  tabIndex = 0;
+  tabIndex = -1;
   focus = vi.fn();
   parent?: Control;
   onclick: () => Promise<void> | void = () => {};
@@ -81,20 +81,24 @@ it("opens duplicate titles by ID, keeps text literal and returns focus to the cl
   await button.onclick();
   expect(read).toHaveBeenCalledWith(db, binding, second.id);
   expect(root.at("h2").focus).toHaveBeenCalled();
-  expect(root.at("p").textContent).toBe(literal);
-  expect(root.at("p").hidden).toBe(false);
-  expect(root.at("p").setAttribute).toHaveBeenCalledWith(
-    "aria-label",
-    "Article text",
+  const body = root.at("div", 2);
+  expect(body.textContent).toBe(literal);
+  expect(body.hidden).toBe(false);
+  expect(body.tabIndex).toBe(0);
+  expect(body.setAttribute).toHaveBeenCalledWith("role", "region");
+  expect(body.setAttribute).toHaveBeenCalledWith("aria-label", "Article text");
+  expect(body.setAttribute).not.toHaveBeenCalledWith(
+    "aria-live",
+    expect.anything(),
   );
-  expect(position).toHaveBeenCalledWith(root.at("p"), "position-key");
+  expect(position).toHaveBeenCalledWith(body, "position-key");
   expect(root.at("div", 1).textContent).toBe("");
   await root.at("button").onclick();
   expect(close).toHaveBeenCalledOnce();
   expect(button.focus).toHaveBeenCalled();
   read.mockResolvedValueOnce({ text: "" });
   await root.at("button").onclick();
-  expect(root.at("p").textContent).toBe("");
+  expect(root.at("div", 2).textContent).toBe("");
   expect(root.at("small").textContent).toBe(first.url);
 });
 
@@ -125,7 +129,7 @@ it("announces a read failure after focusing the article heading", async () => {
   expect(notice.textContent).toBe("Opening article…");
   await opening;
   expect(notice.textContent).toContain("unavailable");
-  expect(root.at("p").hidden).toBe(true);
+  expect(root.at("div", 2).hidden).toBe(true);
 });
 
 it("ignores late list and body reads after switching or leaving the selection", async () => {
@@ -139,7 +143,7 @@ it("ignores late list and body reads after switching or leaving the selection", 
   await show();
   read.mockResolvedValueOnce({ text: "old account" });
   const late = root.at("button").onclick();
-  const body = root.at("p");
+  const body = root.at("div", 2);
   root.replaceChildren();
   await late;
   expect(body.textContent).not.toContain("old account");
@@ -175,7 +179,7 @@ it("adds newly verified rows without replacing an open article or its return foc
   list.mockResolvedValueOnce([first, second]);
   await refresh();
   expect(root.at("h2")).toBe(heading);
-  expect(root.at("p").textContent).toBe("Saved body");
+  expect(root.at("div", 2).textContent).toBe("Saved body");
   await root.at("button").onclick();
   expect(root.at("button")).toBe(original);
   expect(original.focus).toHaveBeenCalledOnce();

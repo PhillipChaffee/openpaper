@@ -44,7 +44,7 @@ async function openArticle(
   heading.tabIndex = -1;
   const status = label("div", "Opening article…");
   status.setAttribute("role", "status");
-  const body = label("p", "");
+  const body = label("div", "");
   body.className = "article-text";
   body.hidden = true;
   let close = () => {};
@@ -67,6 +67,7 @@ async function openArticle(
   body.textContent = result.text;
   body.hidden = false;
   body.tabIndex = 0;
+  body.setAttribute("role", "region");
   body.setAttribute("aria-label", "Article text");
   close = bindReadingPosition(body, result.key);
 }

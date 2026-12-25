@@ -78,6 +78,7 @@
     serif;
   max-width: 62ch;
   max-height: 65vh;
+  margin-block: 1em;
   overflow-y: auto;
   overflow-anchor: none;
 }

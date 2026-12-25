@@ -30,12 +30,21 @@ async function readingPosition(page, body, expect) {
       );
       return key ? [key, Number(localStorage.getItem(key))] : null;
     }, preferencePrefix);
+  await page.keyboard.press("Tab");
+  await expect(body).toBeFocused();
+  await expect.poll(() => body.evaluate((node) => node.scrollTop)).toBe(0);
+  await page.keyboard.press("PageDown");
+  await expect
+    .poll(() => body.evaluate((node) => node.scrollTop))
+    .toBeGreaterThan(0);
+  await expect.poll(async () => (await storage())?.[1] ?? 0).toBeGreaterThan(0);
+  const [, keyboardAnchor] = await storage();
   await body.evaluate((node) => {
     node.scrollTop = node.scrollHeight * 0.55;
   });
   await expect
     .poll(async () => (await storage())?.[1] ?? 0)
-    .toBeGreaterThan(100);
+    .toBeGreaterThan(keyboardAnchor + 100);
   const [key, anchor] = await storage();
   await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
   const size = page.viewportSize();
@@ -211,7 +220,12 @@ export async function checkArticleDownload({
   await row.click();
   await expect(articles.locator(".article-text")).toHaveText(text);
   await expect(articles.locator("h2")).toBeFocused();
-  const body = articles.locator(".article-text");
+  const body = articles.getByRole("region", {
+    name: "Article text",
+    exact: true,
+  });
+  await expect(body.locator("b")).toHaveCount(0);
+  await expect(body).not.toHaveAttribute("aria-live");
   const { key, anchor } = await readingPosition(page, body, expect);
   await download.click();
   await expect(status).toContainText("Saved articles are retained");
