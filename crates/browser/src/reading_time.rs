@@ -4,6 +4,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use wasm_bindgen::prelude::*;
 
 /// Return half-open scalar end offsets of Unicode words in the original text.
+///
 /// Offsets are increasing and remain valid across layout changes. Nonword
 /// punctuation and symbols do not contribute to the estimate.
 ///

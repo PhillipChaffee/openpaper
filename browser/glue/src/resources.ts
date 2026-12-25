@@ -107,7 +107,6 @@ export async function readResources(
       highWater: 0,
       items: [],
       text: undefined,
-      wordEnds: undefined,
       portable: undefined,
     };
   const view = restore_resources(saved, cursor, state);
@@ -121,7 +120,7 @@ export async function readResources(
       highWater: view.high_water,
       items: view.items,
       text,
-      wordEnds: text === undefined ? undefined : article_word_ends(text),
+      ...(text === undefined ? {} : { wordEnds: article_word_ends(text) }),
       portable: item === undefined ? undefined : view.portable_article(item),
     };
   } finally {

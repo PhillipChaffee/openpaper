@@ -91,7 +91,6 @@ const pending = {
   highWater: 2,
   items: [],
   text: undefined,
-  wordEnds: undefined,
   portable: undefined,
 };
 it("keeps V2 bodies pending across reopen and preserves the V1 checkpoint", async () => {

@@ -484,6 +484,7 @@ export async function checkArticleDownload({
   await expect(sizeControl).toHaveAttribute("aria-pressed", "true");
   await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
   await currentProgress(body, indicator, expect);
+  await currentTime(body, estimate, expect);
   await articles.getByRole("button", { name: /Back to articles/u }).click();
   await page.evaluate(
     ({ key, size }) => {
@@ -658,6 +659,7 @@ export async function checkArticleDownload({
   await expect(body).toHaveText(text);
   await expect.poll(() => body.evaluate((node) => node.scrollTop)).toBe(0);
   await expect(indicator).toHaveText("Reading progress: 0%");
+  assert.equal(await currentTime(body, estimate, expect), initialTime);
   await articles.getByRole("button", { name: /Back to articles/u }).click();
   await expect(order).toHaveValue("recorded");
   await order.selectOption("title");

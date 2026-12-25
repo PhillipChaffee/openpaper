@@ -326,12 +326,9 @@ export async function showArticles(
         index,
         fallback: controls.input,
         read: async () => {
-          const { text, portable, wordEnds } = await readResources(
-            db,
-            binding,
-            summary.id,
-          );
-          if (text === undefined) return undefined;
+          const result = await readResources(db, binding, summary.id);
+          if (result.text === undefined) return undefined;
+          const { text, portable, wordEnds } = result;
           const key = await positionKey(binding, summary.id, text);
           return {
             text,

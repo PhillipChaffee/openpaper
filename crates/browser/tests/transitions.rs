@@ -6,6 +6,7 @@ use openpaper_browser::{
 use serde_json::{Value, json};
 use std::error::Error;
 
+#[path = "transitions/reading_time.rs"]
 mod reading_time;
 
 #[cfg(target_arch = "wasm32")]
