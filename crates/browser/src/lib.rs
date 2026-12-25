@@ -1,0 +1,25 @@
+//! Browser store transitions prepared outside short-lived database transactions.
+
+mod store;
+pub use store::{PreparedEdit, PreparedPage, prepare_edit, prepare_page};
+mod transport;
+pub use transport::CapturePlan;
+
+fn error_text(error: impl std::fmt::Display) -> String {
+    error.to_string()
+}
+
+#[cfg(all(test, target_arch = "wasm32"))]
+use wasm_bindgen_test as _;
+
+mod source_digest;
+pub use source_digest::SourceDigest;
+
+mod replica;
+pub use replica::{confirmed_items, valid_replica};
+
+mod resources;
+pub use resources::{
+    PreparedResources, ResourceSearch, ResourceSummary, article_title_order, article_title_present,
+    prepare_resources, resource_poll, restore_resources, search_resources,
+};
