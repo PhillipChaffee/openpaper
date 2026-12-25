@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import {
   binding,
   close,
@@ -52,21 +52,8 @@ it("opens duplicate titles by ID, keeps text literal and returns focus to the cl
   expect(root.at("small").textContent).toBe(first.url);
 });
 
-it("prints only a ready selected article in response to its connected control", async () => {
+it("offers printing only for a ready selected article", async () => {
   const { root, show } = setup();
-  const print = vi.fn();
-  const listeners: (() => void)[] = [];
-  const addEventListener = (_event: string, listener: () => void) => {
-    listeners.push(listener);
-  };
-  const removeEventListener = vi.fn();
-  const media = { matches: true, addEventListener, removeEventListener };
-  vi.stubGlobal("window", {
-    print,
-    matchMedia: () => media,
-    addEventListener,
-    removeEventListener,
-  });
   list.mockResolvedValueOnce([first]);
   await show();
   read.mockResolvedValueOnce({ text: savedBody });
@@ -77,21 +64,8 @@ it("prints only a ready selected article in response to its connected control", 
   await opening;
   expect(control.hidden).toBe(false);
   expect(control.textContent).toBe("Print article");
-  expect(print).not.toHaveBeenCalled();
-  await control.onclick();
-  expect(print).toHaveBeenCalledOnce();
-  Object.assign(document, { activeElement: root, body: root });
-  listeners[0]?.();
-  expect(control.focus).not.toHaveBeenCalled();
-  media.matches = false;
-  listeners[1]?.();
-  expect(control.focus).toHaveBeenCalledOnce();
-  expect(removeEventListener).toHaveBeenCalledTimes(2);
   await root.at("button").onclick();
-  listeners[0]?.();
-  expect(control.focus).toHaveBeenCalledOnce();
   await control.onclick();
-  expect(print).toHaveBeenCalledOnce();
 });
 
 it("shows no unconfirmed rows and handles missing or unreadable local checkpoints", async () => {

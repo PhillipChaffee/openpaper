@@ -8,6 +8,7 @@ import { searchInWorker } from "./article-search-client";
 import type { Binding } from "./confirmed";
 import { bindReadingPosition, positionKey } from "./reading-position";
 import { bindArticleExport } from "./article-export";
+import { bindArticlePrint } from "./article-print";
 
 type Summary = Awaited<ReturnType<typeof listResourceSummaries>>[number];
 type Article = {
@@ -35,24 +36,6 @@ function label<K extends keyof HTMLElementTagNameMap>(tag: K, text: string) {
 }
 
 /**
- * Recover keyboard focus when the print-only layout hides the invoking button.
- * @param button - Control owning this print request and its current article.
- */
-function printArticle(button: HTMLButtonElement) {
-  const media = window.matchMedia("print");
-  const restore = () => {
-    if (media.matches) return;
-    media.removeEventListener("change", restore);
-    window.removeEventListener("afterprint", restore);
-    if (button.isConnected && document.activeElement === document.body)
-      button.focus({ preventScroll: true });
-  };
-  media.addEventListener("change", restore);
-  window.addEventListener("afterprint", restore);
-  window.print();
-}
-
-/**
  * Keep printing unavailable until this article's confirmed body is shown.
  * @returns An initially hidden control that prints only its connected view.
  */
@@ -61,9 +44,6 @@ function printControl() {
   print.type = "button";
   print.className = "article-print";
   print.hidden = true;
-  print.onclick = () => {
-    if (!print.hidden && print.isConnected) printArticle(print);
-  };
   return print;
 }
 
@@ -120,7 +100,7 @@ async function openArticle(
   body.setAttribute("aria-label", "Article text");
   size.hidden = false;
   bindArticleExport(save, status, result.portable);
-  print.hidden = false;
+  bindArticlePrint(print, status);
   close = bindReadingPosition(body, result.key, size);
 }
 
