@@ -132,7 +132,7 @@ it("restores scalar anchors across reflow, batches writes and removes detached l
   vi.runAllTimers();
   expect(view.write).toHaveBeenCalledExactlyOnceWith("key", "40");
   view.body.clientWidth = 50;
-  view.callbacks[0]();
+  view.callbacks[0]?.();
   expect(view.body.scrollTop).toBe(80);
   view.scroll(90);
   view.window.dispatchEvent(new Event("pagehide"));
@@ -160,7 +160,35 @@ it("uses the beginning for malformed values and still reads when preferences are
   view.bind("key");
   view.scroll(30);
   view.body.isConnected = false;
-  view.callbacks[3]();
+  view.callbacks[3]?.();
   expect(view.write).toHaveBeenCalledWith("key", "30");
   expect(view.disconnect).toHaveBeenCalledTimes(4);
+});
+
+it("handles missing, negative and out-of-range preferences and an empty article", () => {
+  const view = viewport(null);
+  const empty = bindReadingPosition(
+    { firstChild: null } as unknown as HTMLElement,
+    "key",
+  );
+  empty();
+  view.bind("key")();
+  expect(view.body.scrollTop).toBe(0);
+  view.read.mockReturnValue("-1");
+  view.bind("key")();
+  expect(view.body.scrollTop).toBe(0);
+  view.read.mockReturnValue("2000");
+  view.bind("key")();
+  expect(view.body.scrollTop).toBe(0);
+  view.read.mockReturnValue("1.5");
+  view.bind("key")();
+  expect(view.body.scrollTop).toBe(0);
+  const close = view.bind();
+  view.callbacks.at(-1)?.();
+  view.callbacks.at(-2)?.();
+  view.body.clientWidth = 50;
+  view.scroll(40);
+  expect(view.body.scrollTop).toBe(0);
+  close();
+  expect(view.write).not.toHaveBeenCalled();
 });

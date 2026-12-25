@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 
 const preferencePrefix = "openpaper:browser:position:1:";
 const repeatedLine =
@@ -69,7 +70,7 @@ export async function checkArticleDownload({
     "Downloaded article 雪 😀\nLiteral <b>text</b>\n" +
     repeatedLine.repeat(140);
   const stream = "synthetic-feed";
-  const pageFrame = (start, cursor, events, high_water = 3) => ({
+  const pageFrame = (start, cursor, events, high_water = 5) => ({
     version: 2,
     destination,
     epoch: identity.epoch,
@@ -97,17 +98,47 @@ export async function checkArticleDownload({
       body: { id: item, text, title: "Downloaded article" },
     },
   ]);
-  const complete = pageFrame(2, "complete", [
+  const secondItem = "item:550e8400-e29b-41d4-a716-446655440099";
+  const effect = { command: "Add", item: secondItem };
+  const secondRecord = {
+    ...record,
+    position: 2,
+    effect,
+    outcome: {
+      ...record.outcome,
+      operation: "operation:550e8400-e29b-41d4-a716-446655440099",
+      payload_hash: createHash("sha256")
+        .update(JSON.stringify(effect))
+        .digest("hex"),
+    },
+  };
+  const next = pageFrame(2, "pending-second", [
     { position: 3, action: "typed", record },
+    {
+      position: 4,
+      action: "put",
+      kind: "items",
+      id: secondItem,
+      generation: 1,
+      body: {
+        id: secondItem,
+        text,
+        title: "Second article",
+      },
+    },
+  ]);
+  const complete = pageFrame(4, "complete", [
+    { position: 5, action: "typed", record: secondRecord },
   ]);
   const unsupported = pageFrame(
-    3,
+    5,
     "deleted",
-    [{ position: 4, action: "delete", kind: "items", generation: 1, id: item }],
-    4,
+    [{ position: 6, action: "delete", kind: "items", generation: 1, id: item }],
+    6,
   );
-  const lateFrame = pageFrame(3, "late", []);
+  const lateFrame = pageFrame(5, "late", []);
   let signedIn = false;
+  let selectedIdentity = identity;
   let online = true;
   const polls = [];
   let delayed;
@@ -115,12 +146,12 @@ export async function checkArticleDownload({
   const csrf = "synthetic-csrf";
   await context.route("**/v1/login", async (route) => {
     signedIn = true;
-    await route.fulfill({ json: { device: identity.device, csrf } });
+    await route.fulfill({ json: { device: selectedIdentity.device, csrf } });
   });
   await context.route("**/v1/session", (route) => {
     if (!online) return route.abort("internetdisconnected");
     return signedIn
-      ? route.fulfill({ json: identity })
+      ? route.fulfill({ json: selectedIdentity })
       : route.fulfill({ status: 401 });
   });
   await context.route("**/v1/logout", async (route) => {
@@ -146,9 +177,14 @@ export async function checkArticleDownload({
       : poll.cursor === null
         ? initial
         : poll.cursor === "pending"
-          ? complete
-          : unsupported;
-    await route.fulfill({ json: frame });
+          ? next
+          : poll.cursor === "pending-second"
+            ? complete
+            : unsupported;
+    const { server, account, library } = selectedIdentity;
+    await route.fulfill({
+      json: { ...frame, destination: { server, account, library } },
+    });
   });
   await page.reload();
   const picker = page.locator("#saved-account");
@@ -165,7 +201,7 @@ export async function checkArticleDownload({
   await expect(status).toHaveText("Available articles downloaded.");
   assert.deepEqual(
     polls,
-    [null, "pending"].map((cursor) => ({
+    [null, "pending", "pending-second"].map((cursor) => ({
       epoch: identity.epoch,
       cursor,
       limit: 2,
@@ -182,6 +218,10 @@ export async function checkArticleDownload({
   await expect(articles.locator(".article-text")).toHaveText(text);
   await articles.getByRole("button", { name: /Back to articles/u }).click();
   await expect(row).toBeFocused();
+  await articles.getByRole("button", { name: /Second article/u }).click();
+  await expect(body).toHaveText(text);
+  await expect.poll(() => body.evaluate((node) => node.scrollTop)).toBe(0);
+  await articles.getByRole("button", { name: /Back to articles/u }).click();
   await row.click();
   await expect(body).toHaveText(text);
   await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
@@ -196,7 +236,30 @@ export async function checkArticleDownload({
   await row.click();
   await expect(body).toHaveText(text);
   await expect.poll(() => body.evaluate((node) => node.scrollTop)).toBe(0);
-  assert.equal(polls.length, 3);
+  await articles.getByRole("button", { name: /Back to articles/u }).click();
+  await page.evaluate((prefix) => {
+    const get = Storage.prototype.getItem;
+    const set = Storage.prototype.setItem;
+    Storage.prototype.getItem = function (key) {
+      if (key.startsWith(prefix)) throw new Error("Preference access denied");
+      return get.call(this, key);
+    };
+    Storage.prototype.setItem = function (key, value) {
+      if (key.startsWith(prefix)) throw new Error("Preference access denied");
+      return set.call(this, key, value);
+    };
+  }, preferencePrefix);
+  await row.click();
+  await expect(body).toHaveText(text);
+  await body.evaluate((node) => {
+    node.scrollTop = 500;
+  });
+  await expect
+    .poll(() => body.evaluate((node) => node.scrollTop))
+    .toBeGreaterThan(0);
+  await articles.getByRole("button", { name: /Back to articles/u }).click();
+  await expect(row).toBeFocused();
+  assert.equal(polls.length, 4);
   await context.setOffline(false);
   online = true;
   await page.reload();
@@ -264,7 +327,7 @@ export async function checkArticleDownload({
     release = resolve;
   });
   await download.click();
-  await expect.poll(() => polls.length).toBe(4);
+  await expect.poll(() => polls.length).toBe(5);
   await picker.selectOption(older);
   await expect(download).toBeDisabled();
   await expect(articles).toContainText("No offline articles");
@@ -278,7 +341,7 @@ export async function checkArticleDownload({
     release = resolve;
   });
   await download.click();
-  await expect.poll(() => polls.length).toBe(5);
+  await expect.poll(() => polls.length).toBe(6);
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(articles).toHaveCount(0);
   await finish();
@@ -303,6 +366,23 @@ export async function checkArticleDownload({
   await expect(page.locator("#session-status")).toHaveText("Signed out.");
   await expect(articles).toHaveCount(0);
   assert.equal(polls.length, calls);
+  // A different signed-in account downloads the same item and exact text.
+  // Its reading position starts at the beginning despite the first account's saved anchor.
+  await page.evaluate(
+    ({ key, anchor }) => localStorage.setItem(key, String(anchor)),
+    { key, anchor },
+  );
+  selectedIdentity = {
+    ...identity,
+    account: "account:550e8400-e29b-41d4-a716-446655440009",
+    device: "device:550e8400-e29b-41d4-a716-446655440009",
+  };
+  await login();
+  await download.click();
+  await expect(status).toHaveText("Available articles downloaded.");
+  await row.click();
+  await expect(body).toHaveText(text);
+  await expect.poll(() => body.evaluate((node) => node.scrollTop)).toBe(0);
   await page.evaluate(() => localStorage.clear());
   await context.unrouteAll({ behavior: "wait" });
 }
