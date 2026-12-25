@@ -6,6 +6,25 @@ const saveDelay = 250;
 const hexRadix = 16;
 const hexDigits = 2;
 const halves = 2;
+const complete = 100;
+
+/**
+ * Report the fraction of the viewport's scrollable distance traversed. A fully
+ * visible nonempty article is at 100%; a fractional final pixel also counts as
+ * the end because browser scroll offsets can be fractional. This is display
+ * progress, independent of the saved scalar anchor and library state.
+ * @param body - Scroll viewport whose layout has been restored.
+ * @param indicator - Plain-text readout without live announcements.
+ */
+function showProgress(body: HTMLElement, indicator: HTMLElement) {
+  const extent = body.scrollHeight - body.clientHeight;
+  const percent =
+    extent - body.scrollTop <= 1
+      ? complete
+      : Math.max(0, Math.floor((body.scrollTop / extent) * complete));
+  const message = `Reading progress: ${String(percent)}%`;
+  if (indicator.textContent !== message) indicator.textContent = message;
+}
 
 /**
  * Name a reading preference using the verified replica and exact plaintext revision.
@@ -134,10 +153,17 @@ function firstVisible(geometry: ReturnType<typeof textGeometry>, edge: number) {
  * Track the scalar anchor across changes in scroll and line wrapping.
  * @param body - Dedicated article viewport.
  * @param node - Canonical text node in the viewport.
- * @param key - Isolated preference namespace, if available.
+ * @param display - Saved anchor namespace and visual readout.
+ * @param display.key - Isolated preference namespace, if available.
+ * @param display.indicator - Non-live reading progress text.
  * @returns Operations for recording, restoring and saving the visible position.
  */
-function progress(body: HTMLElement, node: Text, key?: string) {
+function progress(
+  body: HTMLElement,
+  node: Text,
+  display: { key: string | undefined; indicator: HTMLElement },
+) {
+  const { key, indicator } = display;
   const geometry = textGeometry(node);
   let anchor = remembered(key, geometry.length);
   let saved = anchor;
@@ -166,6 +192,7 @@ function progress(body: HTMLElement, node: Text, key?: string) {
     top = body.scrollTop;
     width = body.clientWidth;
     height = body.clientHeight;
+    showProgress(body, indicator);
   };
   const checkpoint = () => {
     if (!body.isConnected) return;
@@ -176,6 +203,7 @@ function progress(body: HTMLElement, node: Text, key?: string) {
     if (top === body.scrollTop) return;
     anchor = body.scrollTop === 0 ? 0 : firstVisible(geometry, edge());
     top = body.scrollTop;
+    showProgress(body, indicator);
     timer ??= setTimeout(persist, saveDelay);
   };
   const flush = () => {
@@ -193,18 +221,22 @@ function progress(body: HTMLElement, node: Text, key?: string) {
  * Observe a single article until Back, page exit or its scope's DOM removal.
  * @param body - Dedicated article scroll viewport containing one literal text node.
  * @param key - Revision-specific preference key when available.
- * @param button - Device-local large-type toggle.
+ * @param controls - Current article's display controls.
+ * @param controls.button - Device-local large-type toggle.
+ * @param controls.indicator - Non-live reading progress text.
  * @returns Cleanup that checkpoints before Back detaches the viewport.
  */
 export function bindReadingPosition(
   body: HTMLElement,
   key: string | undefined,
-  button: HTMLButtonElement,
+  controls: { button: HTMLButtonElement; indicator: HTMLElement },
 ) {
+  const { button, indicator } = controls;
   const toggle = textSize(body, button);
+  indicator.textContent = "Reading progress: No text";
   const tracking =
     body.firstChild instanceof Text
-      ? progress(body, body.firstChild, key)
+      ? progress(body, body.firstChild, { key, indicator })
       : undefined;
   button.onclick = () => {
     if (!body.isConnected) return;

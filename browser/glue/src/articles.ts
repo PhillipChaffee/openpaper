@@ -50,6 +50,20 @@ function articleControl(name: string, className: string) {
 }
 
 /**
+ * Create the named keyboard scroll region before its body is available.
+ * @returns A hidden viewport ready to receive literal text.
+ */
+function articleBody() {
+  const body = label("div", "");
+  body.className = "article-text";
+  body.hidden = true;
+  body.tabIndex = 0;
+  body.setAttribute("role", "region");
+  body.setAttribute("aria-label", "Article text");
+  return body;
+}
+
+/**
  * Read the selected body while retaining its original list and focus target.
  * @param panel - Container owned by this selection only.
  * @param list - Original library contents.
@@ -70,9 +84,10 @@ async function openArticle(
   const save = articleControl("Save article JSON", "article-save");
   const print = articleControl("Print article", "article-print");
   const epub = articleControl("Save EPUB", "article-save");
-  const body = label("div", "");
-  body.className = "article-text";
-  body.hidden = true;
+  const indicator = label("p", "");
+  indicator.className = "article-progress";
+  indicator.hidden = true;
+  const body = articleBody();
   let close = () => {};
   back.onclick = () => {
     close();
@@ -81,7 +96,7 @@ async function openArticle(
   };
   panel.replaceChildren(back, heading);
   if (article.summary.url) panel.append(label("small", article.summary.url));
-  panel.append(status, size, save, print, epub, body);
+  panel.append(status, size, save, print, epub, indicator, body);
   heading.focus();
   const result = await article.read().catch(() => undefined);
   if (!status.isConnected) return;
@@ -92,14 +107,12 @@ async function openArticle(
   status.textContent = "";
   body.textContent = result.text;
   body.hidden = false;
-  body.tabIndex = 0;
-  body.setAttribute("role", "region");
-  body.setAttribute("aria-label", "Article text");
   size.hidden = false;
+  indicator.hidden = false;
   bindArticleExport(save, status, result.portable);
   bindArticlePrint(print, status);
   bindArticleEpub(epub, status, result.portable);
-  close = bindReadingPosition(body, result.key, size);
+  close = bindReadingPosition(body, result.key, { button: size, indicator });
 }
 
 /**

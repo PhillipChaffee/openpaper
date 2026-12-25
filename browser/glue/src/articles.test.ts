@@ -41,7 +41,13 @@ it("opens duplicate titles by ID, keeps text literal and returns focus to the cl
   const size = root.at("button", 1);
   expect(size.textContent).toBe("Large type");
   expect(size.hidden).toBe(false);
-  expect(position).toHaveBeenCalledWith(body, "position-key", size);
+  const indicator = root.at("p");
+  expect(indicator.hidden).toBe(false);
+  expect(indicator.setAttribute).not.toHaveBeenCalled();
+  expect(position).toHaveBeenCalledWith(body, "position-key", {
+    button: size,
+    indicator,
+  });
   expect(root.at("div", 1).textContent).toBe("");
   await root.at("button").onclick();
   expect(close).toHaveBeenCalledOnce();

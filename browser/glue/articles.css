@@ -100,6 +100,12 @@
 #offline-articles .article-text.large-type {
   font-size: clamp(1.5rem, 3vw, 2rem);
 }
+#offline-articles .article-progress {
+  margin-block: 0.75rem 0;
+  font:
+    0.875rem/1.5 system-ui,
+    sans-serif;
+}
 #offline-articles .article-search {
   display: flex;
   align-items: end;

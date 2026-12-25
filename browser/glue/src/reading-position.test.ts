@@ -64,6 +64,7 @@ class ScrollPane extends EventTarget {
     }),
   };
   scrollTop = 0;
+  scrollHeight = 120;
   clientWidth = 100;
   clientHeight = 20;
   clientTop = 0;
@@ -106,6 +107,7 @@ function viewport(value: string | null, size: string | null = null) {
     onclick: null as (() => void) | null,
   };
   const body = new ScrollPane(node);
+  const indicator = { textContent: "" };
   let start = 0;
   const range = {
     setStart: (_node: Plaintext, offset: number) => {
@@ -129,11 +131,10 @@ function viewport(value: string | null, size: string | null = null) {
   vi.stubGlobal("localStorage", { getItem: read, setItem: write });
   const { disconnect, callbacks } = observers();
   const bind = (key?: string) =>
-    bindReadingPosition(
-      body as unknown as HTMLElement,
-      key,
-      button as unknown as HTMLButtonElement,
-    );
+    bindReadingPosition(body as unknown as HTMLElement, key, {
+      button: button as unknown as HTMLButtonElement,
+      indicator: indicator as HTMLElement,
+    });
   const scroll = (top: number) => {
     body.scrollTop = top;
     body.dispatchEvent(new Event("scroll"));
@@ -141,6 +142,7 @@ function viewport(value: string | null, size: string | null = null) {
   return {
     body,
     button,
+    indicator,
     read,
     write,
     range,
@@ -151,6 +153,32 @@ function viewport(value: string | null, size: string | null = null) {
     scroll,
   };
 }
+
+it("reports current scroll progress without persisting any extra preference", () => {
+  vi.useFakeTimers();
+  const view = viewport(null);
+  const stop = view.bind();
+  expect(view.indicator.textContent).toBe("Reading progress: 0%");
+  view.scroll(50);
+  expect(view.indicator.textContent).toBe("Reading progress: 50%");
+  view.scroll(99.5);
+  expect(view.indicator.textContent).toBe("Reading progress: 100%");
+  view.scroll(-1);
+  expect(view.indicator.textContent).toBe("Reading progress: 0%");
+  view.scroll(0);
+  stop();
+  expect(view.write).not.toHaveBeenCalled();
+});
+
+it("reports fully visible short articles and explicitly identifies empty articles", () => {
+  const view = viewport(null);
+  view.body.scrollHeight = view.body.clientHeight;
+  view.bind()();
+  expect(view.indicator.textContent).toBe("Reading progress: 100%");
+  view.body.firstChild = null;
+  view.bind()();
+  expect(view.indicator.textContent).toBe("Reading progress: No text");
+});
 
 it("restores scalar anchors across reflow, batches writes and removes detached listeners", () => {
   vi.useFakeTimers();

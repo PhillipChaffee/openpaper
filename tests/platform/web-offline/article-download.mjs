@@ -102,6 +102,20 @@ async function textSize(page, body, control, anchor, expect) {
   );
 }
 
+async function currentProgress(body, indicator, expect) {
+  await expect
+    .poll(async () => {
+      const expected = await body.evaluate((node) => {
+        const distance = node.scrollHeight - node.clientHeight;
+        return distance - node.scrollTop <= 1
+          ? 100
+          : Math.floor((node.scrollTop / distance) * 100);
+      });
+      return (await indicator.textContent()) === `Reading progress: ${expected}%`;
+    })
+    .toBe(true);
+}
+
 // Exercise the shipped reader against synthetic same-origin session and feed replies.
 export async function checkArticleDownload({
   page,
@@ -198,6 +212,7 @@ export async function checkArticleDownload({
   const lateFrame = pageFrame(5, "late", []);
   let signedIn = false;
   let selectedIdentity = identity;
+  let shortContent = false;
   let online = true;
   const polls = [];
   let delayed;
@@ -249,8 +264,18 @@ export async function checkArticleDownload({
             ? complete
             : extraPages.get(poll.cursor) ?? unsupported;
     const { server, account, library } = selectedIdentity;
+    const events = shortContent
+      ? frame.events.map((event) =>
+          event.kind === "items" && event.action === "put"
+            ? {
+                ...event,
+                body: { ...event.body, text: event.id === item ? "Short article 雪" : "" },
+              }
+            : event,
+        )
+      : frame.events;
     await route.fulfill({
-      json: { ...frame, destination: { server, account, library } },
+      json: { ...frame, events, destination: { server, account, library } },
     });
   });
   await page.reload();
@@ -333,6 +358,22 @@ export async function checkArticleDownload({
     name: "Large type",
     exact: true,
   });
+  const indicator = articles.locator(".article-progress");
+  await expect(indicator).toHaveText("Reading progress: 0%");
+  await expect(indicator).not.toHaveAttribute("aria-live");
+  await body.evaluate((node) => {
+    node.scrollTop = (node.scrollHeight - node.clientHeight) / 2;
+  });
+  await currentProgress(body, indicator, expect);
+  await expect(indicator).toHaveText(/Reading progress: (49|50)%/u);
+  await body.evaluate((node) => {
+    node.scrollTop = node.scrollHeight;
+  });
+  await expect(indicator).toHaveText("Reading progress: 100%");
+  await body.evaluate((node) => {
+    node.scrollTop = 0;
+  });
+  await expect(indicator).toHaveText("Reading progress: 0%");
   await expect(body.locator("b")).toHaveCount(0);
   await expect(body).not.toHaveAttribute("aria-live");
   const { key, anchor } = await readingPosition(
@@ -342,6 +383,7 @@ export async function checkArticleDownload({
     expect,
   );
   await textSize(page, body, sizeControl, anchor, expect);
+  await currentProgress(body, indicator, expect);
   await download.click();
   await expect(status).toContainText("Saved articles are retained");
   await expect(articles.locator(".article-text")).toHaveText(text);
@@ -356,6 +398,7 @@ export async function checkArticleDownload({
   await expect(body).toHaveText(text);
   await expect(sizeControl).toHaveAttribute("aria-pressed", "true");
   await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
+  await currentProgress(body, indicator, expect);
   online = false;
   await context.setOffline(true);
   await watchArticlePrint(page);
@@ -379,8 +422,18 @@ export async function checkArticleDownload({
     text: secondText,
   });
   await expect(save).toBeFocused();
+  await body.evaluate((node) => {
+    node.scrollTop = node.scrollHeight * 0.55;
+  });
+  await currentProgress(body, indicator, expect);
+  await expect(indicator).toHaveText(/Reading progress: [4-6][0-9]%/u);
+  const beforeExport = await indicator.textContent();
   await checkArticleEpub(page, articles, { id: secondItem, title: "Downloaded article handbook", url: "https://example.invalid/second", text: secondText }, expect);
+  await expect(indicator).toHaveText(beforeExport);
+  await currentProgress(body, indicator, expect);
   await checkArticlePrint({ page, chromium, articles, body, text: secondText, item: secondItem, visibleAnchor, expect });
+  await expect(indicator).toHaveText(beforeExport);
+  await currentProgress(body, indicator, expect);
   await expect(sizeControl).toHaveAttribute("aria-pressed", "true");
   await articles.getByRole("button", { name: /Back to articles/u }).click();
   await expect(secondRow).toBeFocused();
@@ -390,6 +443,7 @@ export async function checkArticleDownload({
   await checkArticleEpub(page, articles, { id: item, title: "Downloaded article handbook", url: "https://example.invalid/first", text }, expect);
   await expect(sizeControl).toHaveAttribute("aria-pressed", "true");
   await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
+  await currentProgress(body, indicator, expect);
   await articles.getByRole("button", { name: /Back to articles/u }).click();
   await page.evaluate(
     ({ key, size }) => {
@@ -563,6 +617,7 @@ export async function checkArticleDownload({
   await row.click();
   await expect(body).toHaveText(text);
   await expect.poll(() => body.evaluate((node) => node.scrollTop)).toBe(0);
+  await expect(indicator).toHaveText("Reading progress: 0%");
   await articles.getByRole("button", { name: /Back to articles/u }).click();
   await expect(order).toHaveValue("recorded");
   await order.selectOption("title");
@@ -620,6 +675,7 @@ export async function checkArticleDownload({
     const untitledRow = articles.getByRole("button", { name: new RegExp(`000000000${suffix}`, "u") });
     await untitledRow.click();
     await expect(articles.getByRole("heading", { name: "Untitled article" })).toBeVisible();
+    await expect(indicator).toHaveText("Reading progress: 100%");
     await articles.getByRole("button", { name: /Back to articles/u }).click();
     await expect(untitledRow).toBeFocused();
   }
@@ -679,7 +735,26 @@ export async function checkArticleDownload({
   await articles.getByRole("button", { name: /Empty article/u }).click();
   await expect(body).toHaveText("");
   await checkArticleEpub(page, articles, { id: emptyItem, title: "Empty article", url: null, text: "" }, expect);
+  await expect(indicator).toHaveText("Reading progress: No text");
   await context.setOffline(false);
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(articles).toHaveCount(0);
+  selectedIdentity = {
+    ...identity,
+    account: "account:550e8400-e29b-41d4-a716-446655440010",
+    device: "device:550e8400-e29b-41d4-a716-446655440010",
+  };
+  shortContent = true;
+  await login();
+  await download.click();
+  await expect(status).toHaveText("Available articles downloaded.");
+  await row.click();
+  await expect(body).toHaveText("Short article 雪");
+  await expect(indicator).toHaveText("Reading progress: 100%");
+  await articles.getByRole("button", { name: /Back to articles/u }).click();
+  await secondRow.click();
+  await expect(body).toHaveText("");
+  await expect(indicator).toHaveText("Reading progress: No text");
   await page.evaluate(() => localStorage.clear());
   await context.unrouteAll({ behavior: "wait" });
 }
