@@ -1,0 +1,70 @@
+# Exact Rust releases reviewed against the existing Rust license policy.
+# The raw OSV scan still includes every lockfile and ecosystem.
+
+[[license]]
+name = "const_format"
+version = "0.2.37"
+spdx = "Zlib"
+checksum = "a3decb4d6965448659923544a634a0571ba44cede4e11ef15a5a317126840454"
+
+[[license]]
+name = "const_format_proc_macros"
+version = "0.2.37"
+spdx = "Zlib"
+checksum = "941b570269a642506f08cb5b688c04bfa6cfd41a26f8bcdc49db8fd00c0ab659"
+
+[[license]]
+name = "foldhash"
+version = "0.2.0"
+spdx = "Zlib"
+checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
+
+[[license]]
+name = "konst"
+version = "0.2.20"
+spdx = "Zlib"
+checksum = "128133ed7824fcd73d6e7b17957c5eb7bacb885649bd8c69708b2331a10bcefb"
+
+[[license]]
+name = "konst_macro_rules"
+version = "0.2.19"
+spdx = "Zlib"
+checksum = "a4933f3f57a8e9d9da04db23fb153356ecaf00cbd14aee46279c33dc80925c37"
+
+[[license]]
+name = "slotmap"
+version = "1.1.1"
+spdx = "Zlib"
+checksum = "bdd58c3c93c3d278ca835519292445cb4b0d4dc59ccfdf7ceadaab3f8aeb4038"
+
+[[license]]
+name = "target-lexicon"
+version = "0.13.5"
+spdx = "Apache-2.0 WITH LLVM-exception"
+checksum = "adb6935a6f5c20170eeceb1a3835a49e12e19d792f6dd344ccc76a985ca5a6ca"
+
+[[license]]
+name = "xxhash-rust"
+version = "0.8.21"
+spdx = "BSL-1.0"
+checksum = "40de123dbb523ebcc00d61ec01840ad192578afc378d859f3429caa38308fad5"
+
+[[license]]
+name = "zlib-rs"
+version = "0.6.9"
+spdx = "Zlib"
+checksum = "aa76918995d776d9dd34d371030be228d021137449771493d56e29f77e4148ac"
+
+[[maintenance]]
+name = "paste"
+version = "1.0.15"
+id = "RUSTSEC-2024-0436"
+checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
+expires = 2027-03-04
+
+[[maintenance]]
+name = "chrono"
+version = "0.4.45"
+id = "RUSTSEC-2026-0543"
+checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
+expires = 2027-03-04
