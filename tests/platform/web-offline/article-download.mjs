@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { checkArticlePrint, watchArticlePrint } from "./article-print.mjs";
 import { createHash } from "node:crypto";
 
 const preferencePrefix = "openpaper:browser:position:1:";
@@ -37,6 +38,8 @@ async function readingPosition(page, body, sizeControl, expect) {
   await expect(sizeControl).toHaveAttribute("aria-pressed", "false");
   await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: "Save article JSON" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Print article" })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(body).toBeFocused();
   await expect.poll(() => body.evaluate((node) => node.scrollTop)).toBe(0);
@@ -100,6 +103,7 @@ async function textSize(page, body, control, anchor, expect) {
 export async function checkArticleDownload({
   page,
   context,
+  chromium,
   origin,
   expect,
   confirmed,
@@ -351,6 +355,7 @@ export async function checkArticleDownload({
   await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
   online = false;
   await context.setOffline(true);
+  await watchArticlePrint(page);
   await page.reload();
   await submitSearch("greenhouse");
   await expect(results).toHaveCount(1);
@@ -371,6 +376,7 @@ export async function checkArticleDownload({
     text: secondText,
   });
   await expect(save).toBeFocused();
+  await checkArticlePrint({ page, chromium, articles, body, text: secondText, expect });
   await expect(sizeControl).toHaveAttribute("aria-pressed", "true");
   await articles.getByRole("button", { name: /Back to articles/u }).click();
   await expect(secondRow).toBeFocused();

@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   binding,
   close,
@@ -50,6 +50,27 @@ it("opens duplicate titles by ID, keeps text literal and returns focus to the cl
   await root.at("li").at("button").onclick();
   expect(root.at("div", 2).textContent).toBe("");
   expect(root.at("small").textContent).toBe(first.url);
+});
+
+it("prints only a ready selected article in response to its connected control", async () => {
+  const { root, show } = setup();
+  const print = vi.fn();
+  vi.stubGlobal("window", { print });
+  list.mockResolvedValueOnce([first]);
+  await show();
+  read.mockResolvedValueOnce({ text: savedBody });
+  const opening = root.at("li").at("button").onclick();
+  const control = root.at("button", 3);
+  expect(control.hidden).toBe(true);
+  await opening;
+  expect(control.hidden).toBe(false);
+  expect(control.textContent).toBe("Print article");
+  expect(print).not.toHaveBeenCalled();
+  await control.onclick();
+  expect(print).toHaveBeenCalledOnce();
+  await root.at("button").onclick();
+  await control.onclick();
+  expect(print).toHaveBeenCalledOnce();
 });
 
 it("shows no unconfirmed rows and handles missing or unreadable local checkpoints", async () => {

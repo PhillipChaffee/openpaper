@@ -273,7 +273,7 @@ export async function run(engine, expect) {
         confirmed,
       });
     await context.setOffline(false);
-    await checkArticleDownload({ page, context, origin, expect, confirmed });
+    await checkArticleDownload({ page, context, chromium: engine.name() === "chromium", origin, expect, confirmed });
     const sibling = await context.newPage();
     await sibling.goto(origin + "/sibling/");
     await sibling.evaluate(async () =>

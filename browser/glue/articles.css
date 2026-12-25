@@ -42,12 +42,14 @@
   background: #eef2eb;
 }
 #offline-articles .article-size,
-#offline-articles .article-save {
+#offline-articles .article-save,
+#offline-articles .article-print {
   border: 1px solid #166357;
   border-radius: 0.25rem;
   padding-inline: 0.75rem;
 }
-#offline-articles .article-save {
+#offline-articles .article-save,
+#offline-articles .article-print {
   margin-inline-start: 0.75rem;
 }
 #offline-articles .article-size[aria-pressed="true"] {
@@ -131,4 +133,40 @@
 #offline-articles .article-order-note {
   display: block;
   margin-top: 0.25rem;
+}
+
+@media print {
+  body:has(#offline-articles .article-text:not([hidden])) {
+    max-width: none;
+    margin: 0;
+    padding: 0;
+  }
+  body:has(#offline-articles .article-text:not([hidden])) > :not(aside),
+  body:has(#offline-articles .article-text:not([hidden]))
+    > aside
+    > :not(#session-library),
+  #session-library:has(.article-text:not([hidden])) > :not(#offline-articles),
+  #offline-articles
+    > div:has(.article-text:not([hidden]))
+    > :not(h2, small, .article-text) {
+    display: none;
+  }
+  #offline-articles:has(.article-text:not([hidden])) {
+    background: white;
+    color: black;
+    border: none;
+    padding: 0;
+    margin: 0;
+  }
+  #offline-articles .article-text:not([hidden]) {
+    max-height: none;
+    max-width: none;
+    overflow: visible;
+    overflow-wrap: anywhere;
+  }
+  #offline-articles h2,
+  #offline-articles small {
+    color: black;
+    break-after: avoid;
+  }
 }

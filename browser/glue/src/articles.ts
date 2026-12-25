@@ -59,6 +59,10 @@ async function openArticle(
   save.type = "button";
   save.className = "article-save";
   save.hidden = true;
+  const print = label("button", "Print article");
+  print.type = "button";
+  print.className = "article-print";
+  print.hidden = true;
   const body = label("div", "");
   body.className = "article-text";
   body.hidden = true;
@@ -70,7 +74,7 @@ async function openArticle(
   };
   panel.replaceChildren(back, heading);
   if (article.summary.url) panel.append(label("small", article.summary.url));
-  panel.append(status, size, save, body);
+  panel.append(status, size, save, print, body);
   heading.focus();
   const result = await article.read().catch(() => undefined);
   if (!status.isConnected) return;
@@ -86,6 +90,10 @@ async function openArticle(
   body.setAttribute("aria-label", "Article text");
   size.hidden = false;
   bindArticleExport(save, status, result.portable);
+  print.hidden = false;
+  print.onclick = () => {
+    if (print.isConnected) window.print();
+  };
   close = bindReadingPosition(body, result.key, size);
 }
 
