@@ -7,6 +7,7 @@ import { once } from "node:events";
 import { checkAfterShellUpdate, checkArticleDownload, saveBeforeShellUpdate } from "./article-download.mjs";
 import { checkAppearance, checkContrast } from "./appearance.mjs";
 import { checkSearchResponsiveness } from "./search-responsiveness.mjs";
+import { upgradeState, waitForRetiredShell, waitForWaitingShell, watchUpgrade, workerProbeSource } from "./worker-upgrade.mjs";
 
 export async function run(engine, expect) {
   const root = new URL("../../../", import.meta.url);
@@ -63,6 +64,7 @@ export async function run(engine, expect) {
   for (const [path, asset] of readerAssets) {
     if (path.endsWith(".js") || path.endsWith(".wasm")) assets.set(path, asset);
   }
+  const workerRequests = [];
   let articleService;
   let articleServiceError;
   const setArticleService = (service) => { articleService = service; };
@@ -84,13 +86,16 @@ export async function run(engine, expect) {
         : fresh
           ? readerAssets.get(req.url.slice("/fresh".length))
           : assets.get(req.url);
+    if (req.url.endsWith("/sw.js")) {
+      workerRequests.push({ path: req.url, upgraded, at: Date.now(), status: asset ? 200 : 404 });
+    }
     if (!asset) {
       res.writeHead(404).end();
       return;
     }
     res
       .writeHead(200, { "Content-Type": asset[0], "Cache-Control": "no-store" })
-      .end(asset[1]);
+      .end(req.url.endsWith("/sw.js") ? asset[1].toString("utf8") + workerProbeSource : asset[1]);
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -338,14 +343,14 @@ export async function run(engine, expect) {
       encodeURIComponent(origin + "/sibling/") +
       "/" +
       originalVersion;
+    const scope = origin + "/reader/";
+    const timeline = [];
+    await watchUpgrade(page, scope);
+    timeline.push({ event: "before update", state: await upgradeState(page, scope) });
     upgraded = true;
-    await page.evaluate(async () => {
-      const r = await navigator.serviceWorker.ready;
-      await r.update();
-    });
-    await page.waitForFunction(async () =>
-      Boolean((await navigator.serviceWorker.ready).waiting),
-    );
+    await waitForWaitingShell({ page, context, scope, timeline, workerRequests, expectedCaches: [
+      prefix + originalVersion, siblingCache, prefix + version,
+    ] });
     assert.deepEqual(await page.evaluate(() => caches.keys()), [
       prefix + originalVersion,
       siblingCache,
@@ -353,12 +358,12 @@ export async function run(engine, expect) {
     ]);
     // Release the old scope explicitly before closing the last reader client.
     await page.goto(origin);
+    timeline.push({ event: "old client left scope", state: await upgradeState(page, scope) });
     await page.close();
     const fresh = await context.newPage();
     await fresh.goto(origin);
-    await expect
-      .poll(async () => fresh.evaluate(() => caches.keys()), { timeout: 15000 })
-      .toEqual([siblingCache, prefix + version]);
+    timeline.push({ event: "old client closed", state: await upgradeState(fresh, scope) });
+    await waitForRetiredShell({ page: fresh, context, expect, scope, timeline, workerRequests, expectedCaches: [siblingCache, prefix + version] });
     assert.deepEqual(await fresh.evaluate(() => caches.keys()), [
       siblingCache,
       prefix + version,
