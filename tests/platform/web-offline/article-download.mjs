@@ -257,8 +257,15 @@ export async function checkArticleDownload({
   await expect(download).toBeEnabled();
   await expect(articles).toContainText("No offline articles");
   assert.equal(polls.length, 0);
-  await download.click();
-  await expect(status).toContainText("Saved articles are retained");
+  const otherTab = await context.newPage();
+  await otherTab.goto(page.url());
+  await otherTab.getByRole("button", { name: "Download articles" }).click();
+  await expect(otherTab.locator("#download-status")).toContainText("Saved articles are retained");
+  await otherTab.close();
+  await expect(articles).toContainText("No offline articles");
+  await submitSearch('"article handbook"');
+  await expect(results).toHaveCount(1);
+  await expect(articles).toContainText("1 matching article.");
   await submitSearch('"café lantern"');
   await expect(articles).toContainText("No matching offline articles.");
   await expect(results).toHaveCount(0);

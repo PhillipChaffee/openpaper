@@ -1,7 +1,7 @@
 import {
   listResourceSummaries,
   readResources,
-  searchResourceIds,
+  searchResources,
 } from "./resources";
 import type { Binding } from "./confirmed";
 import { bindReadingPosition, positionKey } from "./reading-position";
@@ -9,7 +9,7 @@ import { bindReadingPosition, positionKey } from "./reading-position";
 type Summary = Awaited<ReturnType<typeof listResourceSummaries>>[number];
 type Article = {
   summary: Summary;
-  button: HTMLButtonElement;
+  restoreFocus: () => void;
   read: () => Promise<{ text: string; key?: string } | undefined>;
 };
 
@@ -59,7 +59,7 @@ async function openArticle(
   back.onclick = () => {
     close();
     panel.replaceChildren(list);
-    article.button.focus();
+    article.restoreFocus();
   };
   panel.replaceChildren(back, heading);
   if (article.summary.url) panel.append(label("small", article.summary.url));
@@ -89,14 +89,18 @@ async function openArticle(
  * @param article.summary - Confirmed metadata.
  * @param article.index - Zero-based feed order.
  * @param article.read - Deferred read for this exact item ID.
+ * @param article.fallback - Search field to focus if this row gets hidden.
  * @returns Row for one confirmed item.
  */
 function articleRow(
   panel: HTMLElement,
   list: HTMLElement,
-  article: Omit<Article, "button"> & { index: number },
+  article: Omit<Article, "restoreFocus"> & {
+    index: number;
+    fallback: HTMLInputElement;
+  },
 ) {
-  const { summary, index, read } = article;
+  const { summary, index, read, fallback } = article;
   const row = document.createElement("li");
   const button = document.createElement("button");
   button.type = "button";
@@ -105,24 +109,25 @@ function articleRow(
     label("strong", summary.title?.trim() ? summary.title : "Untitled article"),
   );
   if (summary.url) button.append(label("small", summary.url));
-  button.onclick = () => openArticle(panel, list, { summary, button, read });
+  button.onclick = () => {
+    if (row.hidden || !row.isConnected) return;
+    return openArticle(panel, list, {
+      summary,
+      read,
+      restoreFocus: () => {
+        (row.hidden ? fallback : button).focus();
+      },
+    });
+  };
   row.append(button);
   return row;
 }
 
 /**
- * Own the submitted search and its results for the life of a selected panel.
- * @param view - Root and rows of this selected reader.
- * @param view.panel - Panel disconnected when the selection changes.
- * @param view.displayed - Rows keyed by confirmed item identity.
- * @param find - Read matching IDs from the selected checkpoint.
- * @returns Form, status and a callback to reconcile results after downloads.
+ * Build the keyboard-accessible search controls once per selected reader.
+ * @returns Search form, input, clear button and live status region.
  */
-function articleSearch(
-  view: { panel: HTMLElement; displayed: Map<string, HTMLElement> },
-  find: (query: string) => Promise<string[] | undefined>,
-) {
-  const { panel, displayed } = view;
+function searchControls() {
   const form = document.createElement("form");
   form.className = "article-search";
   const input = document.createElement("input");
@@ -136,6 +141,30 @@ function articleSearch(
   const notice = label("p", "");
   notice.setAttribute("role", "status");
   form.append(caption, submit, clear);
+  return { form, input, clear, notice };
+}
+
+/**
+ * Own the submitted search and its results for the life of a selected panel.
+ * @param view - Scoped reader and its row reconciliation callback.
+ * @param view.panel - Panel disconnected when the selection changes.
+ * @param view.displayed - Rows keyed by confirmed item identity.
+ * @param view.controls - Search controls owned by this view.
+ * @param view.reconcile - Append confirmed rows from the exact search snapshot.
+ * @param find - Read matching IDs and summaries from one selected checkpoint.
+ * @returns Search state and a callback to refresh the submitted query.
+ */
+function articleSearch(
+  view: {
+    panel: HTMLElement;
+    displayed: Map<string, HTMLElement>;
+    controls: ReturnType<typeof searchControls>;
+    reconcile: (summaries: Summary[], hideNew: boolean) => void;
+  },
+  find: (query: string) => ReturnType<typeof searchResources>,
+) {
+  const { panel, displayed, reconcile, controls } = view;
+  const { form, input, clear, notice } = controls;
   let query = "";
   let searchGeneration = 0;
   const filter = (matches?: Set<string>) => {
@@ -152,8 +181,10 @@ function articleSearch(
     }
     notice.textContent = "Searching offline articles…";
     try {
-      const matches = await find(query);
+      const result = await find(query);
       if (!current()) return;
+      if (result) reconcile(result.summaries, true);
+      const matches = result?.matches;
       filter(new Set(matches));
       notice.textContent = searchNotice(matches);
     } catch {
@@ -165,7 +196,9 @@ function articleSearch(
   };
   form.onsubmit = (event) => {
     event.preventDefault();
-    query = input.value.trim();
+    const next = input.value.trim();
+    if (next !== query && next) filter(new Set());
+    query = next;
     return search();
   };
   clear.onclick = () => {
@@ -173,7 +206,7 @@ function articleSearch(
     input.focus();
     return search();
   };
-  return { form, notice, search, active: () => !!query };
+  return { search, active: () => !!query };
 }
 
 /**
@@ -208,36 +241,41 @@ export async function showArticles(
   status.setAttribute("role", "status");
   const rows = document.createElement("ol");
   const displayed = new Map<string, HTMLElement>();
-  const filter = articleSearch({ panel, displayed }, (query) =>
-    searchResourceIds(db, binding, query),
+  const controls = searchControls();
+  const reconcile = (summaries: Summary[], hideNew: boolean) => {
+    for (const [index, summary] of summaries.entries()) {
+      if (displayed.has(summary.id)) continue;
+      const row = articleRow(panel, list, {
+        summary,
+        index,
+        fallback: controls.input,
+        read: async () => {
+          const { text } = await readResources(db, binding, summary.id);
+          if (text === undefined) return undefined;
+          const key = await positionKey(binding, summary.id, text);
+          return { text, ...(key ? { key } : {}) };
+        },
+      });
+      row.hidden = hideNew;
+      rows.append(row);
+      displayed.set(summary.id, row);
+    }
+    status.textContent = displayed.size
+      ? ""
+      : "No offline articles in this library.";
+  };
+  const filter = articleSearch(
+    { panel, displayed, controls, reconcile },
+    (query) => searchResources(db, binding, query),
   );
-  list.append(heading, filter.form, filter.notice, status, rows);
+  list.append(heading, controls.form, controls.notice, status, rows);
   panel.append(list);
   host.replaceChildren(panel);
   const refresh = async () => {
+    if (filter.active()) return filter.search();
     try {
       const summaries = await listResourceSummaries(db, binding);
-      if (!panel.isConnected) return;
-      status.textContent = summaries.length
-        ? ""
-        : "No offline articles in this library.";
-      for (const [index, summary] of summaries.entries()) {
-        if (displayed.has(summary.id)) continue;
-        const row = articleRow(panel, list, {
-          summary,
-          index,
-          read: async () => {
-            const { text } = await readResources(db, binding, summary.id);
-            if (text === undefined) return undefined;
-            const key = await positionKey(binding, summary.id, text);
-            return { text, ...(key ? { key } : {}) };
-          },
-        });
-        row.hidden = filter.active();
-        rows.append(row);
-        displayed.set(summary.id, row);
-      }
-      if (filter.active()) await filter.search();
+      if (panel.isConnected) reconcile(summaries, filter.active());
     } catch {
       if (panel.isConnected)
         status.textContent = "Offline articles are unavailable.";

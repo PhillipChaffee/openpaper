@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { downloadArticles } from "./article-download";
 import { openStore } from "./storage";
 import { initializeStore } from "./web";
-import { readResources, searchResourceIds } from "./resources";
+import { readResources, searchResources } from "./resources";
 import { SessionRejected, sessionKey } from "./session";
 import { readFixture } from "../../../tests/contracts/read-fixture.mjs";
 import { browserStoreBinary } from "../../../tests/platform/web-offline/wasm.mjs";
@@ -190,21 +190,24 @@ it("searches the downloaded checkpoint only after its typed Add", async () => {
   const { f, request } = setup();
   const db = await openStore("download-search", () => {});
   try {
-    expect(await searchResourceIds(db, binding, "article")).toEqual([]);
+    const empty = { matches: [], summaries: [] };
+    expect(await searchResources(db, binding, "article")).toEqual(empty);
     f.mockResolvedValueOnce(Response.json(identity))
       .mockResolvedValueOnce(response(0, [prefix, put], "pending"))
       .mockRejectedValueOnce(new TypeError("offline"));
     await expect(downloadArticles(db, request)).rejects.toThrow("offline");
-    expect(await searchResourceIds(db, binding, "article")).toEqual([]);
+    expect(await searchResources(db, binding, "article")).toEqual(empty);
     f.mockResolvedValueOnce(Response.json(identity)).mockResolvedValueOnce(
       response(2, [add], "complete"),
     );
     expect(await downloadArticles(db, request)).toBe(true);
-    expect(await searchResourceIds(db, binding, '"test article"')).toEqual([
-      item,
-    ]);
-    expect(await searchResourceIds(db, binding, "PLAINTEXT")).toEqual([item]);
-    expect(await searchResourceIds(db, binding, '"invalid')).toBeUndefined();
+    const saved = {
+      matches: [item],
+      summaries: [{ id: item, title: "Test article", url: null }],
+    };
+    expect(await searchResources(db, binding, '"test article"')).toEqual(saved);
+    expect(await searchResources(db, binding, "PLAINTEXT")).toEqual(saved);
+    expect(await searchResources(db, binding, '"invalid')).toBeUndefined();
   } finally {
     db.close();
   }

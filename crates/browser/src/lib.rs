@@ -20,6 +20,6 @@ pub use replica::{confirmed_items, valid_replica};
 
 mod resources;
 pub use resources::{
-    PreparedResources, ResourceSummary, prepare_resources, resource_poll, restore_resources,
-    search_resources,
+    PreparedResources, ResourceSearch, ResourceSummary, prepare_resources, resource_poll,
+    restore_resources, search_resources,
 };

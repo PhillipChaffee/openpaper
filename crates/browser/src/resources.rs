@@ -28,6 +28,16 @@ pub struct ResourceSummary {
     pub url: Option<String>,
 }
 
+/// Result of one verified plaintext search snapshot.
+#[wasm_bindgen(getter_with_clone)]
+#[derive(Debug)]
+pub struct ResourceSearch {
+    /// Confirmed item identities matched in feed order.
+    pub matches: Vec<String>,
+    /// All confirmed metadata from the same checkpoint as the matches.
+    pub summaries: Vec<ResourceSummary>,
+}
+
 /// Browser checkpoint for the V2 feed. Persist the opaque image and cursor together.
 #[wasm_bindgen(getter_with_clone)]
 #[derive(Debug)]
@@ -116,7 +126,8 @@ pub fn restore_resources(
 ///
 /// The existing V2 prefix bounds
 /// the scan to 256 articles and a 4 MiB image. Only confirmed title and body fields
-/// participate. An invalid literal query returns no value; no matches return an empty list.
+/// participate. An invalid literal query returns no value; no matches return an empty
+/// match list with the same checkpoint's metadata.
 ///
 /// # Errors
 /// Rejects invalid bindings and incomplete, corrupt, foreign or unsupported checkpoints.
@@ -126,13 +137,16 @@ pub fn search_resources(
     cursor: &str,
     image: &[u8],
     raw: &str,
-) -> Result<Option<Vec<String>>, String> {
+) -> Result<Option<ResourceSearch>, String> {
     let Ok(query) = Query::parse(raw, Field::Any, None) else {
         return Ok(None);
     };
     let scope = binding(binding_json)?;
     if cursor.is_empty() && image.is_empty() {
-        return Ok(Some(Vec::new()));
+        return Ok(Some(ResourceSearch {
+            matches: Vec::new(),
+            summaries: Vec::new(),
+        }));
     }
     let page = decode(&scope, cursor, image)?;
     let view = project(scope, page)?;
@@ -144,7 +158,10 @@ pub fn search_resources(
             hits.push(summary.id.clone());
         }
     }
-    Ok(Some(hits))
+    Ok(Some(ResourceSearch {
+        matches: hits,
+        summaries: view.summaries,
+    }))
 }
 
 /// Encode the JSON request body for POST /v2/changes without sending it.

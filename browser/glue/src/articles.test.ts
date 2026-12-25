@@ -17,11 +17,12 @@ vi.mock("./reading-position", () => ({
 vi.mock("./resources", () => ({
   listResourceSummaries: list,
   readResources: read,
-  searchResourceIds: search,
+  searchResources: search,
 }));
 const db = {} as IDBDatabase;
 const binding = { local: "selected" } as Binding;
 const title = "雪 😀 e\u0301";
+const savedBody = "Saved body";
 const first = { id: "first", title, url: "https://example.invalid/雪" };
 const second = { id: "second", title, url: null };
 const untitled = { id: "third", title: null, url: null };
@@ -185,31 +186,98 @@ it("adds newly verified rows without replacing an open article or its return foc
   list.mockResolvedValueOnce([first]);
   const refresh = await show();
   const original = root.at("li").at("button");
-  read.mockResolvedValueOnce({ text: "Saved body" });
+  read.mockResolvedValueOnce({ text: savedBody });
   await original.onclick();
   const heading = root.at("h2");
   list.mockResolvedValueOnce([first, second]);
   await refresh();
   expect(root.at("h2")).toBe(heading);
-  expect(root.at("div", 2).textContent).toBe("Saved body");
+  expect(root.at("div", 2).textContent).toBe(savedBody);
   await root.at("button").onclick();
   expect(root.at("li").at("button")).toBe(original);
   expect(original.focus).toHaveBeenCalledOnce();
   expect(root.find("li")).toHaveLength(2);
 });
 
+const submitQuery = (root: Control, value: string) => {
+  root.at("input").value = value;
+  return root.at("form").onsubmit({ preventDefault() {} });
+};
+
+const snapshot = (
+  matches: string[],
+  summaries: { id: string; title: string | null; url: string | null }[] = [
+    first,
+    second,
+  ],
+) => ({
+  matches,
+  summaries,
+});
+
+const delaySearch = () => {
+  let resolve!: (result: ReturnType<typeof snapshot>) => void;
+  search.mockReturnValueOnce(
+    new Promise<ReturnType<typeof snapshot>>((done) => {
+      resolve = done;
+    }),
+  );
+  return resolve;
+};
+
+it("hides obsolete rows synchronously and uses visible Back focus after refresh", async () => {
+  const { root, show } = setup();
+  list.mockResolvedValueOnce([first, second]);
+  const refresh = await show();
+  const input = root.at("input");
+  const submit = (value: string) => submitQuery(root, value);
+  const row = root.at("li");
+  const button = row.at("button");
+  search.mockResolvedValueOnce(snapshot([first.id]));
+  await submit("first");
+  const resolve = delaySearch();
+  const next = submit("second");
+  expect(row.hidden).toBe(true);
+  await button.onclick();
+  expect(read).not.toHaveBeenCalled();
+  resolve(snapshot([first.id]));
+  await next;
+  search.mockRejectedValueOnce(Error());
+  const background = refresh();
+  expect(row.hidden).toBe(false);
+  read.mockResolvedValueOnce({ text: savedBody });
+  await button.onclick();
+  await background;
+  await root.at("button").onclick();
+  expect(row.hidden).toBe(true);
+  expect(input.focus).toHaveBeenCalledOnce();
+  expect(button.focus).not.toHaveBeenCalled();
+});
+
+it("renders newly downloaded IDs from the queried snapshot without refreshing the old list", async () => {
+  const { root, show } = setup();
+  list.mockResolvedValueOnce([first]);
+  await show();
+  search.mockResolvedValueOnce(snapshot([second.id]));
+  await submitQuery(root, "new");
+  expect(list).toHaveBeenCalledOnce();
+  expect(root.find("li").map((row) => row.hidden)).toEqual([true, false]);
+  expect(root.at("p").textContent).toBe("1 matching article.");
+  const button = root.at("li", 1).at("button");
+  read.mockResolvedValueOnce({ text: "Newly downloaded body" });
+  await button.onclick();
+  expect(read).toHaveBeenCalledWith(db, binding, second.id);
+  await root.at("button").onclick();
+  expect(button.focus).toHaveBeenCalledOnce();
+});
+
 it("filters IDs, clears invalid searches and fences obsolete results", async () => {
   const { root, show } = setup();
   list.mockResolvedValueOnce([first, second]);
   const refresh = await show();
-  const form = root.at("form");
-  const input = root.at("input");
-  const submit = (value: string) => {
-    input.value = value;
-    return form.onsubmit({ preventDefault() {} });
-  };
+  const submit = (value: string) => submitQuery(root, value);
   const hidden = () => root.find("li").map((row) => row.hidden);
-  search.mockResolvedValueOnce([second.id]);
+  search.mockResolvedValueOnce(snapshot([second.id]));
   await submit("title");
   expect(hidden()).toEqual([true, false]);
   expect(root.at("p").textContent).toBe("1 matching article.");
@@ -217,32 +285,27 @@ it("filters IDs, clears invalid searches and fences obsolete results", async () 
   await submit('"');
   expect(hidden()).toEqual([true, true]);
   expect(root.at("p").textContent).toContain("Invalid search");
-  search.mockResolvedValueOnce([]);
+  search.mockResolvedValueOnce(snapshot([]));
   await submit("no match");
   expect(root.at("p").textContent).toContain("No matching");
   await root.at("button", 1).onclick();
   expect(hidden()).toEqual([false, false]);
-  let resolve!: (ids: string[]) => void;
-  search.mockImplementationOnce(
-    () =>
-      new Promise<string[]>((done) => {
-        resolve = done;
-      }),
-  );
+  const resolve = delaySearch();
   const obsolete = submit("old");
-  search.mockResolvedValueOnce([first.id]);
+  search.mockResolvedValueOnce(snapshot([first.id]));
   await submit("new");
-  resolve([second.id]);
+  resolve(snapshot([second.id]));
   await obsolete;
   expect(hidden()).toEqual([false, true]);
-  list.mockResolvedValueOnce([first, second, untitled]);
-  search.mockResolvedValueOnce([first.id, untitled.id]);
+  search.mockResolvedValueOnce(
+    snapshot([first.id, untitled.id], [first, second, untitled]),
+  );
   await refresh();
   expect(hidden()).toEqual([false, true, false]);
   search.mockRejectedValueOnce(Error());
   await submit("failed");
   expect(root.at("p").textContent).toContain("unavailable");
-  search.mockResolvedValueOnce([first.id]);
+  search.mockResolvedValueOnce(snapshot([first.id]));
   const stale = submit("stale");
   root.replaceChildren();
   await stale;

@@ -5,6 +5,7 @@ import {
   resource_poll,
   restore_resources,
   search_resources,
+  type ResourceSummary,
   valid_replica,
 } from "../../../target/browser-store/openpaper_browser";
 import { confirmedScope, type Binding } from "./confirmed";
@@ -152,18 +153,26 @@ export async function listResourceSummaries(
   if (cursor === null) return [];
   const view = restore_resources(saved, cursor, state);
   try {
-    const rows = view.summaries();
-    try {
-      return rows.map(({ id, title, url }) => ({
-        id,
-        title: title ?? null,
-        url: url ?? null,
-      }));
-    } finally {
-      for (const row of rows) row.free();
-    }
+    return takeSummaries(view.summaries());
   } finally {
     view.free();
+  }
+}
+
+/**
+ * Copy confirmed display metadata and release the associated Wasm handles.
+ * @param rows - The owned Wasm summaries.
+ * @returns Plain display data, preserving feed order.
+ */
+function takeSummaries(rows: ResourceSummary[]) {
+  try {
+    return rows.map(({ id, title, url }) => ({
+      id,
+      title: title ?? null,
+      url: url ?? null,
+    }));
+  } finally {
+    for (const row of rows) row.free();
   }
 }
 
@@ -172,13 +181,22 @@ export async function listResourceSummaries(
  * @param db - Authoritative browser store.
  * @param binding - Independently selected replica.
  * @param query - Literal words and double-quoted phrases.
- * @returns Matching item IDs in feed order, or undefined for an invalid query.
+ * @returns Matching IDs and summaries from the same checkpoint, or undefined for an invalid query.
  */
-export async function searchResourceIds(
+export async function searchResources(
   db: IDBDatabase,
   binding: Binding,
   query: string,
-): Promise<string[] | undefined> {
+) {
   const { saved, state, cursor } = await checkpoint(db, binding);
-  return search_resources(saved, cursor ?? "", state, query);
+  const result = search_resources(saved, cursor ?? "", state, query);
+  if (!result) return undefined;
+  try {
+    return {
+      matches: result.matches,
+      summaries: takeSummaries(result.summaries),
+    };
+  } finally {
+    result.free();
+  }
 }

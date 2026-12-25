@@ -302,7 +302,18 @@ fn searches_only_confirmed_plaintext_from_one_snapshot() -> Result {
     page["events"].as_array_mut().ok_or("events")?.pop();
     let scope = binding.to_string();
     let saved = prepare_resources(&scope, "", &[], &serde_json::to_vec(&page)?)?;
-    let search = |query: &str| search_resources(&scope, &saved.cursor, &saved.state, query);
+    let search = |query: &str| -> Result<Option<Vec<String>>> {
+        let result = search_resources(&scope, &saved.cursor, &saved.state, query)?;
+        if let Some(snapshot) = &result {
+            let ids: Vec<_> = snapshot
+                .summaries
+                .iter()
+                .map(|row| row.id.clone())
+                .collect();
+            assert_eq!(ids, saved.items);
+        }
+        Ok(result.map(|snapshot| snapshot.matches))
+    };
     assert_eq!(
         search("\"CAFE\u{301} lantern\"")?,
         Some(saved.items.clone())
@@ -315,7 +326,8 @@ fn searches_only_confirmed_plaintext_from_one_snapshot() -> Result {
     assert_eq!(search("pending")?, Some(vec![]));
     assert_eq!(search("secret")?, Some(vec![]));
     assert_eq!(search("\"broken")?, None);
-    assert_eq!(search_resources(&scope, "", &[], "lantern")?, Some(vec![]));
+    let empty = search_resources(&scope, "", &[], "lantern")?.ok_or("empty snapshot")?;
+    assert!(empty.matches.is_empty() && empty.summaries.is_empty());
     assert!(search_resources(&scope, "foreign", &saved.state, "lantern").is_err());
     assert!(search_resources("{}", "", &[], "lantern").is_err());
     Ok(())
