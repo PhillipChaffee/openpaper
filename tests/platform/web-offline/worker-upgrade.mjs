@@ -21,8 +21,8 @@ self.addEventListener("message", event => {
 
 export async function watchUpgrade(page, scope) {
   await page.evaluate(async (scope) => {
-    const registration = await navigator.serviceWorker.getRegistration(scope);
-    if (!registration) throw Error("Reader scope registration missing");
+    const registration = await navigator.serviceWorker.ready;
+    if (registration.scope !== scope) throw Error("Unexpected reader scope: " + registration.scope);
     const events = [];
     window.fixtureUpgradeEvents = events;
     const record = (event, worker) => events.push({
@@ -66,7 +66,7 @@ export async function upgradeState(page, scope, probe = false) {
         });
       } finally { channel.port1.close(); }
     };
-    const registrations = await Promise.all((await navigator.serviceWorker.getRegistrations()).map(async (registration) => ({
+    const detail = async (registration) => ({
       scope: registration.scope,
       active: describe(registration.active),
       waiting: describe(registration.waiting),
@@ -74,10 +74,14 @@ export async function upgradeState(page, scope, probe = false) {
       ...(probe && registration.scope === scope ? {
         probes: await Promise.all([registration.active, registration.waiting, registration.installing].map(request)),
       } : {}),
-    })));
+    });
+    const registrations = await Promise.all((await navigator.serviceWorker.getRegistrations()).map(detail));
+    // WebKit can expose a different registration snapshot through ready and
+    // getRegistrations. Capture both without requiring the latter for success.
+    const ready = navigator.serviceWorker.controller ? await detail(await navigator.serviceWorker.ready) : null;
     return {
       page: location.href, controller: describe(navigator.serviceWorker.controller),
-      registrations, caches: await caches.keys(),
+      registrations, ready, caches: await caches.keys(),
       events: window.fixtureUpgradeEvents ?? [],
     };
   }, { scope, probe });
@@ -104,13 +108,11 @@ export async function waitForWaitingShell(options) {
 }
 
 export async function waitForRetiredShell(options) {
-  const { page, expect, scope, expectedCaches, timeout = 15000 } = options;
+  const { page, expect, expectedCaches, timeout = 15000 } = options;
   try {
-    await expect.poll(async () => {
-      const state = await upgradeState(page, scope);
-      const registration = state.registrations.find((entry) => entry.scope === scope);
-      return { caches: state.caches, active: registration?.active?.state, waiting: registration?.waiting, installing: registration?.installing };
-    }, { timeout }).toEqual({ caches: expectedCaches, active: "activated", waiting: null, installing: null });
+    // Cache retirement is the activate handler's observable commit. The
+    // subsequent offline navigation checks which shell is actually controlling.
+    await expect.poll(() => page.evaluate(() => caches.keys()), { timeout }).toEqual(expectedCaches);
   } catch (error) {
     throw await upgradeFailure("Reader shell did not retire after releasing its old client.", error, options);
   }
