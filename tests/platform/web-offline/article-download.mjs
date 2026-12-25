@@ -100,13 +100,17 @@ async function textSize(page, body, control, anchor, expect) {
 }
 
 async function currentProgress(body, indicator, expect) {
-  await expect.poll(async () => {
-    const expected = await body.evaluate((node) => {
-      const distance = node.scrollHeight - node.clientHeight;
-      return distance - node.scrollTop <= 1 ? 100 : Math.floor(node.scrollTop / distance * 100);
-    });
-    return await indicator.textContent() === `Reading progress: ${expected}%`;
-  }).toBe(true);
+  await expect
+    .poll(async () => {
+      const expected = await body.evaluate((node) => {
+        const distance = node.scrollHeight - node.clientHeight;
+        return distance - node.scrollTop <= 1
+          ? 100
+          : Math.floor((node.scrollTop / distance) * 100);
+      });
+      return (await indicator.textContent()) === `Reading progress: ${expected}%`;
+    })
+    .toBe(true);
 }
 
 // Exercise the shipped reader against synthetic same-origin session and feed replies.
@@ -257,7 +261,16 @@ export async function checkArticleDownload({
             ? complete
             : extraPages.get(poll.cursor) ?? unsupported;
     const { server, account, library } = selectedIdentity;
-    const events = shortContent ? frame.events.map((event) => event.kind === "items" && event.action === "put" ? { ...event, body: { ...event.body, text: event.id === item ? "Short article 雪" : "" } } : event) : frame.events;
+    const events = shortContent
+      ? frame.events.map((event) =>
+          event.kind === "items" && event.action === "put"
+            ? {
+                ...event,
+                body: { ...event.body, text: event.id === item ? "Short article 雪" : "" },
+              }
+            : event,
+        )
+      : frame.events;
     await route.fulfill({
       json: { ...frame, events, destination: { server, account, library } },
     });
@@ -345,12 +358,18 @@ export async function checkArticleDownload({
   const indicator = articles.locator(".article-progress");
   await expect(indicator).toHaveText("Reading progress: 0%");
   await expect(indicator).not.toHaveAttribute("aria-live");
-  await body.evaluate((node) => { node.scrollTop = (node.scrollHeight - node.clientHeight) / 2; });
+  await body.evaluate((node) => {
+    node.scrollTop = (node.scrollHeight - node.clientHeight) / 2;
+  });
   await currentProgress(body, indicator, expect);
   await expect(indicator).toHaveText(/Reading progress: (49|50)%/u);
-  await body.evaluate((node) => { node.scrollTop = node.scrollHeight; });
+  await body.evaluate((node) => {
+    node.scrollTop = node.scrollHeight;
+  });
   await expect(indicator).toHaveText("Reading progress: 100%");
-  await body.evaluate((node) => { node.scrollTop = 0; });
+  await body.evaluate((node) => {
+    node.scrollTop = 0;
+  });
   await expect(indicator).toHaveText("Reading progress: 0%");
   await expect(body.locator("b")).toHaveCount(0);
   await expect(body).not.toHaveAttribute("aria-live");
