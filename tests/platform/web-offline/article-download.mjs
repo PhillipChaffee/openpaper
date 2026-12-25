@@ -254,7 +254,6 @@ export async function checkArticleDownload({
   const extraPages = new Map();
   let sortPending;
   const csrf = "synthetic-csrf";
-  let finishDelayedResponse;
   const reply = (response, status, json = {}) =>
     response.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" }).end(JSON.stringify(json));
   const readJson = async (request) => {
@@ -291,6 +290,7 @@ export async function checkArticleDownload({
     const poll = await readJson(request);
     assert.equal(poll.epoch, selectedIdentity.epoch);
     assert.equal(poll.limit, 2);
+    assert.equal(signedIn, true);
     polls.push(poll);
     if (rejectPage) {
       signedIn = false;
@@ -300,10 +300,7 @@ export async function checkArticleDownload({
       return reply(response, 503);
     }
     const waiting = delayed;
-    if (waiting) {
-      response.once("finish", finishDelayedResponse);
-      await waiting;
-    }
+    if (waiting) await waiting;
     if (sortPending && extraPages.has(poll.cursor)) await sortPending;
     const frame = waiting
       ? lateFrame
@@ -585,40 +582,64 @@ export async function checkArticleDownload({
   await page.reload();
   await expect(download).toBeEnabled();
   let release;
-  let delayedResponse;
-  const pauseResponse = () => {
+  const pauseResponse = async () => {
     delayed = new Promise((resolve) => { release = resolve; });
-    delayedResponse = new Promise((resolve) => { finishDelayedResponse = resolve; });
+    // The original asynchronous click handler owns browser-side processing and
+    // publication. A completed HTTP response alone cannot establish that it ran.
+    await download.evaluate((button) => {
+      const handler = button.onclick;
+      if (!handler) throw Error("Expected an active article download handler");
+      window.pendingArticleDownload = undefined;
+      button.onclick = function (event) {
+        const completion = handler.call(this, event);
+        if (!(completion instanceof Promise)) throw Error("Expected asynchronous article download");
+        window.pendingArticleDownload = completion;
+        return completion;
+      };
+    });
   };
   const finish = async () => {
     release();
     delayed = undefined;
-    await delayedResponse;
+    await page.evaluate(async () => {
+      const completion = window.pendingArticleDownload;
+      if (!(completion instanceof Promise)) throw Error("Expected a started article download");
+      await completion;
+    });
   };
-  const cursor = () =>
+  const activeLocal = identity.device.replace(/^device:/u, "library:");
+  const checkpoint = (local) =>
     page.evaluate(
-      async ({ identity, destination }) => {
-        const { openStore } = await import("./storage.js");
+      async ({ identity, destination, local }) => {
+        const { openStore, readRow } = await import("./storage.js");
+        const { confirmedScope } = await import("./confirmed.js");
         const { readResources } = await import("./resources.js");
         const db = await openStore("openpaper", () => {});
         try {
-          return (
-            await readResources(db, {
-              local: identity.device.replace(/^device:/u, "library:"),
-              remote: destination,
-              device: identity.device,
-              epoch: identity.epoch,
-              incarnation: identity.device.replace(/^device:/u, "incarnation:"),
-              last_sequence: 0,
-            })
-          ).cursor;
+          const binding = {
+            local,
+            remote: destination,
+            device: identity.device,
+            epoch: identity.epoch,
+            incarnation: identity.device.replace(/^device:/u, "incarnation:"),
+            last_sequence: 0,
+          };
+          const view = await readResources(db, binding);
+          const image = await readRow(db, ["resources-v2", ...confirmedScope(binding)], "state");
+          const digest = image === undefined ? null : Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", image)));
+          return { view, digest };
         } finally {
           db.close();
         }
       },
-      { identity, destination },
+      { identity, destination, local },
     );
-  pauseResponse();
+  const cursor = async () => (await checkpoint(activeLocal)).view.cursor;
+  const originalCheckpoint = await checkpoint(activeLocal);
+  const olderCheckpoint = await checkpoint(older);
+  assert.equal(originalCheckpoint.view.cursor, "complete");
+  assert.equal(olderCheckpoint.view.cursor, null);
+  await pauseResponse();
   await download.click();
   await expect.poll(() => polls.length).toBe(6);
   await picker.selectOption(older);
@@ -628,17 +649,24 @@ export async function checkArticleDownload({
   await expect(articles).toContainText("No matching offline articles.");
   await finish();
   await expect(status).toHaveText("");
-  assert.equal(await cursor(), "complete");
-  await picker.selectOption(identity.device.replace(/^device:/u, "library:"));
+  await expect(picker).toHaveValue(older);
+  await expect(download).toBeDisabled();
+  await expect(articles).toContainText("No matching offline articles.");
+  assert.deepEqual(await checkpoint(activeLocal), originalCheckpoint);
+  assert.deepEqual(await checkpoint(older), olderCheckpoint);
+  await picker.selectOption(activeLocal);
   await row.click();
   await expect(articles.locator(".article-text")).toHaveText(text);
-  pauseResponse();
+  await pauseResponse();
   await download.click();
   await expect.poll(() => polls.length).toBe(7);
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(articles).toHaveCount(0);
   await finish();
-  assert.equal(await cursor(), "complete");
+  await expect(articles).toHaveCount(0);
+  await expect(page.locator("#session-status")).toHaveText("Signed out.");
+  assert.deepEqual(await checkpoint(activeLocal), originalCheckpoint);
+  assert.deepEqual(await checkpoint(older), olderCheckpoint);
   const login = async () => {
     await page.getByLabel("Username").fill("synthetic-user");
     await page.getByLabel("Password").fill("synthetic-password");
