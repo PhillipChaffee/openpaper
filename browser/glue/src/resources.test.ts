@@ -99,6 +99,7 @@ it("keeps V2 bodies pending across reopen and preserves the V1 checkpoint", asyn
   try {
     await applyPage(db, { binding, expectedCursor: null, frame: bytes(v1) });
     const old = await checkpoint(db);
+    expect(await listResourceSummaries(db, binding)).toEqual([]);
     expect(await readResources(db, binding)).toMatchObject({
       cursor: null,
       generation: 0,
@@ -113,7 +114,7 @@ it("keeps V2 bodies pending across reopen and preserves the V1 checkpoint", asyn
     db = await openReplica(name);
     expect(await readResources(db, binding, item)).toEqual(pending);
     expect(await listResourceSummaries(db, binding)).toEqual([]);
-    const stopped = {
+    const bad = {
       transaction: (names: string | string[], mode?: IDBTransactionMode) => {
         const tx = db.transaction(names, mode);
         if (mode === "readwrite")
@@ -123,9 +124,7 @@ it("keeps V2 bodies pending across reopen and preserves the V1 checkpoint", asyn
         return tx;
       },
     } as IDBDatabase;
-    await expect(applyResourcePage(stopped, complete)).rejects.toThrow(
-      "aborted",
-    );
+    await expect(applyResourcePage(bad, complete)).rejects.toThrow("aborted");
     db.close();
     db = await openReplica(name);
     expect(await readResources(db, binding, item)).toEqual(pending);

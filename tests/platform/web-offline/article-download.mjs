@@ -36,6 +36,8 @@ async function readingPosition(page, body, sizeControl, expect) {
   await expect(sizeControl).toBeFocused();
   await expect(sizeControl).toHaveAttribute("aria-pressed", "false");
   await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Save article JSON" })).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(body).toBeFocused();
   await expect.poll(() => body.evaluate((node) => node.scrollTop)).toBe(0);
   await page.keyboard.press("PageDown");
