@@ -1,0 +1,542 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+
+const preferencePrefix = "openpaper:browser:position:1:";
+const sizePreference = "openpaper:browser:large-type:1";
+const repeatedLine =
+  "Repeated article 雪 😀 e\u0301 with enough words for different viewport line widths.\n";
+
+async function visibleAnchor(body, offset) {
+  return body.evaluate((node, index) => {
+    const text = node.firstChild;
+    const start = Array.from(text.data).slice(0, index).join("").length;
+    const range = document.createRange();
+    range.setStart(text, start);
+    range.setEnd(text, start + Array.from(text.data.slice(start))[0].length);
+    const character = range.getBoundingClientRect();
+    const edge = node.getBoundingClientRect().top + node.clientTop;
+    return (
+      character.bottom > edge - 1 &&
+      character.top <
+        edge + Number.parseFloat(getComputedStyle(node).lineHeight)
+    );
+  }, offset);
+}
+
+async function readingPosition(page, body, sizeControl, expect) {
+  const storage = () =>
+    page.evaluate((prefix) => {
+      const key = Object.keys(localStorage).find((name) =>
+        name.startsWith(prefix),
+      );
+      return key ? [key, Number(localStorage.getItem(key))] : null;
+    }, preferencePrefix);
+  await page.keyboard.press("Tab");
+  await expect(sizeControl).toBeFocused();
+  await expect(sizeControl).toHaveAttribute("aria-pressed", "false");
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Save article JSON" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(body).toBeFocused();
+  await expect.poll(() => body.evaluate((node) => node.scrollTop)).toBe(0);
+  await page.keyboard.press("PageDown");
+  await expect
+    .poll(() => body.evaluate((node) => node.scrollTop))
+    .toBeGreaterThan(0);
+  await expect.poll(async () => (await storage())?.[1] ?? 0).toBeGreaterThan(0);
+  const [, keyboardAnchor] = await storage();
+  await body.evaluate((node) => {
+    node.scrollTop = node.scrollHeight * 0.55;
+  });
+  await expect
+    .poll(async () => (await storage())?.[1] ?? 0)
+    .toBeGreaterThan(keyboardAnchor + 100);
+  const [key, anchor] = await storage();
+  await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: 420, height: 740 });
+  await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
+  await page.setViewportSize(size);
+  await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
+  return { key, anchor };
+}
+
+async function textSize(page, body, control, anchor, expect) {
+  const dimensions = () =>
+    body.evaluate((node) => ({
+      width: node.clientWidth,
+      height: node.clientHeight,
+      font: Number.parseFloat(getComputedStyle(node).fontSize),
+    }));
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: 420, height: 740 });
+  await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
+  const original = await dimensions();
+  await control.focus();
+  await page.keyboard.press("Space");
+  await expect(control).toBeFocused();
+  await expect(control).toHaveAttribute("aria-pressed", "true");
+  const enlarged = await dimensions();
+  assert.equal(enlarged.width, original.width);
+  assert.equal(enlarged.height, original.height);
+  assert.ok(enlarged.font > original.font);
+  await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
+  await page.keyboard.press("Space");
+  await expect(control).toHaveAttribute("aria-pressed", "false");
+  assert.deepEqual(await dimensions(), original);
+  await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
+  await page.keyboard.press("Space");
+  await expect(control).toHaveAttribute("aria-pressed", "true");
+  await page.setViewportSize(size);
+  await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
+  assert.equal(
+    await page.evaluate((key) => localStorage.getItem(key), sizePreference),
+    "true",
+  );
+}
+
+// Exercise the shipped reader against synthetic same-origin session and feed replies.
+export async function checkArticleDownload({
+  page,
+  context,
+  origin,
+  expect,
+  confirmed,
+}) {
+  const record = confirmed.payload.Changes.changes[0];
+  const destination = {
+    server: "server:550e8400-e29b-41d4-a716-446655440000",
+    account: "account:550e8400-e29b-41d4-a716-446655440000",
+    library: "library:550e8400-e29b-41d4-a716-446655440000",
+  };
+  const identity = {
+    ...destination,
+    device: "device:550e8400-e29b-41d4-a716-446655440001",
+    epoch: "incarnation:550e8400-e29b-41d4-a716-446655440000",
+  };
+  const item = record.effect.item;
+  const text =
+    "Downloaded article 雪 😀\nLiteral <b>text</b>\n" +
+    repeatedLine.repeat(140);
+  const secondText = text + "\nUnique greenhouse CAFÉ lantern.";
+  const stream = "synthetic-feed";
+  const pageFrame = (start, cursor, events, high_water = 5) => ({
+    version: 2,
+    destination,
+    epoch: identity.epoch,
+    stream,
+    start,
+    cursor,
+    high_water,
+    events,
+  });
+  const initial = pageFrame(0, "pending", [
+    {
+      position: 1,
+      action: "put",
+      kind: "libraries",
+      id: identity.library,
+      generation: 1,
+      body: { id: identity.library, name: "Library" },
+    },
+    {
+      position: 2,
+      action: "put",
+      kind: "items",
+      id: item,
+      generation: 1,
+      body: { id: item, text, title: "Downloaded article handbook", url: "https://example.invalid/first" },
+    },
+  ]);
+  const secondItem = "item:550e8400-e29b-41d4-a716-446655440099";
+  const effect = { command: "Add", item: secondItem };
+  const secondRecord = {
+    ...record,
+    position: 2,
+    effect,
+    outcome: {
+      ...record.outcome,
+      operation: "operation:550e8400-e29b-41d4-a716-446655440099",
+      payload_hash: createHash("sha256")
+        .update(JSON.stringify(effect))
+        .digest("hex"),
+    },
+  };
+  const next = pageFrame(2, "pending-second", [
+    { position: 3, action: "typed", record },
+    {
+      position: 4,
+      action: "put",
+      kind: "items",
+      id: secondItem,
+      generation: 1,
+      body: {
+        id: secondItem,
+        text: secondText,
+        title: "Downloaded article handbook",
+        url: "https://example.invalid/second",
+      },
+    },
+  ]);
+  const complete = pageFrame(4, "complete", [
+    { position: 5, action: "typed", record: secondRecord },
+  ]);
+  const unsupported = pageFrame(
+    5,
+    "deleted",
+    [{ position: 6, action: "delete", kind: "items", generation: 1, id: item }],
+    6,
+  );
+  const lateFrame = pageFrame(5, "late", []);
+  let signedIn = false;
+  let selectedIdentity = identity;
+  let online = true;
+  const polls = [];
+  let delayed;
+  let rejectPage = false;
+  let pauseSecond = true;
+  const csrf = "synthetic-csrf";
+  await context.route("**/v1/login", async (route) => {
+    signedIn = true;
+    await route.fulfill({ json: { device: selectedIdentity.device, csrf } });
+  });
+  await context.route("**/v1/session", (route) => {
+    if (!online) return route.abort("internetdisconnected");
+    return signedIn
+      ? route.fulfill({ json: selectedIdentity })
+      : route.fulfill({ status: 401 });
+  });
+  await context.route("**/v1/logout", async (route) => {
+    signedIn = false;
+    await route.fulfill({ json: {} });
+  });
+  await context.route("**/v2/changes", async (route) => {
+    const request = route.request();
+    assert.equal(request.method(), "POST");
+    assert.equal(new URL(request.url()).origin, origin);
+    assert.equal(request.headers()["x-csrf-token"], csrf);
+    const poll = request.postDataJSON();
+    polls.push(poll);
+    if (rejectPage) {
+      signedIn = false;
+      await route.fulfill({ status: 401 });
+      return;
+    }
+    if (pauseSecond && poll.cursor === "pending-second") {
+      await route.fulfill({ status: 503 });
+      return;
+    }
+    const waiting = delayed;
+    if (waiting) await waiting;
+    const frame = waiting
+      ? lateFrame
+      : poll.cursor === null
+        ? initial
+        : poll.cursor === "pending"
+          ? next
+          : poll.cursor === "pending-second"
+            ? complete
+            : unsupported;
+    const { server, account, library } = selectedIdentity;
+    await route.fulfill({
+      json: { ...frame, destination: { server, account, library } },
+    });
+  });
+  await page.reload();
+  const picker = page.locator("#saved-account");
+  const download = page.getByRole("button", { name: "Download articles" });
+  const status = page.locator("#download-status");
+  const articles = page.locator("#offline-articles");
+  const search = articles.getByRole("searchbox", { name: "Search offline articles" });
+  const results = articles.locator("li:visible");
+  const submitSearch = async (query) => {
+    await search.fill(query);
+    await search.press("Enter");
+  };
+  await page.getByLabel("Username").fill("synthetic-user");
+  await page.getByLabel("Password").fill("synthetic-password");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(download).toBeEnabled();
+  await expect(articles).toContainText("No offline articles");
+  assert.equal(polls.length, 0);
+  const otherTab = await context.newPage();
+  await otherTab.goto(page.url());
+  await otherTab.getByRole("button", { name: "Download articles" }).click();
+  await expect(otherTab.locator("#download-status")).toContainText("Saved articles are retained");
+  await otherTab.close();
+  await expect(articles).toContainText("No offline articles");
+  await submitSearch('"article handbook"');
+  await expect(results).toHaveCount(1);
+  await expect(articles).toContainText("1 matching article.");
+  await submitSearch('"café lantern"');
+  await expect(articles).toContainText("No matching offline articles.");
+  await expect(results).toHaveCount(0);
+  pauseSecond = false;
+  await download.click();
+  await expect(status).toHaveText("Available articles downloaded.");
+  await expect(results).toHaveCount(1);
+  const secondRow = articles.getByRole("button", { name: /example\.invalid\/second/u });
+  await secondRow.focus();
+  await page.keyboard.press("Enter");
+  await expect(articles.locator(".article-text")).toHaveText(secondText);
+  await articles.getByRole("button", { name: /Back to articles/u }).click();
+  await expect(secondRow).toBeFocused();
+  await submitSearch('"article handbook"');
+  await expect(results).toHaveCount(2);
+  await submitSearch('"lantern café"');
+  await expect(results).toHaveCount(0);
+  await submitSearch('"unterminated');
+  await expect(articles).toContainText("Invalid search");
+  await articles.getByRole("button", { name: "Clear search" }).click();
+  await expect(results).toHaveCount(2);
+  await expect(search).toBeFocused();
+  assert.deepEqual(
+    polls,
+    [null, "pending", "pending-second", "pending-second"].map((cursor) => ({
+      epoch: identity.epoch,
+      cursor,
+      limit: 2,
+    })),
+  );
+  const row = articles.getByRole("button", { name: /example\.invalid\/first/u });
+  await row.click();
+  await expect(articles.locator(".article-text")).toHaveText(text);
+  await expect(articles.locator("h2")).toBeFocused();
+  const body = articles.getByRole("region", {
+    name: "Article text",
+    exact: true,
+  });
+  const sizeControl = articles.getByRole("button", {
+    name: "Large type",
+    exact: true,
+  });
+  await expect(body.locator("b")).toHaveCount(0);
+  await expect(body).not.toHaveAttribute("aria-live");
+  const { key, anchor } = await readingPosition(
+    page,
+    body,
+    sizeControl,
+    expect,
+  );
+  await textSize(page, body, sizeControl, anchor, expect);
+  await download.click();
+  await expect(status).toContainText("Saved articles are retained");
+  await expect(articles.locator(".article-text")).toHaveText(text);
+  await articles.getByRole("button", { name: /Back to articles/u }).click();
+  await expect(row).toBeFocused();
+  await secondRow.click();
+  await expect(body).toHaveText(secondText);
+  await expect(sizeControl).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => body.evaluate((node) => node.scrollTop)).toBe(0);
+  await articles.getByRole("button", { name: /Back to articles/u }).click();
+  await row.click();
+  await expect(body).toHaveText(text);
+  await expect(sizeControl).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
+  online = false;
+  await context.setOffline(true);
+  await page.reload();
+  await submitSearch("greenhouse");
+  await expect(results).toHaveCount(1);
+  await secondRow.focus();
+  await page.keyboard.press("Enter");
+  await expect(body).toHaveText(secondText);
+  const save = articles.getByRole("button", { name: "Save article JSON" });
+  await save.focus();
+  const downloadEvent = page.waitForEvent("download");
+  await page.keyboard.press("Space");
+  const exported = await downloadEvent;
+  assert.equal(exported.suggestedFilename(), "openpaper-article.json");
+  assert.deepEqual(JSON.parse(await readFile(await exported.path(), "utf8")), {
+    version: 1,
+    id: secondItem,
+    title: "Downloaded article handbook",
+    url: "https://example.invalid/second",
+    text: secondText,
+  });
+  await expect(save).toBeFocused();
+  await expect(sizeControl).toHaveAttribute("aria-pressed", "true");
+  await articles.getByRole("button", { name: /Back to articles/u }).click();
+  await expect(secondRow).toBeFocused();
+  await articles.getByRole("button", { name: "Clear search" }).click();
+  await row.click();
+  await expect(articles.locator(".article-text")).toHaveText(text);
+  await expect(sizeControl).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
+  await articles.getByRole("button", { name: /Back to articles/u }).click();
+  await page.evaluate(
+    ({ key, size }) => {
+      localStorage.setItem(key, "corrupt");
+      localStorage.setItem(size, "corrupt");
+    },
+    { key, size: sizePreference },
+  );
+  await row.click();
+  await expect(body).toHaveText(text);
+  await expect(sizeControl).toHaveAttribute("aria-pressed", "false");
+  await expect.poll(() => body.evaluate((node) => node.scrollTop)).toBe(0);
+  await articles.getByRole("button", { name: /Back to articles/u }).click();
+  await page.evaluate(
+    ({ prefix, size }) => {
+      const get = Storage.prototype.getItem;
+      const set = Storage.prototype.setItem;
+      Storage.prototype.getItem = function (key) {
+        if (key.startsWith(prefix) || key === size)
+          throw new Error("Preference access denied");
+        return get.call(this, key);
+      };
+      Storage.prototype.setItem = function (key, value) {
+        if (key.startsWith(prefix) || key === size)
+          throw new Error("Preference access denied");
+        return set.call(this, key, value);
+      };
+    },
+    { prefix: preferencePrefix, size: sizePreference },
+  );
+  await row.click();
+  await expect(body).toHaveText(text);
+  await expect(sizeControl).toHaveAttribute("aria-pressed", "false");
+  await sizeControl.click();
+  await expect(sizeControl).toHaveAttribute("aria-pressed", "true");
+  await body.evaluate((node) => {
+    node.scrollTop = 500;
+  });
+  await expect
+    .poll(() => body.evaluate((node) => node.scrollTop))
+    .toBeGreaterThan(0);
+  await articles.getByRole("button", { name: /Back to articles/u }).click();
+  await expect(row).toBeFocused();
+  assert.equal(polls.length, 5);
+  await context.setOffline(false);
+  online = true;
+  await page.reload();
+  const older = "library:22222222-3333-4333-8333-444444444444";
+  await page.evaluate(
+    async ({ older, identity, destination }) => {
+      const { openStore, commitRows } = await import("./storage.js");
+      const db = await openStore("openpaper", () => {});
+      try {
+        await commitRows(db, ["library", older], {
+          expected: 0,
+          rows: [
+            [
+              "binding",
+              JSON.stringify({
+                local: older,
+                remote: destination,
+                device: identity.device,
+                epoch: identity.epoch,
+                incarnation: identity.epoch,
+                last_sequence: 0,
+              }),
+            ],
+          ],
+        });
+      } finally {
+        db.close();
+      }
+    },
+    { older, identity, destination },
+  );
+  await page.reload();
+  await expect(download).toBeEnabled();
+  let release;
+  const finish = async () => {
+    const reply = page.waitForResponse("**/v2/changes");
+    release();
+    delayed = undefined;
+    await (await reply).finished();
+  };
+  const cursor = () =>
+    page.evaluate(
+      async ({ identity, destination }) => {
+        const { openStore } = await import("./storage.js");
+        const { readResources } = await import("./resources.js");
+        const db = await openStore("openpaper", () => {});
+        try {
+          return (
+            await readResources(db, {
+              local: identity.device.replace(/^device:/u, "library:"),
+              remote: destination,
+              device: identity.device,
+              epoch: identity.epoch,
+              incarnation: identity.device.replace(/^device:/u, "incarnation:"),
+              last_sequence: 0,
+            })
+          ).cursor;
+        } finally {
+          db.close();
+        }
+      },
+      { identity, destination },
+    );
+  delayed = new Promise((resolve) => {
+    release = resolve;
+  });
+  await download.click();
+  await expect.poll(() => polls.length).toBe(6);
+  await picker.selectOption(older);
+  await expect(download).toBeDisabled();
+  await expect(articles).toContainText("No offline articles");
+  await submitSearch("greenhouse");
+  await expect(articles).toContainText("No matching offline articles.");
+  await finish();
+  await expect(status).toHaveText("");
+  assert.equal(await cursor(), "complete");
+  await picker.selectOption(identity.device.replace(/^device:/u, "library:"));
+  await row.click();
+  await expect(articles.locator(".article-text")).toHaveText(text);
+  delayed = new Promise((resolve) => {
+    release = resolve;
+  });
+  await download.click();
+  await expect.poll(() => polls.length).toBe(7);
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(articles).toHaveCount(0);
+  await finish();
+  assert.equal(await cursor(), "complete");
+  const login = async () => {
+    await page.getByLabel("Username").fill("synthetic-user");
+    await page.getByLabel("Password").fill("synthetic-password");
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(download).toBeEnabled();
+  };
+  await login();
+  rejectPage = true;
+  await download.click();
+  await expect(page.locator("#session-status")).toHaveText("Signed out.");
+  await expect(articles).toHaveCount(0);
+  assert.equal(await cursor(), "complete");
+  rejectPage = false;
+  await login();
+  signedIn = false;
+  const calls = polls.length;
+  await download.click();
+  await expect(page.locator("#session-status")).toHaveText("Signed out.");
+  await expect(articles).toHaveCount(0);
+  assert.equal(polls.length, calls);
+  // A different signed-in account downloads the same item and exact text.
+  // Its reading position starts at the beginning despite the first account's saved anchor.
+  await page.evaluate(
+    ({ key, anchor }) => localStorage.setItem(key, String(anchor)),
+    { key, anchor },
+  );
+  selectedIdentity = {
+    ...identity,
+    account: "account:550e8400-e29b-41d4-a716-446655440009",
+    device: "device:550e8400-e29b-41d4-a716-446655440009",
+  };
+  await login();
+  await submitSearch("greenhouse");
+  await expect(articles).toContainText("No matching offline articles.");
+  await expect(results).toHaveCount(0);
+  await articles.getByRole("button", { name: "Clear search" }).click();
+  await download.click();
+  await expect(status).toHaveText("Available articles downloaded.");
+  await row.click();
+  await expect(body).toHaveText(text);
+  await expect.poll(() => body.evaluate((node) => node.scrollTop)).toBe(0);
+  await page.evaluate(() => localStorage.clear());
+  await context.unrouteAll({ behavior: "wait" });
+}
