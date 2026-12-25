@@ -33,7 +33,7 @@ fn trim_title(title: &str) -> &str {
     title.trim_matches(|character: char| character.is_whitespace() || character == '\u{feff}')
 }
 
-/// Determine whether a captured title contains displayable title content.
+/// Determine whether a captured title is nonblank.
 ///
 /// Unicode whitespace and the byte order mark are ignored at both ends.
 #[wasm_bindgen]

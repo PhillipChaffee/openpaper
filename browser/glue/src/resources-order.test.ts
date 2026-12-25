@@ -13,14 +13,15 @@ it("orders captured titles through the Rust binding", () => {
 it("uses one title-presence policy for the fallback and title sorting", () => {
   const leadingNel = "\u0085Alpha\uFEFF";
   const leadingBom = "\uFEFFALPHA\u0085";
+  const untitled = "Untitled article";
   const titles = ["Zulu", "\uFEFF", "\u0085", leadingNel, leadingBom, null];
   expect(titles.map(displayTitle)).toEqual([
     "Zulu",
-    "Untitled article",
-    "Untitled article",
+    untitled,
+    untitled,
     leadingNel,
     leadingBom,
-    "Untitled article",
+    untitled,
   ]);
   expect(Array.from(titleOrder(titles))).toEqual([3, 4, 0, 1, 2, 5]);
 });
