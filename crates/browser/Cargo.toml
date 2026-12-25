@@ -10,7 +10,6 @@ description = "Browser persistence adapter for Openpaper"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-chrono = { version = "=0.4.45", default-features = false, features = ["alloc"] }
 crc32fast = "=1.5.6"
 openpaper-core = { path = "../.." }
 openpaper-search = { path = "../search" }

@@ -342,6 +342,8 @@ fn connected_receipts_never_prove_a_local_item_binding() -> Result {
     Ok(())
 }
 
+#[path = "transitions/epub.rs"]
+mod epub;
 #[path = "transitions/resources.rs"]
 mod resources;
 

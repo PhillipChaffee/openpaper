@@ -1,6 +1,5 @@
 //! A bounded EPUB publication of a single portable article.
 use crate::{CAPTURE_BODY_LIMIT, error_text, resources::article_display_title};
-use chrono::NaiveDateTime;
 use openpaper_core::ids::ItemId;
 use serde_json::Value;
 use wasm_bindgen::prelude::*;
@@ -41,6 +40,55 @@ fn metadata<'a>(article: &'a Value, field: &str, limit: usize) -> Result<Option<
     }
 }
 
+fn valid_utc_timestamp(value: &str) -> bool {
+    // Accept only the browser clock's whole-second UTC representation. The
+    // exact ASCII layout also makes this value safe as literal XML metadata.
+    let [
+        y1,
+        y2,
+        y3,
+        y4,
+        b'-',
+        m1,
+        m2,
+        b'-',
+        d1,
+        d2,
+        b'T',
+        h1,
+        h2,
+        b':',
+        n1,
+        n2,
+        b':',
+        s1,
+        s2,
+        b'Z',
+    ] = value.as_bytes()
+    else {
+        return false;
+    };
+    let digits = [y1, y2, y3, y4, m1, m2, d1, d2, h1, h2, n1, n2, s1, s2];
+    if !digits.into_iter().all(u8::is_ascii_digit) {
+        return false;
+    }
+    let pair = |first: &u8, second: &u8| u16::from(first - b'0') * 10 + u16::from(second - b'0');
+    let year = pair(y1, y2) * 100 + pair(y3, y4);
+    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    let month_days = match pair(m1, m2) {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    year != 0
+        && (1..=month_days).contains(&pair(d1, d2))
+        && pair(h1, h2) < 24
+        && pair(n1, n2) < 60
+        && pair(s1, s2) < 60
+}
+
 /// Generate EPUB 3 bytes from the checked version 1 portable article document.
 ///
 /// Supply the current UTC publication modification time as YYYY-MM-DDThh:mm:ssZ.
@@ -54,9 +102,7 @@ pub fn article_epub(portable: &str, modified: &str) -> Result<Vec<u8>, String> {
     if portable.len() > MAX_PORTABLE {
         return Err("Oversized portable article".into());
     }
-    let timestamp =
-        NaiveDateTime::parse_from_str(modified, "%Y-%m-%dT%H:%M:%SZ").map_err(error_text)?;
-    if modified.len() != 20 || timestamp.format("%Y-%m-%dT%H:%M:%SZ").to_string() != modified {
+    if !valid_utc_timestamp(modified) {
         return Err("Invalid UTC modification time".into());
     }
     let article: Value = serde_json::from_str(portable).map_err(error_text)?;
@@ -91,77 +137,4 @@ pub fn article_epub(portable: &str, modified: &str) -> Result<Vec<u8>, String> {
         ("EPUB/nav.xhtml", &navigation),
         ("EPUB/article.xhtml", &content),
     ])
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{MAX_PORTABLE, article_epub, xml_text};
-    use serde_json::{Value, json};
-
-    const MODIFIED: &str = "2026-12-24T18:00:00Z";
-
-    fn article() -> Value {
-        json!({
-            "version": 1,
-            "id": "item:550e8400-e29b-41d4-a716-446655440099",
-            "title": "  \r\t\u{feff}",
-            "url": null,
-            "text": "雪 😀 e\u{301}\n<literal>&\r\n"
-        })
-    }
-
-    #[test]
-    fn literal_xml_and_blank_title() -> Result<(), String> {
-        assert_eq!(
-            xml_text("雪 😀 e\u{301}\n<literal>&\r\n")?,
-            "雪 😀 e\u{301}\n&lt;literal&gt;&amp;&#13;\n"
-        );
-        let publication = article_epub(&article().to_string(), MODIFIED)?;
-        assert!(
-            publication
-                .windows(b"<dc:title>Untitled article</dc:title>".len())
-                .any(|part| part == b"<dc:title>Untitled article</dc:title>")
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn unsupported_or_unrepresentable_articles_fail() {
-        for (field, value) in [
-            ("version", json!(2)),
-            ("id", json!("bad")),
-            ("title", json!("\u{b}")),
-            ("url", json!("\u{fffe}")),
-            ("text", json!("\0")),
-            ("text", json!("\u{ffff}")),
-            ("title", json!("x".repeat(1025))),
-            ("url", json!("x".repeat(8193))),
-            ("text", json!("x".repeat(MAX_PORTABLE))),
-            ("text", json!(null)),
-            ("title", json!(3)),
-        ] {
-            let mut bad = article();
-            bad[field] = value;
-            assert!(article_epub(&bad.to_string(), MODIFIED).is_err(), "{field}");
-        }
-        for modified in [
-            "2026-2-24T18:00:00Z",
-            "2026-02-30T18:00:00Z",
-            "2026-12-24T18:00:00+00:00",
-        ] {
-            assert!(article_epub(&article().to_string(), modified).is_err());
-        }
-        assert!(article_epub("not JSON", MODIFIED).is_err());
-    }
-
-    #[test]
-    fn maximum_input_and_escaping_are_bounded() -> Result<(), String> {
-        let mut article = article();
-        let overhead = article.to_string().len() - article["text"].to_string().len() + 2;
-        article["text"] = json!("&".repeat(MAX_PORTABLE - overhead));
-        let portable = article.to_string();
-        assert_eq!(portable.len(), MAX_PORTABLE);
-        assert!(article_epub(&portable, MODIFIED)?.len() < 6 * MAX_PORTABLE);
-        Ok(())
-    }
 }
