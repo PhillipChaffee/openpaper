@@ -176,6 +176,59 @@ async function observeSearch(page) {
   });
 }
 
+async function checkFocusAfterRefresh(page, local) {
+  const result = await page.evaluate(async (local) => {
+    const { openStore, readRow } = await import("./storage.js");
+    const { showArticles } = await import("./articles.js");
+    const db = await openStore("openpaper", () => {});
+    const host = document.createElement("section");
+    const outside = document.createElement("button");
+    outside.textContent = "Other control";
+    document.body.append(host, outside);
+    const nativeWorker = window.Worker;
+    const failedWorker = class {
+      constructor() {
+        throw Error("Synthetic worker startup failure");
+      }
+    };
+    try {
+      const binding = JSON.parse(
+        await readRow(db, ["library", local], "binding"),
+      );
+      const refresh = await showArticles(host, db, binding);
+      const input = host.querySelector("input");
+      input.value = "titleonly";
+      const form = host.querySelector("form");
+      // Await the actual submitted handler so the query is fully settled.
+      await form.onsubmit(new Event("submit", { cancelable: true }));
+      const row = host.querySelector("li:not([hidden]) button");
+      row.focus();
+      await refresh();
+      const preserved = document.activeElement === row;
+      window.Worker = failedWorker;
+      await refresh();
+      const fallback =
+        document.activeElement === input && row.closest("li").hidden;
+      window.Worker = nativeWorker;
+      await refresh();
+      outside.focus();
+      window.Worker = failedWorker;
+      await refresh();
+      return {
+        preserved,
+        fallback,
+        outside: document.activeElement === outside,
+      };
+    } finally {
+      window.Worker = nativeWorker;
+      host.remove();
+      outside.remove();
+      db.close();
+    }
+  }, local);
+  assert.deepEqual(result, { preserved: true, fallback: true, outside: true });
+}
+
 // The same near-limit fixture is searched by the actual cached reader using a real worker.
 export async function checkSearchResponsiveness({
   page,
@@ -231,5 +284,6 @@ export async function checkSearchResponsiveness({
     );
     await articles.getByRole("button", { name: "Clear search" }).click();
   }
+  await checkFocusAfterRefresh(page, fixture.local);
   await context.setOffline(false);
 }

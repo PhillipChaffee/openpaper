@@ -151,6 +151,31 @@ function searchControls() {
 }
 
 /**
+ * Hide nonmatching rows while preserving a meaningful visible keyboard target.
+ * @param displayed - Result rows keyed by confirmed identity.
+ * @param input - Search control belonging to the same list.
+ * @param matches - Matching IDs; omitted to restore all rows.
+ */
+function filterRows(
+  displayed: Map<string, HTMLElement>,
+  input: HTMLInputElement,
+  matches?: Set<string>,
+) {
+  for (const [id, row] of displayed) {
+    const hide = !!matches && !matches.has(id);
+    if (
+      hide &&
+      !row.hidden &&
+      row.isConnected &&
+      input.isConnected &&
+      row.contains(document.activeElement)
+    )
+      input.focus();
+    row.hidden = hide;
+  }
+}
+
+/**
  * Own the submitted search and its results for the life of a selected panel.
  * @param view - Scoped reader and its row reconciliation callback.
  * @param view.panel - Panel disconnected when the selection changes.
@@ -178,8 +203,7 @@ function articleSearch(
   let searchGeneration = 0;
   let pending: AbortController | undefined;
   const filter = (matches?: Set<string>) => {
-    for (const [id, row] of displayed)
-      row.hidden = !!matches && !matches.has(id);
+    filterRows(displayed, input, matches);
   };
   const search = async () => {
     const generation = ++searchGeneration;

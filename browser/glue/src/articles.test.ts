@@ -36,6 +36,7 @@ class Control {
   hidden = false;
   tabIndex = -1;
   focus = vi.fn();
+  contains = vi.fn(() => false);
   parent?: Control;
   onclick: () => Promise<void> | void = () => {};
   constructor(public tag: string) {}
