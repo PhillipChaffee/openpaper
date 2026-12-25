@@ -147,6 +147,106 @@ async function currentTime(body, estimate, expect) {
   return expected;
 }
 
+const migrationIdentity = {
+  server: "server:550e8400-e29b-41d4-a716-446655440000",
+  account: "account:550e8400-e29b-41d4-a716-446655440088",
+  library: "library:550e8400-e29b-41d4-a716-446655440000",
+  device: "device:550e8400-e29b-41d4-a716-446655440088",
+  epoch: "incarnation:550e8400-e29b-41d4-a716-446655440000",
+};
+const migrationTitle = "Article saved before the shell update";
+const migrationText = "A saved article 雪 😀\n" + repeatedLine.repeat(140);
+const reply = (response, status, json = {}) =>
+  response.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" }).end(JSON.stringify(json));
+async function readJson(request) {
+  const chunks = [];
+  for await (const chunk of request) chunks.push(chunk);
+  assert.equal(request.headers["content-type"], "application/json");
+  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+}
+
+// Commit a verified V2 article and reading preferences through the previous shell.
+export async function saveBeforeShellUpdate({ page, expect, confirmed, setArticleService }) {
+  const record = confirmed.payload.Changes.changes[0];
+  const item = record.effect.item;
+  const { device, epoch, ...destination } = migrationIdentity;
+  let signedIn = false;
+  let polls = 0;
+  setArticleService(async (request, response) => {
+    if (request.url === "/v1/login") {
+      assert.deepEqual(await readJson(request), { username: "migration-user", password: "migration-password" });
+      signedIn = true;
+      return reply(response, 200, { device, csrf: "migration-csrf" });
+    }
+    if (request.url === "/v1/session")
+      return signedIn ? reply(response, 200, migrationIdentity) : reply(response, 401);
+    assert.equal(request.url, "/v2/changes");
+    assert.equal(request.method, "POST");
+    assert.equal(request.headers["x-csrf-token"], "migration-csrf");
+    assert.equal(signedIn, true);
+    const poll = await readJson(request);
+    assert.equal(poll.epoch, epoch);
+    assert.equal(poll.cursor, null);
+    polls += 1;
+    return reply(response, 200, {
+      version: 2, destination, epoch, stream: "shell-migration", start: 0,
+      cursor: "migration-complete", high_water: 3,
+      events: [
+        { position: 1, action: "put", kind: "libraries", id: destination.library, generation: 1, body: { id: destination.library, name: "Library" } },
+        { position: 2, action: "put", kind: "items", id: item, generation: 1, body: { id: item, title: migrationTitle, text: migrationText, url: null } },
+        { position: 3, action: "typed", record },
+      ],
+    });
+  });
+  await page.reload();
+  await expect(page.locator("#session-status")).toHaveText("Signed out.");
+  await page.getByLabel("Username").fill("migration-user");
+  await page.getByLabel("Password").fill("migration-password");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  const download = page.getByRole("button", { name: "Download articles" });
+  await expect(download).toBeEnabled();
+  await download.click();
+  await expect(page.locator("#download-status")).toHaveText("Available articles downloaded.");
+  assert.equal(polls, 1);
+  await page.getByRole("button", { name: "Create folder" }).click();
+  const status = page.locator("#replica-status");
+  await expect(status).toContainText("Pending edit operation:");
+  const pending = await status.textContent();
+  const articles = page.locator("#offline-articles");
+  await articles.getByRole("button", { name: new RegExp(migrationTitle, "u") }).click();
+  const body = articles.locator(".article-text");
+  await expect(body).toBeVisible();
+  assert.equal(await body.textContent(), migrationText);
+  const size = articles.getByRole("button", { name: "Large type" });
+  await size.click();
+  await expect(size).toHaveAttribute("aria-pressed", "true");
+  await body.evaluate((node) => { node.scrollTop = node.scrollHeight * 0.55; });
+  const readAnchor = () => page.evaluate(({ prefix, item }) => {
+    const key = Object.keys(localStorage).find((name) => name.startsWith(prefix) && name.includes(item));
+    return key ? [key, Number(localStorage.getItem(key))] : null;
+  }, { prefix: preferencePrefix, item });
+  await expect.poll(async () => (await readAnchor())?.[1] ?? 0).toBeGreaterThan(100);
+  const [key, anchor] = await readAnchor();
+  await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
+  assert.equal(await page.evaluate((key) => localStorage.getItem(key), sizePreference), "true");
+  return { pending, key, anchor };
+}
+
+// The replacement shell starts offline and must recover this exact local reader state.
+export async function checkAfterShellUpdate({ page, expect, saved }) {
+  await expect(page.locator("#session-status")).toHaveText("Offline saved account " + migrationIdentity.account);
+  await expect(page.locator("#replica-status")).toHaveText(saved.pending);
+  const articles = page.locator("#offline-articles");
+  await articles.getByRole("button", { name: new RegExp(migrationTitle, "u") }).click();
+  const body = articles.locator(".article-text");
+  await expect(body).toBeVisible();
+  assert.equal(await body.textContent(), migrationText);
+  await expect(articles.getByRole("button", { name: "Large type" })).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => visibleAnchor(body, saved.anchor)).toBe(true);
+  assert.deepEqual(await page.evaluate(({ key, size }) => [localStorage.getItem(key), localStorage.getItem(size)], { key: saved.key, size: sizePreference }), [String(saved.anchor), "true"]);
+  console.log(`shell upgrade preserved V2 body, large type, scalar anchor ${saved.anchor} and pending edit`);
+}
+
 // Exercise the shipped reader against synthetic same-origin session and feed replies.
 export async function checkArticleDownload({
   page,
@@ -254,14 +354,6 @@ export async function checkArticleDownload({
   const extraPages = new Map();
   let sortPending;
   const csrf = "synthetic-csrf";
-  const reply = (response, status, json = {}) =>
-    response.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" }).end(JSON.stringify(json));
-  const readJson = async (request) => {
-    const chunks = [];
-    for await (const chunk of request) chunks.push(chunk);
-    assert.equal(request.headers["content-type"], "application/json");
-    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
-  };
   setArticleService(async (request, response) => {
     assert.equal(`http://${request.headers.host}`, origin);
     if (!online) {

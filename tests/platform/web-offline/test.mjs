@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { once } from "node:events";
-import { checkArticleDownload } from "./article-download.mjs";
+import { checkAfterShellUpdate, checkArticleDownload, saveBeforeShellUpdate } from "./article-download.mjs";
 import { checkSearchResponsiveness } from "./search-responsiveness.mjs";
 
 export async function run(engine, expect) {
@@ -315,6 +315,7 @@ export async function run(engine, expect) {
     await expect(contents).toHaveText(a.item);
     await expect(status).toHaveText(original);
     await context.setOffline(false);
+    const savedArticle = await saveBeforeShellUpdate({ page, expect, confirmed, setArticleService });
     const sibling = await context.newPage();
     await sibling.goto(origin + "/sibling/");
     await sibling.evaluate(async () =>
@@ -365,8 +366,14 @@ export async function run(engine, expect) {
     await expect(page).toHaveTitle("Openpaper");
     await expect(page.getByRole("heading", { level: 1, name: "Your library" })).toBeVisible();
     await expect(page.locator("article, img")).toHaveCount(0);
+    await checkAfterShellUpdate({ page, expect, saved: savedArticle });
+    await sibling.close();
+    // Release the synthetic login and preferences before exercising other saved replicas.
+    await page.evaluate(() => localStorage.clear());
+    setArticleService(undefined);
+    await page.reload();
     const restoredPicker = page.getByRole("combobox", { name: "Saved account and library" });
-    await expect(restoredPicker.locator("option")).toHaveCount(3);
+    await expect(restoredPicker.locator("option")).toHaveCount(4);
     await restoredPicker.selectOption(a.local);
     await expect(page.locator("#replica-items")).toHaveText(a.item);
     await expect(page.locator("#replica-status")).toHaveText(original);
@@ -374,7 +381,6 @@ export async function run(engine, expect) {
       return (await (await caches.open(name)).keys()).map((request) => new URL(request.url).pathname);
     }, prefix + version);
     assert.ok(cached.every((path) => !/\/(assets\/|reader\.js$|openpaper_ui)/u.test(path)));
-    await sibling.close();
     if (engine.name() === "chromium")
       await checkSearchResponsiveness({ page, context, expect, mutation: edit, confirmed });
     await context.setOffline(false);
