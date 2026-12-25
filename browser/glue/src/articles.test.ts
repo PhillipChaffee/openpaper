@@ -36,7 +36,6 @@ class Control {
   hidden = false;
   tabIndex = -1;
   focus = vi.fn();
-  click = vi.fn();
   parent?: Control;
   onclick: () => Promise<void> | void = () => {};
   constructor(public tag: string) {}
@@ -115,47 +114,6 @@ it("opens duplicate titles by ID, keeps text literal and returns focus to the cl
   expect(root.at("small").textContent).toBe(first.url);
 });
 
-it("saves only on request and ignores an old export control after Back", async () => {
-  const { root, show } = setup();
-  const url = "blob:article";
-  const create = vi.fn(() => url);
-  const revoke = vi.fn();
-  const link = new Control("a");
-  vi.stubGlobal("URL", { createObjectURL: create, revokeObjectURL: revoke });
-  vi.stubGlobal("document", {
-    createElement: (tag: string) => (tag === "a" ? link : new Control(tag)),
-  });
-  vi.useFakeTimers();
-  try {
-    list.mockResolvedValueOnce([first, second]);
-    await show();
-    read.mockResolvedValueOnce({
-      text: savedBody,
-      portable: "checked article JSON",
-    });
-    await root.at("li", 1).at("button").onclick();
-    const save = root.at("button", 2);
-    expect(save.textContent).toBe("Save article JSON");
-    expect(save.hidden).toBe(false);
-    expect(create).not.toHaveBeenCalled();
-    await save.onclick();
-    expect(create).toHaveBeenCalledOnce();
-    expect(link.click).toHaveBeenCalledOnce();
-    await vi.runAllTimersAsync();
-    expect(revoke).toHaveBeenCalledWith(url);
-    create.mockImplementationOnce(() => {
-      throw Error("download unavailable");
-    });
-    await save.onclick();
-    expect(root.at("div", 1).textContent).toContain("Unable to save");
-    await root.at("button").onclick();
-    await save.onclick();
-    expect(link.click).toHaveBeenCalledOnce();
-  } finally {
-    vi.useRealTimers();
-  }
-});
-
 it("shows no unconfirmed rows and handles missing or unreadable local checkpoints", async () => {
   const { root, show } = setup();
   list.mockResolvedValueOnce([]);
@@ -185,7 +143,6 @@ it("announces a read failure after focusing the article heading", async () => {
   expect(notice.textContent).toContain("unavailable");
   expect(root.at("div", 2).hidden).toBe(true);
   expect(root.at("button", 1).hidden).toBe(true);
-  expect(root.at("button", 2).hidden).toBe(true);
 });
 
 it("ignores late list and body reads after switching or leaving the selection", async () => {

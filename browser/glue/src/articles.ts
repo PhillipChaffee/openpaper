@@ -2,13 +2,15 @@ import { listResourceSummaries, readResources } from "./resources";
 import { searchInWorker } from "./article-search-client";
 import type { Binding } from "./confirmed";
 import { bindReadingPosition, positionKey } from "./reading-position";
+import { bindArticleExport } from "./article-export";
 
 type Summary = Awaited<ReturnType<typeof listResourceSummaries>>[number];
 type Article = {
   summary: Summary;
   restoreFocus: () => void;
   read: () => Promise<
-    { text: string; key?: string; portable?: string } | undefined
+    | { text: string; key: string | undefined; portable: string | undefined }
+    | undefined
   >;
 };
 
@@ -25,26 +27,6 @@ function label<K extends keyof HTMLElementTagNameMap>(tag: K, text: string) {
   const node = document.createElement(tag);
   node.textContent = text;
   return node;
-}
-
-/**
- * Request a browser download of one checked JSON document.
- * @param portable - UTF-8 article export produced by the confirmed Rust view.
- */
-function saveArticle(portable: string) {
-  const url = URL.createObjectURL(
-    new Blob([portable], { type: "application/json" }),
-  );
-  try {
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "openpaper-article.json";
-    link.click();
-  } finally {
-    setTimeout(() => {
-      URL.revokeObjectURL(url);
-    }, 1000);
-  }
 }
 
 /**
@@ -101,19 +83,7 @@ async function openArticle(
   body.setAttribute("role", "region");
   body.setAttribute("aria-label", "Article text");
   size.hidden = false;
-  const portable = result.portable;
-  if (portable !== undefined) {
-    save.hidden = false;
-    save.onclick = () => {
-      if (!save.isConnected) return;
-      try {
-        saveArticle(portable);
-        status.textContent = "";
-      } catch {
-        status.textContent = "Unable to save this article.";
-      }
-    };
-  }
+  bindArticleExport(save, status, result.portable);
   close = bindReadingPosition(body, result.key, size);
 }
 
@@ -299,11 +269,7 @@ export async function showArticles(
           );
           if (text === undefined) return undefined;
           const key = await positionKey(binding, summary.id, text);
-          return {
-            text,
-            ...(key ? { key } : {}),
-            ...(portable === undefined ? {} : { portable }),
-          };
+          return { text, key, portable };
         },
       });
       row.hidden = hideNew;

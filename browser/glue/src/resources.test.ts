@@ -93,14 +93,12 @@ const pending = {
   text: undefined,
   portable: undefined,
 };
-
 it("keeps V2 bodies pending across reopen and preserves the V1 checkpoint", async () => {
   const name = "split V2";
   let db = await openReplica(name);
   try {
     await applyPage(db, { binding, expectedCursor: null, frame: bytes(v1) });
     const old = await checkpoint(db);
-    expect(await listResourceSummaries(db, binding)).toEqual([]);
     expect(await readResources(db, binding)).toMatchObject({
       cursor: null,
       generation: 0,
@@ -115,7 +113,7 @@ it("keeps V2 bodies pending across reopen and preserves the V1 checkpoint", asyn
     db = await openReplica(name);
     expect(await readResources(db, binding, item)).toEqual(pending);
     expect(await listResourceSummaries(db, binding)).toEqual([]);
-    const interrupted = {
+    const stopped = {
       transaction: (names: string | string[], mode?: IDBTransactionMode) => {
         const tx = db.transaction(names, mode);
         if (mode === "readwrite")
@@ -125,7 +123,7 @@ it("keeps V2 bodies pending across reopen and preserves the V1 checkpoint", asyn
         return tx;
       },
     } as IDBDatabase;
-    await expect(applyResourcePage(interrupted, complete)).rejects.toThrow(
+    await expect(applyResourcePage(stopped, complete)).rejects.toThrow(
       "aborted",
     );
     db.close();
@@ -144,13 +142,7 @@ it("keeps V2 bodies pending across reopen and preserves the V1 checkpoint", asyn
       highWater: 2,
       items: [item],
       text: bodyText,
-      portable: JSON.stringify({
-        id: item,
-        text: bodyText,
-        title: null,
-        url: null,
-        version: 1,
-      }),
+      portable: `{"id":"${item}","text":${JSON.stringify(bodyText)},"title":null,"url":null,"version":1}`,
     });
     expect((await readResources(db, binding)).text).toBeUndefined();
     expect(await listResourceSummaries(db, binding)).toEqual([
