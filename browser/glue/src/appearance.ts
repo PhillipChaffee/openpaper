@@ -23,10 +23,10 @@ export function mountAppearance() {
   const control = document.querySelector<HTMLSelectElement>("#appearance");
   if (!control) throw Error("Missing appearance control.");
   const root = document.documentElement;
-  control.value = root.dataset.appearance = savedAppearance();
+  control.value = root.dataset["appearance"] = savedAppearance();
   control.onchange = () => {
     const choice = control.value;
-    root.dataset.appearance = choice;
+    root.dataset["appearance"] = choice;
     try {
       localStorage.setItem(preference, choice);
     } catch {
