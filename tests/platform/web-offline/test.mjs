@@ -73,11 +73,14 @@ export async function run(engine, expect) {
     }
     const reader = req.url.startsWith("/reader/");
     const sibling = req.url.startsWith("/sibling/");
+    const fresh = req.url.startsWith("/fresh/");
     const asset = reader
       ? (upgraded ? readerAssets : proofAssets).get(req.url.slice("/reader".length))
       : sibling
         ? proofAssets.get(req.url.slice("/sibling".length))
-        : assets.get(req.url);
+        : fresh
+          ? readerAssets.get(req.url.slice("/fresh".length))
+          : assets.get(req.url);
     if (!asset) {
       res.writeHead(404).end();
       return;
@@ -107,6 +110,36 @@ export async function run(engine, expect) {
       "openpaper-scoped-shell/" + encodeURIComponent(origin + "/reader/") + "/";
     const context = browser;
     let page = await context.newPage();
+    setArticleService(async (req, res) => {
+      assert.equal(req.url, "/v1/session");
+      res.writeHead(401).end();
+    });
+    await page.goto(origin + "/fresh/");
+    await expect(page).toHaveTitle("Openpaper");
+    await expect(page.getByRole("main")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Your library", level: 1 })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Sign in to your library" })).toBeVisible();
+    await expect(page.locator("#session-status")).toHaveText("Signed out.");
+    await expect(page.locator("article, img, #saved-account")).toHaveCount(0);
+    const viewport = page.viewportSize();
+    const tabKey = engine.name() === "webkit" && process.platform === "darwin" ? "Alt+Tab" : "Tab";
+    await page.setViewportSize({ width: 320, height: 640 });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.getByLabel("Username").focus();
+    await page.keyboard.press(tabKey);
+    await expect(page.getByLabel("Password")).toBeFocused();
+    await page.keyboard.press(tabKey);
+    await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeFocused();
+    await page.setViewportSize(viewport);
+    await page.evaluate(async (version) => {
+      const registration = await navigator.serviceWorker.ready;
+      await registration.unregister();
+      await caches.delete("openpaper-scoped-shell/" + encodeURIComponent(registration.scope) + "/" + version);
+      localStorage.clear();
+    }, version);
+    setArticleService(undefined);
+    await page.close();
+    page = await context.newPage();
     await page.goto(origin);
 
     if (engine.name() === "chromium") {
@@ -343,8 +376,6 @@ export async function run(engine, expect) {
     if (engine.name() === "chromium")
       await checkSearchResponsiveness({ page, context, expect, mutation: edit, confirmed });
     await context.setOffline(false);
-    // macOS WebKit uses Option-Tab to traverse every interactive element.
-    const tabKey = engine.name() === "webkit" && process.platform === "darwin" ? "Alt+Tab" : "Tab";
     await checkArticleDownload({ page, context, chromium: engine.name() === "chromium", origin, expect, confirmed, setArticleService, tabKey });
 
     console.log(

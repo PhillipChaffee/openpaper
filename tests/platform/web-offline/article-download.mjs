@@ -326,18 +326,7 @@ export async function checkArticleDownload({
   });
   await page.reload();
   await expect(page.locator("#session-status")).toHaveText("Signed out.");
-  await expect(page.getByRole("main")).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Sign in to your library" })).toBeVisible();
-  await expect(page.locator("article, img, #saved-account")).toHaveCount(0);
   const viewport = page.viewportSize();
-  await page.setViewportSize({ width: 320, height: 640 });
-  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
-  await page.getByLabel("Username").focus();
-  await page.keyboard.press(tabKey);
-  await expect(page.getByLabel("Password")).toBeFocused();
-  await page.keyboard.press(tabKey);
-  await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeFocused();
-  await page.setViewportSize(viewport);
   const picker = page.locator("#saved-account");
   const download = page.getByRole("button", { name: "Download articles" });
   const status = page.locator("#download-status");
