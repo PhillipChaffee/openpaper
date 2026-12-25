@@ -58,7 +58,7 @@ if (proof) {
     new URL("offline-index.html", import.meta.url),
     new URL("index.html", app),
   );
-  await cp(new URL("offline.css", import.meta.url), new URL("reader.css", app));
+  await cp(new URL("reader.css", import.meta.url), new URL("reader.css", app));
   await cp(
     new URL("licenses/reader-dependencies.txt", root),
     new URL("reader-dependencies.txt", app),
