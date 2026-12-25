@@ -2,6 +2,14 @@ import { afterEach, expect, it, vi } from "vitest";
 import { showArticles } from "./articles";
 import type { Binding } from "./confirmed";
 const { list, read } = vi.hoisted(() => ({ list: vi.fn(), read: vi.fn() }));
+const { position, close } = vi.hoisted(() => ({
+  position: vi.fn(),
+  close: vi.fn(),
+}));
+vi.mock("./reading-position", () => ({
+  positionKey: vi.fn(() => Promise.resolve("position-key")),
+  bindReadingPosition: position,
+}));
 vi.mock("./resources", () => ({
   listResourceSummaries: list,
   readResources: read,
@@ -48,6 +56,7 @@ class Control {
   }
 }
 const setup = () => {
+  position.mockReturnValue(close);
   vi.stubGlobal("document", {
     createElement: (tag: string) => new Control(tag),
   });
@@ -74,9 +83,14 @@ it("opens duplicate titles by ID, keeps text literal and returns focus to the cl
   expect(root.at("h2").focus).toHaveBeenCalled();
   expect(root.at("p").textContent).toBe(literal);
   expect(root.at("p").hidden).toBe(false);
-  expect(root.at("p").setAttribute).not.toHaveBeenCalled();
+  expect(root.at("p").setAttribute).toHaveBeenCalledWith(
+    "aria-label",
+    "Article text",
+  );
+  expect(position).toHaveBeenCalledWith(root.at("p"), "position-key");
   expect(root.at("div", 1).textContent).toBe("");
   await root.at("button").onclick();
+  expect(close).toHaveBeenCalledOnce();
   expect(button.focus).toHaveBeenCalled();
   read.mockResolvedValueOnce({ text: "" });
   await root.at("button").onclick();

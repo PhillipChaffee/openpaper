@@ -1,5 +1,50 @@
 import assert from "node:assert/strict";
 
+const preferencePrefix = "openpaper:browser:position:1:";
+const repeatedLine =
+  "Repeated article 雪 😀 e\u0301 with enough words for different viewport line widths.\n";
+
+async function visibleAnchor(body, offset) {
+  return body.evaluate((node, index) => {
+    const text = node.firstChild;
+    const start = Array.from(text.data).slice(0, index).join("").length;
+    const range = document.createRange();
+    range.setStart(text, start);
+    range.setEnd(text, start + Array.from(text.data.slice(start))[0].length);
+    const character = range.getBoundingClientRect();
+    const edge = node.getBoundingClientRect().top + node.clientTop;
+    return (
+      character.bottom > edge - 1 &&
+      character.top <
+        edge + Number.parseFloat(getComputedStyle(node).lineHeight)
+    );
+  }, offset);
+}
+
+async function readingPosition(page, body, expect) {
+  const storage = () =>
+    page.evaluate((prefix) => {
+      const key = Object.keys(localStorage).find((name) =>
+        name.startsWith(prefix),
+      );
+      return key ? [key, Number(localStorage.getItem(key))] : null;
+    }, preferencePrefix);
+  await body.evaluate((node) => {
+    node.scrollTop = node.scrollHeight * 0.55;
+  });
+  await expect
+    .poll(async () => (await storage())?.[1] ?? 0)
+    .toBeGreaterThan(100);
+  const [key, anchor] = await storage();
+  await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: 420, height: 740 });
+  await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
+  await page.setViewportSize(size);
+  await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
+  return { key, anchor };
+}
+
 // Exercise the shipped reader against synthetic same-origin session and feed replies.
 export async function checkArticleDownload({
   page,
@@ -20,7 +65,9 @@ export async function checkArticleDownload({
     epoch: "incarnation:550e8400-e29b-41d4-a716-446655440000",
   };
   const item = record.effect.item;
-  const text = "Downloaded article 雪 😀\nLiteral <b>text</b>";
+  const text =
+    "Downloaded article 雪 😀\nLiteral <b>text</b>\n" +
+    repeatedLine.repeat(140);
   const stream = "synthetic-feed";
   const pageFrame = (start, cursor, events, high_water = 3) => ({
     version: 2,
@@ -128,16 +175,27 @@ export async function checkArticleDownload({
   await row.click();
   await expect(articles.locator(".article-text")).toHaveText(text);
   await expect(articles.locator("h2")).toBeFocused();
+  const body = articles.locator(".article-text");
+  const { key, anchor } = await readingPosition(page, body, expect);
   await download.click();
   await expect(status).toContainText("Saved articles are retained");
   await expect(articles.locator(".article-text")).toHaveText(text);
   await articles.getByRole("button", { name: /Back to articles/u }).click();
   await expect(row).toBeFocused();
+  await row.click();
+  await expect(body).toHaveText(text);
+  await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
   online = false;
   await context.setOffline(true);
   await page.reload();
   await row.click();
   await expect(articles.locator(".article-text")).toHaveText(text);
+  await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
+  await articles.getByRole("button", { name: /Back to articles/u }).click();
+  await page.evaluate((key) => localStorage.setItem(key, "corrupt"), key);
+  await row.click();
+  await expect(body).toHaveText(text);
+  await expect.poll(() => body.evaluate((node) => node.scrollTop)).toBe(0);
   assert.equal(polls.length, 3);
   await context.setOffline(false);
   online = true;

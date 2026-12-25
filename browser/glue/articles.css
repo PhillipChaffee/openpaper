@@ -77,4 +77,7 @@
     clamp(1.125rem, 2vw, 1.25rem)/1.72 Georgia,
     serif;
   max-width: 62ch;
+  max-height: 65vh;
+  overflow-y: auto;
+  overflow-anchor: none;
 }

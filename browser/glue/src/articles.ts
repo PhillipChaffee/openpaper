@@ -1,11 +1,12 @@
 import { listResourceSummaries, readResources } from "./resources";
 import type { Binding } from "./confirmed";
+import { bindReadingPosition, positionKey } from "./reading-position";
 
 type Summary = Awaited<ReturnType<typeof listResourceSummaries>>[number];
 type Article = {
   summary: Summary;
   button: HTMLButtonElement;
-  read: () => Promise<string | undefined>;
+  read: () => Promise<{ text: string; key?: string } | undefined>;
 };
 
 const ordinalDigits = 2;
@@ -46,7 +47,9 @@ async function openArticle(
   const body = label("p", "");
   body.className = "article-text";
   body.hidden = true;
+  let close = () => {};
   back.onclick = () => {
+    close();
     panel.replaceChildren(list);
     article.button.focus();
   };
@@ -54,15 +57,18 @@ async function openArticle(
   if (article.summary.url) panel.append(label("small", article.summary.url));
   panel.append(status, body);
   heading.focus();
-  const text = await article.read().catch(() => undefined);
+  const result = await article.read().catch(() => undefined);
   if (!status.isConnected) return;
-  if (text === undefined) {
+  if (!result) {
     status.textContent = unavailable;
     return;
   }
   status.textContent = "";
-  body.textContent = text;
+  body.textContent = result.text;
   body.hidden = false;
+  body.tabIndex = 0;
+  body.setAttribute("aria-label", "Article text");
+  close = bindReadingPosition(body, result.key);
 }
 
 /**
@@ -132,8 +138,12 @@ export async function showArticles(
           articleRow(panel, list, {
             summary,
             index,
-            read: async () =>
-              (await readResources(db, binding, summary.id)).text,
+            read: async () => {
+              const { text } = await readResources(db, binding, summary.id);
+              if (text === undefined) return undefined;
+              const key = await positionKey(binding, summary.id, text);
+              return { text, ...(key ? { key } : {}) };
+            },
           }),
         );
         displayed.add(summary.id);
