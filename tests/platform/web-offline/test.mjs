@@ -56,7 +56,17 @@ export async function run(engine, expect) {
       assets.set("/" + path, asset);
   }
   assets.set("/reader/", assets.get("/reader/index.html"));
+  let articleService;
+  let articleServiceError;
+  const setArticleService = (service) => { articleService = service; };
   const server = createServer((req, res) => {
+    if (articleService && ["/v1/login", "/v1/session", "/v1/logout", "/v2/changes"].includes(req.url)) {
+      articleService(req, res).catch((error) => {
+        articleServiceError ??= error;
+        res.destroy();
+      });
+      return;
+    }
     const asset =
       req.url === "/reader/sw.js"
         ? ["text/javascript", worker.replace(originalVersion, version)]
@@ -273,7 +283,7 @@ export async function run(engine, expect) {
         confirmed,
       });
     await context.setOffline(false);
-    await checkArticleDownload({ page, context, chromium: engine.name() === "chromium", origin, expect, confirmed });
+    await checkArticleDownload({ page, context, chromium: engine.name() === "chromium", origin, expect, confirmed, setArticleService });
     const sibling = await context.newPage();
     await sibling.goto(origin + "/sibling/");
     await sibling.evaluate(async () =>
@@ -329,5 +339,6 @@ export async function run(engine, expect) {
     await browser?.close();
     server.closeAllConnections();
     server.close();
+    if (articleServiceError) throw articleServiceError;
   }
 }

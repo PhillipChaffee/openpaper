@@ -116,7 +116,8 @@ async function currentProgress(body, indicator, expect) {
     .toBe(true);
 }
 
-// Compare the shipped estimate against independent browser word segmentation of this fixture.
+// This controlled fixture contains only letter runs, combining accents and literal markup.
+// Count those known word spans independently of engine-dependent Intl segmentation.
 async function currentTime(body, estimate, expect) {
   const expected = await body.evaluate((node) => {
     const text = node.firstChild.data;
@@ -135,8 +136,10 @@ async function currentTime(body, estimate, expect) {
         else high = middle;
       }
     }
-    const words = [...new Intl.Segmenter("en", { granularity: "word" }).segment(text)]
-      .filter((word) => word.isWordLike && word.index + word.segment.length > offsets[low]).length;
+    const spans = [...text.matchAll(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu)];
+    if (![1687, 1691].includes(spans.length))
+      throw Error("Unexpected reading-time fixture word count");
+    const words = spans.filter((word) => word.index + word[0].length > offsets[low]).length;
     const duration = words > 0 && words < 200 ? "under 1 min" : `${Math.ceil(words / 200)} min`;
     return `Estimated time from here: ${duration} (200 words/min)`;
   });
@@ -152,6 +155,7 @@ export async function checkArticleDownload({
   origin,
   expect,
   confirmed,
+  setArticleService,
 }) {
   const record = confirmed.payload.Changes.changes[0];
   const destination = {
@@ -249,38 +253,56 @@ export async function checkArticleDownload({
   const extraPages = new Map();
   let sortPending;
   const csrf = "synthetic-csrf";
-  await context.route("**/v1/login", async (route) => {
-    signedIn = true;
-    await route.fulfill({ json: { device: selectedIdentity.device, csrf } });
-  });
-  await context.route("**/v1/session", (route) => {
-    if (!online) return route.abort("internetdisconnected");
-    return signedIn
-      ? route.fulfill({ json: selectedIdentity })
-      : route.fulfill({ status: 401 });
-  });
-  await context.route("**/v1/logout", async (route) => {
-    signedIn = false;
-    await route.fulfill({ json: {} });
-  });
-  await context.route("**/v2/changes", async (route) => {
-    const request = route.request();
-    assert.equal(request.method(), "POST");
-    assert.equal(new URL(request.url()).origin, origin);
-    assert.equal(request.headers()["x-csrf-token"], csrf);
-    const poll = request.postDataJSON();
+  let finishDelayedResponse;
+  const reply = (response, status, json = {}) =>
+    response.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" }).end(JSON.stringify(json));
+  const readJson = async (request) => {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    assert.equal(request.headers["content-type"], "application/json");
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  };
+  setArticleService(async (request, response) => {
+    assert.equal(`http://${request.headers.host}`, origin);
+    if (!online) {
+      response.destroy();
+      return;
+    }
+    if (request.url === "/v1/login") {
+      assert.equal(request.method, "POST");
+      assert.deepEqual(await readJson(request), { username: "synthetic-user", password: "synthetic-password" });
+      signedIn = true;
+      return reply(response, 200, { device: selectedIdentity.device, csrf });
+    }
+    if (request.url === "/v1/session") {
+      assert.equal(request.method, "GET");
+      return signedIn ? reply(response, 200, selectedIdentity) : reply(response, 401);
+    }
+    if (request.url === "/v1/logout") {
+      assert.equal(request.method, "POST");
+      assert.equal(request.headers["x-csrf-token"], csrf);
+      signedIn = false;
+      return reply(response, 200);
+    }
+    assert.equal(request.url, "/v2/changes");
+    assert.equal(request.method, "POST");
+    assert.equal(request.headers["x-csrf-token"], csrf);
+    const poll = await readJson(request);
+    assert.equal(poll.epoch, selectedIdentity.epoch);
+    assert.equal(poll.limit, 2);
     polls.push(poll);
     if (rejectPage) {
       signedIn = false;
-      await route.fulfill({ status: 401 });
-      return;
+      return reply(response, 401);
     }
     if (pauseSecond && poll.cursor === "pending-second") {
-      await route.fulfill({ status: 503 });
-      return;
+      return reply(response, 503);
     }
     const waiting = delayed;
-    if (waiting) await waiting;
+    if (waiting) {
+      response.once("finish", finishDelayedResponse);
+      await waiting;
+    }
     if (sortPending && extraPages.has(poll.cursor)) await sortPending;
     const frame = waiting
       ? lateFrame
@@ -302,9 +324,7 @@ export async function checkArticleDownload({
             : event,
         )
       : frame.events;
-    await route.fulfill({
-      json: { ...frame, events, destination: { server, account, library } },
-    });
+    return reply(response, 200, { ...frame, events, destination: { server, account, library } });
   });
   await page.reload();
   const picker = page.locator("#saved-account");
@@ -563,11 +583,15 @@ export async function checkArticleDownload({
   await page.reload();
   await expect(download).toBeEnabled();
   let release;
+  let delayedResponse;
+  const pauseResponse = () => {
+    delayed = new Promise((resolve) => { release = resolve; });
+    delayedResponse = new Promise((resolve) => { finishDelayedResponse = resolve; });
+  };
   const finish = async () => {
-    const reply = page.waitForResponse("**/v2/changes");
     release();
     delayed = undefined;
-    await (await reply).finished();
+    await delayedResponse;
   };
   const cursor = () =>
     page.evaluate(
@@ -592,9 +616,7 @@ export async function checkArticleDownload({
       },
       { identity, destination },
     );
-  delayed = new Promise((resolve) => {
-    release = resolve;
-  });
+  pauseResponse();
   await download.click();
   await expect.poll(() => polls.length).toBe(6);
   await picker.selectOption(older);
@@ -608,9 +630,7 @@ export async function checkArticleDownload({
   await picker.selectOption(identity.device.replace(/^device:/u, "library:"));
   await row.click();
   await expect(articles.locator(".article-text")).toHaveText(text);
-  delayed = new Promise((resolve) => {
-    release = resolve;
-  });
+  pauseResponse();
   await download.click();
   await expect.poll(() => polls.length).toBe(7);
   await page.getByRole("button", { name: "Sign out" }).click();
@@ -801,5 +821,5 @@ export async function checkArticleDownload({
   await expect(indicator).toHaveText("Reading progress: No text");
   await expect(estimate).toHaveText("Estimated time from here: No words to estimate");
   await page.evaluate(() => localStorage.clear());
-  await context.unrouteAll({ behavior: "wait" });
+  setArticleService(undefined);
 }
