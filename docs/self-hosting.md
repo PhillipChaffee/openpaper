@@ -170,46 +170,53 @@ consistent snapshot. Copying the database file alone can omit those changes.
 See [SQLite backup documentation](https://www.sqlite.org/backup.html) and
 [WAL documentation](https://www.sqlite.org/wal.html).
 
-Before stopping the API, run the helper in the second terminal to capture
-an authenticated identity reference in your chosen private data directory.
-Use a new filename for each backup and keep the reference with that backup.
-
-```sh
-umask 077
-python3 "$data/verify-identity.py" record "$data/pre-backup-identity.json"
-```
-
-Expect `Authenticated identity recorded.` Stop the API with Ctrl+C and make
-the backup from its server terminal with `OPENPAPER_DATABASE` still set. Set
-`data` to your original private directory if needed. Create a fresh directory
-for each backup.
+Before stopping the API, create a fresh backup directory in the second
+terminal. Run the helper to capture the authenticated identity reference in
+that directory and keep the helper alongside it. Set `data` to the directory
+of your current service database if it differs from the default below.
+Repeat these commands for every new backup.
 
 ```sh
 umask 077
 data="$HOME/openpaper-data"
-test -s "$OPENPAPER_DATABASE" &&
-  backup_dir=$(mktemp -d "$HOME/openpaper-backup.XXXXXXXX") &&
-  (cd "$backup_dir" && sqlite3 "$OPENPAPER_DATABASE" '.backup service.db') &&
-  sqlite3 "$backup_dir/service.db" 'PRAGMA integrity_check;' &&
-  cp "$data/pre-backup-identity.json" "$backup_dir/identity.json" &&
+backup_dir=$(mktemp -d "$HOME/openpaper-backup.XXXXXXXX") &&
+  python3 "$data/verify-identity.py" record "$backup_dir/identity.json" &&
   cp "$data/verify-identity.py" "$backup_dir/verify-identity.py"
 ```
 
+Expect `Authenticated identity recorded.` Stop the API with Ctrl+C in the
+server terminal. Return to the second terminal and create the database snapshot
+in the same backup directory. Keep `data` and `backup_dir` from the previous
+commands.
+
+```sh
+umask 077
+export OPENPAPER_DATABASE="$data/service.db"
+test -s "$OPENPAPER_DATABASE" &&
+  test -s "$backup_dir/identity.json" &&
+  test -s "$backup_dir/verify-identity.py" &&
+  test ! -e "$backup_dir/service.db" &&
+  (cd "$backup_dir" && sqlite3 "$OPENPAPER_DATABASE" '.backup service.db') &&
+  sqlite3 "$backup_dir/service.db" 'PRAGMA integrity_check;'
+```
+
 The backup command must succeed and the integrity check must return `ok`.
+If either step fails, start another backup in a fresh directory.
 Retain backups separately from the original disk in protected storage. They
 contain private account and library state. You can now restart normally.
 
 To recover, stop the service and choose an existing backup directory. Restore
 into a fresh directory so you can retain the old database and journal files.
-In the following commands, replace `backup_dir` with the exact absolute path
-of your chosen backup if it is no longer set.
+In the server terminal, set `backup_dir` to the exact absolute path of your
+chosen backup before running the following commands.
 
 ```sh
 umask 077
 test -s "$backup_dir/service.db" &&
   restored=$(mktemp -d "$HOME/openpaper-restored.XXXXXXXX") &&
   (cd "$backup_dir" && sqlite3 "$restored/service.db" '.restore service.db') &&
-  sqlite3 "$restored/service.db" 'PRAGMA integrity_check;'
+  sqlite3 "$restored/service.db" 'PRAGMA integrity_check;' &&
+  cp "$backup_dir/verify-identity.py" "$restored/verify-identity.py"
 ```
 
 After successful restore and an `ok` check, start the API from the checkout
