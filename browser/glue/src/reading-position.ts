@@ -1,6 +1,7 @@
 import { confirmedScope, type Binding } from "./confirmed";
 
 const prefix = "openpaper:browser:position:1:";
+const sizePreference = "openpaper:browser:large-type:1";
 const saveDelay = 250;
 const hexRadix = 16;
 const hexDigits = 2;
@@ -56,6 +57,35 @@ function remembered(key: string | undefined, length: number) {
     // The plaintext remains available when preferences are blocked.
   }
   return 0;
+}
+
+/**
+ * Apply the device-local display preference before restoring a reading anchor.
+ * @param body - Plaintext viewport whose type size can change.
+ * @param button - Toggle with a stable accessible name.
+ * @returns An action that changes the size and attempts to persist it.
+ */
+function textSize(body: HTMLElement, button: HTMLButtonElement) {
+  let large = false;
+  try {
+    large = localStorage.getItem(sizePreference) === "true";
+  } catch {
+    // The toggle remains usable when its preference cannot be read.
+  }
+  const apply = () => {
+    body.classList.toggle("large-type", large);
+    button.setAttribute("aria-pressed", String(large));
+  };
+  apply();
+  return () => {
+    large = !large;
+    apply();
+    try {
+      localStorage.setItem(sizePreference, String(large));
+    } catch {
+      // A blocked preference store cannot block the display change.
+    }
+  };
 }
 
 /**
@@ -156,24 +186,44 @@ function progress(body: HTMLElement, node: Text, key?: string) {
     if (layoutChanged()) restore();
   };
   restore();
-  return { checkpoint, flush, resized };
+  return { checkpoint, flush, resized, restore };
 }
 
 /**
  * Observe a single article until Back, page exit or its scope's DOM removal.
  * @param body - Dedicated article scroll viewport containing one literal text node.
  * @param key - Revision-specific preference key when available.
+ * @param button - Device-local large-type toggle.
  * @returns Cleanup that checkpoints before Back detaches the viewport.
  */
-export function bindReadingPosition(body: HTMLElement, key?: string) {
-  if (!(body.firstChild instanceof Text)) return () => {};
-  const { checkpoint, flush, resized } = progress(body, body.firstChild, key);
+export function bindReadingPosition(
+  body: HTMLElement,
+  key: string | undefined,
+  button: HTMLButtonElement,
+) {
+  const toggle = textSize(body, button);
+  const tracking =
+    body.firstChild instanceof Text
+      ? progress(body, body.firstChild, key)
+      : undefined;
+  button.onclick = () => {
+    if (!body.isConnected) return;
+    tracking?.flush();
+    toggle();
+    tracking?.restore();
+  };
+  const stopSize = () => {
+    button.onclick = null;
+  };
+  if (!tracking) return stopSize;
+  const { checkpoint, flush, resized } = tracking;
   const layout = new ResizeObserver(resized);
   const removal = new MutationObserver(() => {
     if (!body.isConnected) stop();
   });
   const stop = () => {
     flush();
+    stopSize();
     layout.disconnect();
     removal.disconnect();
     body.removeEventListener("scroll", checkpoint);

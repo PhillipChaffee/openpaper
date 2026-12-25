@@ -10,6 +10,7 @@ const binding: Binding = {
   incarnation: "incarnation",
   last_sequence: 0,
 };
+const sizeKey = "openpaper:browser:large-type:1";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -57,12 +58,23 @@ class Plaintext {
 /**
  * Model wrapped glyph geometry and observable preference storage without a browser.
  * @param value - Initially stored scalar offset.
+ * @param size - Initially stored display setting.
  * @returns Scroll viewport and lifecycle probes.
  */
-function viewport(value: string | null) {
+function viewport(value: string | null, size: string | null = null) {
   const node = new Plaintext();
+  let large = false;
+  const button = {
+    setAttribute: vi.fn(),
+    onclick: null as (() => void) | null,
+  };
   const body = Object.assign(new EventTarget(), {
-    firstChild: node,
+    firstChild: node as Plaintext | null,
+    classList: {
+      toggle: vi.fn((_name: string, value: boolean) => {
+        large = value;
+      }),
+    },
     scrollTop: 0,
     clientWidth: 100,
     clientHeight: 20,
@@ -78,13 +90,14 @@ function viewport(value: string | null) {
     setEnd: vi.fn(),
     getBoundingClientRect: () => {
       const scalar = Array.from(node.data.slice(0, start)).length;
-      const line = Math.floor(scalar / (body.clientWidth / 10));
-      const top = line * 10 - body.scrollTop;
-      return { top, bottom: top + 10 };
+      const glyph = large ? 20 : 10;
+      const line = Math.floor(scalar / (body.clientWidth / glyph));
+      const top = line * glyph - body.scrollTop;
+      return { top, bottom: top + glyph };
     },
   };
   const window = new EventTarget();
-  const read = vi.fn(() => value);
+  const read = vi.fn((key: string) => (key === sizeKey ? size : value));
   const write = vi.fn();
   const disconnect = vi.fn();
   vi.stubGlobal("window", window);
@@ -102,13 +115,18 @@ function viewport(value: string | null) {
   vi.stubGlobal("MutationObserver", Observer);
   vi.stubGlobal("ResizeObserver", Observer);
   const bind = (key?: string) =>
-    bindReadingPosition(body as unknown as HTMLElement, key);
+    bindReadingPosition(
+      body as unknown as HTMLElement,
+      key,
+      button as unknown as HTMLButtonElement,
+    );
   const scroll = (top: number) => {
     body.scrollTop = top;
     body.dispatchEvent(new Event("scroll"));
   };
   return {
     body,
+    button,
     read,
     write,
     range,
@@ -158,20 +176,23 @@ it("uses the beginning for malformed values and still reads when preferences are
     throw Error("blocked");
   });
   view.bind("key");
+  view.button.onclick?.();
+  expect(view.button.setAttribute).toHaveBeenLastCalledWith(
+    "aria-pressed",
+    "true",
+  );
   view.scroll(30);
   view.body.isConnected = false;
   view.callbacks[3]?.();
-  expect(view.write).toHaveBeenCalledWith("key", "30");
+  expect(view.write).toHaveBeenCalledWith("key", "5");
   expect(view.disconnect).toHaveBeenCalledTimes(4);
 });
 
 it("handles missing, negative and out-of-range preferences and an empty article", () => {
   const view = viewport(null);
-  const empty = bindReadingPosition(
-    { firstChild: null } as unknown as HTMLElement,
-    "key",
-  );
-  empty();
+  view.body.firstChild = null;
+  view.bind("key")();
+  view.body.firstChild = new Plaintext();
   view.bind("key")();
   expect(view.body.scrollTop).toBe(0);
   view.read.mockReturnValue("-1");
@@ -191,4 +212,55 @@ it("handles missing, negative and out-of-range preferences and an empty article"
   expect(view.body.scrollTop).toBe(0);
   close();
   expect(view.write).not.toHaveBeenCalled();
+});
+
+it("restores the large-type setting before position and preserves the scalar when only glyph metrics change", () => {
+  const view = viewport("20", "true");
+  const stop = view.bind("key");
+  expect(view.button.setAttribute).toHaveBeenLastCalledWith(
+    "aria-pressed",
+    "true",
+  );
+  expect(view.body.scrollTop).toBe(80);
+  view.button.onclick?.();
+  expect(view.button.setAttribute).toHaveBeenLastCalledWith(
+    "aria-pressed",
+    "false",
+  );
+  expect(view.body.scrollTop).toBe(20);
+  expect(view.write).toHaveBeenLastCalledWith(sizeKey, "false");
+  view.scroll(40);
+  view.button.onclick?.();
+  expect(view.body.scrollTop).toBe(160);
+  expect(view.body.clientWidth).toBe(100);
+  expect(view.body.clientHeight).toBe(20);
+  expect(view.write).toHaveBeenCalledWith("key", "40");
+  expect(view.write).toHaveBeenLastCalledWith(sizeKey, "true");
+  expect(view.button.setAttribute).toHaveBeenLastCalledWith(
+    "aria-pressed",
+    "true",
+  );
+  stop();
+  expect(view.button.onclick).toBeNull();
+});
+
+it("defaults a corrupt size preference and toggles the size of empty articles", () => {
+  const view = viewport(null, "unknown");
+  view.body.firstChild = null;
+  const close = view.bind("key");
+  expect(view.button.setAttribute).toHaveBeenLastCalledWith(
+    "aria-pressed",
+    "false",
+  );
+  view.button.onclick?.();
+  expect(view.button.setAttribute).toHaveBeenLastCalledWith(
+    "aria-pressed",
+    "true",
+  );
+  expect(view.write).toHaveBeenLastCalledWith(sizeKey, "true");
+  view.body.isConnected = false;
+  view.button.onclick?.();
+  expect(view.write).toHaveBeenCalledTimes(1);
+  close();
+  expect(view.button.onclick).toBeNull();
 });

@@ -41,6 +41,15 @@
 #offline-articles button:hover {
   background: #eef2eb;
 }
+#offline-articles .article-size {
+  border: 1px solid #166357;
+  border-radius: 0.25rem;
+  padding-inline: 0.75rem;
+}
+#offline-articles .article-size[aria-pressed="true"] {
+  color: #fcfaf5;
+  background: #166357;
+}
 #offline-articles :focus-visible {
   outline: 3px solid #166357;
   outline-offset: 3px;
@@ -81,4 +90,7 @@
   margin-block: 1em;
   overflow-y: auto;
   overflow-anchor: none;
+}
+#offline-articles .article-text.large-type {
+  font-size: clamp(1.5rem, 3vw, 2rem);
 }

@@ -91,7 +91,10 @@ it("opens duplicate titles by ID, keeps text literal and returns focus to the cl
     "aria-live",
     expect.anything(),
   );
-  expect(position).toHaveBeenCalledWith(body, "position-key");
+  const size = root.at("button", 1);
+  expect(size.textContent).toBe("Large type");
+  expect(size.hidden).toBe(false);
+  expect(position).toHaveBeenCalledWith(body, "position-key", size);
   expect(root.at("div", 1).textContent).toBe("");
   await root.at("button").onclick();
   expect(close).toHaveBeenCalledOnce();
@@ -130,6 +133,7 @@ it("announces a read failure after focusing the article heading", async () => {
   await opening;
   expect(notice.textContent).toContain("unavailable");
   expect(root.at("div", 2).hidden).toBe(true);
+  expect(root.at("button", 1).hidden).toBe(true);
 });
 
 it("ignores late list and body reads after switching or leaving the selection", async () => {

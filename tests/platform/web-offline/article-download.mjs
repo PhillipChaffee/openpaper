@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 
 const preferencePrefix = "openpaper:browser:position:1:";
+const sizePreference = "openpaper:browser:large-type:1";
 const repeatedLine =
   "Repeated article 雪 😀 e\u0301 with enough words for different viewport line widths.\n";
 
@@ -22,7 +23,7 @@ async function visibleAnchor(body, offset) {
   }, offset);
 }
 
-async function readingPosition(page, body, expect) {
+async function readingPosition(page, body, sizeControl, expect) {
   const storage = () =>
     page.evaluate((prefix) => {
       const key = Object.keys(localStorage).find((name) =>
@@ -30,6 +31,9 @@ async function readingPosition(page, body, expect) {
       );
       return key ? [key, Number(localStorage.getItem(key))] : null;
     }, preferencePrefix);
+  await page.keyboard.press("Tab");
+  await expect(sizeControl).toBeFocused();
+  await expect(sizeControl).toHaveAttribute("aria-pressed", "false");
   await page.keyboard.press("Tab");
   await expect(body).toBeFocused();
   await expect.poll(() => body.evaluate((node) => node.scrollTop)).toBe(0);
@@ -53,6 +57,40 @@ async function readingPosition(page, body, expect) {
   await page.setViewportSize(size);
   await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
   return { key, anchor };
+}
+
+async function textSize(page, body, control, anchor, expect) {
+  const dimensions = () =>
+    body.evaluate((node) => ({
+      width: node.clientWidth,
+      height: node.clientHeight,
+      font: Number.parseFloat(getComputedStyle(node).fontSize),
+    }));
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: 420, height: 740 });
+  await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
+  const original = await dimensions();
+  await control.focus();
+  await page.keyboard.press("Space");
+  await expect(control).toBeFocused();
+  await expect(control).toHaveAttribute("aria-pressed", "true");
+  const enlarged = await dimensions();
+  assert.equal(enlarged.width, original.width);
+  assert.equal(enlarged.height, original.height);
+  assert.ok(enlarged.font > original.font);
+  await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
+  await page.keyboard.press("Space");
+  await expect(control).toHaveAttribute("aria-pressed", "false");
+  assert.deepEqual(await dimensions(), original);
+  await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
+  await page.keyboard.press("Space");
+  await expect(control).toHaveAttribute("aria-pressed", "true");
+  await page.setViewportSize(size);
+  await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
+  assert.equal(
+    await page.evaluate((key) => localStorage.getItem(key), sizePreference),
+    "true",
+  );
 }
 
 // Exercise the shipped reader against synthetic same-origin session and feed replies.
@@ -224,9 +262,19 @@ export async function checkArticleDownload({
     name: "Article text",
     exact: true,
   });
+  const sizeControl = articles.getByRole("button", {
+    name: "Large type",
+    exact: true,
+  });
   await expect(body.locator("b")).toHaveCount(0);
   await expect(body).not.toHaveAttribute("aria-live");
-  const { key, anchor } = await readingPosition(page, body, expect);
+  const { key, anchor } = await readingPosition(
+    page,
+    body,
+    sizeControl,
+    expect,
+  );
+  await textSize(page, body, sizeControl, anchor, expect);
   await download.click();
   await expect(status).toContainText("Saved articles are retained");
   await expect(articles.locator(".article-text")).toHaveText(text);
@@ -234,37 +282,55 @@ export async function checkArticleDownload({
   await expect(row).toBeFocused();
   await articles.getByRole("button", { name: /Second article/u }).click();
   await expect(body).toHaveText(text);
+  await expect(sizeControl).toHaveAttribute("aria-pressed", "true");
   await expect.poll(() => body.evaluate((node) => node.scrollTop)).toBe(0);
   await articles.getByRole("button", { name: /Back to articles/u }).click();
   await row.click();
   await expect(body).toHaveText(text);
+  await expect(sizeControl).toHaveAttribute("aria-pressed", "true");
   await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
   online = false;
   await context.setOffline(true);
   await page.reload();
   await row.click();
   await expect(articles.locator(".article-text")).toHaveText(text);
+  await expect(sizeControl).toHaveAttribute("aria-pressed", "true");
   await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
   await articles.getByRole("button", { name: /Back to articles/u }).click();
-  await page.evaluate((key) => localStorage.setItem(key, "corrupt"), key);
+  await page.evaluate(
+    ({ key, size }) => {
+      localStorage.setItem(key, "corrupt");
+      localStorage.setItem(size, "corrupt");
+    },
+    { key, size: sizePreference },
+  );
   await row.click();
   await expect(body).toHaveText(text);
+  await expect(sizeControl).toHaveAttribute("aria-pressed", "false");
   await expect.poll(() => body.evaluate((node) => node.scrollTop)).toBe(0);
   await articles.getByRole("button", { name: /Back to articles/u }).click();
-  await page.evaluate((prefix) => {
-    const get = Storage.prototype.getItem;
-    const set = Storage.prototype.setItem;
-    Storage.prototype.getItem = function (key) {
-      if (key.startsWith(prefix)) throw new Error("Preference access denied");
-      return get.call(this, key);
-    };
-    Storage.prototype.setItem = function (key, value) {
-      if (key.startsWith(prefix)) throw new Error("Preference access denied");
-      return set.call(this, key, value);
-    };
-  }, preferencePrefix);
+  await page.evaluate(
+    ({ prefix, size }) => {
+      const get = Storage.prototype.getItem;
+      const set = Storage.prototype.setItem;
+      Storage.prototype.getItem = function (key) {
+        if (key.startsWith(prefix) || key === size)
+          throw new Error("Preference access denied");
+        return get.call(this, key);
+      };
+      Storage.prototype.setItem = function (key, value) {
+        if (key.startsWith(prefix) || key === size)
+          throw new Error("Preference access denied");
+        return set.call(this, key, value);
+      };
+    },
+    { prefix: preferencePrefix, size: sizePreference },
+  );
   await row.click();
   await expect(body).toHaveText(text);
+  await expect(sizeControl).toHaveAttribute("aria-pressed", "false");
+  await sizeControl.click();
+  await expect(sizeControl).toHaveAttribute("aria-pressed", "true");
   await body.evaluate((node) => {
     node.scrollTop = 500;
   });

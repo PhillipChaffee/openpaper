@@ -44,6 +44,10 @@ async function openArticle(
   heading.tabIndex = -1;
   const status = label("div", "Opening article…");
   status.setAttribute("role", "status");
+  const size = label("button", "Large type");
+  size.type = "button";
+  size.className = "article-size";
+  size.hidden = true;
   const body = label("div", "");
   body.className = "article-text";
   body.hidden = true;
@@ -55,7 +59,7 @@ async function openArticle(
   };
   panel.replaceChildren(back, heading);
   if (article.summary.url) panel.append(label("small", article.summary.url));
-  panel.append(status, body);
+  panel.append(status, size, body);
   heading.focus();
   const result = await article.read().catch(() => undefined);
   if (!status.isConnected) return;
@@ -69,7 +73,8 @@ async function openArticle(
   body.tabIndex = 0;
   body.setAttribute("role", "region");
   body.setAttribute("aria-label", "Article text");
-  close = bindReadingPosition(body, result.key);
+  size.hidden = false;
+  close = bindReadingPosition(body, result.key, size);
 }
 
 /**
