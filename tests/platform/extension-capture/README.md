@@ -1,5 +1,8 @@
 # Extension capture tests
 
+The Browser TypeScript workflow runs all three tests with the pinned full
+Chromium build. Each installed test uses a separate disposable profile.
+
 `browser.mjs` exercises packaged modules on a loopback page. `installed.mjs`
 loads the unmodified Chromium package in a temporary persistent profile using
 [Playwright's Chromium extension guidance](https://playwright.dev/docs/chrome-extensions).
