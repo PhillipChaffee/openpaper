@@ -10,6 +10,7 @@ import { downloadArticles } from "./article-download";
 import { csrfFor, SessionRejected, type SessionIdentity } from "./session";
 import { confirmedScope, type Binding } from "./confirmed";
 import { readRow } from "./storage";
+import { mountCaptureForm } from "./capture-form";
 
 export type Controls = {
   picker: HTMLSelectElement;
@@ -19,6 +20,7 @@ export type Controls = {
   create: HTMLButtonElement;
   download: HTMLButtonElement;
   downloadStatus: HTMLOutputElement;
+  capture?: HTMLDetailsElement | null;
 };
 type Choice = Parameters<typeof selectReplica>[1];
 type ActiveChoice = Choice &
@@ -165,13 +167,21 @@ function enableDownload(
   const { identity, binding, current, reader, recheck } = selection;
   const csrf = csrfFor(identity);
   if (!csrf) return;
+  const active = () =>
+    current() && download.isConnected && csrfFor(identity) === csrf;
+  if (controls.capture)
+    void mountCaptureForm(db, controls.capture, {
+      identity,
+      current: active,
+      recheck,
+      download,
+    });
   download.disabled = false;
   download.onclick = async () => {
     download.disabled = true;
     downloadStatus.value = "Downloading articles…";
     const check = () => {
-      if (!current() || !download.isConnected || csrfFor(identity) !== csrf)
-        throw Error("Library selection changed.");
+      if (!active()) throw Error("Library selection changed.");
     };
     try {
       check();
@@ -181,12 +191,7 @@ function enableDownload(
         ? "Available articles downloaded."
         : "Download paused at its page limit. Download again to continue.";
     } catch (error) {
-      if (
-        error instanceof SessionRejected &&
-        current() &&
-        download.isConnected &&
-        csrfFor(identity) === csrf
-      ) {
+      if (error instanceof SessionRejected && active()) {
         await recheck();
         return;
       }
@@ -240,6 +245,7 @@ async function createFolder(
  */
 function resetActions(controls: Controls) {
   const { create, download, downloadStatus, status, items } = controls;
+  if (controls.capture) controls.capture.hidden = true;
   status.value = "";
   items.textContent = "";
   create.disabled = download.disabled = true;

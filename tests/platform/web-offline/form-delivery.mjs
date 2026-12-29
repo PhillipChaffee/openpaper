@@ -18,7 +18,9 @@ export function loseFirstReply() {
       reply.on("data", (part) => parts.push(part));
       reply.on("end", () => {
         saved = Buffer.concat(parts);
-        res.destroy();
+        // A closed keep-alive socket may be retried transparently by Chrome.
+        // Return a gateway error without the acknowledgement instead.
+        res.writeHead(502).end();
       });
       return true;
     },
@@ -98,7 +100,7 @@ export async function submitArticle(browser, credentials, article, proof) {
     await expect(panel).toBeVisible();
     await expect(panel).not.toHaveAttribute("open", "");
     assert.equal(sent.length, 2);
-    return (await response.json()).payload.Receipt.item;
+    return JSON.parse(first.toString("utf8")).payload.Receipt.item;
   } finally {
     await sender.close();
   }

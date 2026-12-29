@@ -92,6 +92,8 @@ async function showLibrary(
   const articles = element(fragment, "section", "section");
   const items = element(fragment, "pre", "pre");
   const create = element(fragment, "#replica-create", "button");
+  const capture =
+    fragment.querySelector<HTMLDetailsElement>("#article-capture");
   view.replaceChildren(fragment);
   try {
     const active = identity
@@ -109,7 +111,16 @@ async function showLibrary(
       : undefined;
     await mountAccountPicker(
       db,
-      { picker, status, items, articles, create, download, downloadStatus },
+      {
+        picker,
+        status,
+        items,
+        articles,
+        create,
+        download,
+        downloadStatus,
+        capture,
+      },
       active,
     );
   } catch (error) {
