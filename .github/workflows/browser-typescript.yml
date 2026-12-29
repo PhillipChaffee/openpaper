@@ -20,7 +20,7 @@ jobs:
       run:
         working-directory: browser/glue
     runs-on: ubuntu-latest
-    timeout-minutes: 20  # bounds a hung network gate; GitHub's default is 360
+    timeout-minutes: 35  # includes the release-mode Wasm builds and browser proofs
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
       # Node 22 is the engines floor; 24 is the Active LTS the template is
@@ -57,6 +57,17 @@ jobs:
       # entry point (rules and reasons in .dependency-cruiser.cjs).
       - name: Dependency graph (dependency-cruiser v18.3.1)
         run: npm run lint:graph
+      - name: Install the locked Playwright Chromium and system dependencies
+        run: |
+          node node_modules/playwright/cli.js install --with-deps --no-shell chromium
+          browser=$(node --input-type=module -e 'import { chromium } from "playwright"; console.log(chromium.executablePath())')
+          printf 'CHROMIUM_PATH=%s\nOPENPAPER_CHROMIUM=%s\n' "$browser" "$browser" >> "$GITHUB_ENV"
+      - name: Packaged offline reader proof (Chromium)
+        run: npm run test:web-offline
+      - name: Packaged extension capture proof (Chromium)
+        run: |
+          npm run build:extension
+          node ../../tests/platform/extension-capture/browser.mjs
       # vitest writes coverage/lcov.info (reportOnFailure keeps it on a red
       # build). Free for public repositories, no account and no secret: the
       # action takes the built-in GITHUB_TOKEN. lcov is Coveralls' native
