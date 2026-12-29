@@ -45,6 +45,7 @@ const {
 };
 const item = record.effect.item;
 const text = "Offline plaintext 雪";
+const signInAgain = "Sign in again";
 const prefix = {
   position: 1,
   action: "put",
@@ -218,18 +219,14 @@ it("refuses an unverified or changed device and stops a late reply before public
   const db = await openStore("download-race", () => {});
   try {
     f.mockResolvedValueOnce(new Response(null, { status: 401 }));
-    await expect(downloadArticles(db, request)).rejects.toThrow(
-      "Sign in again",
-    );
+    await expect(downloadArticles(db, request)).rejects.toThrow(signInAgain);
     f.mockResolvedValueOnce(
       Response.json({
         ...identity,
         account: "account:11111111-1111-4111-8111-111111111111",
       }),
     );
-    await expect(downloadArticles(db, request)).rejects.toThrow(
-      "Sign in again",
-    );
+    await expect(downloadArticles(db, request)).rejects.toThrow(signInAgain);
     f.mockResolvedValueOnce(Response.json(identity)).mockImplementationOnce(
       async () => {
         await Promise.resolve();
@@ -264,6 +261,23 @@ it("distinguishes explicit session rejection from an unavailable resource feed",
     await expect(downloadArticles(db, request)).rejects.toThrow(
       "Could not verify",
     );
+    expect(await readResources(db, binding)).toMatchObject({
+      generation: 0,
+      position: 0,
+    });
+  } finally {
+    db.close();
+  }
+});
+
+it("requires the live device grant before requesting any resource page", async () => {
+  const { f, request } = setup();
+  vi.stubGlobal("localStorage", { getItem: () => null });
+  const db = await openStore("download-no-grant", () => {});
+  try {
+    f.mockResolvedValueOnce(Response.json(identity));
+    await expect(downloadArticles(db, request)).rejects.toThrow(signInAgain);
+    expect(f).toHaveBeenCalledTimes(1);
     expect(await readResources(db, binding)).toMatchObject({
       generation: 0,
       position: 0,
