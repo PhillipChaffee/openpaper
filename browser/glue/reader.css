@@ -82,6 +82,7 @@ h2 {
 }
 button,
 input,
+textarea,
 select {
   font: inherit;
   color: inherit;
@@ -104,6 +105,7 @@ select:disabled {
   cursor: default;
 }
 input,
+textarea,
 select {
   border: 1px solid var(--reader-control-border);
   background: var(--reader-surface);
@@ -125,6 +127,7 @@ output {
   margin-bottom: 1rem;
 }
 #session-login,
+#article-capture,
 .storage-panel,
 .confirmed-panel,
 .library-picker {
@@ -168,6 +171,33 @@ output {
   flex-basis: 100%;
   margin: 0;
 }
+#article-capture summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--reader-accent);
+  padding-block: 0.625rem;
+}
+#article-capture form {
+  max-width: 42rem;
+}
+#article-capture :is(input, textarea) {
+  display: block;
+  width: 100%;
+  margin-block: 0.25rem 1rem;
+}
+#article-capture textarea {
+  resize: vertical;
+  min-height: 6rem;
+  line-height: 1.5;
+}
+#article-capture :is(p, output) {
+  margin-block: 0.75rem;
+  color: var(--reader-muted);
+}
+#capture-discard {
+  color: var(--reader-accent);
+  background: var(--reader-surface);
+}
 pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -206,6 +236,9 @@ pre {
   }
 }
 @media print {
+  #article-capture {
+    display: none;
+  }
   :root {
     color-scheme: light;
     color: black;

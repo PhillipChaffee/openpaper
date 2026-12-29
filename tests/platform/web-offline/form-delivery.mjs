@@ -1,0 +1,105 @@
+import assert from "node:assert/strict";
+import { expect } from "../../../browser/glue/node_modules/playwright/test.mjs";
+
+// Lose the first successful response *after* the service has committed the
+// article. Retain the synthetic receipt for comparison with the actual retry.
+export function loseFirstReply() {
+  let saved;
+  return {
+    intercept(req, res, reply) {
+      if (
+        saved ||
+        req.method !== "POST" ||
+        req.url !== "/v1/captures" ||
+        reply.statusCode !== 200
+      )
+        return false;
+      const parts = [];
+      reply.on("data", (part) => parts.push(part));
+      reply.on("end", () => {
+        saved = Buffer.concat(parts);
+        res.destroy();
+      });
+      return true;
+    },
+    first() {
+      assert.ok(saved, "The first request reached the server and succeeded");
+      return saved;
+    },
+  };
+}
+
+// Use a different browser profile so the receiving reader cannot see any
+// of the sender's cookies, grant, IndexedDB contents or cached assets.
+export async function submitArticle(browser, credentials, article, proof) {
+  const { origin, device, loss } = proof;
+  const sender = await browser.newContext({ baseURL: origin });
+  try {
+    const page = await sender.newPage();
+    page.setDefaultTimeout(10_000);
+    await page.setViewportSize({ width: 360, height: 720 });
+    await page.goto("/");
+    await expect(page.locator("#session-status")).toHaveText("Signed out.");
+    await expect(page.locator("#article-capture")).toHaveCount(0);
+    await page.getByLabel("Username").fill(credentials.username);
+    await page.getByLabel("Password").fill(credentials.password);
+    const [login] = await Promise.all([
+      page.waitForResponse(origin + "/v1/login"),
+      page.getByRole("button", { name: "Sign in", exact: true }).click(),
+    ]);
+    assert.equal(login.status(), 200);
+    assert.notEqual((await login.json()).device, device);
+
+    const panel = page.locator("#article-capture");
+    const message = panel.locator("output");
+    await panel.getByText("Save an article", { exact: true }).click();
+    const title = panel.getByLabel("Title");
+    const url = panel.getByLabel("Source URL (optional)");
+    const text = panel.getByLabel("Article text");
+    await title.fill(article.title);
+    await url.fill(article.url);
+    await text.fill(article.text);
+    assert.ok(
+      await page.evaluate(() => document.body.scrollWidth <= innerWidth),
+      "The form should fit a narrow screen",
+    );
+    const sent = [];
+    page.on("request", (request) => {
+      if (request.url() === origin + "/v1/captures")
+        sent.push(request.postDataBuffer());
+    });
+    await panel.getByRole("button", { name: "Save to library" }).click();
+    await expect(message).toContainText("Save not confirmed");
+    const first = loss.first();
+    assert.equal(sent.length, 1);
+    await page.reload();
+    const retry = panel.getByRole("button", { name: "Retry save" });
+    await expect(retry).toBeEnabled();
+    await expect(title).toHaveValue(article.title);
+    await expect(url).toHaveValue(article.url);
+    await expect(text).toHaveValue(article.text);
+    await expect(text).not.toBeEditable();
+    assert.equal(sent.length, 1, "Opening a draft must not transmit it");
+    const [response] = await Promise.all([
+      page.waitForResponse(origin + "/v1/captures"),
+      retry.click(),
+    ]);
+    assert.equal(response.status(), 200);
+    assert.equal(sent.length, 2);
+    assert.deepEqual(sent[1], sent[0], "Retry the original frozen request");
+    assert.deepEqual(await response.body(), first, "Recover the same receipt");
+    await expect(message).toContainText("Saved to your library");
+    await expect(text).toHaveValue("");
+    await expect(text).toBeEditable();
+    await expect(page.locator("#offline-articles")).toContainText(
+      "1 confirmed article.",
+    );
+    await page.reload();
+    await expect(panel).toBeVisible();
+    await expect(panel).not.toHaveAttribute("open", "");
+    assert.equal(sent.length, 2);
+    return (await response.json()).payload.Receipt.item;
+  } finally {
+    await sender.close();
+  }
+}

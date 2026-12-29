@@ -64,6 +64,44 @@
           <button id="download-articles" disabled>Download articles</button>
           <output id="download-status" aria-live="polite"></output>
         </div>
+        <details id="article-capture" hidden>
+          <summary>Save an article</summary>
+          <form method="post" autocomplete="off">
+            <p>
+              Paste the text you want to read later. Your other devices can
+              download it from this library.
+            </p>
+            <label>
+              Title
+              <input id="capture-title" required dir="auto" />
+            </label>
+            <label>
+              Source URL (optional)
+              <input id="capture-url" type="url" inputmode="url" dir="ltr" />
+            </label>
+            <label>
+              Article text
+              <textarea
+                id="capture-text"
+                rows="7"
+                required
+                dir="auto"
+              ></textarea>
+            </label>
+            <button id="capture-submit" disabled>Save to library</button>
+            <output id="capture-status" aria-live="polite"></output>
+            <details id="capture-stop" hidden>
+              <summary>Stop retrying</summary>
+              <p>
+                This removes the pending copy from this browser. If the server
+                already saved the article, it will stay in your library.
+              </p>
+              <button id="capture-discard" type="button" disabled>
+                Remove pending copy
+              </button>
+            </details>
+          </form>
+        </details>
         <section id="offline-articles" aria-label="Offline articles"></section>
         <div class="confirmed-panel">
           <h2>Confirmed library items</h2>
