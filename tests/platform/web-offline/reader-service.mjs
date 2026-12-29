@@ -282,10 +282,16 @@ try {
   await expect(page.locator("#session-status")).toHaveText(
     "Offline saved account " + owner,
   );
-  await expect(download).toBeDisabled();
   await expect(articles).toContainText("1 confirmed article.");
   await openArticle();
+  await expect(download).toBeDisabled();
   assert.equal(feeds.length, onlineFeedCount);
+  await context.setOffline(false);
+  await page.reload();
+  await expect(page.locator("#session-status")).toHaveText(
+    "Signed in as " + owner,
+  );
+  await expect(download).toBeEnabled();
   if (capture)
     console.log("Two device sessions, two sends, one saved article.");
   console.log(
