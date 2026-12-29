@@ -274,6 +274,10 @@ page to browser storage. If it pauses after 64 pages, select **Download
 articles** again to continue. Once downloaded, articles can be searched,
 read, printed or saved individually as JSON or EPUB.
 
+When the reader opens offline, the saved articles remain available and
+**Download articles** stays disabled. After reconnecting, reload the page
+so the service can verify the session. Sign in again if prompted.
+
 The current [reader](../crates/browser/src/resources.rs) accepts newly added
 plain-text items from the start of the library's change history. It can keep
 up to 256 articles in a 4 MiB checkpoint, including metadata and change
