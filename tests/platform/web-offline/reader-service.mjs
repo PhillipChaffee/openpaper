@@ -2,6 +2,8 @@
 // cargo build --locked -p openpaper-server
 // npm --prefix browser/glue run build:offline
 // CHROMIUM_PATH=/path/to/chromium node tests/platform/web-offline/reader-service.mjs
+// Add --capture to publish twice from a separate device and check replay.
+import { deliverSnapshot } from "./capture-delivery.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -175,7 +177,7 @@ try {
     page.getByRole("button", { name: "Sign in", exact: true }).click(),
   ]);
   assert.equal(login.status(), 200, "Sign in through packaged reader");
-  const { csrf } = await login.json();
+  const { csrf, device } = await login.json();
   await expect(page.locator("#session-status")).toHaveText(
     "Signed in as " + owner,
   );
@@ -184,22 +186,30 @@ try {
   await expect(download).toBeEnabled();
   await expect(articles).toContainText("0 confirmed articles.");
 
-  const article = {
-    id: "item:" + randomUUID(),
+  const source = {
     title: "Loopback article handbook",
     url: "https://example.invalid/reader-service",
     text: "Synthetic article 雪 😀\n\nLiteral <b>markup</b> & accents cafe\u0301.\n",
   };
-  const itemPath = origin + "/v1/items/" + article.id;
-  const created = await page.request.put(itemPath, {
-    data: article,
-    headers: { "X-CSRF-Token": csrf },
-  });
-  assert.equal(
-    created.status(),
-    200,
-    "Publish a fresh plaintext item through the service",
-  );
+  const capture = process.argv.includes("--capture");
+  const id = capture
+    ? await deliverSnapshot(
+        context.browser(),
+        origin,
+        credentials,
+        { device, owner, library },
+        source,
+      )
+    : "item:" + randomUUID();
+  const article = { ...source, id };
+  const itemPath = origin + "/v1/items/" + id;
+  if (!capture) {
+    const created = await page.request.put(itemPath, {
+      data: article,
+      headers: { "X-CSRF-Token": csrf },
+    });
+    assert.equal(created.status(), 200, "Publish a fresh plaintext item");
+  }
   const stored = await page.request.get(itemPath);
   assert.equal(stored.status(), 200);
   assert.deepEqual(await stored.json(), article);
@@ -225,6 +235,8 @@ try {
     }),
   );
   const events = pages.flatMap((frame) => frame.events);
+  assert.equal(events.filter((event) => event.kind === "items").length, 1);
+  assert.equal(events.filter((event) => event.action === "typed").length, 1);
   const published = events.find(
     (event) =>
       event.action === "put" &&
@@ -274,6 +286,8 @@ try {
   await expect(articles).toContainText("1 confirmed article.");
   await openArticle();
   assert.equal(feeds.length, onlineFeedCount);
+  if (capture)
+    console.log("Two device sessions, two sends, one saved article.");
   console.log(
     `Real service: signed in, downloaded ${pages.length} resource pages and reopened the exact plaintext after an offline reload.`,
   );

@@ -66,6 +66,12 @@ jobs:
           printf 'CHROMIUM_PATH=%s\nOPENPAPER_CHROMIUM=%s\n' "$browser" "$browser" >> "$GITHUB_ENV"
       - name: Packaged offline reader proof (Chromium)
         run: npm run test:web-offline
+      - name: Verify real server downloads and repeated saves across sessions
+        working-directory: .
+        run: |
+          cargo build --locked -p openpaper-server
+          node tests/platform/web-offline/reader-service.mjs
+          node tests/platform/web-offline/reader-service.mjs --capture
       - name: Packaged extension capture proof (Chromium)
         run: |
           npm run build:extension
