@@ -1,11 +1,6 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { openLibrary as open, replay as resume } from "./client";
-import type { stagePage as stage } from "./extension-capture";
-import type { readActivePage } from "./extension-page";
-import type { readRow as read } from "./storage";
-
-type Snapshot = ReturnType<typeof readActivePage>;
-const {
+import { expect, it, vi } from "vitest";
+import {
+  fixture,
   openLibrary,
   replay,
   stagePage,
@@ -15,119 +10,14 @@ const {
   contains,
   request,
   addListener,
-} = vi.hoisted(() => ({
-  openLibrary: vi.fn<typeof open>(),
-  replay: vi.fn<typeof resume>(),
-  stagePage: vi.fn<typeof stage>(),
-  readRow: vi.fn<typeof read>(),
-  query: vi.fn<() => Promise<{ id?: number }[]>>(),
-  executeScript: vi.fn<() => Promise<{ result?: Snapshot }[]>>(),
-  contains: vi.fn<() => Promise<boolean>>(),
-  request: vi.fn<() => Promise<boolean>>(),
-  addListener:
-    vi.fn<(listener: (removed: { permissions?: string[] }) => void) => void>(),
-}));
-vi.mock("./client", () => ({
-  api: {
-    tabs: { query },
-    scripting: { executeScript },
-    permissions: { contains, request, onRemoved: { addListener } },
-  },
-  openLibrary,
-  replay,
-}));
-vi.mock("./extension-capture", () => ({ stagePage }));
-vi.mock("./storage", () => ({ readRow }));
-
-const library = "library:extension";
-const desktop = "library:desktop";
-const id = "capture:current";
-const permission = { permissions: ["nativeMessaging"] };
-const desktopReceipt = `Saved in desktop library ${desktop} · item:${id}`;
-const snapshot: Snapshot = {
-  title: "Page title",
-  url: "https://example.org/article",
-  text: "Selected text",
-  selections: [{ quote: "Selected", range: ["0", "8"] }],
-};
-
-/** Serialize the confirmed capture fields consumed by the popup.
- * @param capture - Identity returned from the outbox.
- * @param destination - Frozen library selected during staging.
- * @returns Receipt bytes from replay.
- */
-function receipt(capture = id, destination = library) {
-  const value = {
-    capture,
-    item: `item:${capture}`,
-    destination: { Local: destination },
-  };
-  const frame = { payload: { Receipt: value } };
-  return new TextEncoder().encode(JSON.stringify(frame));
-}
-
-/** Create a clickable control whose handler the popup owns.
- * @returns Mutable surface used by the event wiring.
- */
-function button() {
-  return { disabled: true, hidden: true, onclick: () => Promise.resolve() };
-}
-
-/** Install the static popup DOM and controlled capture services.
- * @returns Observable form, connection and output for each test.
- */
-function fixture() {
-  const close = vi.fn();
-  const db = { close } as unknown as IDBDatabase;
-  openLibrary.mockResolvedValue({ db, library });
-  const page = button(),
-    save = button(),
-    retry = button();
-  const output = { textContent: "" };
-  const form = {
-    onsubmit: vi.fn<(event: { preventDefault(): void }) => void>(),
-  };
-  const picker = { value: "", files: [] as File[] };
-  const target = { value: "" };
-  const receipts = { replaceChildren: vi.fn() };
-  const controls = {
-    output,
-    "#page": page,
-    "#retry": retry,
-    form,
-    "#attachment": picker,
-    "#desktop": target,
-    "input[type=url]": { value: snapshot.url },
-    "#receipts": receipts,
-  };
-  vi.stubGlobal("document", {
-    querySelector: (selector: keyof typeof controls) => controls[selector],
-    querySelectorAll: () => [page, save],
-    createDocumentFragment: () => {
-      const entries: { textContent: string }[] = [];
-      return {
-        entries,
-        append: (entry: { textContent: string }) => entries.push(entry),
-      };
-    },
-    createElement: () => ({ textContent: "" }),
-  });
-  const view = { page, save, retry, picker, target, receipts };
-  return { close, db, ...controls, ...view };
-}
-
-beforeEach(() => {
-  vi.resetAllMocks();
-  vi.resetModules();
-  replay.mockResolvedValue([]);
-  stagePage.mockResolvedValue(id);
-  readRow.mockResolvedValue(undefined);
-  query.mockResolvedValue([{ id: 42 }]);
-  executeScript.mockResolvedValue([{ result: snapshot }]);
-  contains.mockResolvedValue(true);
-  request.mockResolvedValue(true);
-});
-afterEach(() => vi.unstubAllGlobals());
+  library,
+  desktop,
+  id,
+  permission,
+  desktopReceipt,
+  snapshot,
+  receipt,
+} from "./popup-test-fixture";
 
 it("recovers first-use failures and renders durable receipts and pending quota remediation", async () => {
   const view = fixture();

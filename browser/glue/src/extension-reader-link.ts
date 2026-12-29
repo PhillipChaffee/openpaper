@@ -1,4 +1,5 @@
 import { api } from "./client";
+import { requireCaptureConsent, requireNormalTab } from "./capture-consent";
 import { verifiedIdentity, type SessionIdentity } from "./session";
 import { commitRows, readCheckpoint } from "./storage";
 
@@ -85,6 +86,7 @@ function verify(address: Address): ReaderLink {
 export async function inspectReader() {
   const [tab] = await api.tabs.query({ active: true, currentWindow: true });
   if (tab?.id === undefined) throw Error(missing);
+  requireNormalTab(tab);
   const [frame] = await api.scripting.executeScript({
     target: { tabId: tab.id },
     func: probeReader,
@@ -181,6 +183,7 @@ export async function deliverToReader(link: ReaderLink, body: string) {
     preflight.result.marker !== marker
   )
     throw Error(replaced);
+  await requireCaptureConsent(api, "reader");
   const [answer] = await api.scripting.executeScript({
     target,
     func: deliverToFrame,

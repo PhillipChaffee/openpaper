@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { browserStoreBinary } from "../../../tests/platform/web-offline/wasm.mjs";
 import { stagePage, type Draft } from "./extension-capture";
 import type { NativePort } from "./native";
+import type { CapturePermission } from "./capture-consent";
 import { readRow } from "./storage";
 import { capture, initializeStore } from "./web";
 
@@ -12,8 +13,10 @@ vi.mock("./web", async (importOriginal) => {
   return { ...original, initializeStore: vi.fn(original.initializeStore) };
 });
 
+const outbox = "extension-outbox";
 const connectNative = vi.fn<(name: string) => NativePort>();
-const browser = { runtime: { connectNative } };
+const getAll = vi.fn<() => Promise<CapturePermission>>();
+const browser = { runtime: { connectNative }, permissions: { getAll } };
 const chrome = { runtime: { connectNative: vi.fn() } };
 vi.stubGlobal("browser", browser);
 vi.stubGlobal("chrome", chrome);
@@ -153,11 +156,7 @@ it("holds one replay lock, preserves drafts after failures, and recovers native 
     { desktop: library },
     { url: "https://example.org/native" },
   );
-  const draft = (await readRow(
-    db,
-    ["extension-outbox", id],
-    "pending",
-  )) as Draft;
+  const draft = (await readRow(db, [outbox, id], "pending")) as Draft;
   const failed = vi.fn();
   const unavailable = new Error("Replay lock unavailable");
   request.mockRejectedValueOnce(unavailable);
@@ -170,7 +169,7 @@ it("holds one replay lock, preserves drafts after failures, and recovers native 
   const local = await replay(db, failed);
   expect(local).toHaveLength(1);
   expect(failed).toHaveBeenCalledWith(id, denied);
-  expect(await readRow(db, ["extension-outbox", id], "pending")).toEqual(draft);
+  expect(await readRow(db, [outbox, id], "pending")).toEqual(draft);
   const { receipt } = await capture(db, draft);
   if (!receipt) throw new Error("Synthetic native receipt missing");
   const port = confirmedPort(receipt);
@@ -190,5 +189,45 @@ it("holds one replay lock, preserves drafts after failures, and recovers native 
   expect(port.disconnect).toHaveBeenCalledOnce();
   expect(port.onMessage.removeListener).toHaveBeenCalledOnce();
   expect(port.onDisconnect.removeListener).toHaveBeenCalledOnce();
+  db.close();
+});
+
+it("checks Firefox consent on startup replay without requesting it and continues local replay", async () => {
+  vi.stubGlobal("navigator", {
+    locks: {
+      request: (_name: string, run: () => Promise<Uint8Array[]>) => run(),
+    },
+  });
+  vi.stubGlobal("location", { protocol: "moz-extension:" });
+  const { db, library } = await openLibrary();
+  const id = await stagePage(
+    db,
+    { desktop: library },
+    { url: "https://example.org/desktop" },
+  );
+  const draft = (await readRow(db, [outbox, id], "pending")) as Draft;
+  await stagePage(db, library, { url: "https://example.org/local" });
+  getAll.mockResolvedValueOnce({
+    permissions: ["nativeMessaging"],
+    data_collection: ["websiteContent"],
+  });
+  const failed = vi.fn();
+  const local = await replay(db, failed);
+  expect(local).toHaveLength(1);
+  expect(connectNative).not.toHaveBeenCalled();
+  expect(failed.mock.calls[0]?.[0]).toBe(id);
+  expect(String(failed.mock.calls[0]?.[1])).toContain(
+    "Firefox data sharing permission",
+  );
+  expect(await readRow(db, [outbox, id], "pending")).toEqual(draft);
+  getAll.mockResolvedValue({
+    permissions: ["nativeMessaging"],
+    data_collection: ["browsingActivity", "websiteContent"],
+  });
+  const { receipt } = await capture(db, draft);
+  if (!receipt) throw Error("Expected receipt");
+  connectNative.mockReturnValueOnce(confirmedPort(receipt));
+  expect(await replay(db)).toContainEqual(receipt);
+  expect(connectNative).toHaveBeenCalledOnce();
   db.close();
 });

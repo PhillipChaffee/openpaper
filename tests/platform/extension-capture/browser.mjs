@@ -45,6 +45,23 @@ for (const engine of engines) {
   assert.equal(manifest.host_permissions, undefined);
   assert.equal(manifest.externally_connectable, undefined);
   assert.equal(manifest.content_scripts, undefined);
+  if (engine === "firefox") {
+    assert.equal(manifest.incognito, "not_allowed");
+    assert.deepEqual(manifest.browser_specific_settings, {
+      gecko: {
+        id: "capture@openpaper.local",
+        strict_min_version: "140.0",
+        data_collection_permissions: {
+          required: ["none"],
+          optional: ["browsingActivity", "websiteContent"],
+        },
+      },
+      gecko_android: { strict_min_version: "142.0" },
+    });
+  } else {
+    assert.equal(manifest.incognito, undefined);
+    assert.equal(manifest.browser_specific_settings, undefined);
+  }
   assert.equal(manifest.background.type, "module");
   assert.deepEqual(
     engine === "chrome"
