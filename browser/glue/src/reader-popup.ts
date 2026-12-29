@@ -1,4 +1,5 @@
-import { openLibrary } from "./client";
+import { api, openLibrary } from "./client";
+import { CaptureConsentError, requestCaptureConsent } from "./capture-consent";
 import {
   discardConnectedCapture,
   readPendingCapture,
@@ -131,7 +132,8 @@ async function publish(
       deliver: (body) => deliverToReader(link, body),
     });
     return "Saved to your reader.";
-  } catch {
+  } catch (error) {
+    if (error instanceof CaptureConsentError) throw error;
     return "Save not confirmed. Check the reader tab and link it again if needed, then retry.";
   }
 }
@@ -227,6 +229,8 @@ async function run(popup: Popup, action: Action) {
   for (const button of buttons) button.disabled = true;
   ui.message.textContent = action === "send" ? "Sending…" : "";
   try {
+    if (action === "send" && popup.snapshot?.link && !popup.proposal)
+      await requestCaptureConsent(api, "reader");
     await navigator.locks.request("openpaper-linked-reader", async () => {
       const { db } = await openLibrary();
       try {

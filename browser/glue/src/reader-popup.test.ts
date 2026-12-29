@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { mountReaderPopup } from "./reader-popup";
+import { readerPopupFixture } from "./reader-popup-test-fixture";
+import { CaptureConsentError, type CapturePermission } from "./capture-consent";
 import { openLibrary } from "./client";
 import {
   readerSetting,
@@ -16,7 +17,14 @@ import {
   type ConnectedPendingCapture,
 } from "./connected-capture";
 
-vi.mock("./client", () => ({ openLibrary: vi.fn() }));
+const { request, getAll } = vi.hoisted(() => ({
+  request: vi.fn<(permission: CapturePermission) => Promise<boolean>>(),
+  getAll: vi.fn<() => Promise<CapturePermission>>(),
+}));
+vi.mock("./client", () => ({
+  openLibrary: vi.fn(),
+  api: { permissions: { request, getAll } },
+}));
 vi.mock("./extension-reader-link", () => ({
   readerSetting: vi.fn(),
   setReaderLink: vi.fn(),
@@ -64,50 +72,11 @@ let pending: ConnectedPendingCapture | undefined;
 let destination: ReaderLink | undefined;
 let generation: number;
 
-/** Set up a new popup as if reopened after an extension lifecycle event.
- * @returns Live controls plus a mount function for the current profile.
+/** Mount a popup with the shared source fixture.
+ * @returns Controls bound to the current profile mocks.
  */
 function fixture() {
-  const button = () => ({
-    onclick: async () => {},
-    disabled: true,
-    hidden: true,
-    textContent: "",
-  });
-  const send = button(),
-    connect = button(),
-    disconnect = button(),
-    remove = button();
-  const target = { textContent: "" },
-    message = { textContent: "" };
-  const stop = { open: false, hidden: true };
-  const controls = new Map<string, unknown>([
-    ["#reader-send", send],
-    ["#reader-link", connect],
-    ["#reader-unlink", disconnect],
-    ["#reader-remove", remove],
-    ["#reader-target", target],
-    ["#reader-message", message],
-    ["#reader-stop", stop],
-  ]);
-  const panel = {
-    isConnected: true,
-    hidden: true,
-    querySelector: (selector: string) => controls.get(selector),
-  };
-  const mount = () =>
-    mountReaderPopup(panel as unknown as HTMLElement, collect);
-  return {
-    mount,
-    panel,
-    send,
-    connect,
-    disconnect,
-    remove,
-    target,
-    message,
-    stop,
-  };
+  return readerPopupFixture(collect);
 }
 
 beforeEach(() => {
@@ -291,4 +260,44 @@ it("leaves the linked controls unavailable if their profile cannot be read", asy
   expect(ui.message.textContent).toContain("Could not open");
   expect(ui.connect.disabled).toBe(true);
   expect(close).toHaveBeenCalledOnce();
+});
+
+it("asks for Firefox opt-in only on Send or Retry, retaining just an already frozen draft", async () => {
+  vi.stubGlobal("location", { protocol: "moz-extension:" });
+  const ui = fixture();
+  await ui.mount();
+  expect(request).not.toHaveBeenCalled();
+  request.mockResolvedValueOnce(false);
+  const denial = ui.send.onclick();
+  expect(request).toHaveBeenCalledExactlyOnceWith({
+    data_collection: ["browsingActivity", "websiteContent"],
+  });
+  await denial;
+  expect(ui.message.textContent).toContain("Firefox data sharing permission");
+  expect(collect).not.toHaveBeenCalled();
+  expect(stageConnectedCapture).not.toHaveBeenCalled();
+  expect(sendLinkedCapture).not.toHaveBeenCalled();
+  pending = draft;
+  generation++;
+  const reopened = fixture();
+  await reopened.mount();
+  request.mockResolvedValueOnce(false);
+  await reopened.send.onclick();
+  expect(reopened.send.textContent).toBe("Retry send");
+  expect(pending).toEqual(draft);
+  expect(collect).not.toHaveBeenCalled();
+  request.mockResolvedValue(true);
+  getAll.mockResolvedValue({
+    data_collection: ["browsingActivity", "websiteContent"],
+  });
+  vi.mocked(deliverToReader).mockRejectedValueOnce(
+    new CaptureConsentError("Firefox grant revoked"),
+  );
+  await reopened.send.onclick();
+  expect(reopened.message.textContent).toContain("Firefox grant revoked");
+  expect(pending).toEqual(draft);
+  await reopened.send.onclick();
+  expect(reopened.message.textContent).toBe(saved);
+  expect(pending).toBeUndefined();
+  expect(collect).not.toHaveBeenCalled();
 });
