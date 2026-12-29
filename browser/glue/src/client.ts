@@ -41,10 +41,11 @@ type ExtensionApi = {
     }): Promise<{ id?: number }[]>;
   };
   scripting: {
-    executeScript<T>(injection: {
-      target: { tabId: number };
-      func: () => T;
-    }): Promise<{ result?: T }[]>;
+    executeScript<T, Args extends unknown[] = []>(injection: {
+      target: { tabId: number; documentIds?: string[] };
+      func: (...args: Args) => T;
+      args?: Args;
+    }): Promise<{ result?: Awaited<T>; documentId?: string }[]>;
   };
   runtime: {
     connectNative(name: string): NativePort;

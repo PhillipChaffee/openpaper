@@ -94,6 +94,7 @@ async function showLibrary(
   const create = element(fragment, "#replica-create", "button");
   const capture =
     fragment.querySelector<HTMLDetailsElement>("#article-capture");
+  const receiver = fragment.querySelector<HTMLElement>("#extension-receiver");
   view.replaceChildren(fragment);
   try {
     const active = identity
@@ -120,6 +121,7 @@ async function showLibrary(
         download,
         downloadStatus,
         capture,
+        receiver,
       },
       active,
     );
