@@ -296,6 +296,11 @@ from the same revision. In Chrome, open **Manage extensions**, enable
 `target/extension/chrome/`. Use a profile you control and a reader you
 trust. The installed toolbar test covers Chromium.
 
+Firefox asks for [permission to send page addresses and
+content](../tests/platform/extension-capture/firefox-consent.md) when you
+send to a linked reader. Declining keeps a pending retry local and stops a
+new send before the extension reads the page. You can still save locally.
+
 1. Sign in to your reader at its HTTPS address. For local development,
    use a loopback address. Select **Allow extension saves in this tab**.
 2. In that tab, open the Openpaper extension and select **Link this reader**.

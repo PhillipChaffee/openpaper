@@ -26,7 +26,7 @@ Confirm no new draft appears. Grant permission on Send and revoke either data
 permission in `about:addons` before retrying a previously queued draft. Confirm
 that Firefox prompts again and that the queued article survives a denial.
 
-Mozilla references:
+## Mozilla references
 
 - [Firefox built-in data consent](https://www.extensionworkshop.com/documentation/develop/firefox-builtin-data-consent/)
 - [Add-on policies, section 6](https://extensionworkshop.com/documentation/publish/add-on-policies/)
