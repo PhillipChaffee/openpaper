@@ -13,7 +13,7 @@ for (const engine of ["chrome", "firefox"]) {
       new URL("target/browser-store/" + file, root),
       new URL(file, output),
     );
-  await packageModules(output, ["client", "background", "extension-page"]);
+  await packageModules(output, ["popup", "background"]);
   const manifest = {
     manifest_version: 3,
     name: "Openpaper capture",

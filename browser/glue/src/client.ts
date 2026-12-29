@@ -23,7 +23,29 @@ export function replay(
   );
 }
 
+type NativePermission = { permissions: string[] };
 type ExtensionApi = {
+  permissions: {
+    contains(permission: NativePermission): Promise<boolean>;
+    request(permission: NativePermission): Promise<boolean>;
+    onRemoved?: {
+      addListener(
+        listener: (removed: { permissions?: string[] }) => void,
+      ): void;
+    };
+  };
+  tabs: {
+    query(query: {
+      active: true;
+      currentWindow: true;
+    }): Promise<{ id?: number }[]>;
+  };
+  scripting: {
+    executeScript<T>(injection: {
+      target: { tabId: number };
+      func: () => T;
+    }): Promise<{ result?: T }[]>;
+  };
   runtime: {
     connectNative(name: string): NativePort;
     onStartup: { addListener(listener: () => Promise<void>): void };
