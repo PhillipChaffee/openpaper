@@ -64,6 +64,9 @@ export function readRow(
  * @param change.expected - Generation read before proposing this edit.
  * @param change.rows - Verified records to publish together.
  * @param change.claim - Identity that must be unique across destination namespaces.
+ * @param change.witness - Optional independently read scope that supplied evidence for the write.
+ * @param change.witness.scope - Namespace of the evidence.
+ * @param change.witness.generation - Generation observed while reading the evidence.
  * @param change.guard - Optional view-owned fence, checked immediately before staging writes.
  * @returns Committed generation and effective durability.
  */
@@ -74,6 +77,7 @@ export function commitRows(
     expected: number;
     rows: ReadonlyArray<readonly [string, unknown]>;
     claim?: string;
+    witness?: { scope: readonly string[]; generation: number };
     guard?: () => void;
   },
 ): Promise<{ revision: number; durability: IDBTransactionDurability }> {
@@ -88,11 +92,17 @@ export function commitRows(
     let cause: unknown;
     const revisions = tx.objectStore("revisions");
     const key = [...scope];
+    const witness = change.witness
+      ? revisions.get([...change.witness.scope])
+      : undefined;
     const request = revisions.get(key);
     request.onsuccess = () => {
       try {
         change.guard?.();
-        if ((request.result ?? 0) !== expected) {
+        if (
+          (request.result ?? 0) !== expected ||
+          (witness && (witness.result ?? 0) !== change.witness?.generation)
+        ) {
           throw new Error("Storage generation changed");
         }
         const store = tx.objectStore("rows");
