@@ -17,6 +17,11 @@ const identity = {
   epoch: "incarnation:" + u,
   device: "device:" + u,
 };
+const destination = {
+  server: identity.server,
+  account: identity.account,
+  library: identity.library,
+};
 
 /** Construct controls from the packaged reader form for interaction and timing tests.
  * @returns Mock form and observable account controls.
@@ -103,13 +108,7 @@ it("signs in and out, hides old account contents, and handles rejected credentia
     expect(mount).toHaveBeenCalledWith(
       db,
       expect.anything(),
-      expect.objectContaining({
-        destination: {
-          server: identity.server,
-          account: identity.account,
-          library: identity.library,
-        },
-      }),
+      expect.objectContaining({ identity, destination }),
     );
     f.mockResolvedValueOnce(
       new Response(null, { status: 403 }),
@@ -123,6 +122,26 @@ it("signs in and out, hides old account contents, and handles rejected credentia
     expect(ui.status.value).toBe(signedOut);
     await ui.logout.onclick();
     expect(ui.logout.hidden).toBe(true);
+  } finally {
+    db.close();
+  }
+});
+it("opens a saved library offline without granting download controls", async () => {
+  const ui = controls();
+  const db = await openStore("session-offline-controls", () => {});
+  const offline = vi
+    .fn<typeof fetch>()
+    .mockRejectedValue(new TypeError("Offline"));
+  vi.stubGlobal("fetch", offline);
+  try {
+    ui.memory.set(cacheKey, JSON.stringify(identity));
+    ui.grant(identity.device);
+    await mountSession(db);
+    expect(mount).toHaveBeenLastCalledWith(db, expect.anything(), {
+      local: identity.device.replace("device:", "library:"),
+      identity: undefined,
+      destination,
+    });
   } finally {
     db.close();
   }

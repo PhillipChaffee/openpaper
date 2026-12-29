@@ -67,12 +67,17 @@ async function readIdentity() {
  * @param view - Container for the current library.
  * @param selection - Active identity and session reconciliation callback, when available.
  * @param selection.identity - Authenticated or explicitly offline selection.
+ * @param selection.offline - A cached identity can reopen local data but cannot start a download.
  * @param selection.recheck - Reconcile an explicitly rejected session.
  */
 async function showLibrary(
   db: IDBDatabase,
   view: HTMLElement,
-  selection?: { identity: SessionIdentity; recheck: () => Promise<void> },
+  selection?: {
+    identity: SessionIdentity;
+    offline: boolean;
+    recheck: () => Promise<void>;
+  },
 ) {
   const identity = selection?.identity;
   const fragment = element(
@@ -92,8 +97,9 @@ async function showLibrary(
     const active = identity
       ? {
           local: await sessionReplica(db, identity),
-          identity,
-          recheck: selection.recheck,
+          ...(selection.offline
+            ? { identity: undefined }
+            : { identity, recheck: selection.recheck }),
           destination: {
             server: identity.server,
             account: identity.account,
@@ -212,7 +218,11 @@ async function reconcileSession(
   }
   setStatus({ form, logout, status }, identity, offline);
   if (active)
-    await showLibrary(db, view, { identity: active, recheck: session.recheck });
+    await showLibrary(db, view, {
+      identity: active,
+      offline,
+      recheck: session.recheck,
+    });
   else view.replaceChildren();
   if (!active && !knownService() && (identity === undefined || offline))
     await showLibrary(db, view);
