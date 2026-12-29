@@ -7,7 +7,9 @@ mod browser_selection;
 pub use browser_selection::prepare_browser_revision;
 mod offsets;
 pub use anchors::{AnchorResolution, resolve_anchor};
-pub use offsets::{DomPoint, MappingError, Utf8Offset, Utf16Offset, map_dom_range};
+pub use offsets::{
+    DomPoint, MappingError, Utf8Offset, Utf16Offset, map_dom_range, map_observed_range,
+};
 mod document;
 mod html;
 mod mapping;

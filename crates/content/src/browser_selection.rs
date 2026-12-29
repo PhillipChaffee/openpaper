@@ -1,7 +1,7 @@
 //! Browser bridge for an immutable acquired HTML snapshot.
 use crate::{
-    DomPoint, NetworkRef, Policy, PreparedRevision, Reference, Source, Utf16Offset, map_dom_range,
-    prepare, resolve_anchor,
+    DomPoint, NetworkRef, Policy, PreparedRevision, Reference, Source, Utf16Offset,
+    offsets::map_observed_range, prepare, resolve_anchor,
 };
 use openpaper_core::annotation::QuoteAnchor;
 use serde::Deserialize;
@@ -13,9 +13,17 @@ struct Endpoint<'a> {
     #[serde(borrow)]
     text: std::borrow::Cow<'a, str>,
     offset: u32,
+    #[serde(default)]
+    ancestors: Vec<(String, bool, Option<String>)>,
 }
 
 impl Endpoint<'_> {
+    fn excluded(&self) -> bool {
+        self.ancestors
+            .iter()
+            .any(|(tag, hidden, role)| crate::Node::excludes_element(tag, *hidden, role.as_deref()))
+    }
+
     fn point(&self, root: &[usize]) -> Result<DomPoint<'_>, String> {
         Ok(DomPoint {
             path: self
@@ -58,6 +66,48 @@ fn json_result<T>(result: serde_json::Result<T>) -> Result<T, String> {
     result.map_err(|error| error.to_string())
 }
 
+// A node may be omitted only if the live and original DOM both exclude it.
+// Parse the immutable HTML only on selections that contain excluded text.
+fn visible_interior<'a>(
+    revision: &PreparedRevision,
+    root: &[usize],
+    interior: &'a [Endpoint<'_>],
+) -> Result<Vec<DomPoint<'a>>, String> {
+    if !interior.iter().any(Endpoint::excluded) {
+        return interior.iter().map(|point| point.point(root)).collect();
+    }
+    let raw =
+        std::str::from_utf8(&revision.original().bytes).map_err(|_| "Invalid captured HTML")?;
+    let document = dom_query::Document::from(raw);
+    let html = document.select("html");
+    let element = *html.nodes().first().ok_or("No document element")?;
+    let mut visible = Vec::new();
+    for endpoint in interior {
+        let point = endpoint.point(root)?;
+        if !endpoint.excluded() {
+            visible.push(point);
+            continue;
+        }
+        let mut node = element;
+        for &index in &endpoint.path {
+            node = node
+                .children_it(false)
+                .nth(index)
+                .ok_or("Unknown excluded path")?;
+        }
+        if !node.is_text()
+            || node.text().as_ref() != point.text
+            || point.offset != Utf16Offset(0)
+            || !node
+                .ancestors_it(None)
+                .any(crate::Node::excluded_from_projection)
+        {
+            return Err("Unverified selection exclusion".into());
+        }
+    }
+    Ok(visible)
+}
+
 /// Prepares the immutable reader revision used for browser selection capture.
 ///
 /// Acquisition JSON contains `mime`, `provenance`, and `byte_limit`, along with optional
@@ -96,15 +146,28 @@ impl PreparedRevision {
     /// Captures a selector against this immutable reader revision and its source map.
     ///
     /// The result is a JSON selector containing the original revision, position, quote and
-    /// context. The two JSON endpoints must refer to the corresponding captured parser root.
+    /// context. The array includes both endpoints and each intervening nonempty text node
+    /// in DOM order, with its decoded text, document path and offset zero for interior nodes.
+    /// Each live ancestor supplies its tag, hidden attribute presence and optional role.
+    /// Missing ancestor evidence never authorizes skipping text.
     ///
     /// # Errors
     /// Rejects invalid JSON, absent source maps, stale or ambiguous paths, split surrogate
     /// pairs and empty selections.
     pub fn capture_dom_selection(&self, endpoints: &str) -> Result<String, String> {
-        let [start, end]: [Endpoint<'_>; 2] = json_result(serde_json::from_str(endpoints))?;
+        let points: Vec<Endpoint<'_>> = json_result(serde_json::from_str(endpoints))?;
+        let [start, interior @ .., end] = points.as_slice() else {
+            return Err("Missing selection boundaries".into());
+        };
         let root = self.root_path.as_deref().ok_or("Missing captured root")?;
-        let range = map_dom_range(self, start.point(root)?, end.point(root)?)
+        if start.excluded()
+            || end.excluded()
+            || (!interior.is_empty() && !points.windows(2).all(|pair| pair[0].path < pair[1].path))
+        {
+            return Err("Hidden or unordered selection boundaries".into());
+        }
+        let observed = visible_interior(self, root, interior)?;
+        let range = map_observed_range(self, start.point(root)?, &observed, end.point(root)?)
             .map_err(|_| "Unresolved source range")?;
         let anchor = QuoteAnchor::capture(self.reader(), range).ok_or("Empty source range")?;
         json_result(serde_json::to_string(&anchor))
