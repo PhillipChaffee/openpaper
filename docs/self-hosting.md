@@ -266,6 +266,28 @@ listener on loopback. See [service identity and ownership](decisions/service-aut
 for cookie and proxy requirements. This is the package and API arrangement for
 self-hosting. The quick start above checks the standalone API.
 
+## Download articles
+
+Sign in and choose the matching account under **Saved account and library**.
+Select **Download articles** while online. The reader saves each verified
+page to browser storage. If it pauses after 64 pages, select **Download
+articles** again to continue. Once downloaded, articles can be searched,
+read, printed or saved individually as JSON or EPUB.
+
+The current [reader](../crates/browser/src/resources.rs) accepts newly added
+plain-text items from the start of the library's change history. It can keep
+up to 256 articles in a 4 MiB checkpoint, including metadata and change
+records. Each item's serialized body must fit in 256 KiB. A download can
+reach the byte limit before the article count.
+
+An unsupported change, such as editing or deleting an item, a replaced
+change stream or a full checkpoint stops the download. The last verified
+page stays saved. Retrying cannot skip an unsupported change. Keep the
+browser data intact and export any local articles you need to preserve.
+The extension and Linux desktop libraries are separate from this server.
+
+## Local preferences and storage
+
 The web reader's Appearance control follows the system setting by default.
 Choose Light or Dark to keep an explicit appearance in this browser's local
 storage for the same origin, including offline. If preference storage is
