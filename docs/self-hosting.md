@@ -288,6 +288,41 @@ To abandon a retry, open **Stop retrying** and choose **Remove pending copy**.
 This removes the local pending copy. An article already accepted by the
 server stays in the library.
 
+## Send a page from the extension
+
+Build the [reader and extension](../README.md#build-the-reader-and-extensions)
+from the same revision. In Chrome, open **Manage extensions**, enable
+**Developer mode**, choose **Load unpacked** and select
+`target/extension/chrome/`. Use a profile you control and a reader you
+trust. The installed toolbar test covers Chromium.
+
+1. Sign in to your reader at its HTTPS address. For local development,
+   use a loopback address. Select **Allow extension saves in this tab**.
+2. In that tab, open the Openpaper extension and select **Link this reader**.
+   Check the displayed origin and account before choosing **Confirm link**.
+   Leave the reader tab open.
+3. In a different tab, open an article. Choose **Send page text to reader**
+   in the extension. Wait for **Saved to your reader**. To read elsewhere,
+   sign in to the same library and choose **Download articles**.
+
+This sends the page title, visible article text and source address through
+the linked tab. It omits the URL query and fragment, files and selection
+annotations. Review the page first. Text on a page you signed in to may
+contain private information. The reader handles authentication. The
+extension asks for temporary access to the tabs you select.
+
+If confirmation fails, the extension keeps one pending article in this
+browser profile. Reopen the extension and check the pending title. **Retry
+send** submits the original article, even on a different page. If the reader
+tab closed or reloaded, repeat the linking steps with the same account and
+library before retrying. Opening the popup alone leaves the copy unsent.
+**Stop retrying** and **Remove pending copy** discard the local retry
+without deleting any article already received by the service.
+
+Choose **Stop receiving extension saves** in the reader to turn off that
+tab's invitation. Use **Disconnect** in the extension to forget the reader
+once you have resolved any pending send.
+
 ## Download articles
 
 Sign in and choose the matching account under **Saved account and library**.
@@ -310,7 +345,7 @@ An unsupported change, such as editing or deleting an item, a replaced
 change stream or a full checkpoint stops the download. The last verified
 page stays saved. Retrying cannot skip an unsupported change. Keep the
 browser data intact and export any local articles you need to preserve.
-The extension and Linux desktop libraries are separate from this server.
+Saves made under **Browser or desktop** stay in the selected local library.
 
 ## Local preferences and storage
 
