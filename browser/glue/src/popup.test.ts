@@ -45,6 +45,7 @@ const id = "capture:current";
 const permission = { permissions: ["nativeMessaging"] };
 const desktopReceipt = `Saved in desktop library ${desktop} · item:${id}`;
 const snapshot: Snapshot = {
+  title: "Page title",
   url: "https://example.org/article",
   text: "Selected text",
   selections: [{ quote: "Selected", range: ["0", "8"] }],
@@ -61,9 +62,8 @@ function receipt(capture = id, destination = library) {
     item: `item:${capture}`,
     destination: { Local: destination },
   };
-  return new TextEncoder().encode(
-    JSON.stringify({ payload: { Receipt: value } }),
-  );
+  const frame = { payload: { Receipt: value } };
+  return new TextEncoder().encode(JSON.stringify(frame));
 }
 
 /** Create a clickable control whose handler the popup owns.

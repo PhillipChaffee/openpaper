@@ -1,6 +1,7 @@
 /// <reference lib="dom" />
 import { api, openLibrary, replay } from "./client";
 import { readActivePage } from "./extension-page";
+import { mountReaderPopup } from "./reader-popup";
 import { readRow } from "./storage";
 import { stagePage, type Draft } from "./extension-capture";
 import type { Wire } from "./generated/wire";
@@ -257,13 +258,16 @@ async function save(collect: () => Page | Promise<Page>) {
 }
 
 /** Read only the active page using its temporary toolbar-granted access.
+ * @param readerTab - Destination tab excluded from its own source capture.
  * @returns Isolated page snapshot and selections.
  */
-async function collectPage() {
+async function collectPage(readerTab?: number) {
   const [tab] = await api.tabs.query({ active: true, currentWindow: true });
   const unavailable =
     "Page unavailable. Use Save URL for an HTTP or HTTPS address.";
   if (tab?.id === undefined) throw new Error(unavailable);
+  if (tab.id === readerTab)
+    throw Error("Open an article in another tab to send it to this reader.");
   const [frame] = await api.scripting
     .executeScript({
       target: { tabId: tab.id },
@@ -285,6 +289,9 @@ async function collectPage() {
 }
 
 try {
+  const reader = document.querySelector<HTMLElement>("#reader-actions");
+  if (reader && exposedApi?.scripting)
+    void mountReaderPopup(reader, collectPage);
   retry.onclick = () => recover(true);
   (document.querySelector("#page") as HTMLButtonElement).onclick = () =>
     save(collectPage);

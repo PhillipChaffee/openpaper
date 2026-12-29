@@ -1,0 +1,294 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { mountReaderPopup } from "./reader-popup";
+import { openLibrary } from "./client";
+import {
+  readerSetting,
+  setReaderLink,
+  inspectReader,
+  deliverToReader,
+  type ReaderLink,
+} from "./extension-reader-link";
+import {
+  readPendingCapture,
+  sendLinkedCapture,
+  stageConnectedCapture,
+  discardConnectedCapture,
+  type ConnectedPendingCapture,
+} from "./connected-capture";
+
+vi.mock("./client", () => ({ openLibrary: vi.fn() }));
+vi.mock("./extension-reader-link", () => ({
+  readerSetting: vi.fn(),
+  setReaderLink: vi.fn(),
+  inspectReader: vi.fn(),
+  deliverToReader: vi.fn(),
+}));
+vi.mock("./connected-capture", () => ({
+  readPendingCapture: vi.fn(),
+  sendLinkedCapture: vi.fn(),
+  stageConnectedCapture: vi.fn(),
+  discardConnectedCapture: vi.fn(),
+}));
+
+const link: ReaderLink = {
+  tabId: 4,
+  documentId: "original",
+  marker: "invitation",
+  nonce: "link",
+  origin: "https://reader.example",
+  identity: {
+    server: "server",
+    account: "account",
+    library: "library",
+    epoch: "epoch",
+    device: "device",
+  },
+};
+const page = {
+  title: "Open roads",
+  url: "https://article.example/path",
+  text: "Roads in spring",
+  selections: [],
+};
+const draft = { ...page, id: "capture:1" };
+const collect = vi.fn((tab: number) => {
+  expect(tab).toBe(link.tabId);
+  return Promise.resolve(page);
+});
+const close = vi.fn();
+const db = { close } as unknown as IDBDatabase;
+const saved = "Saved to your reader.";
+const changed = "changed";
+const help = "before switching libraries";
+let pending: ConnectedPendingCapture | undefined;
+let destination: ReaderLink | undefined;
+let generation: number;
+
+/** Set up a new popup as if reopened after an extension lifecycle event.
+ * @returns Live controls plus a mount function for the current profile.
+ */
+function fixture() {
+  const button = () => ({
+    onclick: async () => {},
+    disabled: true,
+    hidden: true,
+    textContent: "",
+  });
+  const send = button(),
+    connect = button(),
+    disconnect = button(),
+    remove = button();
+  const target = { textContent: "" },
+    message = { textContent: "" };
+  const stop = { open: false, hidden: true };
+  const controls = new Map<string, unknown>([
+    ["#reader-send", send],
+    ["#reader-link", connect],
+    ["#reader-unlink", disconnect],
+    ["#reader-remove", remove],
+    ["#reader-target", target],
+    ["#reader-message", message],
+    ["#reader-stop", stop],
+  ]);
+  const panel = {
+    isConnected: true,
+    hidden: true,
+    querySelector: (selector: string) => controls.get(selector),
+  };
+  const mount = () =>
+    mountReaderPopup(panel as unknown as HTMLElement, collect);
+  return {
+    mount,
+    panel,
+    send,
+    connect,
+    disconnect,
+    remove,
+    target,
+    message,
+    stop,
+  };
+}
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  pending = undefined;
+  generation = 1;
+  destination = link;
+  vi.stubGlobal("navigator", {
+    locks: {
+      request: (name: string, work: () => Promise<void>) => {
+        expect(name).toBe("openpaper-linked-reader");
+        return work();
+      },
+    },
+  });
+  vi.mocked(openLibrary).mockResolvedValue({ db, library: "example" });
+  vi.mocked(readerSetting).mockImplementation(() =>
+    Promise.resolve({ generation, link: destination }),
+  );
+  vi.mocked(setReaderLink).mockImplementation((_db, expected, value) => {
+    expect(expected).toBe(generation);
+    generation++;
+    destination = value ?? undefined;
+    return Promise.resolve();
+  });
+  vi.mocked(inspectReader).mockResolvedValue(link);
+  vi.mocked(readPendingCapture).mockImplementation(() =>
+    Promise.resolve(pending),
+  );
+  vi.mocked(stageConnectedCapture).mockImplementation((_db, view) => {
+    view.check();
+    pending = draft;
+    return Promise.resolve(pending);
+  });
+  vi.mocked(sendLinkedCapture).mockImplementation(
+    async (_db, selected, action) => {
+      expect(selected).toMatchObject({
+        identity: link.identity,
+        linkedOrigin: link.origin,
+      });
+      expect(action.id).toBe(draft.id);
+      await action.deliver("frozen");
+      pending = undefined;
+      return "item:1";
+    },
+  );
+  vi.mocked(discardConnectedCapture).mockImplementation(() => {
+    pending = undefined;
+    return Promise.resolve();
+  });
+});
+afterEach(() => vi.unstubAllGlobals());
+
+it("requires confirmation of the displayed destination and allows cancellation and unlinking", async () => {
+  destination = undefined;
+  const ui = fixture();
+  await ui.mount();
+  expect(ui.send.hidden).toBe(true);
+  await ui.connect.onclick();
+  expect(ui.target.textContent).toContain(link.origin);
+  expect(ui.connect.textContent).toBe("Confirm link");
+  expect(setReaderLink).not.toHaveBeenCalled();
+  await ui.disconnect.onclick();
+  expect(setReaderLink).not.toHaveBeenCalled();
+  await ui.connect.onclick();
+  await ui.connect.onclick();
+  expect(destination).toEqual(link);
+  expect(ui.send.hidden).toBe(false);
+  await ui.disconnect.onclick();
+  expect(destination).toBeUndefined();
+  expect(ui.message.textContent).toBe("Reader disconnected.");
+  expect(close).toHaveBeenCalledTimes(6);
+  await ui.send.onclick();
+  expect(ui.message.textContent).toContain(changed);
+});
+
+it("rejects a changed document at confirmation and a stale destination before capture", async () => {
+  const ui = fixture();
+  await ui.mount();
+  for (const next of [
+    { tabId: 9 },
+    { documentId: "new" },
+    { origin: "https://other.example" },
+    { marker: "replacement" },
+  ]) {
+    await ui.connect.onclick();
+    vi.mocked(inspectReader).mockResolvedValueOnce({ ...link, ...next });
+    await ui.connect.onclick();
+    expect(ui.message.textContent).toContain(changed);
+  }
+  generation++;
+  await ui.send.onclick();
+  expect(collect).not.toHaveBeenCalled();
+  pending = draft;
+  await ui.send.onclick();
+  expect(sendLinkedCapture).not.toHaveBeenCalled();
+  expect(ui.send.textContent).toBe("Retry send");
+  expect(setReaderLink).not.toHaveBeenCalled();
+});
+
+it("stages once, preserves a failed send across a reopen and retries without reading another page", async () => {
+  const first = fixture();
+  await first.mount();
+  vi.mocked(deliverToReader).mockRejectedValueOnce(Error());
+  const attempt = first.send.onclick();
+  await first.send.onclick();
+  await attempt;
+  expect(first.message.textContent).toContain("Save not confirmed");
+  expect(first.target.textContent).toContain(page.title);
+  expect(stageConnectedCapture).toHaveBeenCalledExactlyOnceWith(
+    db,
+    expect.anything(),
+    {
+      title: page.title,
+      text: page.text,
+      url: page.url,
+    },
+  );
+  const next = fixture();
+  await next.mount();
+  expect(next.stop.hidden).toBe(false);
+  expect(next.disconnect.hidden).toBe(true);
+  expect(collect).toHaveBeenCalledOnce();
+  await next.send.onclick();
+  expect(collect).toHaveBeenCalledOnce();
+  expect(next.message.textContent).toBe(saved);
+  expect(deliverToReader).toHaveBeenCalledTimes(2);
+  expect(deliverToReader).toHaveBeenLastCalledWith(link, "frozen");
+  expect(next.stop.hidden).toBe(true);
+});
+
+it("keeps a pending article in its original library until an explicit removal", async () => {
+  pending = draft;
+  const ui = fixture();
+  await ui.mount();
+  const other = { ...link, identity: { ...link.identity, account: "other" } };
+  vi.mocked(inspectReader).mockResolvedValue(other);
+  await ui.connect.onclick();
+  await ui.connect.onclick();
+  expect(ui.message.textContent).toContain(help);
+  await ui.disconnect.onclick();
+  expect(ui.message.textContent).toContain(help);
+  expect(setReaderLink).not.toHaveBeenCalled();
+  vi.mocked(inspectReader).mockResolvedValue(link);
+  await ui.connect.onclick();
+  await ui.connect.onclick();
+  expect(setReaderLink).toHaveBeenCalledOnce();
+  await ui.remove.onclick();
+  expect(discardConnectedCapture).toHaveBeenCalledExactlyOnceWith(
+    db,
+    expect.anything(),
+    draft.id,
+  );
+  expect(ui.message.textContent).toBe("Pending copy removed.");
+  await ui.remove.onclick();
+  expect(ui.message.textContent).toContain(changed);
+  expect(sendLinkedCapture).not.toHaveBeenCalled();
+});
+
+it("uses the source hostname when the article has no title and fences a closed popup", async () => {
+  const ui = fixture();
+  await ui.mount();
+  collect.mockResolvedValueOnce({ ...page, title: "" });
+  await ui.send.onclick();
+  expect(stageConnectedCapture).toHaveBeenCalledWith(
+    db,
+    expect.anything(),
+    expect.objectContaining({ title: "article.example" }),
+  );
+  expect(ui.message.textContent).toBe(saved);
+  ui.panel.isConnected = false;
+  await ui.send.onclick();
+  expect(ui.message.textContent).toContain("popup closed");
+  expect(sendLinkedCapture).toHaveBeenCalledOnce();
+});
+
+it("leaves the linked controls unavailable if their profile cannot be read", async () => {
+  vi.mocked(readerSetting).mockRejectedValueOnce(null);
+  const ui = fixture();
+  await ui.mount();
+  expect(ui.message.textContent).toContain("Could not open");
+  expect(ui.connect.disabled).toBe(true);
+  expect(close).toHaveBeenCalledOnce();
+});
