@@ -134,19 +134,26 @@ try {
         ? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
         : "chromium"),
   });
+  const initial = await context.newPage();
+  await initial.goto(origin, { timeout: 15_000 });
+  await initial.waitForFunction(
+    async () =>
+      (await navigator.serviceWorker.getRegistration())?.active?.state ===
+      "activated",
+    null,
+    { timeout: 10_000 },
+  );
+  // The worker intentionally does not claim its installation client.
   const page = await context.newPage();
   page.setDefaultTimeout(10_000);
   page.setDefaultNavigationTimeout(15_000);
   await page.goto(origin);
-  await page.waitForFunction(
-    async () =>
-      (await navigator.serviceWorker.getRegistration())?.active?.state ===
-      "activated",
-  );
-  await page.reload();
-  assert.ok(
-    await page.evaluate(() => navigator.serviceWorker.controller !== null),
-  );
+  await initial.close();
+  await expect
+    .poll(() =>
+      page.evaluate(() => navigator.serviceWorker.controller !== null),
+    )
+    .toBe(true);
   await expect(page.locator("#session-status")).toHaveText("Signed out.");
 
   const credentials = {
