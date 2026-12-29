@@ -45,6 +45,7 @@ npm --prefix browser/glue run test:web-offline
 cargo build --locked -p openpaper-server
 node tests/platform/web-offline/reader-service.mjs
 node tests/platform/web-offline/reader-service.mjs --capture
+node tests/platform/web-offline/reader-service.mjs --form
 OPENPAPER_CHROMIUM="$CHROMIUM_PATH" npm --prefix browser/glue run test:extension-capture
 ```
 
@@ -52,6 +53,10 @@ The quote tests compare a selection against its original article after
 changes to the page. The reader tests use temporary profiles and a local
 service with synthetic data. The `--capture` case sends one snapshot twice
 from a separate session and checks for one article after an offline reload.
+The `--form` case drops the server's first successful receipt, reloads the
+sender, retries through the signed-in form and checks for an identical
+request, the same receipt and exactly one article on a second device. It
+also checks how two tabs recover from competing saves and a discarded retry.
 The extension test checks both packages and runs their shared capture code
 in Chromium on a local test page.
 

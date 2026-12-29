@@ -1,8 +1,8 @@
 # Openpaper
 
-Openpaper is a read-later app in development. The browser reader can download
-plain-text articles from a self-hosted library, search them offline, remember
-your place and export individual articles as EPUB or JSON.
+Openpaper is a read-later app in development. The browser reader can save
+plain-text articles to a self-hosted library, download them on another device,
+search them offline, remember your place and export articles as EPUB or JSON.
 
 The Chrome and Firefox extensions can save visible page text or a URL with
 an optional attachment. A save stays in the extension's own library by default. You can
@@ -34,9 +34,10 @@ The builds replace the contents of these generated directories.
 - [Start the Rust API](docs/self-hosting.md#start-the-local-api) with a local
   SQLite database and register the first account.
 - [Serve the reader](docs/self-hosting.md#package-the-browser-reader) and
-  proxy the API under the same HTTPS origin. Sign in and use
-  [Download articles](docs/self-hosting.md#download-articles) to keep
-  supported articles in the browser.
+  proxy the API under the same HTTPS origin. Sign in to
+  [save an article](docs/self-hosting.md#save-an-article).
+  On another device, sign in to the same library and choose
+  [Download articles](docs/self-hosting.md#download-articles).
 - [Build the native reader demo](docs/decisions/reader-platform.md#build-and-repeat)
   to exercise Tauri and the synthetic reading workload. The platform notes
   list measured results and outstanding accessibility checks.

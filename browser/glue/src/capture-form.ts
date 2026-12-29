@@ -27,6 +27,7 @@ function fields(panel: HTMLDetailsElement) {
     text: panel.querySelector("textarea") as HTMLTextAreaElement,
     submit: panel.querySelector("#capture-submit") as HTMLButtonElement,
     status: panel.querySelector("output") as HTMLOutputElement,
+    review: panel.querySelector("#capture-review") as HTMLAnchorElement,
     stop: panel.querySelector("#capture-stop") as HTMLDetailsElement,
     discard: panel.querySelector("#capture-discard") as HTMLButtonElement,
   };
@@ -88,6 +89,52 @@ function failure(
     : "Could not prepare this article. Check your browser storage and try again.";
 }
 
+/** Reconcile a failed operation with the latest durable copy. Keep unsent
+ * input in place if a different tab staged its article first.
+ * @param db - Reader database.
+ * @param view - Original selection fence.
+ * @param attempt - Controls, selected draft and failure explanation.
+ * @param attempt.ui - Mounted form.
+ * @param attempt.pending - The copy selected at the time of the attempt.
+ * @param attempt.message - Explanation if the selected copy has not changed.
+ * @returns The copy this form may offer to retry, if any.
+ */
+async function reconcileFailure(
+  db: IDBDatabase,
+  view: ReturnType<typeof captureView>,
+  attempt: {
+    ui: Controls;
+    pending: ConnectedPendingCapture | undefined;
+    message: string;
+  },
+) {
+  const { ui, pending, message } = attempt;
+  let latest;
+  try {
+    latest = await readPendingCapture(db, view);
+    view.check();
+  } catch {
+    if (view.current())
+      ui.status.value = "Could not check pending saves. Reload to try again.";
+    return pending;
+  }
+  if (pending?.id === latest?.id) {
+    ui.status.value = message;
+    return pending;
+  }
+  if (!pending) {
+    ui.status.value =
+      "Another tab has a pending save. Finish it first, then save your text here.";
+    ui.review.hidden = false;
+    return undefined;
+  }
+  if (!latest) ui.form.reset();
+  ui.status.value = latest
+    ? "Another tab changed the pending article. Review this copy before retrying."
+    : "This copy is no longer pending. Check your library before saving again.";
+  return latest;
+}
+
 /** Refresh the local article list after the server acknowledgement.
  * @param download - Verified download action for this selection.
  * @returns Message that distinguishes delivery from local availability.
@@ -103,13 +150,36 @@ function refresh(download: HTMLButtonElement) {
  * @param selection - Verified identity and the view that owns it.
  * @returns Adapter view tied to the same library and browser grant.
  */
-function captureView(selection: Selection): ConnectedCaptureView {
+function captureView(
+  selection: Selection,
+): ConnectedCaptureView & Pick<Selection, "current"> {
   return {
     identity: selection.identity,
+    current: selection.current,
     check() {
       if (!selection.current()) throw Error("Library selection changed.");
     },
   };
+}
+
+/** Reveal a successfully opened queue and clear any retired read-only copy.
+ * @param panel - Disclosure currently owned by the selected library.
+ * @param ui - Controls within the disclosure.
+ * @param pending - The article available to retry in this library.
+ */
+function showQueue(
+  panel: HTMLDetailsElement,
+  ui: Controls,
+  pending: ConnectedPendingCapture | undefined,
+) {
+  panel.hidden = false;
+  panel.open = !!pending;
+  ui.review.hidden = true;
+  if (!pending && ui.text.readOnly) ui.form.reset();
+  display(ui, pending, false);
+  ui.status.value = pending
+    ? "A previous save is waiting for confirmation."
+    : "";
 }
 
 /** Connect explicit submissions to one durable pending snapshot per account.
@@ -136,15 +206,10 @@ export async function mountCaptureForm(
     ui.status.value = "Could not open pending saves. Reload to try again.";
     return;
   }
-  panel.hidden = false;
-  panel.open = !!pending;
-  if (!pending && ui.text.readOnly) ui.form.reset();
-  display(ui, pending, false);
-  ui.status.value = pending
-    ? "A previous save is waiting for confirmation."
-    : "";
+  showQueue(panel, ui, pending);
   const run = async (discard: boolean) => {
     if (!current() || ui.submit.disabled || (discard && !pending)) return;
+    ui.review.hidden = true;
     display(ui, pending, true);
     ui.status.value = discard ? "Removing pending copy…" : "Saving…";
     try {
@@ -164,7 +229,8 @@ export async function mountCaptureForm(
         await recheck();
         return;
       }
-      ui.status.value = failure(error, pending, discard);
+      const message = failure(error, pending, discard);
+      pending = await reconcileFailure(db, view, { ui, pending, message });
     } finally {
       if (current()) display(ui, pending, false);
     }

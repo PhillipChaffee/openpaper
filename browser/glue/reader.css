@@ -177,6 +177,10 @@ output {
   color: var(--reader-accent);
   padding-block: 0.625rem;
 }
+#capture-review {
+  color: var(--reader-accent);
+  text-underline-offset: 0.2em;
+}
 #article-capture form {
   max-width: 42rem;
 }

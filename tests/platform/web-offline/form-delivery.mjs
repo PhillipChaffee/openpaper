@@ -31,6 +31,52 @@ export function loseFirstReply() {
   };
 }
 
+// Both tabs start with no pending article. Keep the losing editor intact,
+// remove the other copy from a review tab, then retire the stale retry.
+async function checkCompetingTabs(sender, page) {
+  const other = await sender.newPage();
+  await other.goto("/");
+  for (const tab of [page, other]) {
+    await tab.getByText("Save an article", { exact: true }).click();
+    await tab.locator("#capture-title").fill("Draft for this tab");
+  }
+  await page.locator("#capture-text").fill("First tab");
+  await other.locator("#capture-text").fill("Text to keep in the other tab");
+  await sender.setOffline(true);
+  try {
+    await page.locator("#capture-submit").click();
+    await expect(page.locator("#capture-status")).toContainText(
+      "Save not confirmed",
+    );
+  } finally {
+    await sender.setOffline(false);
+  }
+  await other.locator("#capture-submit").click();
+  const link = other.getByRole("link", { name: /Review the pending article/u });
+  await expect(link).toBeVisible();
+  const [review] = await Promise.all([
+    sender.waitForEvent("page"),
+    link.click(),
+  ]);
+  await expect(review.locator("#capture-text")).toHaveValue("First tab");
+  await review.getByText("Stop retrying", { exact: true }).click();
+  await review.getByRole("button", { name: "Remove pending copy" }).click();
+  await expect(review.locator("#capture-status")).toHaveText(
+    "Pending copy removed.",
+  );
+  await review.close();
+  await page.getByRole("button", { name: "Retry save" }).click();
+  await expect(page.locator("#capture-status")).toContainText(
+    "no longer pending",
+  );
+  await expect(page.locator("#capture-text")).toHaveValue("");
+  await expect(other.locator("#capture-text")).toHaveValue(
+    "Text to keep in the other tab",
+  );
+  await expect(other.locator("#capture-text")).toBeEditable();
+  await other.close();
+}
+
 // Use a different browser profile so the receiving reader cannot see any
 // of the sender's cookies, grant, IndexedDB contents or cached assets.
 export async function submitArticle(browser, credentials, article, proof) {
@@ -99,6 +145,7 @@ export async function submitArticle(browser, credentials, article, proof) {
     await page.reload();
     await expect(panel).toBeVisible();
     await expect(panel).not.toHaveAttribute("open", "");
+    await checkCompetingTabs(sender, page);
     assert.equal(sent.length, 2);
     return JSON.parse(first.toString("utf8")).payload.Receipt.item;
   } finally {
