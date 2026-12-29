@@ -3,7 +3,8 @@
 Use the Rust toolchain in the root manifest and Node 22 or newer on Linux
 x86_64 with Clang available for the Wasm profiling runtime. The browser glue
 gates build the decoder with stable Rust and generate its JavaScript bindings
-with `wasm-bindgen`. Install the browser prerequisites from the repository
+with `wasm-bindgen`. On macOS, [verify a local Full Lint checkout](#verify-the-full-lint-revision)
+before the first gate. Install the browser prerequisites from the repository
 root.
 
 ```sh
@@ -31,21 +32,23 @@ gates or `./gates wasm-coverage` for Wasm coverage alone. To run inside
 headless Chrome, set `WASM_BINDGEN_USE_BROWSER=1` and point `CHROMEDRIVER` at the
 driver matching the installed browser.
 
-Both reusable Rust workflows and the local gate launcher use full-lint revision
-`86d4cbc73b139ffe6922c021d3c390236895f56b`. For a local checkout, set
-`FULL_LINT_DIR` to a clean checkout at this commit. Check the source before
-running the gates:
+## Verify the Full Lint revision
+
+Both reusable Rust workflows and the local gate launcher use the full-lint merge
+commit `ed75925c3387abc6c40507b1891683d244655c3f`.
+
+On macOS, the launcher's first download requires GNU `mv -T`. To use the
+system tools, set `FULL_LINT_DIR` to a local checkout before running the
+first gate. The override uses that checkout directly. Verify its revision,
+tree and clean working state.
 
 ```sh
+export FULL_LINT_DIR=/path/to/full-lint
 test "$(git -C "$FULL_LINT_DIR" rev-parse HEAD)" = \
-  86d4cbc73b139ffe6922c021d3c390236895f56b
+  ed75925c3387abc6c40507b1891683d244655c3f
 test "$(git -C "$FULL_LINT_DIR" rev-parse 'HEAD^{tree}')" = \
-  8a7e37aaedda2190d42255a1f30c2dc55d75544b
+  738af3c6f91fb646e4aed84e4ce8f4ad346b1067
 test -z "$(git -C "$FULL_LINT_DIR" status --porcelain)"
 ```
 
-The generated CI callers require that commit on the upstream forge.
-
-The original Openpaper code uses the proposed MIT license, pending owner
-confirmation before publication. Generated gate files come from full-lint
-under its MIT license.
+Openpaper and the generated gate files from full-lint use the MIT license.
