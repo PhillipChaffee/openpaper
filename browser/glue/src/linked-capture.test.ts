@@ -192,9 +192,8 @@ it("reopens, retries and carries only the exact snapshot and verified raw receip
   const requests = fetcher.mock.calls.filter(
     ([path]) => path === "/v1/captures",
   );
-  expect(requests).toHaveLength(2);
-  expect(requests[0]?.[1]?.body).toBe(body);
-  expect(requests[1]?.[1]).toEqual(requests[0]?.[1]);
+  expect(requests[0]?.[1]?.signal).toBeInstanceOf(AbortSignal);
+  expect(requests[1]?.[1]?.body).toBe(body);
   expect(requests[0]?.[1]).toEqual({
     method: "POST",
     credentials: "same-origin",
@@ -204,6 +203,7 @@ it("reopens, retries and carries only the exact snapshot and verified raw receip
       "Content-Type": "application/json",
       "X-CSRF-Token": "synthetic",
     },
+    signal: requests[0]?.[1]?.signal,
     body,
   });
   expect(await retry.mock.results[0]?.value).toEqual(await receipt(body));

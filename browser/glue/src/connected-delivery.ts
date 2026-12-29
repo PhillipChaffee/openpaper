@@ -19,6 +19,7 @@ export type ConnectedCaptureView = {
 };
 const unauthorized = 401;
 const accepted = 200;
+const linkedDeliveryTimeout = 15_000;
 
 /**
  * Compare every field of an independently selected session.
@@ -39,10 +40,12 @@ function sameIdentity(left: SessionIdentity, right: SessionIdentity) {
 /**
  * Read the CSRF grant only for the independently selected cookie identity.
  * @param identity - Current connected reader selection.
+ * @param signal - Optional enclosing linked delivery deadline.
  * @returns Live device's locally held anti-CSRF grant.
  */
-async function liveCsrf(identity: SessionIdentity) {
-  const live = await currentSession();
+async function liveCsrf(identity: SessionIdentity, signal?: AbortSignal) {
+  const live = await currentSession(signal);
+  signal?.throwIfAborted();
   if (live === undefined) throw Error("Could not verify the server session.");
   if (!live || !sameIdentity(live, identity))
     throw new SessionRejected(
@@ -57,15 +60,20 @@ async function liveCsrf(identity: SessionIdentity) {
 /**
  * Bind one same-origin delivery operation to the live cookie and selected view.
  * @param view - Independently selected reader state.
+ * @param signal - Cancellation covering the session lookup and complete response.
  * @returns A guarded transport using only the authenticated same-origin route.
  */
-export async function liveDelivery(view: ConnectedCaptureView) {
+export async function liveDelivery(
+  view: ConnectedCaptureView,
+  signal?: AbortSignal,
+) {
   view.check();
   if ("linkedOrigin" in view)
     throw Error("Connected delivery requires the signed-in reader.");
   const identity = { ...view.identity };
-  const csrf = await liveCsrf(identity);
+  const csrf = await liveCsrf(identity, signal);
   const guard = () => {
+    signal?.throwIfAborted();
     view.check();
     if (!sameIdentity(identity, view.identity) || csrfFor(identity) !== csrf)
       throw Error("Session changed.");
@@ -81,6 +89,7 @@ export async function liveDelivery(view: ConnectedCaptureView) {
         cache: "no-store",
         redirect: "error",
         headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+        ...(signal ? { signal } : {}),
         body,
       });
       guard();
@@ -88,7 +97,7 @@ export async function liveDelivery(view: ConnectedCaptureView) {
         throw new SessionRejected("The server rejected this session.");
       if (response.status !== accepted)
         throw Error("Article save failed (" + String(response.status) + ").");
-      const receipt = await readReceipt(response);
+      const receipt = await readReceipt(response, signal);
       guard();
       return receipt;
     },
@@ -106,6 +115,37 @@ export async function receiveLinkedCapture(
   view: ConnectedCaptureView,
   body: string,
 ) {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      const error = Error("Linked article save timed out.");
+      controller.abort(error);
+      reject(error);
+    }, linkedDeliveryTimeout);
+  });
+  try {
+    return await Promise.race([
+      submitLinked(view, body, controller.signal),
+      deadline,
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Keep the capture verifier alive for a single deadline-bounded service operation.
+ * @param view - Selected reader document and destination.
+ * @param body - Original canonical linked request.
+ * @param signal - Deadline covering every asynchronous service step.
+ * @returns Verified receipt before the deadline.
+ */
+async function submitLinked(
+  view: ConnectedCaptureView,
+  body: string,
+  signal: AbortSignal,
+) {
   view.check();
   const frozen = parseLinkedRequest(view.identity, body);
   const plan = new CapturePlan(
@@ -114,7 +154,7 @@ export async function receiveLinkedCapture(
   );
   try {
     inspect(plan, frozen, "BrowserSnapshot");
-    const transport = await liveDelivery(view);
+    const transport = await liveDelivery(view, signal);
     transport.guard();
     const receipt = await transport.deliver(body);
     receiptItem(plan, receipt);

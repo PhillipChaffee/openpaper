@@ -34,10 +34,11 @@ function call(path: string, options: RequestInit = {}) {
 
 /**
  * Resolve the active identity exclusively from its HttpOnly cookie.
+ * @param signal - Optional cancellation shared with the enclosing service operation.
  * @returns Authenticated session, signed-out state, or absent service.
  */
-export async function currentSession() {
-  const response = await call("session");
+export async function currentSession(signal?: AbortSignal) {
+  const response = await call("session", signal ? { signal } : undefined);
   if (response.status === unauthorized) return null;
   if (response.status === unconfigured) return undefined;
   if (!response.ok) throw Error("Could not verify the server session.");

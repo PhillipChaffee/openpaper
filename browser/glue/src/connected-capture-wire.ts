@@ -284,16 +284,23 @@ export function freeze(
 
 /** Read the exact bounded receipt bytes, refusing oversized streaming responses.
  * @param response - Successful same-origin capture response.
+ * @param signal - Optional enclosing operation deadline that also cancels streaming.
  * @returns Original bytes suitable for Wasm receipt validation.
  */
-export async function readReceipt(response: Response) {
+export async function readReceipt(response: Response, signal?: AbortSignal) {
+  signal?.throwIfAborted();
   const reader = response.body?.getReader();
   if (!reader) throw Error("Missing capture receipt.");
   const bytes = new Uint8Array(frameBytes);
   let length = 0;
+  const abort = () => {
+    void reader.cancel().catch(() => {});
+  };
+  signal?.addEventListener("abort", abort, { once: true });
   try {
     for (;;) {
       const chunk = await reader.read();
+      signal?.throwIfAborted();
       if (chunk.done) return bytes.slice(0, length);
       if (chunk.value.length > bytes.length - length) {
         await reader.cancel();
@@ -303,6 +310,7 @@ export async function readReceipt(response: Response) {
       length += chunk.value.length;
     }
   } finally {
+    signal?.removeEventListener("abort", abort);
     reader.releaseLock();
   }
 }
