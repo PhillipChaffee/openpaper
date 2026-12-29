@@ -8,6 +8,8 @@ import process from "node:process";
 import { URL, fileURLToPath } from "node:url";
 import { chromium } from "../../../browser/glue/node_modules/playwright/index.mjs";
 import { openToolbarPopup } from "./toolbar-popup.mjs";
+import { browserTimeout, withinBrowserTimeout } from "./browser-timeout.mjs";
+import { readStoredCaptures } from "./stored-state.mjs";
 
 const extension = fileURLToPath(
   new URL("../../../target/extension/chrome/", import.meta.url),
@@ -25,6 +27,7 @@ const url = `http://127.0.0.1:${server.address().port}/article`;
 let context;
 try {
   context = await chromium.launchPersistentContext(profile, {
+    timeout: browserTimeout,
     channel: "chromium",
     headless: true,
     executablePath: process.env.OPENPAPER_CHROMIUM,
@@ -34,6 +37,8 @@ try {
       "--disable-dev-shm-usage",
     ],
   });
+  context.setDefaultTimeout(browserTimeout);
+  context.setDefaultNavigationTimeout(browserTimeout);
   await context.route(/^https?:\/\//, (route) =>
     new URL(route.request().url()).origin === new URL(url).origin
       ? route.continue()
@@ -43,18 +48,27 @@ try {
     worker.url().startsWith("chrome-extension://");
   const worker =
     context.serviceWorkers().find(isExtension) ??
-    (await context.waitForEvent("serviceworker", { predicate: isExtension }));
-  const extensionId = await worker.evaluate(() => chrome.runtime.id);
-  const page = await context.newPage();
+    (await context.waitForEvent("serviceworker", {
+      predicate: isExtension,
+      timeout: browserTimeout,
+    }));
+  const extensionId = await withinBrowserTimeout(
+    worker.evaluate(() => chrome.runtime.id),
+    "extension service worker",
+  );
+  const page = await withinBrowserTimeout(context.newPage(), "article page");
   await page.goto(url + "?synthetic=omitted");
   await page.bringToFront();
-  const before = await worker.evaluate(async () => {
-    const [tab] = await chrome.tabs.query({
-      active: true,
-      currentWindow: true,
-    });
-    return { url: tab.url, grants: await chrome.permissions.getAll() };
-  });
+  const before = await withinBrowserTimeout(
+    worker.evaluate(async () => {
+      const [tab] = await chrome.tabs.query({
+        active: true,
+        currentWindow: true,
+      });
+      return { url: tab.url, grants: await chrome.permissions.getAll() };
+    }),
+    "permissions before default action",
+  );
   assert.equal(before.url, undefined);
   assert.deepEqual(before.grants.permissions.sort(), [
     "activeTab",
@@ -80,54 +94,49 @@ try {
         .querySelector("output")
         .textContent.startsWith("Saved in extension library "),
     );
-    const saved = await popup.evaluate(async () => {
-      const { openLibrary, replay } = await import("./client.js");
-      const { readRow } = await import("./storage.js");
-      const { db, library } = await openLibrary();
+    const saved = await popup.evaluate(readStoredCaptures);
+    assert.equal(saved.outbox.length, 1);
+    assert.equal(saved.published.length, 1);
+    const [{ capture, receipt, receiptBytes }] = saved.outbox;
+    const [
+      {
+        key,
+        manifest,
+        text: storedText,
+        receipt: publishedReceipt,
+        receiptBytes: publishedBytes,
+      },
+    ] = saved.published;
+    assert.deepEqual(publishedBytes, receiptBytes);
+    assert.deepEqual(publishedReceipt, receipt);
+    assert.deepEqual(key, ["library", saved.library, "capture/" + capture]);
+    assert.equal(receipt.capture, capture);
+    assert.deepEqual(receipt.destination, { Local: saved.library });
+    assert.equal(manifest.kind, "BrowserSnapshot");
+    assert.equal(manifest.observed_url, url);
+    assert.equal(manifest.capture, receipt.capture);
+    assert.deepEqual(manifest.destination, receipt.destination);
+    assert.equal(storedText, text);
+    const ui = await popup.evaluate(async () => {
       const [tab] = await chrome.tabs.query({
         active: true,
         currentWindow: true,
       });
-      const decode = (bytes) =>
-        JSON.parse(new TextDecoder().decode(bytes)).payload;
-      try {
-        const receipts = await replay(db);
-        const receipt = decode(receipts[0]).Receipt;
-        const scope = ["library", library];
-        const intake = await readRow(db, scope, "capture/" + receipt.capture);
-        const manifest = decode(intake.begin).Capture.Begin;
-        const blob = await readRow(db, scope, "blob/" + manifest.payload.blob);
-        return {
-          receiptCount: receipts.length,
-          activeUrl: tab.url,
-          receipt,
-          manifest,
-          text: await blob.text(),
-          history: Array.from(
-            document.querySelectorAll("#receipts li"),
-            (entry) => entry.textContent,
-          ),
-          grants: await chrome.permissions.getAll(),
-        };
-      } finally {
-        db.close();
-      }
+      return {
+        activeUrl: tab.url,
+        history: Array.from(
+          document.querySelectorAll("#receipts li"),
+          (entry) => entry.textContent,
+        ),
+        grants: await chrome.permissions.getAll(),
+      };
     });
-    assert.equal(saved.receiptCount, 1);
-    assert.equal(saved.activeUrl, url + "?synthetic=omitted");
-    assert.equal(saved.manifest.kind, "BrowserSnapshot");
-    assert.equal(saved.manifest.observed_url, url);
-    assert.equal(saved.manifest.capture, saved.receipt.capture);
-    assert.deepEqual(saved.manifest.destination, saved.receipt.destination);
-    assert.equal(saved.text, text);
-    assert.deepEqual(saved.history, [
-      `${saved.receipt.item} · ${saved.receipt.destination.Local}`,
+    assert.equal(ui.activeUrl, url + "?synthetic=omitted");
+    assert.deepEqual(ui.history, [
+      `${receipt.item} · ${receipt.destination.Local}`,
     ]);
-    assert.deepEqual(
-      saved.grants.permissions.sort(),
-      before.grants.permissions,
-    );
-    assert.deepEqual(saved.grants.origins ?? [], []);
+    assert.deepEqual(ui.grants.permissions.sort(), before.grants.permissions);
+    assert.deepEqual(ui.grants.origins ?? [], []);
   } finally {
     await popup.detach();
   }

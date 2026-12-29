@@ -1,16 +1,25 @@
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
+import { withinBrowserTimeout } from "./browser-timeout.mjs";
 
 // The default action creates a browser popup target outside Playwright's page list.
 export async function openToolbarPopup(context, page, extensionId) {
-  await page.bringToFront();
-  const browser = await context.browser().newBrowserCDPSession();
-  const pageSession = await context.newCDPSession(page);
-  const { targetInfo } = await pageSession.send("Target.getTargetInfo");
-  await pageSession.detach();
+  await withinBrowserTimeout(page.bringToFront(), "foreground article tab");
+  const browser = await withinBrowserTimeout(
+    context.browser().newBrowserCDPSession(),
+    "browser session",
+  );
+  const pageSession = await withinBrowserTimeout(
+    context.newCDPSession(page),
+    "article session",
+  );
+  const { targetInfo } = await sendBrowser(pageSession, "Target.getTargetInfo");
+  await withinBrowserTimeout(pageSession.detach(), "article session detach");
   const targets = async () =>
     (
-      await browser.send("Target.getTargets", { filter: [{ exclude: false }] })
+      await sendBrowser(browser, "Target.getTargets", {
+        filter: [{ exclude: false }],
+      })
     ).targetInfos.filter(
       (target) => target.browserContextId === targetInfo.browserContextId,
     );
@@ -31,7 +40,7 @@ export async function openToolbarPopup(context, page, extensionId) {
       false,
       "Default action must create the popup",
     );
-    await browser.send("Extensions.triggerAction", {
+    await sendBrowser(browser, "Extensions.triggerAction", {
       id: extensionId,
       targetId: tabs[0].targetId,
     });
@@ -42,15 +51,19 @@ export async function openToolbarPopup(context, page, extensionId) {
         ),
       "extension default-action popup",
     );
-    const { sessionId } = await browser.send("Target.attachToTarget", {
+    const { sessionId } = await sendBrowser(browser, "Target.attachToTarget", {
       targetId: popup.targetId,
       flatten: false,
     });
     return popupInteraction(browser, sessionId);
   } catch (error) {
-    await browser.detach();
+    await withinBrowserTimeout(browser.detach(), "browser session detach");
     throw error;
   }
+}
+
+function sendBrowser(browser, method, params) {
+  return withinBrowserTimeout(browser.send(method, params), method);
 }
 
 async function waitFor(check, description) {
@@ -161,9 +174,9 @@ function popupInteraction(browser, sessionId) {
     },
     async detach() {
       try {
-        await browser.send("Target.detachFromTarget", { sessionId });
+        await sendBrowser(browser, "Target.detachFromTarget", { sessionId });
       } finally {
-        await browser.detach();
+        await withinBrowserTimeout(browser.detach(), "browser session detach");
       }
     },
   };

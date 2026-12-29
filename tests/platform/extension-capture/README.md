@@ -3,7 +3,7 @@
 `browser.mjs` exercises packaged modules on a loopback page. `installed.mjs`
 loads the unmodified Chromium package in a temporary persistent profile using
 [Playwright's Chromium extension guidance](https://playwright.dev/docs/chrome-extensions).
-Build and run the installed test from the repository root:
+Build and run the installed test from the repository root.
 
 ```sh
 npm --prefix browser/glue run build:extension
