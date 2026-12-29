@@ -1,6 +1,8 @@
 //! Openpaper local and self-hosted HTTP service.
 pub mod api;
 pub mod auth;
+mod capture;
+pub use capture::receive_plaintext;
 pub mod feed;
 pub mod http;
 pub mod lease;

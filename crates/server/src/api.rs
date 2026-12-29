@@ -88,6 +88,7 @@ pub(crate) fn route(
         ("POST", "/v2/reseed/page") => crate::reseed::page(db, &p, &req.body, now),
         ("POST", "/v2/reseed/ack") => crate::reseed::ack(db, &p, &req.body, now),
         ("POST", "/v2/changes") => crate::feed::pull(db, &p, &req.body, now),
+        ("POST", "/v1/captures") => req.publish_capture(db, &p, now, incarnation),
         ("POST", "/v1/changes") => crate::protocol::pull(db, &p, &req.body, now),
         ("GET", "/v1/session") => {
             if !req.cookie {
@@ -176,7 +177,7 @@ fn resource(
     }
 }
 
-fn write_resource(
+pub(crate) fn write_resource(
     db: &Connection,
     req: &Request<'_>,
     p: &auth::Principal,
@@ -278,7 +279,7 @@ fn capabilities(db: &Connection, owner: &str) -> Result<Reply> {
         [owner],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
-    let value = json!({"version":"v1","server":server,"epoch":epoch,"library":library,"protocol":[1,1],"schema":[1,1],"features":["staged_blobs","ordered_mutations","paged_changes","resource_changes_v2","generation_mutations_v2",format!("resource_mutation_request_bytes={}",4*openpaper_core::wire::WireMessage::MAX_BYTES),format!("mutation_frame_bytes={}",openpaper_core::wire::WireMessage::MAX_BYTES),format!("blob_payload_bytes={}",uploads::MAX_BYTES),format!("blob_request_bytes={}",crate::http::MAX_BODY),format!("metadata_request_bytes={}",crate::http::METADATA_BYTES)],"max_bytes":openpaper_core::wire::WireMessage::MAX_BYTES,"retention_floor":0});
+    let value = json!({"version":"v1","server":server,"epoch":epoch,"library":library,"protocol":[1,1],"schema":[1,1],"features":["staged_blobs","ordered_mutations","paged_changes","resource_changes_v2","generation_mutations_v2","plaintext_capture_v1",format!("capture_request_bytes={}",crate::http::CAPTURE_BYTES),format!("resource_mutation_request_bytes={}",4*openpaper_core::wire::WireMessage::MAX_BYTES),format!("mutation_frame_bytes={}",openpaper_core::wire::WireMessage::MAX_BYTES),format!("blob_payload_bytes={}",uploads::MAX_BYTES),format!("blob_request_bytes={}",crate::http::MAX_BODY),format!("metadata_request_bytes={}",crate::http::METADATA_BYTES)],"max_bytes":openpaper_core::wire::WireMessage::MAX_BYTES,"retention_floor":0});
     let caps: openpaper_core::wire::CapabilitiesV1 =
         serde_json::from_value(value).map_err(|_| Failure(500))?;
     Ok(ok(json!(caps)))

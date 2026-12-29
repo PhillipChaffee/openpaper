@@ -10,6 +10,11 @@ CREATE TABLE IF NOT EXISTS objects (
  owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
  kind TEXT NOT NULL, id TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(owner,kind,id)
 );
+CREATE TABLE IF NOT EXISTS capture_receipts (
+ owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+ capture TEXT NOT NULL, epoch TEXT NOT NULL, digest TEXT NOT NULL, item TEXT NOT NULL,
+ PRIMARY KEY(owner,capture), UNIQUE(owner,item)
+);
 CREATE TABLE IF NOT EXISTS devices (
  owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
  id TEXT NOT NULL, PRIMARY KEY(owner,id)

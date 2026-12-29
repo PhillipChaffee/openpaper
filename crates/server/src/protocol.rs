@@ -295,6 +295,7 @@ fn check_generations(
 pub(crate) fn account_capacity(db: &Connection, owner: &str) -> Result<()> {
     let bytes:i64=db.query_row("SELECT
         (SELECT coalesce(sum(length(CAST(body AS BLOB))),0) FROM objects WHERE owner=?1) +
+        (SELECT coalesce(sum(length(capture)+length(epoch)+length(digest)+length(item)),0) FROM capture_receipts WHERE owner=?1) +
         (SELECT coalesce(sum(length(image)),0) FROM mutation_state WHERE owner=?1) +
         (SELECT coalesce(sum(length(CAST(record AS BLOB))),0) FROM mutation_changes WHERE owner=?1)",
         [owner], |r|r.get(0))?;

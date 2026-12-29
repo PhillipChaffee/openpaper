@@ -45,6 +45,8 @@ jobs:
       # The 95% coverage gate: vitest fails the run under the thresholds
       # configured in vitest.config.ts (all four axes).
       - run: npm test
+      - name: Verify server capture receipts with the tested browser Wasm
+        run: node ../../tests/contracts/capture-receipt.mjs --use-built-wasm
       # knip reports unused dependencies, unused exports, and dead files;
       # its entry/project config is knip.jsonc.
       - name: Dependency hygiene (knip v6.35.1)
