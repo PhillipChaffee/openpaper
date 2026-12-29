@@ -285,7 +285,9 @@ async function checkArticleDirection({ articles, expect, page }) {
       const start = text.data.indexOf(paragraph);
       range.setStart(text, start);
       range.setEnd(text, start + paragraph.length);
-      const rect = range.getBoundingClientRect();
+      // WebKit can include a zero-width rectangle on the preceding blank line.
+      const glyphRects = [...range.getClientRects()].filter((rect) => rect.width > 0);
+      if (!glyphRects.length) throw Error("Expected visible paragraph glyphs");
       const numberStart = start + paragraph.length - 3;
       const characterLeft = (index) => {
         range.setStart(text, index);
@@ -293,8 +295,8 @@ async function checkArticleDirection({ articles, expect, page }) {
         return range.getBoundingClientRect().left;
       };
       return {
-        left: rect.left - outer.left,
-        right: outer.right - rect.right,
+        left: Math.min(...glyphRects.map((rect) => rect.left)) - outer.left,
+        right: outer.right - Math.max(...glyphRects.map((rect) => rect.right)),
         numbersLtr: characterLeft(numberStart) < characterLeft(numberStart + 2),
       };
     });
