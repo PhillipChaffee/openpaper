@@ -16,4 +16,16 @@ extension service worker and popup URL, and a synthetic manually entered
 address. It checks the local receipt and library records before and after
 reopening the same profile, and checks the browser's granted permissions.
 The profile is removed at the end of the test. Opening the popup by its URL
-does not exercise a toolbar click or the temporary `activeTab` grant.
+does not exercise the temporary `activeTab` grant.
+
+`toolbar.mjs` uses the pinned Chromium browser's
+[default-action command](https://chromedevtools.github.io/devtools-protocol/tot/Extensions/#method-triggerAction)
+to open the actual toolbar popup on a synthetic loopback tab. The test checks
+that the browser withholds the active tab's address before the action, clicks
+the visible capture button through browser mouse input, and checks the stored
+visible text, receipt, and granted permissions. This requires the full pinned
+Chromium executable with the default-action command available.
+
+```sh
+node tests/platform/extension-capture/toolbar.mjs
+```
