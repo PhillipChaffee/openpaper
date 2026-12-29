@@ -4,6 +4,7 @@
 // CHROMIUM_PATH=/path/to/chromium node tests/platform/web-offline/reader-service.mjs
 // Add --capture to publish twice from a separate device and check replay.
 // Add --form to lose the first reply and retry in the signed-in reader.
+// Add --extension to repeat with two installed extension toolbar actions.
 import { deliverSnapshot } from "./capture-delivery.mjs";
 import { loseFirstReply, submitArticle } from "./form-delivery.mjs";
 import assert from "node:assert/strict";
@@ -23,7 +24,9 @@ import {
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const bundle = join(root, "target/offline-reader");
 const loopback = "127.0.0.1";
-const loss = process.argv.includes("--form") ? loseFirstReply() : null;
+const extension = process.argv.includes("--extension");
+const loss =
+  extension || process.argv.includes("--form") ? loseFirstReply() : null;
 const directory = await mkdtemp(join(tmpdir(), "openpaper-reader-service-"));
 const types = {
   ".html": "text/html",
@@ -197,7 +200,18 @@ try {
   };
   const capture = process.argv.includes("--capture");
   let id;
-  if (loss) {
+  if (extension) {
+    const { sendFromToolbar } = await import("./linked-delivery.mjs");
+    const result = await sendFromToolbar(credentials, source, {
+      directory,
+      device,
+      origin,
+      owner,
+      loss,
+    });
+    id = result.id;
+    source.url = result.url;
+  } else if (loss) {
     id = await submitArticle(context.browser(), credentials, source, {
       origin,
       device,
@@ -308,7 +322,11 @@ try {
   await expect(download).toBeEnabled();
   if (capture)
     console.log("Two device sessions, two sends, one saved article.");
-  if (loss)
+  if (extension)
+    console.log(
+      "Installed toolbar recovered a lost reply in another tab. One article reached the second device.",
+    );
+  else if (loss)
     console.log(
       "Reader form recovered a lost reply after reload. One article reached the second device.",
     );

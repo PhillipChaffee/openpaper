@@ -16,8 +16,7 @@
 }
 body {
   margin: 0;
-  width: 23rem;
-  max-width: 100vw;
+  width: 21rem;
   padding: 1rem 1.125rem 1.125rem;
   overflow-wrap: anywhere;
 }

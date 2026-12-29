@@ -8,6 +8,10 @@
   <section id="reader-actions" hidden aria-labelledby="reader-heading">
     <h2 id="reader-heading">Web reader</h2>
     <p id="reader-target"></p>
+    <p>
+      Sending shares the page title, visible text and URL with the linked
+      reader. URL queries and fragments are omitted.
+    </p>
     <button id="reader-send" hidden disabled>Send page text to reader</button>
     <p id="reader-message" role="status"></p>
     <div class="options">
@@ -40,7 +44,10 @@
     >Desktop library ID (leave blank for extension storage)
     <input id="desktop" type="text"
   /></label>
-  <p>Captures the top frame only. URL queries and fragments are omitted.</p>
+  <p>
+    Captures the top frame only. Entering a desktop library ID sends the capture
+    and any attachment to the desktop app.
+  </p>
   <button id="retry" hidden>Retry</button>
   <output aria-live="polite"></output>
   <details>
