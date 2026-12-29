@@ -1,0 +1,5 @@
+body { margin: 1rem auto; padding: 0 1rem; max-width: 72ch; }
+article { font-size: 1rem; line-height: 1.6; overflow-wrap: anywhere; }
+article.large { font-size: 2rem; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+#captured-text { white-space: pre-wrap; max-height: 50vh; overflow-y: auto; overflow-anchor: none; }

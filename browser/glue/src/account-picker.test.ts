@@ -1,0 +1,240 @@
+import "fake-indexeddb/auto";
+import { expect, it, vi } from "vitest";
+import { openStore, commitRows } from "./storage";
+import { mountAccountPicker } from "./account-picker";
+
+import { applyPage, initializeStore } from "./web";
+import { readFixture } from "../../../tests/contracts/read-fixture.mjs";
+import { browserStoreBinary } from "../../../tests/platform/web-offline/wasm.mjs";
+await initializeStore({ module_or_path: browserStoreBinary() });
+const u = "11111111-1111-4111-8111-111111111111";
+const library = "library:" + u;
+const remote = { server: "server:" + u, account: "account:" + u, library };
+const operation = "operation:test";
+const replica = {
+  remote,
+  epoch: "incarnation:" + u,
+  device: "device:" + u,
+  incarnation: "incarnation:" + u,
+  last_sequence: 0,
+};
+const binding = JSON.stringify({ local: library, ...replica });
+const empty = "library:22222222-2222-4222-8222-222222222222";
+/**
+ * Seed stored bindings and one queued edit for the selector.
+ * @param db - Browser fixture database.
+ */
+async function seed(db: IDBDatabase) {
+  await commitRows(db, ["library", library], {
+    expected: 0,
+    rows: [
+      ["binding", binding],
+      ["outbox/" + operation, { destination: remote }],
+    ],
+  });
+
+  await commitRows(db, ["library", empty], {
+    expected: 0,
+    rows: [["binding", JSON.stringify({ local: empty, ...replica })]],
+  });
+  await commitRows(db, ["library", "unbound"], {
+    expected: 0,
+    rows: [["binding", "null"]],
+  });
+  await commitRows(
+    db,
+    ["library", "library:33333333-3333-4333-8333-333333333333"],
+    { expected: 0, rows: [["binding", "{"]] },
+  );
+  await commitRows(
+    db,
+    ["library", "library:44444444-4444-4444-8444-444444444444"],
+    {
+      expected: 0,
+      rows: [
+        [
+          "binding",
+          JSON.stringify({
+            local: "library:44444444-4444-4444-8444-444444444444",
+            remote: { account: "a" },
+          }),
+        ],
+      ],
+    },
+  );
+  await commitRows(db, ["library", "missing"], { expected: 0, rows: [] });
+}
+
+/**
+ * Supply a minimal model of the packaged controls for deterministic race tests.
+ * @returns Isolated controls and their observed options.
+ */
+function makeControls() {
+  const added = new Map<string, string>();
+  const picker = {
+    value: "",
+    disabled: true,
+    onchange: async () => {},
+    add(option: { text: string; value: string }) {
+      added.set(option.value, option.text);
+    },
+  };
+  const status = { value: "" };
+  const create = {
+    disabled: true,
+    onclick: null as null | (() => Promise<void>),
+  };
+  const items = { textContent: "" };
+  return { picker, added, status, items, create };
+}
+
+/**
+ * Seed a real confirmed item to exercise visible projection reads.
+ * @param db - Fixture DB.
+ */
+async function publish(db: IDBDatabase) {
+  const lines = new TextDecoder()
+    .decode(readFixture("../fixtures/wire/valid.ndjson"))
+    .trim()
+    .split("\n");
+  const first = lines.find((line) => line.includes('"Changes"'));
+  if (!first) throw Error("Missing page");
+  // Fixture IDs share one canonical UUID across these separate kinds.
+  const localPage = first.replaceAll("550e8400-e29b-41d4-a716-446655440000", u);
+  await applyPage(db, {
+    binding: { local: library, ...replica },
+    expectedCursor: null,
+    frame: new TextEncoder().encode(localPage),
+  });
+}
+
+/**
+ * Complete an in-flight edit after the user clears the selection.
+ * @param controls - Simulated reader controls.
+ */
+async function switchDuringCommit(
+  controls: Pick<
+    ReturnType<typeof makeControls>,
+    "create" | "picker" | "status"
+  >,
+) {
+  const { create, picker, status } = controls;
+  const inFlight = create.onclick?.();
+  const superseded = picker.onchange();
+  picker.value = "";
+  await picker.onchange();
+  await superseded;
+  await inFlight;
+  expect(status.value).toBe("");
+}
+
+it("shows the pending edit only for the account selected in the reader", async () => {
+  const db = await openStore("picker", () => {});
+  const { picker, added, status, items, create } = makeControls();
+  vi.stubGlobal(
+    "Option",
+    class {
+      constructor(
+        public text: string,
+        public value: string,
+      ) {}
+    },
+  );
+  try {
+    await seed(db);
+    await publish(db);
+    await mountAccountPicker(db, {
+      picker: picker as unknown as HTMLSelectElement,
+      status: status as HTMLOutputElement,
+      items: items as HTMLElement,
+      create: create as unknown as HTMLButtonElement,
+    });
+    expect(picker.disabled).toBe(false);
+    expect([...added.keys()].sort()).toEqual([empty, library].sort());
+    expect(added.get(library)).toContain(remote.account);
+    picker.value = library;
+    await picker.onchange();
+    expect(status.value).toContain(operation);
+    expect(items.textContent).toBe("item:" + u);
+    await commitRows(db, ["library", library], { expected: 1, rows: [] });
+    await create.onclick?.();
+    expect(status.value).toContain("Selected replica changed");
+    await picker.onchange();
+    await switchDuringCommit({ create, picker, status });
+    picker.value = empty;
+    await picker.onchange();
+    expect(status.value).toContain("No pending edits");
+    await create.onclick?.();
+    expect(status.value).toContain("Pending edit");
+    await commitRows(db, ["library", library], {
+      expected: 3,
+      rows: [["binding", "null"]],
+    });
+    picker.value = library;
+    await picker.onchange();
+    expect(status.value).toContain("selected destination");
+    const staleError = picker.onchange();
+    picker.value = empty;
+    await picker.onchange();
+    await staleError;
+    expect(status.value).toContain("Pending edit");
+    picker.value = "";
+    await picker.onchange();
+    expect(status.value).toBe("");
+  } finally {
+    vi.unstubAllGlobals();
+    db.close();
+  }
+});
+
+it("scopes authenticated choices to the server, account and library and fences previous devices", async () => {
+  const db = await openStore("picker-scope", () => {});
+  const view = makeControls();
+  vi.stubGlobal(
+    "Option",
+    class {
+      constructor(
+        public text: string,
+        public value: string,
+      ) {}
+    },
+  );
+  try {
+    await seed(db);
+    const another = "33333333-3333-4333-8333-333333333333";
+    for (const [index, kind] of (
+      ["server", "account", "library"] as const
+    ).entries()) {
+      const local = "library:" + another.replace(/.$/, String(index));
+      const other = {
+        ...replica,
+        local,
+        remote: { ...remote, [kind]: kind + ":" + another },
+      };
+      await commitRows(db, ["library", local], {
+        expected: 0,
+        rows: [["binding", JSON.stringify(other)]],
+      });
+    }
+    await mountAccountPicker(
+      db,
+      {
+        picker: view.picker as unknown as HTMLSelectElement,
+        status: view.status as HTMLOutputElement,
+        items: view.items as HTMLElement,
+        create: view.create as unknown as HTMLButtonElement,
+      },
+      { local: empty, destination: remote },
+    );
+    expect([...view.added.keys()].sort()).toEqual([empty, library].sort());
+    expect(view.picker.value).toBe(empty);
+    expect(view.create.disabled).toBe(false);
+    view.picker.value = library;
+    await view.picker.onchange();
+    expect(view.create.disabled).toBe(true);
+    expect(view.status.value).toContain(operation);
+  } finally {
+    vi.unstubAllGlobals();
+    db.close();
+  }
+});

@@ -1,0 +1,180 @@
+import "fake-indexeddb/auto";
+import { expect, it, vi } from "vitest";
+import { mountSession } from "./session-ui";
+import { initializeStore } from "./web";
+import { openStore } from "./storage";
+import { cacheKey, sessionKey } from "./session";
+import { browserStoreBinary } from "../../../tests/platform/web-offline/wasm.mjs";
+await initializeStore({ module_or_path: browserStoreBinary() });
+const { mount } = vi.hoisted(() => ({ mount: vi.fn() }));
+vi.mock("./account-picker", () => ({ mountAccountPicker: mount }));
+const u = "11111111-1111-4111-8111-111111111111";
+const signedOut = "Signed out.";
+const identity = {
+  server: "server:" + u,
+  account: "account:" + u,
+  library: "library:" + u,
+  epoch: "incarnation:" + u,
+  device: "device:" + u,
+};
+
+/** Construct controls from the packaged reader form for interaction and timing tests.
+ * @returns Mock form and observable account controls.
+ */
+function controls() {
+  const node = (localName: string) => ({
+    localName,
+    value: "",
+    hidden: false,
+    disabled: false,
+  });
+  const input = node("input"),
+    secret = node("input"),
+    submit = node("button");
+  const form = {
+    ...node("form"),
+    onsubmit: (e: { preventDefault: () => void }) => {
+      e.preventDefault();
+      return Promise.resolve();
+    },
+    querySelector: (s: string) =>
+      new Map([
+        ['[name="username"]', input],
+        ['[name="password"]', secret],
+        ["button", submit],
+      ]).get(s),
+  };
+  const logout = { ...node("button"), onclick: async () => {} };
+  const status = node("output"),
+    view = { ...node("section"), replaceChildren: vi.fn() };
+  const fragment = { querySelector: (s: string) => node(s) };
+  const template = {
+    localName: "template",
+    content: { cloneNode: () => fragment },
+  };
+  const map = new Map<string, unknown>([
+    ["#session-login", form],
+    ["#session-logout", logout],
+    ["#session-status", status],
+    ["#session-library", view],
+    ["#library-controls", template],
+  ]);
+  const events = new EventTarget();
+  const memory = new Map<string, string>();
+  vi.stubGlobal("document", { querySelector: (s: string) => map.get(s) });
+  vi.stubGlobal("window", events);
+  vi.stubGlobal("localStorage", {
+    getItem: (k: string) => memory.get(k) ?? null,
+    setItem: (k: string, v: string) => memory.set(k, v),
+    removeItem: (k: string) => memory.delete(k),
+  });
+  const grant = (device: string) =>
+    memory.set(sessionKey, JSON.stringify({ csrf: "synthetic", device }));
+  const change = (key: string) =>
+    events.dispatchEvent(Object.assign(new Event("storage"), { key }));
+  return { form, submit, logout, secret, status, map, change, memory, grant };
+}
+it("signs in and out, hides old account contents, and handles rejected credentials and CSRF", async () => {
+  const ui = controls();
+  const f = vi.fn<typeof fetch>();
+  vi.stubGlobal("fetch", f);
+  const db = await openStore("session-ui", () => {});
+  const send = () => ui.form.onsubmit({ preventDefault: () => {} });
+  try {
+    f.mockResolvedValueOnce(new Response(null, { status: 401 }));
+    await mountSession(db);
+    expect(ui.status.value).toBe(signedOut);
+    f.mockResolvedValueOnce(new Response(null, { status: 401 }));
+    ui.secret.value = "synthetic";
+    await send();
+    expect(ui.secret.value).toBe("");
+    expect(ui.submit.disabled).toBe(false);
+    f.mockResolvedValueOnce(
+      Response.json({ device: identity.device, csrf: "local" }),
+    ).mockResolvedValueOnce(Response.json(identity));
+    await send();
+    expect(ui.form.hidden).toBe(true);
+    expect(ui.logout.hidden).toBe(false);
+    expect(mount).toHaveBeenCalledWith(
+      db,
+      expect.anything(),
+      expect.objectContaining({
+        destination: {
+          server: identity.server,
+          account: identity.account,
+          library: identity.library,
+        },
+      }),
+    );
+    f.mockResolvedValueOnce(
+      new Response(null, { status: 403 }),
+    ).mockResolvedValueOnce(Response.json(identity));
+    await ui.logout.onclick();
+    expect(ui.status.value).toContain("Sign-out failed");
+    f.mockResolvedValueOnce(Response.json({})).mockResolvedValueOnce(
+      new Response(null, { status: 401 }),
+    );
+    await ui.logout.onclick();
+    expect(ui.status.value).toBe(signedOut);
+    await ui.logout.onclick();
+    expect(ui.logout.hidden).toBe(true);
+  } finally {
+    db.close();
+  }
+});
+it("reacts to another tab, preserves the verified offline selection and suppresses stale replies", async () => {
+  const ui = controls();
+  const db = await openStore("session-tabs", () => {});
+  const f = vi.fn<typeof fetch>();
+  vi.stubGlobal("fetch", f);
+  try {
+    f.mockResolvedValueOnce(new Response(null, { status: 404 }));
+    await mountSession(db);
+    expect(ui.status.value).toContain("unconfigured");
+    ui.memory.set(cacheKey, JSON.stringify(identity));
+    ui.grant("other");
+    f.mockRejectedValueOnce(new TypeError("Offline"));
+    ui.change(sessionKey);
+    await vi.waitFor(() => {
+      expect(ui.status.value).toBe("Service unavailable.");
+    });
+    ui.grant(identity.device);
+    f.mockRejectedValueOnce(new TypeError("Offline"));
+    ui.change(sessionKey);
+    await vi.waitFor(() => {
+      expect(ui.status.value).toContain("Offline saved account");
+    });
+    expect(ui.logout.disabled).toBe(true);
+    let answer: (r: Response) => void = () => {};
+    f.mockImplementationOnce(
+      () =>
+        new Promise((r) => {
+          answer = r;
+        }),
+    );
+    ui.change(sessionKey);
+    f.mockResolvedValueOnce(new Response(null, { status: 401 }));
+    ui.change(sessionKey);
+    await vi.waitFor(() => {
+      expect(ui.status.value).toBe(signedOut);
+    });
+    answer(Response.json(identity));
+    await new Promise<void>((r) => setTimeout(r, 0));
+    expect(ui.status.value).toBe(signedOut);
+    f.mockRejectedValueOnce(new TypeError("Offline"));
+    ui.change(sessionKey);
+    await vi.waitFor(() => {
+      expect(ui.status.value).toBe("Service unavailable.");
+    });
+    f.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    ui.change(sessionKey);
+    await vi.waitFor(() => {
+      expect(ui.status.value).toContain("verify");
+    });
+    ui.change("other");
+    ui.map.delete("#session-library");
+    await expect(mountSession(db)).rejects.toThrow("Missing session control");
+  } finally {
+    db.close();
+  }
+});
