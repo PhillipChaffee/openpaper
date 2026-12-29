@@ -82,6 +82,10 @@ jobs:
         run: |
           npm run build:extension
           node ../../tests/platform/extension-capture/browser.mjs
+      - name: Check installed extension restart and toolbar saves in Chromium
+        run: |
+          node ../../tests/platform/extension-capture/installed.mjs
+          node ../../tests/platform/extension-capture/toolbar.mjs
       # vitest writes coverage/lcov.info (reportOnFailure keeps it on a red
       # build). Free for public repositories, no account and no secret: the
       # action takes the built-in GITHUB_TOKEN. lcov is Coveralls' native
