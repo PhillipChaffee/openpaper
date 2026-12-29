@@ -31,6 +31,29 @@ gates or `./gates wasm-coverage` for Wasm coverage alone. To run inside
 headless Chrome, set `WASM_BINDGEN_USE_BROWSER=1` and point `CHROMEDRIVER` at the
 driver matching the installed browser.
 
+## Test the packaged browser paths
+
+After installing the browser prerequisites, set `CHROMIUM_PATH` to the
+Chromium executable. The browser workflow uses the revision installed by
+the locked Playwright package. Run these commands at the repository root.
+
+```sh
+npm ci --prefix tests/platform/reader-proof --ignore-scripts
+npm --prefix tests/platform/reader-proof run anchors
+npm --prefix browser/glue run test:web-offline
+cargo build --locked -p openpaper-server
+node tests/platform/web-offline/reader-service.mjs
+node tests/platform/web-offline/reader-service.mjs --capture
+OPENPAPER_CHROMIUM="$CHROMIUM_PATH" npm --prefix browser/glue run test:extension-capture
+```
+
+The quote tests compare a selection against its original article after
+changes to the page. The reader tests use temporary profiles and a local
+service with synthetic data. The `--capture` case sends one snapshot twice
+from a separate session and checks for one article after an offline reload.
+The extension test checks both packages and runs their shared capture code
+in Chromium on a local test page.
+
 ## Verify the Full Lint revision
 
 Both reusable Rust workflows and the local gate launcher use the full-lint merge
