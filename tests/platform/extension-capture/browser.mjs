@@ -2,14 +2,42 @@
 import { verifyPopup } from "./popup.mjs";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
-import { URL } from "node:url";
+import { URL, fileURLToPath } from "node:url";
 import { chromium } from "../../../browser/glue/node_modules/playwright/index.mjs";
 const app = new URL("../../../target/extension/chrome/", import.meta.url);
-for (const engine of ["chrome", "firefox"]) {
+const engines = ["chrome", "firefox"];
+const packageRoot = (engine) => new URL("../" + engine + "/", app);
+const inventory = async (engine) => (await readdir(packageRoot(engine), { recursive: true })).sort();
+const before = await Promise.all(engines.map(inventory));
+const sibling = await mkdtemp(fileURLToPath(new URL("../preserve-", app)));
+try {
+  const marker = join(sibling, "unrelated-output.txt");
+  await writeFile(marker, "keep");
+  for (const engine of engines) {
+    const output = packageRoot(engine);
+    await writeFile(new URL("obsolete.js", output), "retired module");
+    await mkdir(new URL("retired-assets/", output));
+    await writeFile(new URL("retired-assets/obsolete.txt", output), "retired asset");
+  }
+  execFileSync(process.execPath, [fileURLToPath(new URL("../../../browser/glue/build-extension.mjs", import.meta.url))], { stdio: "inherit" });
+  assert.deepEqual(await Promise.all(engines.map(inventory)), before);
+  assert.equal(await readFile(marker, "utf8"), "keep");
+} finally {
+  await rm(sibling, { recursive: true, force: true });
+}
+// Every runtime file is identical in the two packages; only manifests vary by engine.
+assert.deepEqual(before[0], before[1]);
+for (const name of before[0].filter((file) => file !== "manifest.json")) {
+  const chrome = new URL(name, packageRoot("chrome"));
+  if ((await stat(chrome)).isFile())
+    assert.deepEqual(await readFile(chrome), await readFile(new URL(name, packageRoot("firefox"))), name);
+}
+for (const engine of engines) {
   const url = new URL("../" + engine + "/manifest.json", app);
   const manifest = JSON.parse(await readFile(url, "utf8"));
   assert.deepEqual(manifest.permissions, ["activeTab", "scripting"]);
