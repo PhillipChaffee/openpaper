@@ -298,3 +298,24 @@ it("bounds the entire serialized HTTP envelope independently of source validatio
     }),
   ).toThrow("request limit");
 });
+
+it("rejects malformed linked origins and absent or credential-bearing sources", async () => {
+  const linked = { ...view, linkedOrigin: "https://reader.example" };
+  const article = { ...form, url: "https://source.example" };
+  for (const linkedOrigin of [
+    "https://reader.example/",
+    "ftp://reader.example",
+    "https://user@reader.example",
+    "invalid",
+  ])
+    await expect(
+      stageConnectedCapture(db, { ...linked, linkedOrigin }, article),
+    ).rejects.toBeDefined();
+  await expect(stageConnectedCapture(db, linked, form)).rejects.toBeDefined();
+  await expect(
+    stageConnectedCapture(db, linked, {
+      ...article,
+      url: "https://user:pass@source.example",
+    }),
+  ).rejects.toBeDefined();
+});
