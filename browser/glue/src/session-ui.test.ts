@@ -23,16 +23,18 @@ const destination = {
   library: identity.library,
 };
 
+/** Create one observable synthetic field for the reader session.
+ * @param localName - Expected HTML element name.
+ * @returns Small mutable field with browser-like defaults.
+ */
+function node(localName: string) {
+  return { localName, value: "", hidden: false, disabled: false };
+}
+
 /** Construct controls from the packaged reader form for interaction and timing tests.
  * @returns Mock form and observable account controls.
  */
 function controls() {
-  const node = (localName: string) => ({
-    localName,
-    value: "",
-    hidden: false,
-    disabled: false,
-  });
   const input = node("input"),
     secret = node("input"),
     submit = node("button");
@@ -51,7 +53,11 @@ function controls() {
   };
   const logout = { ...node("button"), onclick: async () => {} };
   const status = node("output"),
-    view = { ...node("section"), replaceChildren: vi.fn() };
+    view = {
+      ...node("section"),
+      replaceChildren: vi.fn(),
+      querySelector: () => null,
+    };
   const fragment = {
     querySelector: (s: string) =>
       node(

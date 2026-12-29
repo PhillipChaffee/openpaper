@@ -6,8 +6,12 @@ import {
   valid_replica,
 } from "./account-actions";
 import { showArticles } from "./articles";
-import { downloadArticles } from "./article-download";
-import { csrfFor, SessionRejected, type SessionIdentity } from "./session";
+import { downloadAction } from "./download-action";
+import {
+  mountAutomaticDownloads,
+  stopAutomaticDownloads,
+} from "./automatic-downloads";
+import { csrfFor, type SessionIdentity } from "./session";
 import { confirmedScope, type Binding } from "./confirmed";
 import { readRow } from "./storage";
 import { mountCaptureForm } from "./capture-form";
@@ -21,6 +25,7 @@ export type Controls = {
   create: HTMLButtonElement;
   download: HTMLButtonElement;
   downloadStatus: HTMLOutputElement;
+  automatic?: HTMLInputElement | null;
   capture?: HTMLDetailsElement | null;
   receiver?: HTMLElement | null;
 };
@@ -133,17 +138,6 @@ async function discover(
 }
 
 /**
- * Describe a failed feed without interpreting untrusted server output.
- * @param error - Transport, verification or session exception.
- * @returns Human-readable reason for a stopped download.
- */
-function downloadReason(error: unknown) {
-  if (error instanceof TypeError) return "Could not contact the server.";
-  if (error instanceof Error && error.message) return error.message;
-  return "The feed or saved checkpoint could not be verified or is unsupported.";
-}
-
-/**
  * Connect an explicit download to the independently selected device and visible view.
  * @param db - Authoritative reader database.
  * @param controls - Download button and status display.
@@ -165,8 +159,8 @@ function enableDownload(
     recheck: () => Promise<void>;
   },
 ) {
-  const { download, downloadStatus } = controls;
-  const { identity, binding, current, reader, recheck } = selection;
+  const { download } = controls;
+  const { identity, current, recheck } = selection;
   const csrf = csrfFor(identity);
   if (!csrf) return;
   const active = () =>
@@ -175,36 +169,14 @@ function enableDownload(
   if (controls.capture) void mountCaptureForm(db, controls.capture, view);
   if (controls.receiver) mountReceiver(controls.receiver, view);
   download.disabled = false;
-  download.onclick = async () => {
-    download.disabled = true;
-    downloadStatus.value = "Downloading articles…";
-    const check = () => {
-      if (!active()) throw Error("Library selection changed.");
-    };
-    try {
-      check();
-      const complete = await downloadArticles(db, { binding, identity, check });
-      check();
-      downloadStatus.value = complete
-        ? "Available articles downloaded."
-        : "Download paused at its page limit. Download again to continue.";
-    } catch (error) {
-      if (error instanceof SessionRejected && active()) {
-        await recheck();
-        return;
-      }
-      if (current()) {
-        downloadStatus.value = `Download stopped. Saved articles are retained. ${downloadReason(error)}`;
-      }
-    } finally {
-      if (current() && download.isConnected) {
-        await (
-          await reader
-        )();
-        if (current()) download.disabled = false;
-      }
-    }
-  };
+  const run = downloadAction(db, controls, { ...selection, active });
+  download.onclick = () => run();
+  if (controls.automatic)
+    mountAutomaticDownloads(controls.automatic, {
+      identity,
+      current: active,
+      run,
+    });
 }
 
 /**
@@ -245,6 +217,7 @@ function resetActions(controls: Controls) {
   const { create, download, downloadStatus, status, items } = controls;
   if (controls.capture) controls.capture.hidden = true;
   if (controls.receiver) retireReceiver(controls.receiver);
+  if (controls.automatic) stopAutomaticDownloads(controls.automatic);
   status.value = "";
   items.textContent = "";
   create.disabled = download.disabled = true;

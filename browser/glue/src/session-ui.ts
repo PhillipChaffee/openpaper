@@ -1,4 +1,5 @@
 import { mountAccountPicker } from "./account-picker";
+import { stopAutomaticDownloads } from "./automatic-downloads";
 import {
   cacheKey,
   csrfFor,
@@ -61,6 +62,47 @@ async function readIdentity() {
   }
 }
 
+/** Retire the current selection before removing it during a session transition.
+ * @param view - Region containing the account and its saved articles.
+ */
+function clearLibrary(view: HTMLElement) {
+  const control = view.querySelector<HTMLInputElement>("#automatic-downloads");
+  if (control) stopAutomaticDownloads(control);
+  view.replaceChildren();
+}
+
+/** Read the controls while they still belong to the template fragment.
+ * @param fragment - Fresh library DOM before insertion into the reader.
+ * @returns The visible account, article and transport controls.
+ */
+function libraryControls(fragment: DocumentFragment) {
+  const picker = element(fragment, "select", "select");
+  const status = element(fragment, "#replica-status", "output");
+  const download = element(fragment, "#download-articles", "button");
+  const downloadStatus = element(fragment, "#download-status", "output");
+  const articles = element(fragment, "section", "section");
+  const items = element(fragment, "pre", "pre");
+  const create = element(fragment, "#replica-create", "button");
+  const capture =
+    fragment.querySelector<HTMLDetailsElement>("#article-capture");
+  const receiver = fragment.querySelector<HTMLElement>("#extension-receiver");
+  const automatic = fragment.querySelector<HTMLInputElement>(
+    "#automatic-downloads",
+  );
+  return {
+    picker,
+    status,
+    items,
+    articles,
+    create,
+    download,
+    downloadStatus,
+    capture,
+    receiver,
+    automatic,
+  };
+}
+
 /**
  * Mount fresh controls so callbacks from an old session cannot render into a new one.
  * @param db - Browser database.
@@ -85,16 +127,8 @@ async function showLibrary(
     "#library-controls",
     "template",
   ).content.cloneNode(true) as DocumentFragment;
-  const picker = element(fragment, "select", "select");
-  const status = element(fragment, "#replica-status", "output");
-  const download = element(fragment, "#download-articles", "button");
-  const downloadStatus = element(fragment, "#download-status", "output");
-  const articles = element(fragment, "section", "section");
-  const items = element(fragment, "pre", "pre");
-  const create = element(fragment, "#replica-create", "button");
-  const capture =
-    fragment.querySelector<HTMLDetailsElement>("#article-capture");
-  const receiver = fragment.querySelector<HTMLElement>("#extension-receiver");
+  const controls = libraryControls(fragment);
+  const { status } = controls;
   view.replaceChildren(fragment);
   try {
     const active = identity
@@ -110,21 +144,7 @@ async function showLibrary(
           },
         }
       : undefined;
-    await mountAccountPicker(
-      db,
-      {
-        picker,
-        status,
-        items,
-        articles,
-        create,
-        download,
-        downloadStatus,
-        capture,
-        receiver,
-      },
-      active,
-    );
+    await mountAccountPicker(db, controls, active);
   } catch (error) {
     status.value = String(error);
   }
@@ -210,14 +230,14 @@ async function reconcileSession(
   const { current, setActive } = session;
   const { form, logout, status, view } = controls;
   const grant = localStorage.getItem(sessionKey);
-  view.replaceChildren();
+  clearLibrary(view);
   logout.hidden = true;
   let resolved;
   try {
     resolved = await readIdentity();
   } catch (error) {
     if (current()) {
-      view.replaceChildren();
+      clearLibrary(view);
       status.value = String(error);
     }
     return;
@@ -236,7 +256,7 @@ async function reconcileSession(
       offline,
       recheck: session.recheck,
     });
-  else view.replaceChildren();
+  else clearLibrary(view);
   if (!active && !knownService() && (identity === undefined || offline))
     await showLibrary(db, view);
 }
@@ -268,7 +288,7 @@ export async function mountSession(db: IDBDatabase) {
   form.onsubmit = async (event) => {
     event.preventDefault();
     submit.disabled = true;
-    view.replaceChildren();
+    clearLibrary(view);
     const password = secret.value;
     secret.value = "";
     try {
@@ -283,7 +303,7 @@ export async function mountSession(db: IDBDatabase) {
   logout.onclick = async () => {
     if (!active) return;
     logout.disabled = true;
-    view.replaceChildren();
+    clearLibrary(view);
     try {
       await signOut(active);
       await refresh();
