@@ -266,6 +266,28 @@ listener on loopback. See [service identity and ownership](decisions/service-aut
 for cookie and proxy requirements. This is the package and API arrangement for
 self-hosting. The quick start above checks the standalone API.
 
+## Save an article
+
+While signed in and online, open **Save an article**. Enter a title, paste the
+article text and choose **Save to library**. You can include an HTTP or HTTPS
+source URL. The reader stores the URL as a reference. It does not fetch the
+page. Remove any private query parameters before saving.
+
+The browser keeps one pending article for this account and library until the
+server confirms the save. After confirmation the reader starts downloading
+updates if a download is not already running. On a different device, sign in
+to the same library and choose **Download articles**.
+
+If confirmation fails, keep the browser data intact. After reconnecting,
+reload the same reader and choose **Retry save**. This sends the same request
+so the server can return the original receipt. Opening the reader alone
+does not send a pending save. If another tab has a pending article, follow
+the review link to resolve it without leaving your current draft.
+
+To abandon a retry, open **Stop retrying** and choose **Remove pending copy**.
+This removes the local pending copy. An article already accepted by the
+server stays in the library.
+
 ## Download articles
 
 Sign in and choose the matching account under **Saved account and library**.
