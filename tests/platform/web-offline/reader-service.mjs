@@ -1,4 +1,4 @@
-// From the repository root, after installing the pinned browser glue dependencies:
+// From the repository root with the pinned browser dependencies and wasm-bindgen CLI:
 // cargo build --locked -p openpaper-server
 // npm --prefix browser/glue run build:offline
 // CHROMIUM_PATH=/path/to/chromium node tests/platform/web-offline/reader-service.mjs
@@ -136,13 +136,16 @@ try {
   });
   const initial = await context.newPage();
   await initial.goto(origin, { timeout: 15_000 });
-  await initial.waitForFunction(
-    async () =>
-      (await navigator.serviceWorker.getRegistration())?.active?.state ===
-      "activated",
-    null,
-    { timeout: 10_000 },
-  );
+  await expect
+    .poll(
+      () =>
+        initial.evaluate(
+          async () =>
+            (await navigator.serviceWorker.getRegistration())?.active?.state,
+        ),
+      { timeout: 10_000 },
+    )
+    .toBe("activated");
   // The worker intentionally does not claim its installation client.
   const page = await context.newPage();
   page.setDefaultTimeout(10_000);
