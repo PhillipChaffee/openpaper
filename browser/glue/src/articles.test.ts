@@ -23,11 +23,17 @@ it("opens duplicate titles by ID, keeps text literal and returns focus to the cl
   const button = root.at("li", 1).at("button");
   expect(root.find("li")).toHaveLength(3);
   expect(root.at("strong", 2).textContent).toBe("Untitled article");
+  expect(button.at("strong").setAttribute).toHaveBeenCalledWith("dir", "auto");
+  expect(root.at("li").at("small").setAttribute).toHaveBeenCalledWith(
+    "dir",
+    "ltr",
+  );
   const literal = "<img src=x>\n" + title;
   read.mockResolvedValueOnce({ text: literal });
   await button.onclick();
   expect(read).toHaveBeenCalledWith(db, binding, second.id);
   expect(root.at("h2").focus).toHaveBeenCalled();
+  expect(root.at("h2").setAttribute).toHaveBeenCalledWith("dir", "auto");
   const body = root.at("div", 2);
   expect(body.textContent).toBe(literal);
   expect(body.hidden).toBe(false);
@@ -61,6 +67,7 @@ it("opens duplicate titles by ID, keeps text literal and returns focus to the cl
   await root.at("li").at("button").onclick();
   expect(root.at("div", 2).textContent).toBe("");
   expect(root.at("small").textContent).toBe(first.url);
+  expect(root.at("small").setAttribute).toHaveBeenCalledWith("dir", "ltr");
 });
 
 it("offers printing only for a ready selected article", async () => {

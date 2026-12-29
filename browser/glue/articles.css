@@ -88,6 +88,8 @@
 }
 #offline-articles .article-text {
   white-space: pre-wrap;
+  unicode-bidi: plaintext;
+  text-align: start;
   font:
     clamp(1.125rem, 2vw, 1.25rem)/1.72 Georgia,
     serif;

@@ -249,6 +249,75 @@ export async function checkAfterShellUpdate({ page, expect, saved }) {
   await articles.getByRole("button", { name: /Back to articles/u }).click();
 }
 
+const directionTitle = "مرحبا بالعالم 123";
+const directionUrl = "https://example.invalid/rtl?chapter=123";
+const directionText = "مرحبا بالعالم 123\n\nEnglish code = 456\n\nשלום עולם 789";
+
+async function checkArticleDirection({ articles, expect, page }) {
+  const row = articles.getByRole("button", { name: /example\.invalid\/rtl/u });
+  const title = row.locator("strong");
+  const url = row.locator("small");
+  await expect(title).toHaveText(directionTitle);
+  await expect(title).toHaveCSS("direction", "rtl");
+  await expect(url).toHaveText(directionUrl);
+  await expect(url).toHaveCSS("direction", "ltr");
+  await expect(row).toHaveCSS("direction", "ltr");
+  assert.ok((await row.locator("span").boundingBox()).x < (await title.boundingBox()).x);
+  await row.click();
+  const heading = articles.locator("h2");
+  await expect(heading).toHaveText(directionTitle);
+  await expect(heading).toHaveCSS("direction", "rtl");
+  await expect(heading).toBeFocused();
+  await expect(articles.locator("small")).toHaveCSS("direction", "ltr");
+  const body = articles.locator(".article-text");
+  await expect(body).toHaveText(directionText);
+  assert.equal(await body.textContent(), directionText);
+  await expect(body).toHaveCSS("unicode-bidi", "plaintext");
+  // Each paragraph must align from its own first strong character. A single
+  // text node keeps selections and saved source offsets in the original order.
+  const paragraphs = await body.evaluate((node) => {
+    if (node.childNodes.length !== 1 || node.firstChild.nodeType !== Node.TEXT_NODE)
+      throw Error("Article text must remain one text node");
+    const text = node.firstChild;
+    const outer = node.getBoundingClientRect();
+    const range = document.createRange();
+    const rectangles = text.data.split("\n\n").map((paragraph) => {
+      const start = text.data.indexOf(paragraph);
+      range.setStart(text, start);
+      range.setEnd(text, start + paragraph.length);
+      const rect = range.getBoundingClientRect();
+      const numberStart = start + paragraph.length - 3;
+      const characterLeft = (index) => {
+        range.setStart(text, index);
+        range.setEnd(text, index + 1);
+        return range.getBoundingClientRect().left;
+      };
+      return {
+        left: rect.left - outer.left,
+        right: outer.right - rect.right,
+        numbersLtr: characterLeft(numberStart) < characterLeft(numberStart + 2),
+      };
+    });
+    range.selectNodeContents(node);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const selected = selection.toString();
+    selection.removeAllRanges();
+    if (selected !== text.data) throw Error("Selection changed the article text");
+    return rectangles;
+  });
+  assert.ok(paragraphs[0].right < 2 && paragraphs[0].left > 10);
+  assert.ok(paragraphs[1].left < 2 && paragraphs[1].right > 10);
+  assert.ok(paragraphs[2].right < 2 && paragraphs[2].left > 10);
+  assert.ok(paragraphs.every((paragraph) => paragraph.numbersLtr));
+  await page.emulateMedia({ media: "print" });
+  await expect(body).toHaveCSS("unicode-bidi", "plaintext");
+  await page.emulateMedia({ media: null });
+  await articles.getByRole("button", { name: /Back to articles/u }).click();
+  await expect(row).toBeFocused();
+}
+
 // Exercise the shipped reader against synthetic same-origin session and feed replies.
 export async function checkArticleDownload({
   page,
@@ -962,6 +1031,29 @@ export async function checkArticleDownload({
   await checkArticleEpub(page, articles, { id: emptyItem, title: "Empty article", url: null, text: "" }, expect);
   await expect(indicator).toHaveText("Reading progress: No text");
   await expect(estimate).toHaveText("Estimated time from here: No words to estimate");
+  await context.setOffline(false);
+  await articles.getByRole("button", { name: /Back to articles/u }).click();
+  const directionItem = "item:550e8400-e29b-41d4-a716-000000000118";
+  const directionEffect = { command: "Add", item: directionItem };
+  const directionRecord = {
+    ...record,
+    position: emptyRecord.position + 1,
+    effect: directionEffect,
+    outcome: {
+      ...record.outcome,
+      operation: "operation:550e8400-e29b-41d4-a716-000000000118",
+      payload_hash: createHash("sha256").update(JSON.stringify(directionEffect)).digest("hex"),
+    },
+  };
+  extraPages.set("empty-article", pageFrame(emptyStart + 2, "rtl-article", [
+    { position: emptyStart + 3, action: "put", kind: "items", id: directionItem, generation: 1, body: { id: directionItem, text: directionText, title: directionTitle, url: directionUrl } },
+    { position: emptyStart + 4, action: "typed", record: directionRecord },
+  ], emptyStart + 4));
+  await download.click();
+  await expect(status).toHaveText("Available articles downloaded.");
+  await expect(results).toHaveCount(11);
+  await context.setOffline(true);
+  await checkArticleDirection({ articles, expect, page });
   await context.setOffline(false);
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(articles).toHaveCount(0);

@@ -32,11 +32,17 @@ const unavailable = "This article is unavailable offline.";
  * Create a reading control using only literal text from the saved item.
  * @param tag - HTML element to create.
  * @param text - Visible content, never interpreted as markup.
+ * @param direction - Text direction when it differs from the reader controls.
  * @returns A detached element.
  */
-function label<K extends keyof HTMLElementTagNameMap>(tag: K, text: string) {
+function label<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  text: string,
+  direction?: "auto" | "ltr",
+) {
   const node = document.createElement(tag);
   node.textContent = text;
+  if (direction) node.setAttribute("dir", direction);
   return node;
 }
 
@@ -81,7 +87,7 @@ async function openArticle(
 ) {
   const back = label("button", "← Back to articles");
   back.type = "button";
-  const heading = label("h2", displayTitle(article.summary.title));
+  const heading = label("h2", displayTitle(article.summary.title), "auto");
   heading.tabIndex = -1;
   const status = label("div", "Opening article…");
   status.setAttribute("role", "status");
@@ -103,7 +109,8 @@ async function openArticle(
     article.restoreFocus();
   };
   panel.replaceChildren(back, heading);
-  if (article.summary.url) panel.append(label("small", article.summary.url));
+  if (article.summary.url)
+    panel.append(label("small", article.summary.url, "ltr"));
   panel.append(status, size, save, print, epub, indicator, estimate, body);
   heading.focus();
   const result = await article.read().catch(() => undefined);
@@ -154,9 +161,9 @@ function articleRow(
   button.type = "button";
   button.append(
     label("span", String(index + 1).padStart(ordinalDigits, "0")),
-    label("strong", displayTitle(summary.title)),
+    label("strong", displayTitle(summary.title), "auto"),
   );
-  if (summary.url) button.append(label("small", summary.url));
+  if (summary.url) button.append(label("small", summary.url, "ltr"));
   button.onclick = () => {
     if (row.hidden || !row.isConnected) return;
     return openArticle(panel, list, {
