@@ -33,11 +33,12 @@ driver matching the installed browser.
 
 ## Test the packaged browser paths
 
-After installing the browser prerequisites, set `CHROMIUM_PATH` to the
-Chromium executable. The browser workflow uses the revision installed by
-the locked Playwright package. Run these commands at the repository root.
+After installing the browser prerequisites, replace the example path with
+your Chromium executable. The browser workflow uses the revision installed
+by the locked Playwright package. Run these commands at the repository root.
 
 ```sh
+export CHROMIUM_PATH=/path/to/chromium
 npm ci --prefix tests/platform/reader-proof --ignore-scripts
 npm --prefix tests/platform/reader-proof run anchors
 npm --prefix browser/glue run test:web-offline
