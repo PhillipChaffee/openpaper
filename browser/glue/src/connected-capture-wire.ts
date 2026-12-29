@@ -16,6 +16,8 @@ const titleScalars = 1024;
 const urlScalars = 8192;
 const chunkSize = 65536;
 const base64Chunk = 8192;
+const articleTooLarge =
+  "The article exceeds the server's 256 KiB stored item limit.";
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
@@ -52,6 +54,7 @@ function sourceUrl(input?: string) {
  * @param bytes - Frozen UTF-8 representation of the supplied text.
  */
 function validateArticle(article: ConnectedArticle, bytes: Uint8Array) {
+  if (bytes.length > metadataBytes) throw Error(articleTooLarge);
   if (!article.text.trim()) throw Error("Enter some article text.");
   if (Array.from(article.title).length > titleScalars)
     throw Error("The title exceeds 1024 characters.");
@@ -61,11 +64,8 @@ function validateArticle(article: ConnectedArticle, bytes: Uint8Array) {
     title: article.title,
     url: article.url ?? null,
   });
-  if (
-    bytes.length > metadataBytes ||
-    encoder.encode(stored).length > metadataBytes
-  )
-    throw Error("The article exceeds the server's 256 KiB stored item limit.");
+  if (encoder.encode(stored).length > metadataBytes)
+    throw Error(articleTooLarge);
 }
 
 /** Freeze the service request without copying or reserializing the Begin frame.
@@ -114,6 +114,8 @@ export function inspect(
   )
     throw Error("Invalid pending plaintext capture.");
   const url = sourceUrl(manifest.observed_url ?? undefined);
+  if (url !== (manifest.observed_url ?? undefined))
+    throw Error("Invalid pending source URL.");
   const article = {
     id: plan.capture(),
     text,

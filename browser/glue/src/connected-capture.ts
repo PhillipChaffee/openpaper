@@ -27,6 +27,7 @@ export type ConnectedCaptureView = {
 };
 type SavedReceipt = { begin: Uint8Array; receipt: Uint8Array };
 const unauthorized = 401;
+const accepted = 200;
 const pendingChanged = "The selected pending save has changed.";
 
 /** Isolate pending plaintext from other epochs and intake queues.
@@ -130,7 +131,8 @@ async function liveCsrf(identity: SessionIdentity) {
       "Sign in again to save articles to this library.",
     );
   const csrf = csrfFor(live);
-  if (!csrf) throw Error("Sign in again to save articles to this library.");
+  if (typeof csrf !== "string" || !csrf)
+    throw Error("Sign in again to save articles to this library.");
   return csrf;
 }
 
@@ -196,7 +198,7 @@ export async function sendConnectedCapture(
     guard();
     if (response.status === unauthorized)
       throw new SessionRejected("The server rejected this session.");
-    if (!response.ok)
+    if (response.status !== accepted)
       throw Error("Article save failed (" + String(response.status) + ").");
     const receipt = await readReceipt(response);
     const item = receiptItem(plan, receipt);

@@ -271,7 +271,7 @@ it("rechecks all identity fields and requires the live login device's grant", as
 
 it("retains the draft after rejected, missing, malformed or mismatched receipt frames", async () => {
   const pending = await stageConnectedCapture(db, view, article);
-  for (const status of [401, 403, 409, 500]) {
+  for (const status of [201, 401, 403, 409, 500]) {
     fetcher.mockResolvedValueOnce(Response.json(identity));
     fetcher.mockResolvedValueOnce(new Response(null, { status }));
     await expect(
