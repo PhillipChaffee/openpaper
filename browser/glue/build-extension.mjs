@@ -1,10 +1,11 @@
 import { URL } from "node:url";
 // Package each browser's background entry point and local Wasm with the popup.
-import { cp, mkdir, writeFile } from "node:fs/promises";
+import { cp, mkdir, rm, writeFile } from "node:fs/promises";
 import { packageModules } from "./package-modules.mjs";
 const root = new URL("../../", import.meta.url);
 for (const engine of ["chrome", "firefox"]) {
   const output = new URL("target/extension/" + engine + "/", root);
+  await rm(output, { recursive: true, force: true });
   await mkdir(output, { recursive: true });
   await cp(new URL("browser/extension/", root), output, { recursive: true });
   for (const file of ["openpaper_browser.js", "openpaper_browser_bg.wasm"])
