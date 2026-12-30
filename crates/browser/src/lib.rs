@@ -23,8 +23,9 @@ pub use replica::{confirmed_items, valid_replica};
 mod resources;
 pub use resources::{
     PreparedResources, ResourceSearch, ResourceSummary, article_display_title, article_title_order,
-    article_title_present, prepare_archive_request, prepare_resources, resource_poll,
-    restore_resources, search_resources, validate_archive_outcome,
+    article_title_present, prepare_archive_request, prepare_resources, reserve_archive_edit,
+    resource_poll, restore_resources, search_resources, validate_archive_outcome,
+    verify_archive_retry,
 };
 
 mod epub;

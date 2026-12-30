@@ -2,7 +2,9 @@
 //! only the original checked events can supply visible text and pending bodies.
 mod archive;
 mod replay;
-pub use archive::{prepare_archive_request, validate_archive_outcome};
+pub use archive::{
+    prepare_archive_request, reserve_archive_edit, validate_archive_outcome, verify_archive_retry,
+};
 
 use crate::{CAPTURE_BODY_LIMIT, error_text};
 use openpaper_core::{

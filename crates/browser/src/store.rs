@@ -2,7 +2,7 @@
 use openpaper_core::{
     ids::LibraryId,
     library::{CommandReceipt, LibraryCommand, LibraryState},
-    wire::{MutationIdentity, ReplicaBinding},
+    wire::{EncodedRequest, MutationIdentity, ReplicaBinding},
 };
 use wasm_bindgen::prelude::*;
 
@@ -49,16 +49,7 @@ pub fn prepare_edit(
     );
     let (library, binding, command, identity): Edit =
         serde_json::from_str(metadata).map_err(crate::error_text)?;
-    let mut state = if revision == 0 && state_image.is_empty() {
-        let mut empty = LibraryState::new(library);
-        if let Some(scope) = &binding {
-            empty.bind(scope.clone()).map_err(crate::error_text)?;
-        }
-        empty
-    } else {
-        LibraryState::restore_at(library, revision, binding.as_ref(), state_image)
-            .map_err(crate::error_text)?
-    };
+    let mut state = PreparedEdit::restore_state(library, binding.as_ref(), revision, state_image)?;
     let prior = if prior_revision == 0 && receipt_image.is_empty() {
         None
     } else {
@@ -70,19 +61,46 @@ pub fn prepare_edit(
     let receipt = state
         .apply_with_prior(&command, identity, prior.as_ref())
         .map_err(crate::error_text)?;
-    Ok(PreparedEdit {
-        state: state.snapshot().map_err(crate::error_text)?,
-        receipt: receipt.snapshot().map_err(crate::error_text)?,
-        request: receipt
-            .encoded_request()
-            .map(|request| request.bytes().to_vec()),
-        hash: receipt
-            .encoded_request()
-            .map(|request| request.hash().to_string()),
-        revision: receipt.revision,
-        binding: serde_json::to_string(&state.binding()).map_err(crate::error_text)?,
-        replay: prior.is_some(),
-    })
+    PreparedEdit::from_receipt(&state, &receipt, receipt.encoded_request(), prior.is_some())
+}
+
+impl PreparedEdit {
+    /// Restore the caller-selected optimistic checkpoint or initialize an empty one.
+    pub(crate) fn restore_state(
+        library: LibraryId,
+        binding: Option<&ReplicaBinding>,
+        revision: u64,
+        state_image: &[u8],
+    ) -> Result<LibraryState, String> {
+        Ok(if revision == 0 && state_image.is_empty() {
+            let mut empty = LibraryState::new(library);
+            if let Some(scope) = binding {
+                empty.bind(scope.clone()).map_err(crate::error_text)?;
+            }
+            empty
+        } else {
+            LibraryState::restore_at(library, revision, binding, state_image)
+                .map_err(crate::error_text)?
+        })
+    }
+
+    /// Package the original receipt and transport bytes with the updated library state.
+    pub(crate) fn from_receipt(
+        state: &LibraryState,
+        receipt: &CommandReceipt,
+        request: Option<&EncodedRequest>,
+        replay: bool,
+    ) -> Result<Self, String> {
+        Ok(Self {
+            state: state.snapshot().map_err(crate::error_text)?,
+            receipt: receipt.snapshot().map_err(crate::error_text)?,
+            request: request.map(|r| r.bytes().to_vec()),
+            hash: request.map(|r| r.hash().to_string()),
+            revision: receipt.revision,
+            binding: serde_json::to_string(&state.binding()).map_err(crate::error_text)?,
+            replay,
+        })
+    }
 }
 
 /// Confirmed server projection stored atomically with its next opaque cursor.

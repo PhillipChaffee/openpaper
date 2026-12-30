@@ -712,3 +712,6 @@ mod lifecycle;
 
 #[path = "archive_request.rs"]
 mod archive_request;
+
+#[path = "archive_reservation.rs"]
+mod archive_reservation;

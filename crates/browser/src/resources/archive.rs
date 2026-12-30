@@ -1,4 +1,7 @@
 //! Prepare frozen requests from confirmed plaintext without allocating a device sequence.
+mod reserve;
+pub use reserve::{reserve_archive_edit, verify_archive_retry};
+
 use super::{decode, project};
 use crate::error_text;
 use openpaper_core::{
@@ -41,12 +44,8 @@ impl Intent {
         })
     }
 
-    fn encode(
-        &self,
-        binding: &ReplicaBinding,
-        generation: u32,
-    ) -> Result<(Vec<u8>, PayloadHash), String> {
-        let identity = MutationIdentity {
+    fn identity(&self, binding: &ReplicaBinding) -> Result<MutationIdentity, String> {
+        Ok(MutationIdentity {
             destination: binding.remote.clone(),
             device: binding.device,
             epoch: binding.epoch,
@@ -54,7 +53,15 @@ impl Intent {
             sequence: self.sequence,
             operation: self.operation,
             base: Vec::new().try_into().map_err(error_text)?,
-        };
+        })
+    }
+
+    fn encode(
+        &self,
+        binding: &ReplicaBinding,
+        generation: u32,
+    ) -> Result<(Vec<u8>, PayloadHash), String> {
+        let identity = self.identity(binding)?;
         let command = LibraryCommand::SetLifecycle {
             items: vec![self.item],
             lifecycle: self.lifecycle,
@@ -68,12 +75,39 @@ impl Intent {
         }
         .encode()
         .map_err(error_text)?;
-        let frame = std::str::from_utf8(frame.bytes()).map_err(error_text)?;
-        let bytes = serde_json::to_vec(
+        Ok((self.wrap(frame.bytes(), generation)?, hash))
+    }
+
+    fn wrap(&self, frame: &[u8], generation: u32) -> Result<Vec<u8>, String> {
+        let frame = std::str::from_utf8(frame).map_err(error_text)?;
+        serde_json::to_vec(
             &serde_json::json!({"frame":frame,"generations":{(self.item.to_string()):generation}}),
         )
-        .map_err(error_text)?;
-        Ok((bytes, hash))
+        .map_err(error_text)
+    }
+
+    fn confirmed_generation(
+        &self,
+        binding: &ReplicaBinding,
+        cursor: &str,
+        image: &[u8],
+    ) -> Result<u32, String> {
+        if binding.last_sequence.checked_add(1) != Some(self.sequence) {
+            return Err("Expected next shared device sequence".into());
+        }
+        let mut scope = binding.clone();
+        scope.last_sequence = 0;
+        let page = decode(&scope, cursor, image)?;
+        if page.events.iter().any(|event| matches!(&event.change,ResourceChange::Typed{record} if record.outcome.operation==self.operation)) {
+            return Err("Operation already present in the confirmed feed".into());
+        }
+        let key = self.item.to_string();
+        project(scope, page)?
+            .summaries
+            .into_iter()
+            .find(|summary| summary.id == key)
+            .map(|summary| summary.generation)
+            .ok_or_else(|| "Article is not confirmed".into())
     }
 }
 
@@ -97,23 +131,9 @@ pub fn prepare_archive_request(
     next_sequence: u32,
 ) -> Result<Vec<u8>, String> {
     let binding = read_binding(binding_json)?;
-    if binding.last_sequence.checked_add(1) != Some(next_sequence) {
-        return Err("Expected next shared device sequence".into());
-    }
     let intent = Intent::new(item, target, operation, next_sequence)?;
-    let mut scope = binding.clone();
-    scope.last_sequence = 0;
-    let page = decode(&scope, cursor, image)?;
-    if page.events.iter().any(|event| matches!(&event.change,ResourceChange::Typed{record} if record.outcome.operation==intent.operation)) {
-        return Err("Operation already present in the confirmed feed".into());
-    }
-    let view = project(scope, page)?;
-    let summary = view
-        .summaries
-        .iter()
-        .find(|summary| summary.id == item)
-        .ok_or("Article is not confirmed")?;
-    Ok(intent.encode(&binding, summary.generation)?.0)
+    let generation = intent.confirmed_generation(&binding, cursor, image)?;
+    Ok(intent.encode(&binding, generation)?.0)
 }
 
 /// Verify an HTTP 200 outcome against the reserved intent and original POST bytes.
