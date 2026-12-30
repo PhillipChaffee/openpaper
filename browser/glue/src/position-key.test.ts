@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { positionKey } from "./reading-position";
+import { positionIdentity, positionKey } from "./reading-position";
 import type { Binding } from "./confirmed";
 
 const binding: Binding = {
@@ -12,6 +12,24 @@ const binding: Binding = {
 };
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("shares the canonical UTF-8 digest without changing the original local key", async () => {
+  const text = "😀 e\u0301 repeated\n😀 e\u0301 repeated";
+  const digest =
+    "0d1960c631cac244c0a8ac6127a04fe274c92edfa03e71baa5e82fa3e898b555";
+  const key = `openpaper:browser:position:1:["confirmed","local","server","account","library","epoch","device","incarnation","item","${digest}"]`;
+  expect(await positionIdentity(binding, "item", text)).toEqual({
+    key,
+    digest,
+  });
+  expect(await positionKey(binding, "item", text)).toBe(key);
+  expect(await positionIdentity(binding, "item", text.normalize())).not.toEqual(
+    {
+      key,
+      digest,
+    },
+  );
+});
 
 it("isolates exact plaintext revisions, item identities and every confirmed scope component", async () => {
   const text = "😀 e\u0301 repeated\n😀 e\u0301 repeated";

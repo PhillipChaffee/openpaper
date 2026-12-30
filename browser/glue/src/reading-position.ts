@@ -1,43 +1,33 @@
 import { confirmedScope, type Binding } from "./confirmed";
 import { readingTime } from "./reading-time";
-import { firstVisible, textGeometry } from "./reading-geometry";
+import {
+  PositionTracking,
+  type BindingPhase,
+  type PositionConnector,
+  type Readouts,
+  type ReadingNavigation,
+} from "./reading-tracking";
+export type { PositionConnector, ReadingNavigation } from "./reading-tracking";
 import type { readingStyle } from "./reading-style";
+
+type BindNavigation = (
+  navigation: ReadingNavigation,
+  words: Uint32Array,
+) => () => void;
 
 const prefix = "openpaper:browser:position:1:";
 const sizePreference = "openpaper:browser:large-type:1";
-const saveDelay = 250;
 const hexRadix = 16;
 const hexDigits = 2;
-const complete = 100;
 
 /**
- * Report the fraction of the viewport's scrollable distance traversed. A fully
- * visible nonempty article is at 100%; a fractional final pixel also counts as
- * the end because browser scroll offsets can be fractional. This is display
- * progress, independent of the saved scalar anchor and library state.
- * @param body - Scroll viewport whose layout has been restored.
- * @param indicator - Plain-text readout without live announcements.
- * @returns Measured percentage of the available scroll distance.
- */
-function showProgress(body: HTMLElement, indicator: HTMLElement) {
-  const extent = body.scrollHeight - body.clientHeight;
-  const percent =
-    extent - body.scrollTop <= 1
-      ? complete
-      : Math.max(0, Math.floor((body.scrollTop / extent) * complete));
-  const message = `Reading progress: ${String(percent)}%`;
-  if (indicator.textContent !== message) indicator.textContent = message;
-  return percent;
-}
-
-/**
- * Name a reading preference using the verified replica and exact plaintext revision.
+ * Hash the exact plaintext revision and name its isolated reading preference.
  * @param binding - Confirmed local and remote replica identity.
  * @param item - Immutable article identity within that binding.
  * @param text - Verified plaintext, hashed once and never written to preferences.
- * @returns An isolated preference key, or undefined if hashing is unavailable.
+ * @returns The local preference key and lowercase digest, or undefined if hashing is unavailable.
  */
-export async function positionKey(
+export async function positionIdentity(
   binding: Binding,
   item: string,
   text: string,
@@ -50,36 +40,28 @@ export async function positionKey(
     const revision = Array.from(new Uint8Array(digest), (byte) =>
       byte.toString(hexRadix).padStart(hexDigits, "0"),
     ).join("");
-    return (
-      prefix + JSON.stringify([...confirmedScope(binding), item, revision])
-    );
+    return {
+      key:
+        prefix + JSON.stringify([...confirmedScope(binding), item, revision]),
+      digest: revision,
+    };
   } catch {
     return undefined;
   }
 }
 
-/**
- * Read a bounded Unicode scalar offset from the preference store.
- * @param key - Isolated preference namespace.
- * @param length - Scalar count in this exact revision.
- * @returns Previous anchor or the beginning of the text.
+/** Name the existing device-local reading preference by exact revision.
+ * @param binding - Confirmed local and remote replica identity.
+ * @param item - Immutable article identity within that binding.
+ * @param text - Verified plaintext, hashed once.
+ * @returns The original preference key, or undefined without hashing.
  */
-function remembered(key: string | undefined, length: number) {
-  if (!key) return 0;
-  try {
-    const value = localStorage.getItem(key);
-    const offset = Number(value);
-    if (
-      value === String(offset) &&
-      Number.isSafeInteger(offset) &&
-      offset >= 0 &&
-      offset < length
-    )
-      return offset;
-  } catch {
-    // The plaintext remains available when preferences are blocked.
-  }
-  return 0;
+export async function positionKey(
+  binding: Binding,
+  item: string,
+  text: string,
+) {
+  return (await positionIdentity(binding, item, text))?.key;
 }
 
 /**
@@ -111,172 +93,21 @@ function textSize(body: HTMLElement, button: HTMLButtonElement) {
   };
 }
 
-export type ReadingNavigation = {
-  text: string;
-  current: () => number;
-  span: (start: number, end: number) => Range;
-  seek: (start: number) => void;
-};
-
-type BindingPhase = "active" | "retiring" | "retired";
-
-type BindNavigation = (
-  navigation: ReadingNavigation,
-  words: Uint32Array,
-) => () => void;
-
-type Readouts = {
-  indicator: HTMLElement;
-  estimate: HTMLElement;
-  words: Uint32Array;
-  onProgress?: ((percent: number) => void) | undefined;
-};
-
-/**
- * Update the non-live readouts together using the current viewport and passage.
- * @param body - Current scroll viewport.
- * @param display - Readouts and precomputed word-end offsets.
- * @param start - First visible scalar after scrolling or restoring layout.
- */
-function updateDisplay(
-  body: HTMLElement,
-  display: Readouts & { print: MediaQueryList },
-  start: number,
-) {
-  // Print expands the viewport to the full text, which would imply completion.
-  if (body.clientHeight > 0 && !display.print.matches) {
-    const percent = showProgress(body, display.indicator);
-    display.onProgress?.(percent);
-  }
-  const time = readingTime(display.words, start);
-  if (display.estimate.textContent !== time)
-    display.estimate.textContent = time;
-}
-
-/** Save the latest scalar position once per scroll burst or explicit jump.
- * @param key - Exact article revision in this replica.
- * @param current - Current position, including any intervening reflow.
- * @returns Scheduled and immediate writes, both deduplicated.
- */
-function positionWriter(key: string | undefined, current: () => number) {
-  let saved = current();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const persist = () => {
-    if (timer !== undefined) clearTimeout(timer);
-    timer = undefined;
-    const anchor = current();
-    if (!key || saved === anchor) return;
-    saved = anchor;
-    try {
-      localStorage.setItem(key, String(anchor));
-    } catch {
-      /* A blocked preference store cannot block reading. */
-    }
-  };
-  const schedule = () => {
-    timer ??= setTimeout(persist, saveDelay);
-  };
-  return { persist, schedule };
-}
-
-type PositionReadouts = Readouts & {
-  key: string | undefined;
-  print: MediaQueryList;
-  phase: () => BindingPhase;
-};
-
-/** Allow a final scoped checkpoint during tool cleanup even after DOM removal.
- * @param body - Viewport that belongs to the original binding.
- * @param phase - Whether that binding can still accept a seek.
- * @returns Whether to accept an anchor from its navigation tools.
- */
-function canSeek(body: HTMLElement, phase: BindingPhase) {
-  return phase === "retiring" || (phase === "active" && body.isConnected);
-}
-
-/**
- * Track the scalar anchor across changes in scroll and line wrapping.
- * @param body - Dedicated article viewport.
- * @param node - Canonical text node in the viewport.
- * @param display - Saved anchor namespace and visual readout.
- * @param display.print - Live media query for the print layout.
- * @param display.key - Isolated preference namespace, if available.
- * @param display.indicator - Non-live reading progress text.
- * @param display.estimate - Non-live reading-time text.
- * @param display.words - Precomputed word-end scalar offsets for this body.
- * @param display.phase - Lifecycle of this revision-specific binding.
- * @returns Operations for recording, restoring and saving the visible position.
- */
-function progress(body: HTMLElement, node: Text, display: PositionReadouts) {
-  const { key, phase } = display;
-  const geometry = textGeometry(node);
-  let anchor = remembered(key, geometry.length);
-  const writer = positionWriter(key, () => anchor);
-  let top = 0;
-  let width = 0;
-  let height = 0;
-  const layoutChanged = () =>
-    body.clientWidth !== width || body.clientHeight !== height;
-  const edge = () => body.getBoundingClientRect().top + body.clientTop;
-  const visible = () =>
-    body.scrollTop === 0 ? 0 : firstVisible(geometry, edge());
-  const restore = () => {
-    if (!body.isConnected || phase() === "retired") return;
-    if (anchor) body.scrollTop += geometry.rect(anchor).top - edge();
-    else body.scrollTop = 0;
-    top = body.scrollTop;
-    width = body.clientWidth;
-    height = body.clientHeight;
-    updateDisplay(body, display, visible());
-  };
-  const checkpoint = () => {
-    if (!body.isConnected || phase() !== "active") return;
-    if (layoutChanged()) {
-      restore();
-      return;
-    }
-    if (top === body.scrollTop) return;
-    anchor = visible();
-    top = body.scrollTop;
-    updateDisplay(body, display, anchor);
-    writer.schedule();
-  };
-  const flush = () => {
-    checkpoint();
-    writer.persist();
-    return anchor;
-  };
-  const resized = () => {
-    if (layoutChanged()) restore();
-  };
-  const navigation: ReadingNavigation = {
-    text: node.data,
-    current: flush,
-    span: geometry.span,
-    seek(start) {
-      if (!canSeek(body, phase()) || start < 0 || start >= geometry.length)
-        return;
-      anchor = start;
-      restore();
-      writer.persist();
-    },
-  };
-  restore();
-  return { checkpoint, flush, resized, restore, navigation };
-}
-
 /** Subscribe to position events for one article until its binding retires.
  * @param body - Scroll viewport within the original reader.
- * @param tracking - Bound callbacks for this revision.
- * @param stop - Cleanup when the reader is removed.
+ * @param tracking - Bound callbacks for this revision, including print transitions.
+ * @param options - Cleanup and print media for the same reader.
+ * @param options.stop - Cleanup when the reader is removed.
+ * @param options.print - Live media query for this reading surface.
  * @returns Cleanup for these listeners and observers.
  */
 function observePosition(
   body: HTMLElement,
-  tracking: ReturnType<typeof progress>,
-  stop: () => void,
+  tracking: PositionTracking,
+  options: { stop: () => void; print: MediaQueryList },
 ) {
-  const { checkpoint, flush, resized } = tracking;
+  const { checkpoint, flush, resized, beforePrint, afterPrint } = tracking;
+  const { stop, print } = options;
   const layout = new ResizeObserver(resized);
   const removal = new MutationObserver(() => {
     if (!body.isConnected) stop();
@@ -286,12 +117,18 @@ function observePosition(
   body.addEventListener("scroll", checkpoint);
   window.addEventListener("pagehide", flush);
   window.addEventListener("resize", resized);
+  window.addEventListener("beforeprint", beforePrint);
+  window.addEventListener("afterprint", afterPrint);
+  print.addEventListener("change", resized);
   return () => {
     layout.disconnect();
     removal.disconnect();
     body.removeEventListener("scroll", checkpoint);
     window.removeEventListener("pagehide", flush);
     window.removeEventListener("resize", resized);
+    window.removeEventListener("beforeprint", beforePrint);
+    window.removeEventListener("afterprint", afterPrint);
+    print.removeEventListener("change", resized);
   };
 }
 
@@ -306,6 +143,7 @@ function observePosition(
  * @param controls.words - Precomputed word ends from the exact confirmed body.
  * @param controls.style - Local typography choices, if provided.
  * @param controls.navigate - Bind tools to the active article's original coordinates.
+ * @param controls.connect - Optional subscriber for intentional scalar movement only.
  * @returns Cleanup that checkpoints the scoped article before or after detachment.
  */
 export function bindReadingPosition(
@@ -315,19 +153,21 @@ export function bindReadingPosition(
     button: HTMLButtonElement;
     style?: ReturnType<typeof readingStyle>;
     navigate?: BindNavigation;
+    connect?: PositionConnector;
   },
 ) {
   const { button, indicator, estimate, words } = controls;
   let phase: BindingPhase = "active";
+  const print = window.matchMedia("print");
   const toggle = textSize(body, button);
   indicator.textContent = "Reading progress: No text";
   estimate.textContent = readingTime(words, 0);
   const tracking =
     body.firstChild instanceof Text
-      ? progress(body, body.firstChild, {
+      ? new PositionTracking(body, body.firstChild, {
           ...controls,
           key,
-          print: window.matchMedia("print"),
+          print,
           phase: () => phase,
         })
       : undefined;
@@ -350,15 +190,17 @@ export function bindReadingPosition(
   const stopNavigation = controls.navigate?.(tracking.navigation, words);
   const stop = () => {
     if (phase !== "active") return;
-    tracking.flush();
+    tracking.checkpoint();
     phase = "retiring";
     try {
+      tracking.flush();
       stopNavigation?.();
     } finally {
       stopControls();
       stopWatching();
+      tracking.stop();
     }
   };
-  const stopWatching = observePosition(body, tracking, stop);
+  const stopWatching = observePosition(body, tracking, { stop, print });
   return stop;
 }

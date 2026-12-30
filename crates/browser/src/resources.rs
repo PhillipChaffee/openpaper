@@ -274,6 +274,20 @@ impl PreparedResources {
         .map_err(error_text)
     }
 
+    /// Return the immutable Put generation from this confirmed article view.
+    /// Pending or absent items return no value.
+    ///
+    /// # Errors
+    /// Rejects a malformed item identifier.
+    pub fn article_generation(&self, item: &str) -> Result<Option<u32>, String> {
+        let item = item.parse::<ItemId>().map_err(error_text)?;
+        Ok(self
+            .summaries
+            .iter()
+            .find(|summary| summary.id == item)
+            .map(|summary| summary.generation))
+    }
+
     /// Read exact plaintext by item ID, or no value for pending or absent items.
     ///
     /// # Errors

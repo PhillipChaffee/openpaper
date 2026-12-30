@@ -29,6 +29,38 @@ fn members(bytes: &[u8]) -> usize {
     count
 }
 
+// Both private preference protocols use the same authenticated capabilities document.
+fn supports_feature(
+    binding: &openpaper_core::wire::ReplicaBinding,
+    bytes: &[u8],
+    feature_name: &str,
+) -> Result<bool, String> {
+    use serde_json::{Value, json};
+    const INVALID: &str = "Invalid server capabilities";
+    let value: Value = serde_json::from_slice(bytes).map_err(error_text)?;
+    // Unknown capability members are forward compatible, but a duplicate key
+    // collapses during decoding and reduces the total number of members.
+    let normalized = serde_json::to_vec(&value).map_err(error_text)?;
+    if members(bytes) != members(&normalized)
+        || value.get("version") != Some(&json!("v1"))
+        || value.get("server") != Some(&json!(binding.remote.server))
+        || value.get("library") != Some(&json!(binding.remote.library))
+        || value.get("epoch") != Some(&json!(binding.epoch))
+    {
+        return Err(INVALID.into());
+    }
+    let features = value
+        .get("features")
+        .and_then(Value::as_array)
+        .ok_or(INVALID)?;
+    if features.iter().any(|feature| !feature.is_string()) {
+        return Err(INVALID.into());
+    }
+    Ok(features
+        .iter()
+        .any(|feature| feature.as_str() == Some(feature_name)))
+}
+
 const CAPTURE_BODY_LIMIT: usize = 256 * 1024;
 
 #[cfg(all(test, target_arch = "wasm32"))]
@@ -70,6 +102,12 @@ pub use favorites::{
 
 mod favorite_capabilities;
 pub use favorite_capabilities::supports_favorites;
+
+mod reading_positions;
+pub use reading_positions::{
+    reading_position_request, reading_position_transition, supports_reading_positions,
+    verify_reading_position_reply,
+};
 
 mod highlights;
 pub use highlights::article_highlights;

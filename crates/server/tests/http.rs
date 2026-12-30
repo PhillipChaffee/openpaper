@@ -3,6 +3,8 @@
 pub mod favorites;
 #[path = "http/folder_names.rs"]
 pub mod folder_names;
+#[path = "http/reading_positions.rs"]
+pub mod reading_positions;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use openpaper_server::web_reader::ReaderAssets;
 use sha2::{Digest as _, Sha256};
@@ -385,6 +387,7 @@ fn mutation_retries_bind_original_http_bytes() -> Result<(), Box<dyn Error>> {
     assert_eq!(changed["error"], "changed_payload");
     favorites::check(port, &headers, account, &frame["payload"]["Mutation"])?;
     folder_names::check(port, &headers, &frame["payload"]["Mutation"]["identity"])?;
+    reading_positions::check(port, &headers, account, &frame["payload"]["Mutation"])?;
     server.stop()?;
     Ok(())
 }

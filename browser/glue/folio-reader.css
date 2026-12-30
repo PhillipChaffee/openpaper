@@ -196,6 +196,18 @@
   #offline-articles .folio-reader .article-estimate {
     margin-left: auto;
   }
+  #offline-articles .folio-reader > .article-position-prompt:not([hidden]) {
+    order: 5;
+    flex-basis: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  #offline-articles .folio-reader .article-position-prompt button {
+    padding-inline: 12px;
+    border: 1px solid var(--reader-control-border);
+    color: var(--reader-accent);
+  }
   #offline-articles .folio-reader::after {
     content: "";
     order: 6;

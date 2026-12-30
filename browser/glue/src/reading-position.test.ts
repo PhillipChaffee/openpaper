@@ -125,7 +125,7 @@ it("handles missing, negative and out-of-range preferences and an empty article"
   view.callbacks.at(-2)?.();
   view.body.clientWidth = 50;
   view.scroll(40);
-  expect(view.body.scrollTop).toBe(0);
+  expect(view.body.scrollTop).toBe(40);
   close();
   expect(view.write).not.toHaveBeenCalled();
 });

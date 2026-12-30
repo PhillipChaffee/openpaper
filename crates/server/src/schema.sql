@@ -63,6 +63,18 @@ END;
 CREATE TRIGGER IF NOT EXISTS version_favorite_update AFTER UPDATE ON favorites BEGIN
  UPDATE export_versions SET revision=revision+1 WHERE owner=NEW.owner;
 END;
+CREATE TABLE IF NOT EXISTS reading_positions (
+ owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, epoch TEXT NOT NULL, item TEXT NOT NULL,
+ generation INTEGER NOT NULL CHECK(generation BETWEEN 1 AND 4294967295), digest TEXT NOT NULL,
+ revision INTEGER NOT NULL CHECK(revision BETWEEN 1 AND 4294967295),
+ offset INTEGER NOT NULL CHECK(offset BETWEEN 0 AND 4294967295), PRIMARY KEY(owner,epoch,item,generation,digest)
+);
+CREATE TRIGGER IF NOT EXISTS version_reading_position_insert AFTER INSERT ON reading_positions BEGIN
+ INSERT INTO export_versions VALUES (NEW.owner,1) ON CONFLICT(owner) DO UPDATE SET revision=revision+1;
+END;
+CREATE TRIGGER IF NOT EXISTS version_reading_position_update AFTER UPDATE ON reading_positions BEGIN
+ UPDATE export_versions SET revision=revision+1 WHERE owner=NEW.owner;
+END;
 CREATE TRIGGER IF NOT EXISTS version_insert AFTER INSERT ON objects BEGIN
  INSERT INTO export_versions VALUES (NEW.owner,1) ON CONFLICT(owner) DO UPDATE SET revision=revision+1;
 END;

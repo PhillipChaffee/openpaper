@@ -90,6 +90,18 @@ const pending = {
   text: undefined,
   portable: undefined,
 };
+const confirmed = {
+  generation: 2,
+  cursor: "ready",
+  position: 2,
+  typedPosition: 1,
+  highWater: 2,
+  items: [item],
+  text: bodyText,
+  articleGeneration: 1,
+  wordEnds: Uint32Array.of(4, 9, 11, 16),
+  portable: `{"id":"${item}","text":${JSON.stringify(bodyText)},"title":null,"url":null,"version":1}`,
+};
 it("keeps V2 bodies pending across reopen and preserves the V1 checkpoint", async () => {
   const name = "split V2";
   let db = await openReplica(name);
@@ -130,17 +142,7 @@ it("keeps V2 bodies pending across reopen and preserves the V1 checkpoint", asyn
     db = await openReplica(name);
     expect(
       await readResources(db, { ...binding, last_sequence: 8 }, item),
-    ).toEqual({
-      generation: 2,
-      cursor: "ready",
-      position: 2,
-      typedPosition: 1,
-      highWater: 2,
-      items: [item],
-      text: bodyText,
-      wordEnds: Uint32Array.of(4, 9, 11, 16),
-      portable: `{"id":"${item}","text":${JSON.stringify(bodyText)},"title":null,"url":null,"version":1}`,
-    });
+    ).toEqual(confirmed);
     expect((await readResources(db, binding)).text).toBeUndefined();
     expect(await listResourceSummaries(db, binding)).toEqual([
       { id: item, title: null, url: null, ...placement, wordCount: 4, excerpt },

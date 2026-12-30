@@ -44,7 +44,9 @@ fn body_limit(path: &str) -> usize {
         "/v2/folders/name"
         | "/v2/folders/names"
         | "/v2/favorites/set"
-        | "/v2/favorites/changes" => 32 * 1024,
+        | "/v2/favorites/changes"
+        | "/v2/reading-position/get"
+        | "/v2/reading-position/set" => 32 * 1024,
         "/v1/captures" => CAPTURE_BYTES,
         "/v2/mutations" => 4 * openpaper_core::wire::WireMessage::MAX_BYTES,
         "/v1/mutations" => openpaper_core::wire::WireMessage::MAX_BYTES,

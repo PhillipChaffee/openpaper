@@ -1,19 +1,6 @@
 //! Independent conditional article favorites contract.
-use super::{capture_upgrade, operation};
+use super::{capture_upgrade, operation, scoped};
 use serde_json::{Value, json};
-
-fn scoped(required: &[&str], properties: &Value) -> Value {
-    let mut schema = json!({"type":"object","additionalProperties":false,"required":["destination","epoch"],"properties":{
-        "destination":{"$ref":"#/x-wire-definitions/ConnectedDestination"},
-        "epoch":{"$ref":"#/x-wire-definitions/IncarnationId"}}});
-    for key in required {
-        if let Some(fields) = schema["required"].as_array_mut() {
-            fields.push(json!(key));
-        }
-        schema["properties"][key] = properties[key].clone();
-    }
-    schema
-}
 
 fn shapes(spec: &mut Value) -> (Value, Value, Value, Value) {
     let positive = json!({"type":"integer","minimum":1,"maximum":u32::MAX});
