@@ -9,6 +9,7 @@ import {
 
 const maxPageBytes = 1_048_576;
 const maxOutcomeBytes = 4096;
+export const maxFolderLookupBytes = 32_768;
 const success = 200;
 const unauthorized = 401;
 export type ArticleSession = {
@@ -17,7 +18,14 @@ export type ArticleSession = {
   check: () => void;
   signal?: AbortSignal;
 };
-type Endpoint = "/v1/mutations" | "/v2/mutations" | "/v2/changes";
+const responseLimits = {
+  "/v1/mutations": maxOutcomeBytes,
+  "/v2/mutations": maxOutcomeBytes,
+  "/v2/changes": maxPageBytes,
+  "/v2/folders/name": maxOutcomeBytes,
+  "/v2/folders/names": maxFolderLookupBytes,
+};
+type Endpoint = keyof typeof responseLimits;
 
 export type LibraryView = {
   identity: SessionIdentity;
@@ -145,8 +153,7 @@ async function loadFrame(
     throw new SessionRejected("The server rejected this session.");
   if (response.status !== success)
     throw Error(`Article service unavailable (${String(response.status)}).`);
-  const limit = step.path === "/v2/changes" ? maxPageBytes : maxOutcomeBytes;
-  return frameBytes(response, limit, step.signal);
+  return frameBytes(response, responseLimits[step.path], step.signal);
 }
 
 /**

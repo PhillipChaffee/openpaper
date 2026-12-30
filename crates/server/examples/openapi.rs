@@ -1,4 +1,6 @@
 //! Emits the public `OpenAPI` contract.
+#[path = "openapi/folder_names.rs"]
+pub mod folder_names;
 #[path = "openapi/reseed.rs"]
 pub mod reseed;
 use openpaper_core::wire::{ChangeBatchV1, MutationEnvelopeV1, MutationOutcomeV1};
@@ -112,6 +114,7 @@ fn document() -> io::Result<Value> {
     let mut spec = spec;
     error_contract(&mut spec);
     reseed::install(&mut spec);
+    folder_names::install(&mut spec);
     // Move schemars definitions to the document root to retain their reference targets.
     for (name, schema) in [
         (

@@ -34,5 +34,8 @@ pub use epub::article_epub;
 mod reading_time;
 pub use reading_time::article_word_ends;
 
+mod folder_names;
+pub use folder_names::{folder_names_request, verify_folder_names_reply};
+
 mod folder_recovery;
 pub use folder_recovery::{VerifiedFolder, verify_folder_retry};

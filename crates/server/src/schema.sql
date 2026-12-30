@@ -43,6 +43,13 @@ CREATE TABLE IF NOT EXISTS export_receipts (
  owner TEXT NOT NULL, device TEXT NOT NULL, revision INTEGER NOT NULL, digest TEXT NOT NULL, expiry INTEGER NOT NULL,
  PRIMARY KEY(owner,device), FOREIGN KEY(owner,device) REFERENCES devices(owner,id) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS folder_names (
+ owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, epoch TEXT NOT NULL,
+ folder TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(owner,epoch,folder)
+);
+CREATE TRIGGER IF NOT EXISTS version_folder_name AFTER INSERT ON folder_names BEGIN
+ INSERT INTO export_versions VALUES (NEW.owner,1) ON CONFLICT(owner) DO UPDATE SET revision=revision+1;
+END;
 CREATE TRIGGER IF NOT EXISTS version_insert AFTER INSERT ON objects BEGIN
  INSERT INTO export_versions VALUES (NEW.owner,1) ON CONFLICT(owner) DO UPDATE SET revision=revision+1;
 END;

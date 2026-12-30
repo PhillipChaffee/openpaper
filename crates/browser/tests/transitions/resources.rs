@@ -721,3 +721,6 @@ mod archive_reservation;
 
 #[path = "article_move.rs"]
 mod article_move;
+
+#[path = "folder_names.rs"]
+mod folder_names;
