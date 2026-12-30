@@ -18,12 +18,22 @@ export const positionFixture =
 export function observePositions(page, origin) {
   let verified = false;
   const calls = [];
+  const active = new Set();
+  let lastActivity = performance.now();
   page.on("request", (request) => {
+    if (!request.url().startsWith(origin + "/")) return;
+    active.add(request);
+    lastActivity = performance.now();
     const path = request.url().slice(origin.length);
     if (request.url() === origin + "/v1/session") verified = false;
     if (request.url().startsWith(origin + route))
       calls.push({ path, verified });
   });
+  const completed = (request) => {
+    if (active.delete(request)) lastActivity = performance.now();
+  };
+  page.on("requestfinished", completed);
+  page.on("requestfailed", completed);
   page.on("response", (response) => {
     if (
       response.url() === origin + "/v1/session" &&
@@ -34,6 +44,7 @@ export function observePositions(page, origin) {
   });
   return {
     calls,
+    quiet: () => active.size === 0 && performance.now() - lastActivity >= 250,
     sets: () => calls.filter((call) => call.path === route + "set"),
     clearVerification() {
       verified = false;
@@ -41,10 +52,11 @@ export function observePositions(page, origin) {
   };
 }
 
-function view(page, article) {
+function view(page, article, requests) {
   const articles = page.locator("#offline-articles");
   return {
     page,
+    requests,
     sync: page.getByRole("checkbox", {
       name: "Sync reading positions",
       exact: true,
@@ -153,11 +165,21 @@ async function seek(reader, article, marker) {
   await expect(find).not.toHaveAttribute("open");
 }
 
-async function settle(page) {
-  await page.waitForLoadState("networkidle");
-  // The product may throttle writes for up to fifteen seconds.
-  await page.clock.fastForward(16_000);
-  await page.waitForLoadState("networkidle");
+async function settle({ page, requests }) {
+  const quiet = () =>
+    expect
+      .poll(requests.quiet, {
+        message: "The real same-origin requests have settled",
+        timeout: 10_000,
+      })
+      .toBe(true);
+  await quiet();
+  // Cover the fifteen-second throttle in steps shorter than the request timeout.
+  // Each step must settle real exchanges before advancing the clock further.
+  for (let step = 0; step < 4; step++) {
+    await page.clock.fastForward(4_000);
+    await quiet();
+  }
 }
 
 function count(requests, expected, message) {
@@ -217,12 +239,14 @@ async function replyAfter(
   offset,
   expectedRevision,
 ) {
-  const received = reader.page.waitForResponse(
-    (response) => response.url() === proof.origin + route + kind,
-  );
-  await action();
-  await settle(reader.page);
-  await wireReply(await received, proof, revision, offset, expectedRevision);
+  const [received] = await Promise.all([
+    reader.page.waitForResponse(proof.origin + route + kind, {
+      timeout: 25_000,
+    }),
+    Promise.resolve().then(action),
+  ]);
+  await wireReply(received, proof, revision, offset, expectedRevision);
+  await settle(reader);
 }
 
 async function secondReader(browser, proof) {
@@ -253,7 +277,7 @@ async function secondReader(browser, proof) {
       (await login.json()).device !== proof.device,
       "The two readers signed in with distinct devices",
     );
-    const reader = view(page, proof.article);
+    const reader = view(page, proof.article, requests);
     await expect(reader.sync).not.toBeChecked();
     await page.getByRole("button", { name: "Download articles" }).click();
     await expect(page.locator("#download-status")).toHaveText(
@@ -262,7 +286,7 @@ async function secondReader(browser, proof) {
     await reader.open();
     await expect(reader.star).toHaveAttribute("aria-pressed", "false");
     await expect(reader.resume).toBeHidden();
-    await settle(page);
+    await settle(reader);
     assert.equal(
       requests.calls.length,
       0,
@@ -285,7 +309,7 @@ async function offlineMove(remote, proof) {
   requests.clearVerification();
   const before = requests.calls.length;
   await seek(reader, proof.article, marker);
-  await settle(page);
+  await settle(reader);
   const cached = await page.reload();
   assert.ok(
     cached.fromServiceWorker(),
@@ -296,6 +320,7 @@ async function offlineMove(remote, proof) {
   );
   await reader.open();
   await nearStart(reader, proof.article, marker);
+  await settle(reader);
   assert.equal(
     requests.calls.length,
     before,
@@ -330,13 +355,14 @@ async function offlineMove(remote, proof) {
 
 export async function checkPositionDelivery(page, proof) {
   const { article, requests } = proof;
-  const reader = view(page, article);
+  const reader = view(page, article, requests);
   await expect
     .poll(() => reader.sync.count(), {
       message: "The packaged reader exposes Sync reading positions",
     })
     .toBe(1);
   await expect(reader.sync).not.toBeChecked();
+  await settle(reader);
   assert.equal(
     requests.calls.length,
     0,
@@ -345,7 +371,7 @@ export async function checkPositionDelivery(page, proof) {
   await reader.star.click();
   await expect(reader.star).toHaveAttribute("aria-pressed", "true");
   await seek(reader, article, markers[0]);
-  await settle(page);
+  await settle(reader);
   assert.equal(
     requests.calls.length,
     0,
@@ -403,7 +429,7 @@ export async function checkPositionDelivery(page, proof) {
     await expect(other.resume).toBeHidden();
     await nearStart(other, article, markers[1]);
     await other.reading();
-    await settle(other.page);
+    await settle(other);
     count(
       remote.requests,
       before,
@@ -416,7 +442,7 @@ export async function checkPositionDelivery(page, proof) {
   await reader.back();
   const before = requests.calls.length;
   await consent(reader, false);
-  await settle(page);
+  await settle(reader);
   await page.reload();
   await expect(page.locator("#session-status")).toContainText("Signed in as ");
   await expect(reader.sync).not.toBeChecked();
@@ -424,7 +450,7 @@ export async function checkPositionDelivery(page, proof) {
   await nearStart(reader, article, markers[1]);
   await expect(reader.star).toHaveAttribute("aria-pressed", "true");
   await seek(reader, article, markers[0]);
-  await settle(page);
+  await settle(reader);
   await expect(reader.resume).toBeHidden();
   assert.equal(
     requests.calls.length,
