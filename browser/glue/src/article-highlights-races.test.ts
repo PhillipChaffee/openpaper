@@ -214,3 +214,21 @@ it("does not commit a delayed write after the selected account is retired", asyn
     expect(await store.read()).toEqual([]);
   });
 });
+
+it("clears a note without removing its highlight and cancels without another write", async () => {
+  await store.change(add);
+  const f = setup();
+  await draft(f, "");
+  f.host.get(saveLabel).click();
+  await vi.waitFor(async () => {
+    expect(await store.read()).toEqual([{ ...row, revision: 2, note: "" }]);
+  });
+  await vi.waitFor(() => {
+    expect(f.host.get("Add note")).toBeDefined();
+  });
+  f.host.get("Add note").click();
+  f.host.get("Cancel").click();
+  expect(await store.read()).toEqual([{ ...row, revision: 2, note: "" }]);
+  expect(f.navigation.seek).not.toHaveBeenCalled();
+  f.stop();
+});

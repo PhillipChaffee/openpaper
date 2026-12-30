@@ -164,7 +164,7 @@ export function articleHighlightsList(host: HTMLElement, actions: Actions) {
     panel: controls.panel,
     status: controls.status,
     update: view.update,
-    refresh: view.refresh,
+    prepareRefresh: view.prepareRefresh,
     stop: view.stop,
   };
 }
@@ -293,17 +293,23 @@ class HighlightList {
     this.render();
   };
 
-  refresh = (latest: Highlight[]) => {
-    const draft = this.draft;
-    const current = draft && latest.find((row) => row.id === draft.id);
-    if (draft && current) draft.revision = current.revision;
-    this.update(latest);
+  prepareRefresh = () => {
+    const chosen = this.draft;
+    return (latest: Highlight[]) => {
+      const current = chosen && latest.find((row) => row.id === chosen.id);
+      if (chosen && this.draft === chosen && current)
+        chosen.revision = current.revision;
+      this.update(latest);
+    };
   };
 
   stop = () => {
     this.draft = undefined;
+    this.draftTarget = undefined;
     this.rows = [];
     this.targets.clear();
+    this.controls.list.replaceChildren();
+    this.controls.orphan.replaceChildren();
     this.controls.panel.replaceChildren();
     this.controls.panel.hidden = true;
   };

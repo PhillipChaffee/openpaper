@@ -131,8 +131,9 @@ export function articleHighlights(
     },
   });
   const refresh = async (initial = false) => {
+    const accept = view.prepareRefresh();
     const rows = await state.read(initial);
-    if (rows && active()) view.refresh(rows);
+    if (rows && active()) accept(rows);
   };
   const stopSelection = highlightSelectionAction(body, {
     text: navigation.text,
@@ -250,6 +251,7 @@ class LocalHighlights {
 
   stop() {
     this.clear();
+    this.clear = () => {};
     this.rows = [];
   }
 }
