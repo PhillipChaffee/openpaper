@@ -17,6 +17,7 @@ const jumpLabel = "Jump to passage";
 const draft = "Morning light";
 const refreshSuccess = "Highlights refreshed. Review any unsaved draft.";
 const savedLabel = "Highlight saved on this device.";
+const offscreenClass = "article-highlight-context-offscreen";
 
 /** Open one existing note from the real local image.
  * @param fixture - Mounted reader and its original account scope.
@@ -72,6 +73,41 @@ it("preserves a surviving row button focused during a checked update", async () 
   f.stop();
 });
 
+it("retains the focused draft and caret when a separate source selection is saved", async () => {
+  await store.change(add);
+  let finish!: () => void;
+  const f = setup((actual) => ({
+    ...actual,
+    change: async (action) => {
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      return actual.change(action);
+    },
+  }));
+  const input = await edit(f);
+  f.range.startOffset = 13;
+  f.range.endOffset = 19;
+  f.document.dispatchEvent(new Event("selectionchange"));
+  f.host.get(actionLabel).click();
+  input.focus();
+  input.setSelectionRange(4, 4, "none");
+  input.scrollTop = 7;
+  finish();
+  await vi.waitFor(() => {
+    expect(f.host.get(savedLabel)).toBeDefined();
+  });
+  const retained = f.host.get(noteLabel);
+  expect(f.document.activeElement).toBe(retained);
+  expect([
+    retained.selectionStart,
+    retained.selectionEnd,
+    retained.scrollTop,
+  ]).toEqual([4, 4, 7]);
+  expect(retained.value).toBe(draft);
+  f.stop();
+});
+
 it("does not steal focus from a deliberate jump while saving a note", async () => {
   await store.change(add);
   let finish!: () => void;
@@ -98,6 +134,48 @@ it("does not steal focus from a deliberate jump while saving a note", async () =
   f.stop();
 });
 
+it("returns focus to the surviving editor action when Save still owns it", async () => {
+  await store.change(add);
+  const f = setup();
+  await edit(f);
+  const save = f.host.get(saveLabel);
+  save.focus();
+  save.click();
+  await vi.waitFor(() => {
+    expect(f.host.get(draft)).toBeDefined();
+  });
+  expect(f.document.activeElement).toBe(f.host.get(editLabel));
+  f.stop();
+});
+
+it.each(["pointerdown", "focusin", "keydown"])(
+  "a later %s relinquishes the save's focus claim",
+  async (kind) => {
+    await store.change(add);
+    let finish!: () => void;
+    const f = setup((actual) => ({
+      ...actual,
+      change: async (action) => {
+        await new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+        return actual.change(action);
+      },
+    }));
+    await edit(f);
+    const save = f.host.get(saveLabel);
+    save.focus();
+    save.click();
+    f.document.dispatchEvent(Object.assign(new Event(kind), { key: "Tab" }));
+    finish();
+    await vi.waitFor(() => {
+      expect(f.host.get(draft)).toBeDefined();
+    });
+    expect(f.host.get(editLabel).focus).not.toHaveBeenCalled();
+    f.stop();
+  },
+);
+
 it("keeps pending and outcome feedback when the reader scrolls or interacts during an add", async () => {
   let finish!: () => void;
   const f = setup((actual) => ({
@@ -113,7 +191,13 @@ it("keeps pending and outcome feedback when the reader scrolls or interacts duri
     expect(f.host.get("No highlights yet.")).toBeDefined();
   });
   f.host.get(actionLabel).click();
+  const context = f.host.get("article-highlight-context");
+  f.body.getBoundingClientRect = () => ({ top: 800, bottom: 900 });
   window.dispatchEvent(new Event("scroll"));
+  expect(context.classList.toggle).toHaveBeenLastCalledWith(
+    offscreenClass,
+    true,
+  );
   window.dispatchEvent(new Event("resize"));
   f.document.dispatchEvent(new Event("pointerdown"));
   expect(f.host.get("Saving highlight…")).toBeDefined();
@@ -121,6 +205,16 @@ it("keeps pending and outcome feedback when the reader scrolls or interacts duri
   await vi.waitFor(() => {
     expect(f.host.get(savedLabel)).toBeDefined();
   });
+  expect(context.classList.toggle).toHaveBeenLastCalledWith(
+    offscreenClass,
+    true,
+  );
+  f.body.getBoundingClientRect = () => ({ top: 100, bottom: 500 });
+  window.dispatchEvent(new Event("scroll"));
+  expect(context.classList.toggle).toHaveBeenLastCalledWith(
+    offscreenClass,
+    false,
+  );
   f.stop();
 });
 

@@ -5,7 +5,7 @@ type Passage = NonNullable<ReturnType<typeof selectedPassage>>;
 const messageDuration = 6000;
 const clearance = 8;
 const targetHeight = 52;
-const inlineClass = "article-highlight-context-inline";
+const offscreenClass = "article-highlight-context-offscreen";
 type Source = {
   text: string;
   active: () => boolean;
@@ -178,15 +178,14 @@ class SelectionActionState {
   };
 
   private position(selection: Selection | null) {
-    const { panel, status } = this.controls;
-    panel.classList.toggle(inlineClass, false);
+    const { panel } = this.controls;
     const height = Math.max(
       targetHeight,
       panel.getBoundingClientRect().height + clearance,
     );
     const top = contextualTop(this.body, selection, height);
+    panel.classList.toggle(offscreenClass, top === undefined);
     if (top === undefined) {
-      panel.classList.toggle(inlineClass, !!status.textContent);
       return false;
     }
     panel.style.setProperty("--highlight-context-top", `${String(top)}px`);
@@ -218,7 +217,7 @@ class SelectionActionState {
     if (offered && !this.pending)
       button.hidden = !this.position(document.getSelection());
     else if (this.controls.status.textContent) this.position(null);
-    else this.controls.panel.classList.toggle(inlineClass, false);
+    else this.controls.panel.classList.toggle(offscreenClass, false);
   };
 
   focus = () => {

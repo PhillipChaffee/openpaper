@@ -379,13 +379,8 @@
     pointer-events: auto;
     box-shadow: 0 4px 14px rgb(30 20 0 / 12%);
   }
-  #offline-articles .folio-reader .article-highlight-context-inline {
-    position: static;
-    transform: none;
-    order: 4;
-    width: 100%;
-    max-width: 100%;
-    flex-basis: 100%;
+  #offline-articles .folio-reader .article-highlight-context-offscreen {
+    clip-path: inset(50%);
   }
   #offline-articles .folio-reader .article-highlight-context p:not(:empty) {
     background: var(--reader-surface);
@@ -397,12 +392,6 @@
     border-radius: 6px;
     font-size: 0.875rem;
     overflow-wrap: anywhere;
-  }
-  #offline-articles
-    .folio-reader
-    .article-highlight-context-inline
-    p:not(:empty) {
-    margin-inline: auto;
   }
   #offline-articles .folio-reader .article-highlights {
     min-width: 0;
