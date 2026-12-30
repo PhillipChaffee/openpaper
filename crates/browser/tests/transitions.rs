@@ -6,6 +6,9 @@ use openpaper_browser::{
 use serde_json::{Value, json};
 use std::error::Error;
 
+#[path = "transitions/article_find.rs"]
+mod article_find;
+
 #[path = "transitions/reading_time.rs"]
 mod reading_time;
 
