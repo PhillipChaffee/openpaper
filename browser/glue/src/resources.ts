@@ -187,7 +187,7 @@ export type ArticleSummary = {
   id: string;
   title: string | null;
   url: string | null;
-  lifecycle: "Inbox" | "Archived";
+  lifecycle: "Inbox" | "Archived" | "Trashed";
   generation: number;
   folder: string | null;
 };
@@ -224,7 +224,11 @@ function takeSummaries(rows: ResourceSummary[]): ArticleSummary[] {
   try {
     return rows.map(
       ({ id, title, url, lifecycle, generation, folder }): ArticleSummary => {
-        if (lifecycle !== "Inbox" && lifecycle !== "Archived")
+        if (
+          lifecycle !== "Inbox" &&
+          lifecycle !== "Archived" &&
+          lifecycle !== "Trashed"
+        )
           throw Error("Unrecognized article lifecycle");
         return {
           id,
