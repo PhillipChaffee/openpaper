@@ -3,10 +3,10 @@ import { completedPercent, type FolioPreferences } from "./folio-preferences";
 
 const shelves = {
   inbox: "Reading list",
-  folders: "Folders",
   favorites: "Favorites",
   archive: "Archive",
   trash: "Trash",
+  folders: "Folders",
 };
 const filters = { all: "All saves", unread: "Unread", progress: "In progress" };
 const lifecycleShelves = new Map<string, keyof typeof shelves>([
@@ -44,7 +44,9 @@ function choices<K extends string>(
     return { key, button };
   });
   return {
-    buttons: buttons.map((item) => item.button),
+    buttons: Object.fromEntries(
+      buttons.map(({ key, button }) => [key, button]),
+    ) as Record<K, HTMLButtonElement>,
     paint(selected: K | undefined) {
       for (const { button, key } of buttons)
         button.setAttribute(pressed, String(key === selected));
@@ -128,10 +130,44 @@ function matchesProgress(
   return true;
 }
 
+/** Keep shelf source order aligned with the painted layout until account removal.
+ * @param panel - Retained account-scoped reader root.
+ * @param nav - Shelf navigation retained while reading an article.
+ * @param buttons - The existing shelf buttons, with no replacement controls.
+ */
+function responsiveShelves(
+  panel: HTMLElement,
+  nav: HTMLElement,
+  buttons: Record<keyof typeof shelves, HTMLButtonElement>,
+) {
+  const { folders, favorites, archive, trash } = buttons;
+  const media = window.matchMedia("screen and (max-width: 760px)");
+  const arrange = () => {
+    const focused = document.activeElement;
+    if (media.matches && focused === trash)
+      archive.focus({ preventScroll: true });
+    trash.hidden = media.matches;
+    nav.insertBefore(folders, media.matches ? favorites : null);
+    if (focused === folders) folders.focus({ preventScroll: true });
+  };
+  arrange();
+  const change = () => {
+    if (panel.isConnected) arrange();
+  };
+  media.addEventListener("change", change);
+  const observer = new MutationObserver(() => {
+    if (panel.isConnected) return;
+    observer.disconnect();
+    media.removeEventListener("change", change);
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+}
+
 /** Build the shelves and progress filters for one confirmed installed reader.
+ * @param panel - Selected reader whose removal retires the responsive navigation.
  * @returns Controls, their current predicates and a callback for repainting the list.
  */
-export function folioControls() {
+export function folioControls(panel: HTMLElement) {
   const elements = shelfElements();
   const { nav, group, trash } = elements;
   let shelf: keyof typeof shelves | undefined = "inbox";
@@ -162,8 +198,9 @@ export function folioControls() {
   trash.onclick = () => {
     selectShelf("trash");
   };
-  nav.append(...navigation.buttons);
-  group.append(...tabs.buttons);
+  nav.append(...Object.values(navigation.buttons));
+  responsiveShelves(panel, nav, navigation.buttons);
+  group.append(...Object.values(tabs.buttons));
   repaint();
   return {
     ...elements,

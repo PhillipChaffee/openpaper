@@ -30,6 +30,29 @@ export class Element extends Control {
     this.onchange();
   };
   onkeydown = vi.fn();
+  insertBefore(node: Control, before: Control | null) {
+    this.children.splice(this.children.indexOf(node), 1);
+    const index = before ? this.children.indexOf(before) : this.children.length;
+    this.children.splice(index, 0, node);
+  }
+}
+
+/** Model removal notifications and the lifecycle of each observer.
+ * @returns Notify all currently observing callbacks.
+ */
+function removalEvents() {
+  const removals = new Set<() => void>();
+  vi.stubGlobal(
+    "MutationObserver",
+    class {
+      constructor(private readonly callback: () => void) {}
+      observe = () => removals.add(this.callback);
+      disconnect = () => removals.delete(this.callback);
+    },
+  );
+  return () => {
+    for (const callback of removals) callback();
+  };
 }
 
 /** Mount the installed-reader entry point with deterministic browser storage and events.
@@ -44,26 +67,23 @@ export function installed() {
     getElementById: () => true,
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
+    activeElement: null as Control | null,
   };
   vi.stubGlobal("document", doc);
   vi.stubGlobal("location", { hash: "" });
   const scrollTo = vi.fn();
   const events = new EventTarget();
+  const media = Object.assign(new EventTarget(), { matches: false });
   vi.stubGlobal(
     "window",
-    Object.assign(events, { scrollX: 0, scrollY: 137, scrollTo }),
+    Object.assign(events, {
+      scrollX: 0,
+      scrollY: 137,
+      scrollTo,
+      matchMedia: () => media,
+    }),
   );
-  const removals: (() => void)[] = [];
-  vi.stubGlobal(
-    "MutationObserver",
-    class {
-      constructor(callback: () => void) {
-        removals.push(callback);
-      }
-      observe = vi.fn();
-      disconnect = vi.fn();
-    },
-  );
+  const removed = removalEvents();
   const values = new Map<string, string>();
   vi.stubGlobal("localStorage", {
     getItem: (key: string) => values.get(key) ?? null,
@@ -86,12 +106,11 @@ export function installed() {
     show,
     button,
     events,
+    media,
     values,
     visibility,
     scrollTo,
     doc,
-    removed: () => {
-      for (const callback of removals) callback();
-    },
+    removed,
   };
 }
