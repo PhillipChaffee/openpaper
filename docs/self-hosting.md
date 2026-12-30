@@ -548,6 +548,41 @@ This search works offline. It never sends the query to your server or
 changes the article. Closing the panel clears the query and highlight.
 The browser can still remember your reading position.
 
+## Highlights and notes
+
+Open a downloaded article in the browser or installed reader. Select a
+passage with the mouse or your usual text selection controls, then choose
+**Highlight selection**. After selecting text with the keyboard, press
+**Tab** to reach the button and **Enter** or **Space** to activate it.
+
+Expand **Highlights and notes** to see saved excerpts and notes.
+
+- Choose **Add note** or **Edit note**, type in **Note** and choose
+  **Save note**. Clear the text and choose **Save note** to keep the
+  highlight without its note.
+- Choose **Jump to passage** to return to the highlighted text.
+- Choose **Remove highlight**, then **Confirm removal** to remove the
+  highlight and its note.
+
+If another tab or opening changes a highlight, choose **Refresh highlights**.
+Review the latest saved note and any unsaved draft before saving or
+confirming removal again. If the highlight was removed, you can copy
+your draft or choose **Cancel**.
+
+When the list contains highlights, choose **Notes format** and select
+Plain text, Markdown, HTML or JSON. Choose **Export notes** to download
+a separate file containing the saved excerpts and notes for this article.
+The reader checks the latest saved notes on each attempt. The filenames
+are `openpaper-notes.txt`, `openpaper-notes.md`, `openpaper-notes.html`
+and `openpaper-notes.json`. If the export fails, try again with the
+article open. **Print article** and **Save article JSON** leave out notes.
+
+Your saved highlights and notes work offline and belong to the selected
+library, this browser or installation and this exact article version.
+They stay on this device. Clearing browser or site storage removes
+local notes. Each notes download creates a separate, portable file
+that you can keep or share yourself.
+
 ## Read at a steady pace
 
 Open **Paced reading** beside **Find in article**. The panel shows the word at
