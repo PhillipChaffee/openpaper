@@ -6,6 +6,11 @@ import {
   valid_replica,
 } from "./account-actions";
 import { showArticles } from "./articles";
+import {
+  folderRecovery,
+  resetFolders,
+  type FolderControls,
+} from "./folder-recovery";
 import { downloadAction } from "./download-action";
 import {
   mountAutomaticDownloads,
@@ -25,6 +30,7 @@ export type Controls = {
   create: HTMLButtonElement;
   download: HTMLButtonElement;
   downloadStatus: HTMLOutputElement;
+  folders?: FolderControls | undefined;
   automatic?: HTMLInputElement | null;
   capture?: HTMLDetailsElement | null;
   receiver?: HTMLElement | null;
@@ -227,6 +233,7 @@ async function createFolder(
 function resetActions(controls: Controls) {
   const { create, download, downloadStatus, status, items } = controls;
   if (controls.capture) controls.capture.hidden = true;
+  if (controls.folders) resetFolders(controls.folders);
   if (controls.receiver) retireReceiver(controls.receiver);
   if (controls.automatic) stopAutomaticDownloads(controls.automatic);
   status.value = "";
@@ -259,6 +266,43 @@ function resetSelection(controls: Controls) {
   controls.articles.replaceChildren();
 }
 
+/** Mount an account-scoped reader and optional queue controls.
+ * @param db - Browser database.
+ * @param controls - Visible reader controls for this session.
+ * @param selection - Replica and the current picker generation's callbacks.
+ * @param selection.active - Independently selected signed-in device, if any.
+ * @param selection.binding - Verified browser replica.
+ * @param selection.current - Liveness fence across account switches.
+ * @param selection.refresh - Re-read the selected replica in place.
+ * @returns A local refresh for queued folders, when supported by this reader.
+ */
+function mountReader(
+  db: IDBDatabase,
+  controls: Controls,
+  selection: {
+    active: ActiveChoice | undefined;
+    binding: Binding;
+    current: () => boolean;
+    refresh: () => Promise<void>;
+  },
+) {
+  const { active, binding, current, refresh } = selection;
+  const archive = active?.identity
+    ? enableDownload(db, controls, {
+        identity: active.identity,
+        binding,
+        current,
+        reader: () => reader,
+        recheck: active.recheck,
+        refresh,
+      })
+    : undefined;
+  const reader = showArticles(controls.articles, db, { binding, archive });
+  if (archive && controls.folders)
+    return folderRecovery(db, controls.folders, archive);
+  return undefined;
+}
+
 /**
  * Own the selected replica view across local authoring and remote article reads.
  * @param db - Reader database.
@@ -271,7 +315,8 @@ function selectionRefresher(
   controls: Controls,
   active?: ActiveChoice,
 ) {
-  const { status, items, articles, create } = controls;
+  const { status, items, create } = controls;
+  let folders: ReturnType<typeof mountReader>;
   let generation = 0;
   const refresh = async (choice: Choice | undefined, reading?: Binding) => {
     const current = reading ? generation : ++generation;
@@ -287,20 +332,14 @@ function selectionRefresher(
       }
       const selected = !active || active.local === choice.local;
       const update = () => refresh(choice, binding);
-      if (!reading) {
-        const archive =
-          selected && active?.identity
-            ? enableDownload(db, controls, {
-                identity: active.identity,
-                binding,
-                current: () => current === generation,
-                reader: () => reader,
-                recheck: active.recheck,
-                refresh: update,
-              })
-            : undefined;
-        const reader = showArticles(articles, db, { binding, archive });
-      }
+      if (!reading)
+        folders = mountReader(db, controls, {
+          active: selected ? active : undefined,
+          binding,
+          current: () => current === generation,
+          refresh: update,
+        });
+      void folders?.();
       items.textContent = confirmedLibraryItems(view.replica).join("\n");
       status.value = view.status;
       if (!selected) return;
