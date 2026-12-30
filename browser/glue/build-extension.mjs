@@ -14,13 +14,20 @@ for (const engine of ["chrome", "firefox"]) {
       new URL(file, output),
     );
   await packageModules(output, ["popup", "background"]);
+  const icons = {};
+  for (const size of [16, 32, 48, 128]) {
+    const name = "openpaper-" + size + ".png";
+    await cp(new URL("icons/" + name, import.meta.url), new URL(name, output));
+    icons[size] = name;
+  }
   const manifest = {
     manifest_version: 3,
     name: "Openpaper capture",
     version: "0.1.0",
     permissions: ["activeTab", "scripting"],
     optional_permissions: ["nativeMessaging"],
-    action: { default_popup: "popup.html" },
+    icons,
+    action: { default_popup: "popup.html", default_icon: icons },
     content_security_policy: {
       extension_pages:
         "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'",
