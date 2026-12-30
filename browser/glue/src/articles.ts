@@ -283,7 +283,7 @@ export async function showArticles(
   const heading = label("h2", "Offline articles");
   const controls = searchControls();
   const library = articleLibraryRows(controls.input);
-  const { displayed, status, elements, append, update } = library;
+  const { displayed, elements, append, update } = library;
   const reconcile = (summaries: Summary[], hideNew: boolean) => {
     const previous = displayed.size;
     for (const [index, summary] of summaries.entries()) {
@@ -303,27 +303,20 @@ export async function showArticles(
     }
     update(previous);
   };
-  const filter = articleSearch(
-    { panel, library, controls, reconcile },
+  const refresh = articleSearch(
+    {
+      panel,
+      library,
+      controls,
+      reconcile,
+      readList: () => listResourceSummaries(db, binding),
+    },
     (query, signal) =>
       searchInWorker({ database: db.name, binding, query }, panel, signal),
   );
   list.append(heading, controls.form, controls.notice, ...elements);
   panel.append(list);
   host.replaceChildren(panel);
-  const refresh = async () => {
-    if (filter.active()) return filter.search();
-    const current = filter.beginRead();
-    try {
-      const summaries = await listResourceSummaries(db, binding);
-      if (current()) {
-        reconcile(summaries, false);
-        filter.render();
-      }
-    } catch {
-      if (current()) status.textContent = "Offline articles are unavailable.";
-    }
-  };
   await refresh();
   return refresh;
 }

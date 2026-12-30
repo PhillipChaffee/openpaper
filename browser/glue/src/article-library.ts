@@ -219,16 +219,38 @@ type SearchView = {
   library: ReturnType<typeof articleLibraryRows>;
   controls: SearchControls;
   reconcile: (summaries: ArticleSummary[], hideNew: boolean) => void;
+  readList: () => Promise<ArticleSummary[]>;
 };
 type Find = (
   query: string,
   signal: AbortSignal,
 ) => ReturnType<typeof searchInWorker>;
 
+/** Read and reconcile a fresh unfiltered snapshot under the current view revision.
+ * @param view - Selected reader and its authoritative summary reader.
+ * @param current - Predicate rejecting superseded async results.
+ * @param render - Reapply lifecycle visibility to the reconciled rows.
+ */
+async function readUnfiltered(
+  view: SearchView,
+  current: () => boolean,
+  render: () => void,
+) {
+  try {
+    const summaries = await view.readList();
+    if (!current()) return;
+    view.reconcile(summaries, false);
+    render();
+  } catch {
+    if (current())
+      view.library.status.textContent = "Offline articles are unavailable.";
+  }
+}
+
 /** Own search and lifecycle selection for a single verified library view.
  * @param view - Scoped reader, list controls and snapshot reconciliation callback.
  * @param find - Read matching IDs and summaries from a selected checkpoint.
- * @returns Search and refresh callbacks sharing one stale-read fence.
+ * @returns Read callback shared by search, clear and download-triggered refresh.
  */
 export function articleSearch(view: SearchView, find: Find) {
   const { panel, library, controls, reconcile } = view;
@@ -252,7 +274,7 @@ export function articleSearch(view: SearchView, find: Find) {
       matches = undefined;
       phase = "idle";
       render();
-      return;
+      return readUnfiltered(view, current, render);
     }
     phase = "searching";
     render();
@@ -285,5 +307,5 @@ export function articleSearch(view: SearchView, find: Find) {
     return search();
   };
   library.lifecycle.onchange = render;
-  return { search, active: () => !!query, beginRead, render };
+  return search;
 }

@@ -11,6 +11,8 @@ import {
 } from "./articles-fixture";
 
 const archived = { ...first, lifecycle: "Archived" as const };
+const twoConfirmed = "2 confirmed articles.";
+const oneInbox = "1 article in Inbox.";
 const choose = (select: Control, value: string) => {
   select.value = value;
   select.onchange();
@@ -42,8 +44,8 @@ it("retains archived IDs, counts every confirmed article, and combines lifecycle
   expect(other.hidden).toBe(false);
   expect(input.focus).toHaveBeenCalledOnce();
   expect(filter.parent?.hidden).toBe(false);
-  expect(root.at("p", 2).textContent).toBe("2 confirmed articles.");
-  expect(root.at("p").textContent).toBe("1 article in Inbox.");
+  expect(root.at("p", 2).textContent).toBe(twoConfirmed);
+  expect(root.at("p").textContent).toBe(oneInbox);
 
   choose(filter, "archive");
   expect(row.hidden).toBe(false);
@@ -60,9 +62,10 @@ it("retains archived IDs, counts every confirmed article, and combines lifecycle
   );
   choose(order, "recent");
   expect(root.find("li")).toEqual([other, row]);
+  list.mockResolvedValueOnce([archived, second]);
   await root.at("button", 1).onclick();
   expect(root.at("p").textContent).toBe("2 articles in Inbox and Archive.");
-  expect(root.at("p", 2).textContent).toBe("2 confirmed articles.");
+  expect(root.at("p", 2).textContent).toBe(twoConfirmed);
 });
 
 it("keeps the open body and row identity through archive and restore, then uses visible Back focus", async () => {
@@ -146,4 +149,53 @@ it("moves focus to search when restoring the last archived article hides the Inb
   expect(root.at("li")).toBe(row);
   expect(row.hidden).toBe(false);
   expect(root.at("p").textContent).toBe("");
+});
+
+it.each(["clear", "empty submit"] as const)(
+  "loads a fresh unfiltered snapshot when %s supersedes the initial read",
+  async (action) => {
+    const { root, show } = setup();
+    let answer!: (value: (typeof first | typeof second)[]) => void;
+    list.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const initial = show();
+    list.mockResolvedValueOnce([archived, second]);
+    await (action === "clear"
+      ? root.at("button", 1).onclick()
+      : submit(root, " "));
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(root.find("li").map((row) => row.hidden)).toEqual([true, false]);
+    expect(root.at("p").textContent).toBe(oneInbox);
+    answer([first]);
+    await initial;
+    expect(root.find("li").map((row) => row.hidden)).toEqual([true, false]);
+    expect(root.at("p", 2).textContent).toBe(twoConfirmed);
+  },
+);
+
+it("reconciles newly confirmed Archive state when Clear supersedes a deferred search refresh", async () => {
+  const { root, show } = setup();
+  list.mockResolvedValueOnce([first, second]);
+  const refresh = await show();
+  const oldSnapshot = { summaries: [first, second], matches: [first.id] };
+  search.mockResolvedValueOnce(oldSnapshot);
+  await submit(root, "saved");
+  let answer!: (value: typeof oldSnapshot) => void;
+  search.mockReturnValueOnce(
+    new Promise((resolve) => {
+      answer = resolve;
+    }),
+  );
+  const pending = refresh();
+  list.mockResolvedValueOnce([archived, second]);
+  await root.at("button", 1).onclick();
+  expect(root.find("li").map((row) => row.hidden)).toEqual([true, false]);
+  expect(root.at("p").textContent).toBe(oneInbox);
+  answer(oldSnapshot);
+  await pending;
+  expect(root.find("li").map((row) => row.hidden)).toEqual([true, false]);
+  expect(root.at("p").textContent).toBe(oneInbox);
 });
