@@ -1,3 +1,4 @@
+import { checkArticleMoves } from "./article-move.mjs";
 import assert from "node:assert/strict";
 import { expect } from "../../../browser/glue/node_modules/playwright/test.mjs";
 
@@ -209,6 +210,7 @@ export async function checkFolderDelivery(page, proof) {
       .click();
     await changeLifecycle(page, proof, "Archived", 3);
     await changeLifecycle(page, proof, "Inbox", 4);
+    await checkArticleMoves(page, proof, folders, postOnClick);
     assert.equal(attempts.length, 3);
     console.log(
       "Two folders committed once in authoring order. Archive and restore used the next two device sequences.",
