@@ -146,22 +146,24 @@ function canSeek(body: HTMLElement, phase: BindingPhase) {
 
 /** Maintain one exact plaintext anchor across scrolling, reflow and retirement. */
 export class PositionTracking {
+  private readonly body: HTMLElement;
+  private readonly display: PositionReadouts;
   private readonly geometry: ReturnType<typeof textGeometry>;
   private readonly writer: ReturnType<typeof positionWriter>;
   private anchor: number;
   private top = 0;
   private width = 0;
   private height = 0;
+  private contentHeight = 0;
+  private layoutInterrupted = false;
   private printed = false;
   private printing = false;
   private subscription: ReturnType<PositionConnector> | undefined;
   readonly navigation: ReadingNavigation;
 
-  constructor(
-    private readonly body: HTMLElement,
-    node: Text,
-    private readonly display: PositionReadouts,
-  ) {
+  constructor(body: HTMLElement, node: Text, display: PositionReadouts) {
+    this.body = body;
+    this.display = display;
     this.geometry = textGeometry(node);
     this.anchor = remembered(display.key, this.geometry.length);
     this.writer = positionWriter(
@@ -196,8 +198,21 @@ export class PositionTracking {
   private layoutChanged() {
     return (
       this.body.clientWidth !== this.width ||
-      this.body.clientHeight !== this.height
+      this.body.clientHeight !== this.height ||
+      this.body.scrollHeight !== this.contentHeight
     );
+  }
+
+  private restoreLayout() {
+    const { scrollTop, scrollHeight, clientHeight } = this.body;
+    const clamped = Math.max(
+      0,
+      Math.min(this.top, scrollHeight - clientHeight),
+    );
+    // Geometry alone can clamp the old scroll position. An unexplained delta
+    // may also include local movement, so defer a remote resume once.
+    this.layoutInterrupted ||= scrollTop !== this.top && scrollTop !== clamped;
+    this.restore();
   }
 
   private edge() {
@@ -243,6 +258,7 @@ export class PositionTracking {
     this.top = body.scrollTop;
     this.width = body.clientWidth;
     this.height = body.clientHeight;
+    this.contentHeight = body.scrollHeight;
     updateDisplay(body, display, this.visible());
   };
 
@@ -262,10 +278,11 @@ export class PositionTracking {
   checkpoint = () => {
     if (!this.active() || !this.screen()) return;
     if (this.layoutChanged()) {
-      this.restore();
+      this.restoreLayout();
       return;
     }
     if (this.top === this.body.scrollTop) return;
+    this.layoutInterrupted = false;
     this.anchor = this.visible();
     this.top = this.body.scrollTop;
     updateDisplay(this.body, this.display, this.anchor);
@@ -279,7 +296,8 @@ export class PositionTracking {
   };
 
   resized = () => {
-    if (this.active() && this.screen() && this.layoutChanged()) this.restore();
+    if (this.active() && this.screen() && this.layoutChanged())
+      this.restoreLayout();
   };
 
   beforePrint = () => {
@@ -296,6 +314,7 @@ export class PositionTracking {
 
   private seek = (start: number) => {
     if (!canSeek(this.body, this.display.phase()) || !this.valid(start)) return;
+    this.layoutInterrupted = false;
     this.anchor = start;
     this.restore();
     this.writer.persist();
@@ -305,7 +324,9 @@ export class PositionTracking {
     if (!this.available() || !this.valid(start)) return false;
     // A local movement already visible to the reader takes precedence over a late reply.
     this.checkpoint();
-    if (this.writer.persist()) return false;
+    const interrupted = this.layoutInterrupted;
+    this.layoutInterrupted = false;
+    if (this.writer.persist() || interrupted) return false;
     this.anchor = start;
     this.writer.persist(false);
     this.restore();

@@ -46,6 +46,7 @@ export class Plaintext {
 
 class ScrollPane extends EventTarget {
   large = false;
+  glyphSize = normalGlyph;
   classList = {
     toggle: vi.fn((_name: string, value: boolean) => {
       this.large = value;
@@ -87,13 +88,27 @@ function mockRange(body: ScrollPane, node: Plaintext) {
     setEnd: vi.fn(),
     getBoundingClientRect: () => {
       const scalar = Array.from(node.data.slice(0, start)).length;
-      const glyph = body.large ? largeGlyph : normalGlyph;
+      const glyph = body.large ? largeGlyph : body.glyphSize;
       const line = Math.floor(scalar / (body.clientWidth / glyph));
       const top = line * glyph - body.scrollTop;
       return { top, bottom: top + glyph };
     },
   };
   return range;
+}
+
+/** Observe only scalar movements and the retirement of the bound reader.
+ * @returns The connector and its captured callbacks and operations.
+ */
+export function movementSubscriber() {
+  const move = vi.fn<(offset: number) => void>();
+  const stop = vi.fn();
+  let controls!: Parameters<PositionConnector>[0];
+  const connect = vi.fn<PositionConnector>((source) => {
+    controls = source;
+    return { move, stop };
+  });
+  return { connect, move, stop, controls: () => controls };
 }
 
 /**

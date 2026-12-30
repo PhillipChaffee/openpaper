@@ -1,24 +1,12 @@
 import { afterEach, expect, it, vi } from "vitest";
-import type { PositionConnector, ReadingNavigation } from "./reading-position";
-import { viewport } from "./reading-position-fixture";
+import type { ReadingNavigation } from "./reading-position";
+import {
+  movementSubscriber as subscriber,
+  viewport,
+} from "./reading-position-fixture";
 import { setup as pacedViewport } from "./paced-reading-fixture";
 
-type Controls = Parameters<PositionConnector>[0];
 const key = "original-revision";
-
-/** Bind a movement observer with only scalar operations and a teardown probe.
- * @returns The connector and its recorded operations.
- */
-function subscriber() {
-  const move = vi.fn<(offset: number) => void>();
-  const stop = vi.fn();
-  let controls!: Controls;
-  const connect = vi.fn<PositionConnector>((source) => {
-    controls = source;
-    return { move, stop };
-  });
-  return { connect, move, stop, controls: () => controls };
-}
 
 afterEach(() => {
   vi.unstubAllGlobals();
