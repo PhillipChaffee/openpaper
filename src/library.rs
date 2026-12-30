@@ -34,6 +34,8 @@ pub enum DownloadedTarget {
     Inbox,
     /// Set the article's lifecycle to archived.
     Archived,
+    /// Retain the article in Trash until it is restored.
+    Trashed,
     /// Move to an existing folder, or to the root when absent.
     Folder(Option<FolderId>),
 }
@@ -51,6 +53,10 @@ impl DownloadedTarget {
             Self::Archived => LibraryCommand::SetLifecycle {
                 items,
                 lifecycle: Lifecycle::Archived,
+            },
+            Self::Trashed => LibraryCommand::SetLifecycle {
+                items,
+                lifecycle: Lifecycle::Trashed,
             },
             Self::Folder(folder) => LibraryCommand::Move { items, folder },
         }
@@ -310,7 +316,7 @@ impl LibraryState {
     /// those checkpoints. Retrying also requires matching the original generation.
     ///
     /// # Errors
-    /// Rejects trash, an unbound or mismatched identity, an out-of-order sequence,
+    /// Rejects an unbound or mismatched identity, an out-of-order sequence,
     /// an inconsistent prior receipt, changed request bytes or revision exhaustion.
     pub fn reserve_downloaded_lifecycle(
         &mut self,
@@ -322,7 +328,7 @@ impl LibraryState {
         let target = match lifecycle {
             Lifecycle::Inbox => DownloadedTarget::Inbox,
             Lifecycle::Archived => DownloadedTarget::Archived,
-            Lifecycle::Trashed => return Err(ContractError::InvalidState),
+            Lifecycle::Trashed => DownloadedTarget::Trashed,
         };
         self.reserve_downloaded_article(item, target, identity, prior)
     }

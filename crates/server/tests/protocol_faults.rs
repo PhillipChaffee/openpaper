@@ -701,3 +701,6 @@ mod folder_recovery;
 
 #[path = "protocol_faults/folder_names.rs"]
 mod folder_names;
+
+#[path = "protocol_faults/trash.rs"]
+mod trash;

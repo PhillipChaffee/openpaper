@@ -92,7 +92,7 @@ fn preparation_fences_checkpoint_item_operation_and_shared_sequence() -> Result 
     for (target, seq, valid_item, operation) in [
         ("Archived", 11, item.as_str(), op.as_str()),
         ("Archived", 13, &item, &op),
-        ("Trashed", 12, &item, &op),
+        ("Deleted", 12, &item, &op),
         ("Inbox", 12, &item, "invalid"),
         ("Inbox", 12, "invalid", &op),
         ("Inbox", 12, &format!("item:{OTHER}"), &op),

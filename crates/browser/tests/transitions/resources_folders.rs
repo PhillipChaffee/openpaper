@@ -44,7 +44,7 @@ pub(super) fn event(command: &LibraryCommand, typed: u32, position: u32) -> Resu
     }}))
 }
 
-fn extend(
+pub(super) fn extend(
     scope: &str,
     page: &mut Value,
     prior: &PreparedResources,
