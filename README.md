@@ -43,6 +43,9 @@ The builds replace the contents of these generated directories.
   On another device, sign in to the same library and choose
   [Download articles](docs/self-hosting.md#download-articles) or enable
   automatic downloads to pick up new articles while the reader is visible.
+- [Install the web reader](docs/self-hosting.md#install-the-web-reader)
+  on a supported phone or computer. Open it once online and download the
+  articles you want to read offline.
 - [Build the native reader demo](docs/decisions/reader-platform.md#build-and-repeat)
   to exercise Tauri and the synthetic reading workload. The platform notes
   list measured results and outstanding accessibility checks.

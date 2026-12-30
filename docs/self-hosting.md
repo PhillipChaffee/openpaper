@@ -266,6 +266,26 @@ listener on loopback. See [service identity and ownership](decisions/service-aut
 for cookie and proxy requirements. This is the package and API arrangement for
 self-hosting. The quick start above checks the standalone API.
 
+## Install the web reader
+
+Open the reader over HTTPS. For development on this computer, you can use
+a loopback address. Opening `index.html` directly from disk will not work.
+Serve `manifest.webmanifest` as `application/manifest+json`, the icons as
+`image/png` and `sw.js` as JavaScript. Keep the manifest, service worker
+and start page together at the root of the reader.
+
+1. Use the browser's **Install** or **Add to Home Screen** command where
+   available. You can also keep reading in a regular browser tab.
+2. Launch Openpaper from its icon while online. Sign in if prompted.
+   The installed app can have separate storage from the browser tab.
+3. Choose **Download articles**, wait for the download to finish, then
+   open an article. Try reopening it with the network disconnected before
+   relying on your offline copy.
+
+Installing the reader does not turn on automatic downloads. The reader
+checks for new articles while visible if you turn that option on. To use
+the browser extension, keep a signed-in tab open in that browser profile.
+
 ## Save an article
 
 While signed in and online, open **Save an article**. Enter a title, paste the
