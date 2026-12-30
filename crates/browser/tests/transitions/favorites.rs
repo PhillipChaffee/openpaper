@@ -366,3 +366,58 @@ fn assignments_reject_foreign_scope_and_both_endpoints_reject_other_reply_shapes
     assert!(verify_favorites_reply(&scope, changes, &serde_json::to_vec(&assigned)?).is_err());
     Ok(())
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn obsolete_proof_matches_the_exact_request_and_rejection() -> Result {
+    let (binding, _, _) = fixture()?;
+    let scope = binding.to_string();
+    let request =
+        json!({"item":ITEM,"generation":2,"expected_revision":4,"favorite":true}).to_string();
+    for status in [404, 409] {
+        let proof = scoped(
+            &binding,
+            json!({"error":"favorite_obsolete","status":status,"item":ITEM,"generation":2}),
+        );
+        let bytes = serde_json::to_vec(&proof)?;
+        let verify = |code, raw: &[u8]| {
+            openpaper_browser::verify_obsolete_favorite(&scope, &request, code, raw)
+        };
+        verify(status, &bytes)?;
+        assert!(verify(200, &bytes).is_err());
+        assert!(verify(401, &bytes).is_err());
+        assert!(verify(413, &bytes).is_err());
+        assert!(verify(404 + 409 - status, &bytes).is_err());
+        assert!(verify(status, &[b' '; 4097]).is_err());
+        assert!(verify(status, b"{").is_err());
+        assert!(
+            verify(
+                status,
+                proof
+                    .to_string()
+                    .replace("\"generation\":", "\"generation\":2,\"generation\":")
+                    .as_bytes()
+            )
+            .is_err()
+        );
+        for (field, value) in [
+            ("item", json!(OTHER)),
+            ("generation", json!(1)),
+            ("generation", json!(2.0)),
+            ("extra", Value::Null),
+            ("epoch", Value::Null),
+            ("destination", Value::Null),
+            ("error", json!("recovery_required")),
+        ] {
+            let mut wrong = proof.clone();
+            wrong[field] = value;
+            assert!(verify(status, &serde_json::to_vec(&wrong)?).is_err());
+        }
+        assert!(
+            openpaper_browser::verify_obsolete_favorite(&scope, r#"{"after":0}"#, status, &bytes)
+                .is_err()
+        );
+        assert!(verify_favorites_reply(&scope, &request, &bytes).is_err());
+    }
+    Ok(())
+}

@@ -208,3 +208,37 @@ pub fn verify_favorites_reply(
     };
     Ok(verified.to_string())
 }
+
+/// Verify a terminal `favorite_obsolete` rejection for one exact assignment.
+///
+/// # Errors
+/// Rejects any status other than 404 or 409, non-assignment selectors, ambiguous or
+/// oversized replies, and mismatched status, scope, article or generation.
+#[wasm_bindgen]
+pub fn verify_obsolete_favorite(
+    binding_json: &str,
+    selection_json: &str,
+    status: u16,
+    reply: &[u8],
+) -> Result<(), String> {
+    let (
+        binding,
+        Selector::Set {
+            item, generation, ..
+        },
+    ) = selection(binding_json, selection_json)?
+    else {
+        return Err(INVALID.into());
+    };
+    if !matches!(status, 404 | 409) || reply.len() > SMALL_LIMIT || members(reply) != 9 {
+        return Err(INVALID.into());
+    }
+    let value: Value = serde_json::from_slice(reply).map_err(error_text)?;
+    if value
+        != json!({"destination":binding.remote,"epoch":binding.epoch,
+        "status":status,"error":"favorite_obsolete","item":item,"generation":generation})
+    {
+        return Err(INVALID.into());
+    }
+    Ok(())
+}

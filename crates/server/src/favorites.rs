@@ -80,15 +80,27 @@ impl<'a> Assignment<'a> {
         })
     }
 
-    fn apply(&self, db: &Connection, scope: &Scope<'_>) -> Result<Value> {
-        let Some((generation, true)) =
-            feed::head(db, scope.owner, &scope.epoch, "items", self.item)?
-        else {
-            return Err(Failure(404));
-        };
-        if generation != self.generation {
-            return Err(Failure(409));
+    fn obsolete(&self, db: &Connection, scope: &Scope<'_>) -> Result<Option<Reply>> {
+        let (generation, live) =
+            feed::head(db, scope.owner, &scope.epoch, "items", self.item)?.ok_or(Failure(404))?;
+        if live && generation == self.generation {
+            return Ok(None);
         }
+        let status = if live { 409 } else { 404 };
+        if generation < self.generation {
+            return Err(Failure(status));
+        }
+        Ok(Some(Reply {
+            status,
+            body: json!({"status":status,"error":"favorite_obsolete",
+                "destination":scope.destination,"epoch":scope.epoch,
+                "item":self.item,"generation":self.generation}),
+            cookie: None,
+        }))
+    }
+
+    fn apply(&self, db: &Connection, scope: &Scope<'_>) -> Result<Value> {
+        let generation = self.generation;
         let prior: Option<(u32, bool)> = db.query_row(
             "SELECT revision,favorite FROM favorites WHERE owner=?1 AND epoch=?2 AND item=?3 AND generation=?4",
             params![scope.owner,scope.epoch,self.item,generation], |row| Ok((row.get(0)?,row.get(1)?)),
@@ -145,6 +157,9 @@ pub(super) fn set(
     let assignment = Assignment::read(body)?;
     if let Some(recovery) = lease::direct_fence(db, p, &scope.epoch, now, incarnation)? {
         return Ok(recovery);
+    }
+    if let Some(obsolete) = assignment.obsolete(db, &scope)? {
+        return Ok(obsolete);
     }
     let result = assignment.apply(db, &scope)?;
     lease::contact(db, p, &scope.epoch, now)?;

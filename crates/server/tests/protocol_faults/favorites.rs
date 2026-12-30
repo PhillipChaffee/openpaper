@@ -186,6 +186,39 @@ fn favorite_validation_and_current_article_generation() -> Result<(), Box<dyn Er
 }
 
 #[test]
+fn favorite_obsolete_requires_a_known_deleted_or_replaced_generation() -> Result<(), Box<dyn Error>>
+{
+    let mut db = Connection::open_in_memory()?;
+    let write = created(&mut db)?;
+    let item = write["item"].as_str().ok_or("item")?;
+    let path = format!("/v1/items/{item}");
+    let mut future = write.clone();
+    future["generation"] = json!(2);
+    let expected = |status: u16| {
+        json!({"status":status,"error":"favorite_obsolete",
+        "destination":write["destination"],"epoch":write["epoch"],"item":item,"generation":1})
+    };
+    assert_eq!(
+        request(&mut db, "DELETE", &path, &Value::Null, TOKEN).status,
+        200
+    );
+    assert_eq!(send(&mut db, SET, &write).body, expected(404));
+    assert_eq!(send(&mut db, SET, &future).body["error"], "not_found");
+    assert_eq!(
+        request(&mut db, "PUT", &path, &json!({"id":item}), TOKEN).status,
+        200
+    );
+    assert_eq!(send(&mut db, SET, &write).body, expected(409));
+    future["generation"] = json!(3);
+    assert_eq!(send(&mut db, SET, &future).body["error"], "conflict");
+    assert_eq!(
+        send(&mut db, CHANGES, &changes(&write, 0)).body["entries"],
+        json!([])
+    );
+    Ok(())
+}
+
+#[test]
 fn favorite_grants_leases_and_write_fences() -> Result<(), Box<dyn Error>> {
     let mut db = Connection::open_in_memory()?;
     let write = created(&mut db)?;

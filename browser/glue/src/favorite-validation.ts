@@ -51,3 +51,24 @@ export function isToken(value: unknown): value is string {
     )
   );
 }
+
+/** Check optional receipts as part of the exact stored envelope.
+ * @param fields - Persisted row from the active enrollment.
+ * @returns The local choice and acknowledged assignment receipts.
+ */
+export function checkedReceipts(fields: Record<string, unknown>) {
+  const keys = ["token", "state"];
+  let intent, accepted;
+  if (Object.hasOwn(fields, "intent")) {
+    keys.push("intent");
+    intent = fields["intent"];
+    if (!isToken(intent)) throw Error(corrupt);
+  }
+  if (Object.hasOwn(fields, "accepted")) {
+    keys.push("accepted");
+    accepted = fields["accepted"];
+    if (!isRevision(accepted)) throw Error(corrupt);
+  }
+  exactKeys(fields, keys);
+  return { intent, accepted };
+}

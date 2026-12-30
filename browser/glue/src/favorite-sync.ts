@@ -9,18 +9,18 @@ const pageLimit = 4;
  * @param db - Reader database containing the durable Favorites queue and cursor.
  * @param request - Current browser identity and the owning view's cancellation fence.
  * @param token - Explicit opt-in generation captured by the caller.
- * @returns Complete, partial with pending work or more feed pages, or unsupported by this service.
+ * @returns Complete, local-only for obsolete generations, partial for more work, or unsupported.
  */
 export async function runFavoriteSync(
   db: IDBDatabase,
   request: ArticleSession,
   token: string,
-): Promise<"complete" | "partial" | "unsupported"> {
+): Promise<"complete" | "partial" | "unsupported" | "local-only"> {
   const selected = pinFavoriteSession(request);
   const store = favoriteStore(db, selected.binding);
   const checkEnrollment = async (expectedAfter?: number) => {
     selected.check();
-    const view = await store.view([]);
+    const view = await store.viewWithIntents([]);
     selected.check();
     if (view.token !== token) throw Error("Favorites enrollment changed");
     if (expectedAfter !== undefined && view.after !== expectedAfter)
@@ -52,7 +52,8 @@ export async function runFavoriteSync(
     guard();
     more = received.more;
   }
-  const { waiting } = await checkEnrollment();
+  const { waiting, localOnly } = await checkEnrollment();
   guard();
-  return more || waiting > 0 ? "partial" : "complete";
+  if (more || waiting > 0) return "partial";
+  return localOnly ? "local-only" : "complete";
 }

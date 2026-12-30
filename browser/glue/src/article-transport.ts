@@ -14,6 +14,18 @@ export const maxFolderLookupBytes = 32_768;
 const success = 200;
 const unauthorized = 401;
 const notFound = 404;
+const conflict = 409;
+const favoriteSet = "/v2/favorites/set";
+
+export class FavoriteRejection extends Error {
+  constructor(
+    readonly status: number,
+    readonly bytes: Uint8Array,
+  ) {
+    super("Favorite assignment rejected.");
+  }
+}
+
 export type ArticleSession = {
   binding: Binding;
   identity: SessionIdentity;
@@ -27,7 +39,7 @@ const responseLimits = {
   "/v2/folders/name": maxOutcomeBytes,
   "/v2/folders/names": maxFolderLookupBytes,
   "/v2/favorites/changes": 32_768,
-  "/v2/favorites/set": maxOutcomeBytes,
+  [favoriteSet]: maxOutcomeBytes,
 };
 type Endpoint = keyof typeof responseLimits;
 
@@ -152,8 +164,17 @@ async function loadFrame(
     signal: step.signal,
   });
   if (
+    step.path === favoriteSet &&
+    (response.status === notFound || response.status === conflict) &&
+    response.headers.get("Content-Type") === "application/json"
+  ) {
+    step.guard();
+    const bytes = await frameBytes(response, maxOutcomeBytes, step.signal);
+    throw new FavoriteRejection(response.status, bytes);
+  }
+  if (
     response.status !== success &&
-    (step.path === "/v2/favorites/changes" || step.path === "/v2/favorites/set")
+    (step.path === "/v2/favorites/changes" || step.path === favoriteSet)
   )
     void response.body?.cancel().catch(() => {});
   step.signal.throwIfAborted();

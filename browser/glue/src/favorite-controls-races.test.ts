@@ -209,6 +209,19 @@ it("leaves pending choices when writes fail and does not resume after a failed o
   ui.retire();
 });
 
+it("reports local choices for obsolete generations without claiming full sync", async () => {
+  const ui = await setup({ enrolled: true });
+  vi.mocked(runFavoriteSync).mockResolvedValueOnce("local-only");
+  await vi.waitFor(() => {
+    expect(ui.status.value).toMatch(
+      /deleted or replaced articles stay on this device/iu,
+    );
+  });
+  expect(runFavoriteSync).toHaveBeenCalledOnce();
+  ui.retire();
+  ui.db.close();
+});
+
 it("reports partial, unsupported and rejected passes without leaking server details or spinning", async () => {
   const ui = await setup();
   const mocked = vi

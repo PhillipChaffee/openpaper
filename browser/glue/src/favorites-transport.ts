@@ -2,8 +2,13 @@ import {
   favorites_request,
   supports_favorites,
   verify_favorites_reply,
+  verify_obsolete_favorite,
 } from "../../../target/browser-store/openpaper_browser";
-import { articleTransport, type ArticleSession } from "./article-transport";
+import {
+  articleTransport,
+  FavoriteRejection,
+  type ArticleSession,
+} from "./article-transport";
 import { confirmedScope } from "./confirmed";
 import {
   type FavoriteAssignment,
@@ -88,9 +93,12 @@ export async function favoritesTransport(
     await verifyEnrollment(after);
     // A browser login has no reseed acknowledgement. Omitting Openpaper-Replica
     // lets the server reject recovered direct writes whose fence is unknown.
-    const reply = await send(path, body);
+    const reply = await send(path, body).catch((error: unknown) => {
+      if (error instanceof FavoriteRejection) return error;
+      throw error;
+    });
     await verifyEnrollment();
-    const verified = verify_favorites_reply(binding, selection, reply);
+    const verified = checkedReply(binding, selection, reply);
     await recheck();
     await verifyEnrollment();
     return verified;
@@ -121,7 +129,26 @@ function favoriteRoutes(guard: () => void, exchange: FavoriteExchange) {
         JSON.stringify(assignment),
       );
       guard();
+      if (verified === "obsolete") return "obsolete" as const;
       return (JSON.parse(verified) as { entry: FavoriteEntry }).entry;
     },
   };
+}
+
+/** Verify both kinds of reply against the original request before rechecking the session.
+ * @param binding - Independently pinned replica binding.
+ * @param selection - Exact JSON used to build the request.
+ * @param reply - Bounded response bytes with the original rejection status when applicable.
+ * @returns Verified JSON or a terminal rejection of the selected generation.
+ */
+function checkedReply(
+  binding: string,
+  selection: string,
+  reply: Uint8Array | FavoriteRejection,
+) {
+  if (reply instanceof FavoriteRejection) {
+    verify_obsolete_favorite(binding, selection, reply.status, reply.bytes);
+    return "obsolete";
+  }
+  return verify_favorites_reply(binding, selection, reply);
 }

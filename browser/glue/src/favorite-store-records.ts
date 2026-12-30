@@ -1,4 +1,5 @@
 import {
+  checkedReceipts,
   corrupt,
   record,
   exactKeys,
@@ -24,7 +25,12 @@ export type FavoriteEntry = FavoriteRef & {
 };
 export type Guard = () => void;
 export type Page = { after: number; entries: FavoriteEntry[]; more: boolean };
-type Metadata = { token: string | null; after: number; pending: string[] };
+type Metadata = {
+  token: string | null;
+  after: number;
+  pending: string[];
+  localOnly?: true;
+};
 type Projection = {
   state: string;
   revision: number;
@@ -37,6 +43,7 @@ export type Action =
   | { kind: "read" }
   | { kind: "choose"; favorite: boolean }
   | { kind: "observe"; entry: FavoriteEntry }
+  | { kind: "obsolete"; assignment: FavoriteAssignment }
   | { kind: "ack"; assignment: FavoriteAssignment; entry: FavoriteEntry };
 export type Scope = { db: IDBDatabase; keys: readonly string[] };
 export type Snapshot = {
@@ -53,7 +60,10 @@ type Write = [string, unknown];
  */
 function decodeMetadata(raw: unknown): Metadata {
   const fields = record(raw);
-  exactKeys(fields, ["token", "after", "pending"]);
+  const names = ["token", "after", "pending"];
+  const localOnly = fields["localOnly"] === true;
+  if (localOnly) names.push("localOnly");
+  exactKeys(fields, names);
   const { token, after, pending } = fields;
   if (
     (token !== null && !isToken(token)) ||
@@ -68,7 +78,12 @@ function decodeMetadata(raw: unknown): Metadata {
     Object.keys(pending).length !== keys.length
   )
     throw Error(corrupt);
-  return { token, after, pending: keys };
+  const metadata: Metadata = { token, after, pending: keys };
+  if (localOnly) {
+    if (!token) throw Error(corrupt);
+    metadata.localOnly = true;
+  }
+  return metadata;
 }
 
 /** The durable row name is derived only from a confirmed item generation.
@@ -309,7 +324,7 @@ export function prepare(
   }[],
   after = snapshot.enrollment.after,
 ) {
-  const { enrollment } = snapshot;
+  const enrollment = { ...snapshot.enrollment };
   const pending = new Set(enrollment.pending);
   const rows: Write[] = [];
   for (const { ref, action, intent, replay } of edits) {
@@ -322,6 +337,7 @@ export function prepare(
     const result = transition(ref, previous?.state ?? "null", action);
     if (result.pending === null) pending.delete(key);
     else pending.add(key);
+    if (action.kind === "obsolete") enrollment.localOnly = true;
     const receipt = intent ?? previous?.intent;
     const accepted = acceptedAssignment(action, previous, result);
     rows.push([
@@ -354,33 +370,13 @@ function acceptedAssignment(
     return previous.accepted;
   if (
     action.kind === "ack" &&
+    previous?.revision === action.assignment.expected_revision &&
     !result.pending &&
     action.entry.revision === result.revision &&
     action.assignment.favorite === result.value
   )
     return action.assignment.expected_revision;
   return undefined;
-}
-
-/** Check optional receipts as part of the exact stored envelope.
- * @param fields - Persisted row from the active enrollment.
- * @returns The local choice and acknowledged assignment receipts.
- */
-function checkedReceipts(fields: Record<string, unknown>) {
-  const keys = ["token", "state"];
-  let intent, accepted;
-  if (Object.hasOwn(fields, "intent")) {
-    keys.push("intent");
-    intent = fields["intent"];
-    if (!isToken(intent)) throw Error(corrupt);
-  }
-  if (Object.hasOwn(fields, "accepted")) {
-    keys.push("accepted");
-    accepted = fields["accepted"];
-    if (!isRevision(accepted)) throw Error(corrupt);
-  }
-  exactKeys(fields, keys);
-  return { intent, accepted };
 }
 
 /** Omit absent receipts from each canonical row.

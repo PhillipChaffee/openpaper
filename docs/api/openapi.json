@@ -2966,9 +2966,115 @@
             "description": "Success"
           },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Only favorite_obsolete with matching scope, status, item and generation proves that the requested generation was deleted or replaced. Other errors retain pending choices.",
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "destination": {
+                          "$ref": "#/x-wire-definitions/ConnectedDestination"
+                        },
+                        "epoch": {
+                          "$ref": "#/x-wire-definitions/IncarnationId"
+                        },
+                        "error": {
+                          "const": "favorite_obsolete"
+                        },
+                        "generation": {
+                          "maximum": 4294967295,
+                          "minimum": 1,
+                          "type": "integer"
+                        },
+                        "item": {
+                          "$ref": "#/x-wire-definitions/ItemId"
+                        },
+                        "status": {
+                          "const": 404
+                        }
+                      },
+                      "required": [
+                        "destination",
+                        "epoch",
+                        "status",
+                        "error",
+                        "item",
+                        "generation"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "not": {
+                            "const": "favorite_obsolete"
+                          }
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
             "description": "No live article with the requested item identifier."
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Only favorite_obsolete with matching scope, status, item and generation proves that the requested generation was deleted or replaced. Other errors retain pending choices.",
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "destination": {
+                          "$ref": "#/x-wire-definitions/ConnectedDestination"
+                        },
+                        "epoch": {
+                          "$ref": "#/x-wire-definitions/IncarnationId"
+                        },
+                        "error": {
+                          "const": "favorite_obsolete"
+                        },
+                        "generation": {
+                          "maximum": 4294967295,
+                          "minimum": 1,
+                          "type": "integer"
+                        },
+                        "item": {
+                          "$ref": "#/x-wire-definitions/ItemId"
+                        },
+                        "status": {
+                          "const": 409
+                        }
+                      },
+                      "required": [
+                        "destination",
+                        "epoch",
+                        "status",
+                        "error",
+                        "item",
+                        "generation"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "not": {
+                            "const": "favorite_obsolete"
+                          }
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
             "description": "Epoch or live generation mismatch, expected revision ahead of current state, or exhausted revision range."
           },
           "413": {

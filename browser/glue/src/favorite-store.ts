@@ -182,6 +182,7 @@ function readMethods(scope: Scope) {
       token: enrollment.token,
       after: enrollment.after,
       waiting: enrollment.pending.length,
+      localOnly: !!enrollment.localOnly,
       values: keys.map((key) => rows.get(key)?.value ?? null),
       authority: (ref: FavoriteRef): Authority => {
         const row = rows.get(rowKey(ref));
@@ -237,7 +238,7 @@ function writeMethods(scope: Scope, binding: Binding) {
       ...[token, assignment, entry, guard]: [
         token: string,
         assignment: FavoriteAssignment,
-        entry: FavoriteEntry,
+        entry: FavoriteEntry | "obsolete",
         guard: Guard,
       ]
     ) =>
@@ -246,11 +247,14 @@ function writeMethods(scope: Scope, binding: Binding) {
         edits: [
           {
             ref: pickRef(assignment),
-            action: {
-              kind: "ack",
-              assignment: structuredClone(assignment),
-              entry: structuredClone(entry),
-            },
+            action:
+              entry === "obsolete"
+                ? { kind: "obsolete", assignment: structuredClone(assignment) }
+                : {
+                    kind: "ack",
+                    assignment: structuredClone(assignment),
+                    entry: structuredClone(entry),
+                  },
           },
         ],
         guard,
