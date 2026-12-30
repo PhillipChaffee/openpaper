@@ -276,7 +276,9 @@ pre {
   :root #offline-articles button:hover {
     background: var(--article-hover);
   }
-  :root #offline-articles :is(.article-size, .article-save, .article-print) {
+  :root
+    #offline-articles
+    :is(.article-size, .article-archive, .article-save, .article-print) {
     border-color: var(--reader-accent);
   }
   :root #offline-articles .article-size[aria-pressed="true"] {

@@ -195,7 +195,7 @@ async function checkFocusAfterRefresh(page, local) {
       const binding = JSON.parse(
         await readRow(db, ["library", local], "binding"),
       );
-      const refresh = await showArticles(host, db, binding);
+      const refresh = await showArticles(host, db, { binding });
       const input = host.querySelector("input");
       input.value = "titleonly";
       const form = host.querySelector("form");

@@ -18,8 +18,12 @@ import {
 } from "./archive-outbox-store";
 
 export type { ArchiveTarget, PendingArchive } from "./archive-outbox-store";
-const priorEdit =
-  "Resolve the existing library edit before changing an article.";
+/** A previously queued library change must be delivered first. */
+export class PendingLibraryEdit extends Error {
+  constructor() {
+    super("Resolve the existing library edit before changing an article.");
+  }
+}
 type StageAction = { item: string; target: ArchiveTarget; guard: () => void };
 type ConfirmAction = {
   operation: string;
@@ -68,7 +72,7 @@ export async function stageArchive(
     library.collision !== undefined ||
     (await hasPendingEdit(db, library.scope))
   )
-    throw Error(priorEdit);
+    throw new PendingLibraryEdit();
   const resources = await resourceCheckpoint(db, library.binding);
   view.check();
   const intent: ArchiveIntent = {

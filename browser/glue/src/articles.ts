@@ -13,11 +13,13 @@ import type { Binding } from "./confirmed";
 import { bindReadingPosition, positionKey } from "./reading-position";
 import { bindArticleEpub, bindArticleExport } from "./article-export";
 import { bindArticlePrint } from "./article-print";
+import { articleArchive, type ArchiveView } from "./article-archive";
 
 type Summary = Awaited<ReturnType<typeof listResourceSummaries>>[number];
 type Article = {
   summary: Summary;
   openLifecycle?: HTMLElement;
+  archive: ReturnType<typeof articleArchive> | undefined;
   restoreFocus: () => void;
   read: () => Promise<
     | {
@@ -134,23 +136,15 @@ async function openArticle(
   back.onclick = () => {
     close();
     delete article.openLifecycle;
+    article.archive?.close();
     panel.replaceChildren(list);
     article.restoreFocus();
   };
   panel.replaceChildren(back, heading);
   if (article.summary.url)
     panel.append(label("small", article.summary.url, "ltr"));
-  panel.append(
-    lifecycle,
-    status,
-    size,
-    save,
-    print,
-    epub,
-    indicator,
-    estimate,
-    body,
-  );
+  panel.append(lifecycle, status, size, save, print, epub);
+  panel.append(indicator, estimate, body);
   heading.focus();
   const result = await article.read().catch(() => undefined);
   if (!status.isConnected) return;
@@ -167,6 +161,7 @@ async function openArticle(
   bindArticleExport(save, status, result.portable);
   bindArticlePrint(print, status);
   bindArticleEpub(epub, status, result.portable);
+  void article.archive?.open(article, indicator);
   close = bindReadingPosition(body, result.key, {
     button: size,
     indicator,
@@ -183,6 +178,7 @@ async function openArticle(
  * @param list - Original list retained while reading an article.
  * @param article - Summary, ordinal and independently scoped body reader.
  * @param article.summary - Confirmed metadata.
+ * @param article.archive - Optional update controls for the selected session.
  * @param article.index - Zero-based feed order.
  * @param article.read - Deferred read for this exact item ID.
  * @param article.fallback - Search field to focus if this row gets hidden.
@@ -208,6 +204,7 @@ function articleRow(
   const marker = lifecycleMarker(summary);
   button.append(marker);
   const current: Article = {
+    archive: article.archive,
     summary,
     read,
     restoreFocus: () => {
@@ -272,20 +269,28 @@ async function loadArticle(db: IDBDatabase, binding: Binding, id: string) {
  * change the next account or restore a signed-out view.
  * @param host - Library region cleared on account changes.
  * @param db - Local reader database.
- * @param binding - Independently selected saved account and library.
+ * @param selection - Independently selected saved account and library.
+ * @param selection.binding - Replica scope for confirmed resources.
+ * @param selection.archive - Mutations require a verified live login.
  * @returns A callback that reconciles newly verified article identities and lifecycle changes in place.
  */
 export async function showArticles(
   host: HTMLElement,
   db: IDBDatabase,
-  binding: Binding,
+  selection: { binding: Binding; archive?: ArchiveView | undefined },
 ) {
+  const { binding } = selection;
   const panel = document.createElement("div");
   const list = document.createElement("div");
   const heading = label("h2", "Offline articles");
   const controls = searchControls();
   const library = articleLibraryRows(controls.input);
   const { displayed, elements, append, update } = library;
+  const archive =
+    selection.archive &&
+    articleArchive(db, selection.archive, (id) =>
+      displayTitle(displayed.get(id)?.summary.title ?? null),
+    );
   const reconcile = (summaries: Summary[], hideNew: boolean) => {
     const previous = displayed.size;
     for (const [index, summary] of summaries.entries()) {
@@ -295,6 +300,7 @@ export async function showArticles(
         continue;
       }
       const entry = articleRow(panel, list, {
+        archive,
         summary,
         index,
         fallback: controls.input,
@@ -304,6 +310,7 @@ export async function showArticles(
       append(entry);
     }
     update(previous);
+    void archive?.refresh();
   };
   const refresh = articleSearch(
     {
@@ -316,7 +323,9 @@ export async function showArticles(
     (query, signal) =>
       searchInWorker({ database: db.name, binding, query }, panel, signal),
   );
-  list.append(heading, controls.form, controls.notice, ...elements);
+  list.append(heading);
+  if (archive) list.append(archive.notice);
+  list.append(controls.form, controls.notice, ...elements);
   panel.append(list);
   host.replaceChildren(panel);
   await refresh();

@@ -113,7 +113,7 @@
   }
   #session-library
     #offline-articles
-    :is(.article-size, .article-print, .article-save) {
+    :is(.article-size, .article-archive, .article-print, .article-save) {
     margin: 0 0.5rem 0.5rem 0;
   }
 }

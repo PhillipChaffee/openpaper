@@ -86,7 +86,8 @@ const setup = () => {
   });
   vi.stubGlobal("HTMLElement", Control);
   const root = new Control("root");
-  const show = () => showArticles(root as unknown as HTMLElement, db, binding);
+  const show = () =>
+    showArticles(root as unknown as HTMLElement, db, { binding });
   return { root, show };
 };
 afterEach(() => {

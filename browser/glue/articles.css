@@ -42,6 +42,7 @@
   background: #eef2eb;
 }
 #offline-articles .article-size,
+#offline-articles .article-archive,
 #offline-articles .article-save,
 #offline-articles .article-print {
   border: 1px solid #166357;
@@ -49,8 +50,20 @@
   padding-inline: 0.75rem;
 }
 #offline-articles .article-save,
-#offline-articles .article-print {
+#offline-articles .article-print,
+#offline-articles .article-archive {
   margin-inline-start: 0.75rem;
+}
+#offline-articles .article-archive:disabled {
+  cursor: wait;
+  opacity: 0.7;
+}
+#offline-articles .article-archive-status,
+#offline-articles .article-archive-notice {
+  font:
+    0.9375rem/1.5 system-ui,
+    sans-serif;
+  overflow-wrap: anywhere;
 }
 #offline-articles .article-size[aria-pressed="true"] {
   color: #fcfaf5;

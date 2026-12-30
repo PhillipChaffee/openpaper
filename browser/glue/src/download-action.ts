@@ -11,7 +11,7 @@ type DownloadControls = {
 type Selection = {
   binding: Binding;
   identity: SessionIdentity;
-  reader: ReturnType<typeof showArticles>;
+  reader: () => ReturnType<typeof showArticles>;
   current: () => boolean;
   active: () => boolean;
   recheck: () => Promise<void>;
@@ -36,7 +36,7 @@ async function repaint(download: HTMLButtonElement, selection: Selection) {
   const mounted = () => selection.current() && download.isConnected;
   if (!mounted()) return;
   try {
-    const refresh = await selection.reader;
+    const refresh = await selection.reader();
     if (mounted()) await refresh();
   } finally {
     if (selection.current()) download.disabled = false;
