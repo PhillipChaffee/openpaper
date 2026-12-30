@@ -16,6 +16,7 @@ import {
   paintLifecycle,
   type Article,
 } from "./article-reader";
+import { observePreferences } from "./folio-storage-events";
 import { folioControls } from "./folio-controls";
 import { folioPreferences } from "./folio-preferences";
 import { folioRow } from "./folio-row";
@@ -89,7 +90,7 @@ function articleRow(
 ): LibraryRow {
   const { summary, index, read, fallback, folio } = article;
   const elements = rowElements(summary, index, !!folio);
-  const { row, button, paint, marker } = elements;
+  const { row, button, paint } = elements;
   const current: Article = {
     archive: article.archive,
     active: folio?.active,
@@ -118,6 +119,21 @@ function articleRow(
     return openArticle(panel, list, current);
   };
   row.append(button);
+  return mutableRow(current, elements, folio);
+}
+
+/** Reconcile an article row with checkpoint and storage updates.
+ * @param current - Selected article and any open reader controls.
+ * @param elements - Stable row and metadata painters.
+ * @param folio - Replica owning local preferences.
+ * @returns Row callbacks retained across downloads.
+ */
+function mutableRow(
+  current: Article,
+  elements: ReturnType<typeof rowElements>,
+  folio?: FolioView,
+): LibraryRow {
+  const { row, paint, marker } = elements;
   return {
     row,
     get preferences() {
@@ -126,8 +142,18 @@ function articleRow(
     get summary() {
       return current.summary;
     },
+    storageChanged(key) {
+      if (!current.preferences?.reload(key)) return false;
+      paint?.(current.preferences);
+      current.openFavorite?.setAttribute(
+        "aria-pressed",
+        String(current.preferences.favorite),
+      );
+      return true;
+    },
     update: (next) => {
       if (folio && current.summary.generation !== next.generation) {
+        current.leave?.();
         current.preferences = folioPreferences(folio.binding, next);
         paint?.(current.preferences);
       }
@@ -288,27 +314,21 @@ export async function showArticles(
   selection: { binding: Binding; archive?: LibraryView | undefined },
 ) {
   const { binding } = selection;
-  const { panel, list, controls, library, archive, folio } = librarySurface(
-    host,
+  const surface = librarySurface(host, db, selection);
+  const { panel, controls, library, archive, folio } = surface;
+  const rows = reconcileRows(surface, {
     db,
-    selection,
-  );
-  const rows = reconcileRows(
-    { panel, list, controls, library },
-    {
-      db,
+    binding,
+    archive,
+    folio: folio && {
       binding,
-      archive,
-      folio: folio && {
-        binding,
-        render: () => {
-          render();
-        },
-        active: () => !selection.archive || selection.archive.active(),
-        fallback: folio.group,
+      render: () => {
+        render();
       },
+      active: () => !selection.archive || selection.archive.active(),
+      fallback: folio.group,
     },
-  );
+  });
   const { search, render } = articleSearch(
     {
       panel,
@@ -331,6 +351,7 @@ export async function showArticles(
       void archive?.refresh();
     },
   });
+  if (folio) observePreferences(panel, library.displayed, render);
   folio?.bind(() => {
     if (folio.shelf !== "folders") library.folder.value = "all";
     library.folder.dispatchEvent(new Event("change"));

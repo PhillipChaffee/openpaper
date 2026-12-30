@@ -12,6 +12,8 @@ export type Article = {
   summary: Summary;
   preferences?: FolioPreferences | undefined;
   active?: (() => boolean) | undefined;
+  leave?: () => void;
+  openFavorite?: HTMLButtonElement;
   openLifecycle?: HTMLElement;
   archive: ReturnType<typeof articleArchive> | undefined;
   restoreFocus: () => void;
@@ -82,6 +84,27 @@ function actionStatus() {
   return status;
 }
 
+/** Create the announcement for the selected article lifecycle.
+ * @param article - Selected item whose collection can change while open.
+ * @returns Marker mounted alongside the title.
+ */
+function openMarker(article: Article) {
+  const lifecycle = lifecycleMarker(article.summary);
+  lifecycle.setAttribute("role", "status");
+  article.openLifecycle = lifecycle;
+  return lifecycle;
+}
+
+/** Create the focus target for a newly opened article.
+ * @param summary - Confirmed title and metadata.
+ * @returns Focusable reader heading.
+ */
+function articleHeading(summary: Summary) {
+  const heading = label("h2", displayTitle(summary.title), "auto");
+  heading.tabIndex = -1;
+  return heading;
+}
+
 /**
  * Read the selected body while retaining its original list and focus target.
  * @param panel - Container owned by this selection only.
@@ -95,16 +118,15 @@ export async function openArticle(
 ) {
   const back = label("button", "← Back to articles");
   back.type = "button";
-  const heading = label("h2", displayTitle(article.summary.title), "auto");
-  heading.tabIndex = -1;
-  const lifecycle = lifecycleMarker(article.summary);
-  lifecycle.setAttribute("role", "status");
-  article.openLifecycle = lifecycle;
+  const heading = articleHeading(article.summary);
+  const lifecycle = openMarker(article);
   const status = actionStatus();
   const controls = readingControls();
   const { size, share, indicator, estimate, body, style, find } = controls;
   let close = () => {};
-  back.onclick = () => {
+  back.onclick = article.leave = () => {
+    delete article.leave;
+    delete article.openFavorite;
     close();
     delete article.openLifecycle;
     article.archive?.close();
@@ -117,7 +139,8 @@ export async function openArticle(
   panel.append(lifecycle, status, size, share, style.panel, find.panel);
   const active = () =>
     status.isConnected && article.preferences === state && !!article.active?.();
-  if (state) panel.append(favoriteButton(state, active));
+  if (state)
+    panel.append((article.openFavorite = favoriteButton(state, active)));
   panel.append(indicator, estimate, body);
   heading.focus();
   const result = await article.read().catch(() => undefined);
