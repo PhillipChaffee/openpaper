@@ -553,7 +553,8 @@ The browser can still remember your reading position.
 Open a downloaded article in the browser or installed reader. Select a
 passage with the mouse or your usual text selection controls, then choose
 **Highlight selection**. After selecting text with the keyboard, press
-**Tab** to reach the button and **Enter** or **Space** to activate it.
+**Tab** to reach the button (**Option+Tab** on a Mac if needed), then
+**Enter** or **Space** to activate it.
 
 Expand **Highlights and notes** to see saved excerpts and notes.
 
@@ -564,7 +565,7 @@ Expand **Highlights and notes** to see saved excerpts and notes.
 - Choose **Remove highlight**, then **Confirm removal** to remove the
   highlight and its note.
 
-If another tab or opening changes a highlight, choose **Refresh highlights**.
+If a highlight changes in another tab, choose **Refresh highlights**.
 Review the latest saved note and any unsaved draft before saving or
 confirming removal again. If the highlight was removed, you can copy
 your draft or choose **Cancel**.
