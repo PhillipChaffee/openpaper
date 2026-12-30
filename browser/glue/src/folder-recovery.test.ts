@@ -69,11 +69,13 @@ afterEach(() => vi.unstubAllGlobals());
 async function setup() {
   const panel = { hidden: false, isConnected: true };
   const send = {
+    ownerDocument: { activeElement: null as unknown, body: {} },
+    focus: vi.fn(),
     onclick: null as (() => Promise<void>) | null,
     hidden: false,
     disabled: true,
   };
-  const status = { textContent: "" };
+  const status = { textContent: "", focus: vi.fn() };
   const controls = { panel, send, status } as unknown as FolderControls;
   const view = {
     binding,
@@ -246,6 +248,31 @@ it.each([false, true])(
     expect(status.textContent).toBe(ready);
   },
 );
+
+it("restores keyboard focus after sending without stealing it from another control", async () => {
+  const { send, status, inspect } = await setup();
+  const doc = send.ownerDocument;
+  doc.activeElement = send;
+  await inspect();
+  expect(send.focus).toHaveBeenCalledOnce();
+  read.mockRejectedValueOnce(Error(privateError));
+  await inspect();
+  expect(status.focus).toHaveBeenCalledOnce();
+  doc.activeElement = doc.body;
+  await inspect();
+  doc.activeElement = send;
+  read.mockImplementationOnce(async () => {
+    doc.activeElement = {};
+    return Promise.resolve(first);
+  });
+  await inspect();
+  expect(send.focus).toHaveBeenCalledOnce();
+  doc.activeElement = send;
+  read.mockResolvedValueOnce(first).mockResolvedValue(undefined);
+  post.mockResolvedValueOnce(new Response("reply"));
+  await send.onclick?.();
+  expect(status.focus).toHaveBeenCalledTimes(2);
+});
 
 it("will not submit on the wrong grant or after the selected device changes", async () => {
   const { send, status, view } = await setup();

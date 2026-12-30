@@ -424,7 +424,8 @@ When the reader opens offline, the saved articles remain available and
 so the service can verify the session. Sign in again if prompted.
 
 The current [reader](../crates/browser/src/resources.rs) accepts new
-plain-text items and moves between Inbox and Archive. It reads from the
+plain-text items, moves between Inbox and Archive, folder creation and
+changes to an article's folder. It reads from the
 start of the library's change history. A checkpoint can hold up to 256
 articles and 4,096 article events within 4 MiB, including metadata and
 change records. Each item's serialized body must fit in 256 KiB. A
@@ -456,9 +457,20 @@ already shows the change. Opening an article or downloading again never
 resends a pending move. Keep the original sign-in and browser data until
 the server confirms it.
 
-The browser processes library edits in order. An earlier queued edit,
-including a local folder created in the development controls, can block a
-new move. This release does not upload those folder edits.
+## Send a queued folder
+
+If an older folder edit blocks an article move, open **Library settings**
+in the browser that created the folder. Sign in to the original account
+if needed. Choose **Send pending folder** once for each change you want
+to confirm. The reader sends the oldest queued change first. A separate
+tab can show an older queue. In that case the first click updates the
+entry shown there and you must click again to send it.
+
+If confirmation fails, keep the same browser data and sign-in. You can
+safely send the same queued change again. The service recognizes the
+original request and returns its existing receipt. Opening the library
+or downloading the feed never sends a queued folder. If an earlier
+archive action needs confirmation, retry it first.
 
 ## Local preferences and storage
 

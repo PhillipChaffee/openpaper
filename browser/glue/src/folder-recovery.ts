@@ -76,6 +76,24 @@ export function resetFolders(controls: FolderControls) {
   controls.status.textContent = "";
 }
 
+/** Restore keyboard focus only if disabling Send displaced it.
+ * @param controls - Buttons and live status owned by the selected library.
+ * @returns A callback for the current lookup or explicit send.
+ */
+function focusAfter(controls: FolderControls) {
+  const { send, status, panel } = controls;
+  const doc = send.ownerDocument;
+  const owned = doc.activeElement === send;
+  return () => {
+    if (
+      owned &&
+      !panel.hidden &&
+      (doc.activeElement === doc.body || doc.activeElement === send)
+    )
+      (send.hidden ? status : send).focus();
+  };
+}
+
 /** Connect one explicit send to one verified queued folder, never a background drain.
  * @param db - Reader store.
  * @param controls - Recovery panel in the current account settings.
@@ -91,7 +109,7 @@ export function folderRecovery(
   const active = () => panel.isConnected && view.active();
   let version = 0;
   let busy = false;
-  const refresh = async (last?: Feedback) => {
+  const refresh = async (last?: Feedback, focus = focusAfter(controls)) => {
     if (!active() || busy) return;
     const revision = ++version;
     send.disabled = true;
@@ -104,17 +122,22 @@ export function folderRecovery(
       panel.hidden = false;
       send.hidden = true;
       status.textContent = invalid;
+      focus();
       return;
     }
     if (revision !== version || !active()) return;
     status.textContent = message(pending, last);
     panel.hidden = !status.textContent;
     send.hidden = !pending;
-    if (!pending) return;
+    if (!pending) {
+      focus();
+      return;
+    }
     const operation = pending.operation;
     send.disabled = false;
     const click = async () => {
       if (!active() || send.disabled || send.onclick !== click) return;
+      const restore = focusAfter(controls);
       busy = true;
       send.disabled = true;
       status.textContent = "Sending folder change…";
@@ -122,9 +145,10 @@ export function folderRecovery(
         () => "unconfirmed" as const,
       );
       busy = false;
-      await refresh({ operation, result });
+      await refresh({ operation, result }, restore);
     };
     send.onclick = click;
+    focus();
   };
   return refresh;
 }

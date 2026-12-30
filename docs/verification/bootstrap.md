@@ -49,6 +49,7 @@ node tests/platform/web-offline/reader-service.mjs --hosted
 node tests/platform/web-offline/reader-service.mjs --multi
 node tests/platform/web-offline/reader-service.mjs --form
 node tests/platform/web-offline/reader-service.mjs --archive
+node tests/platform/web-offline/reader-service.mjs --folders
 export OPENPAPER_CHROMIUM="$CHROMIUM_PATH"
 npm --prefix browser/glue run test:extension-capture
 node tests/platform/extension-capture/installed.mjs
@@ -75,6 +76,12 @@ must leave the retry under user control. The explicit retry must send
 identical bytes and return the original receipt. The second browser moves
 the article back to Inbox. The first must see the change with the article
 open, then read the original text offline.
+
+The `--folders` case queues two real folder frames with IDs that sort in
+reverse order. It loses the first receipt, reopens the page and checks the
+retry bytes and device order. A stale button in a second tab cannot send
+the next change. The feed must contain each creation once. Archiving and
+restoring the article must then use the next two device sequences.
 
 The `--hosted` case starts the Rust binary with `OPENPAPER_WEB_ROOT`
 pointing to the packaged reader. It checks the root GET and HEAD responses,

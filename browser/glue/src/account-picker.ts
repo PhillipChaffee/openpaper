@@ -318,13 +318,15 @@ function selectionRefresher(
   const { status, items, create } = controls;
   let folders: ReturnType<typeof mountReader>;
   let generation = 0;
+  let latestRead = 0;
   const refresh = async (choice: Choice | undefined, reading?: Binding) => {
     const current = reading ? generation : ++generation;
+    const revision = ++latestRead;
     if (!reading) resetSelection(controls);
     if (!choice) return;
     try {
       const view = await selectedView(db, choice);
-      if (current !== generation) return;
+      if (revision !== latestRead) return;
       const { binding } = view.replica;
       if (scopeChanged(reading, binding)) {
         await refresh(choice);
@@ -353,7 +355,7 @@ function selectionRefresher(
           refresh: update,
         });
     } catch (error) {
-      if (current !== generation) return;
+      if (revision !== latestRead) return;
       if (reading) {
         ++generation;
         resetSelection(controls);

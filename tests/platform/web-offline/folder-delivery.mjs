@@ -177,12 +177,14 @@ export async function checkFolderDelivery(page, proof) {
       2,
       "A stale first-folder button must not send the next folder",
     );
+    await button.focus();
     const second = await postOnClick(page, button, url);
     assert.equal(second.reply.status(), 200);
     assert.ok(second.bytes.equals(originals[1]));
     assert.deepEqual(await second.reply.json(), receipts[1]);
     await expect(status).toHaveText("Folder saved.");
     await expect(button).toBeHidden();
+    await expect(status).toBeFocused();
 
     const feed = await page.request.post(origin + "/v2/changes", {
       headers: { "X-CSRF-Token": csrf },
