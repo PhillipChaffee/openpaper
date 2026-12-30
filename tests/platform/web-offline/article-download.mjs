@@ -44,6 +44,8 @@ async function readingPosition(page, body, sizeControl, expect, tabKey) {
   await expect(page.getByRole("button", { name: "Print article" })).toBeFocused();
   await page.keyboard.press(tabKey);
   await expect(page.getByRole("button", { name: "Save EPUB" })).toBeFocused();
+  await page.keyboard.press(tabKey);
+  await expect(page.locator(".article-typography summary")).toBeFocused();
   const archive = page.getByRole("button", { name: "Archive", exact: true });
   await expect(archive).toBeEnabled();
   await page.keyboard.press(tabKey);
@@ -119,6 +121,56 @@ async function currentProgress(body, indicator, expect) {
       return (await indicator.textContent()) === `Reading progress: ${expected}%`;
     })
     .toBe(true);
+}
+
+const stylePreference = "openpaper:browser:reading-style:1";
+const chosenStyle = { font: "mono", spacing: "relaxed", width: "narrow", alignment: "justify" };
+
+async function checkTypography(page, body, anchor, expect) {
+  const panel = page.locator(".article-typography");
+  const summary = panel.locator("summary");
+  await expect(panel).not.toHaveAttribute("open");
+  await summary.focus();
+  await page.keyboard.press("Enter");
+  await expect(panel).toHaveAttribute("open", "");
+  const dimensions = () => body.evaluate((node) => {
+    const style = getComputedStyle(node);
+    return { width: Number.parseFloat(style.maxWidth), spacing: Number.parseFloat(style.lineHeight) / Number.parseFloat(style.fontSize) };
+  });
+  for (const [name, choice] of Object.entries(chosenStyle)) {
+    const control = panel.locator("#article-style-" + name);
+    const before = await dimensions();
+    await control.focus();
+    await control.selectOption(choice);
+    await expect(control).toBeFocused();
+    await expect(body).toHaveAttribute("data-reading-" + name, choice);
+    await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
+    const after = await dimensions();
+    if (name === "width") assert.ok(after.width < before.width);
+    if (name === "spacing") assert.ok(after.spacing > before.spacing);
+  }
+  await expect(body).toHaveCSS("font-family", /monospace/u);
+  await expect(body).toHaveCSS("text-align", "justify");
+  assert.deepEqual(await page.evaluate((key) => JSON.parse(localStorage.getItem(key)), stylePreference), chosenStyle);
+  const original = page.viewportSize();
+  await page.setViewportSize({ width: 320, height: 640 });
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  for (const control of await panel.locator("select, button").all()) {
+    const box = await control.boundingBox();
+    assert.ok(box && box.x >= 0 && box.x + box.width <= 320);
+  }
+  await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
+  await page.setViewportSize(original);
+  await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
+  await summary.click();
+  await expect(panel).not.toHaveAttribute("open");
+}
+
+async function checkSavedTypography(page, body, expect) {
+  for (const [name, choice] of Object.entries(chosenStyle)) {
+    await expect(page.locator("#article-style-" + name)).toHaveValue(choice);
+    await expect(body).toHaveAttribute("data-reading-" + name, choice);
+  }
 }
 
 // This controlled fixture contains only letter runs, combining accents and literal markup.
@@ -642,6 +694,7 @@ export async function checkArticleDownload({
     tabKey,
   );
   await textSize(page, body, sizeControl, anchor, expect);
+  await checkTypography(page, body, anchor, expect);
   await currentProgress(body, indicator, expect);
   await currentTime(body, estimate, expect);
   await download.click();
@@ -657,6 +710,7 @@ export async function checkArticleDownload({
   await row.click();
   await expect(body).toHaveText(text);
   await expect(sizeControl).toHaveAttribute("aria-pressed", "true");
+  await checkSavedTypography(page, body, expect);
   await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
   await currentProgress(body, indicator, expect);
   await currentTime(body, estimate, expect);
@@ -670,6 +724,7 @@ export async function checkArticleDownload({
   await secondRow.focus();
   await page.keyboard.press("Enter");
   await expect(body).toHaveText(secondText);
+  await checkSavedTypography(page, body, expect);
   await checkArticlePalette(page, expect, "dark", "dark");
   const save = articles.getByRole("button", { name: "Save article JSON" });
   await save.focus();
@@ -702,6 +757,22 @@ export async function checkArticleDownload({
   await currentProgress(body, indicator, expect);
   await currentTime(body, estimate, expect);
   await expect(sizeControl).toHaveAttribute("aria-pressed", "true");
+  const resetAnchor = await page.evaluate(({ prefix, item }) => {
+    const key = Object.keys(localStorage).find((name) => name.startsWith(prefix) && name.includes(item));
+    return key ? Number(localStorage.getItem(key)) : 0;
+  }, { prefix: preferencePrefix, item: secondItem });
+  assert.ok(resetAnchor > 100);
+  await page.locator(".article-typography summary").click();
+  const reset = page.getByRole("button", { name: "Reset reading style" });
+  await reset.focus();
+  await page.keyboard.press("Space");
+  await expect(reset).toBeFocused();
+  await expect(body).toHaveAttribute("data-reading-font", "serif");
+  await expect(body).toHaveAttribute("data-reading-spacing", "standard");
+  await expect(body).toHaveAttribute("data-reading-width", "standard");
+  await expect(body).toHaveAttribute("data-reading-alignment", "start");
+  await expect(sizeControl).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => visibleAnchor(body, resetAnchor)).toBe(true);
   await articles.getByRole("button", { name: /Back to articles/u }).click();
   await expect(secondRow).toBeFocused();
   await articles.getByRole("button", { name: "Clear search" }).click();

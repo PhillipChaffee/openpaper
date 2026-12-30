@@ -1,5 +1,6 @@
 import { confirmedScope, type Binding } from "./confirmed";
 import { readingTime } from "./reading-time";
+import type { readingStyle } from "./reading-style";
 
 const prefix = "openpaper:browser:position:1:";
 const sizePreference = "openpaper:browser:large-type:1";
@@ -250,12 +251,16 @@ function progress(
  * @param controls.indicator - Non-live reading progress text.
  * @param controls.estimate - Non-live reading-time text.
  * @param controls.words - Precomputed word ends from the exact confirmed body.
+ * @param controls.style - Local typography choices, if provided.
  * @returns Cleanup that checkpoints before Back detaches the viewport.
  */
 export function bindReadingPosition(
   body: HTMLElement,
   key: string | undefined,
-  controls: Readouts & { button: HTMLButtonElement },
+  controls: Readouts & {
+    button: HTMLButtonElement;
+    style?: ReturnType<typeof readingStyle>;
+  },
 ) {
   const { button, indicator, estimate, words } = controls;
   const toggle = textSize(body, button);
@@ -265,16 +270,21 @@ export function bindReadingPosition(
     body.firstChild instanceof Text
       ? progress(body, body.firstChild, { key, indicator, estimate, words })
       : undefined;
-  button.onclick = () => {
+  const reflow = (change: () => void) => {
     if (!body.isConnected) return;
     tracking?.flush();
-    toggle();
+    change();
     tracking?.restore();
   };
-  const stopSize = () => {
-    button.onclick = null;
+  button.onclick = () => {
+    reflow(toggle);
   };
-  if (!tracking) return stopSize;
+  const stopStyle = controls.style?.bind(reflow);
+  const stopControls = () => {
+    button.onclick = null;
+    stopStyle?.();
+  };
+  if (!tracking) return stopControls;
   const { checkpoint, flush, resized } = tracking;
   const layout = new ResizeObserver(resized);
   const removal = new MutationObserver(() => {
@@ -282,7 +292,7 @@ export function bindReadingPosition(
   });
   const stop = () => {
     flush();
-    stopSize();
+    stopControls();
     layout.disconnect();
     removal.disconnect();
     body.removeEventListener("scroll", checkpoint);
