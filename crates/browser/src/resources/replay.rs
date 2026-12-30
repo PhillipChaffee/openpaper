@@ -1,5 +1,5 @@
 //! Replay immutable article captures and intervening library organization in feed order.
-use super::{ARTICLE_LIMIT, ResourceSummary, plaintext};
+use super::{ARTICLE_LIMIT, ConfirmedSummary, plaintext};
 use crate::error_text;
 use openpaper_core::{
     ids::{FolderId, ItemId, PayloadHash},
@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 #[derive(Default)]
 pub(super) struct Articles {
     pub(super) changes: Vec<ChangeRecord>,
-    pub(super) summaries: Vec<ResourceSummary>,
+    pub(super) summaries: Vec<ConfirmedSummary>,
     pub(super) text: HashMap<ItemId, String>,
     pub(super) folders: Vec<String>,
 }
@@ -28,7 +28,8 @@ pub(super) fn articles(events: &[ResourceEvent], complete: bool) -> Result<Artic
             apply_outcome(record, &indices, &mut folders, &mut result)?;
             record
         } else {
-            let (item, body, summary) = plaintext(&event.change)?;
+            let (body, summary) = plaintext(&event.change)?;
+            let item = summary.id;
             if indices.len() == ARTICLE_LIMIT || indices.contains_key(&item) {
                 return Err("Excess or duplicate article".into());
             }
@@ -132,8 +133,8 @@ fn apply_outcome(
 fn edit_targets(
     items: &[ItemId],
     indices: &HashMap<ItemId, usize>,
-    summaries: &mut [ResourceSummary],
-    mut edit: impl FnMut(&mut ResourceSummary) -> bool,
+    summaries: &mut [ConfirmedSummary],
+    mut edit: impl FnMut(&mut ConfirmedSummary) -> bool,
 ) -> Result<(), String> {
     let mut changed = false;
     for item in items {

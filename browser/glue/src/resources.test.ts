@@ -147,7 +147,7 @@ it("keeps V2 bodies pending across reopen and preserves the V1 checkpoint", asyn
     });
     expect((await readResources(db, binding)).text).toBeUndefined();
     expect(await listResourceSummaries(db, binding)).toEqual([
-      { id: item, title: null, url: null, ...placement },
+      { id: item, title: null, url: null, ...placement, wordCount: 4 },
     ]);
     expect(await checkpoint(db)).toEqual(old);
   } finally {
@@ -286,7 +286,7 @@ it("builds bounded polls from one checkpoint and rejects a delayed response", as
     db.close();
     db = await openReplica(name);
     expect(await listResourceSummaries(db, binding)).toEqual([
-      { id: item, title, url, ...placement },
+      { id: item, title, url, ...placement, wordCount: 4 },
     ]);
     const stale = await prepareResourcePoll(db, binding);
     const frame = resourceFrame(2, "ready", []);

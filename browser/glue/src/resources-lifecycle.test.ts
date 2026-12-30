@@ -44,6 +44,15 @@ const {
 const item = add.effect.item;
 const text = "Verified offline article";
 const title = "Offline title";
+const inbox = {
+  id: item,
+  title,
+  url: null,
+  lifecycle: "Inbox",
+  generation: 1,
+  folder: null,
+  wordCount: 3,
+};
 const encode = (value: unknown) =>
   new TextEncoder().encode(JSON.stringify(value));
 
@@ -102,14 +111,6 @@ async function publish(
 
 it("carries verified lifecycle and generation through list and search without losing the body after restore", async () => {
   let db = await openStore("resource-lifecycle", () => {});
-  const inbox = {
-    id: item,
-    title,
-    url: null,
-    lifecycle: "Inbox",
-    generation: 1,
-    folder: null,
-  };
   try {
     await publish(db, "ready", [
       {
@@ -184,16 +185,7 @@ it("reads confirmed empty folders and current article membership from the same l
     ]);
     const snapshot = {
       folders: [folder, spare],
-      summaries: [
-        {
-          id: item,
-          title,
-          url: null,
-          lifecycle: "Inbox",
-          generation: 1,
-          folder,
-        },
-      ],
+      summaries: [{ ...inbox, folder }],
     };
     expect(await listResourceSnapshot(db, binding)).toEqual(snapshot);
     expect(await searchResources(db, binding, "offline")).toEqual({
@@ -214,6 +206,50 @@ it("reads confirmed empty folders and current article membership from the same l
     expect(await searchResources(db, binding, "missing")).toEqual({
       ...atRoot,
       matches: [],
+    });
+  } finally {
+    db.close();
+  }
+});
+
+it("returns the same article counts and order from restored lists and subset searches", async () => {
+  const name = "resource-word-counts";
+  let db = await openStore(name, () => {});
+  const other = "item:550e8400-e29b-41d4-a716-000000000002";
+  const firstText = "😀 Cafe\u0301, 漢字!";
+  const secondText = "… 😀!";
+  const summaries = [inbox, { ...inbox, id: other, wordCount: 0 }];
+  try {
+    await publish(db, "first", [
+      {
+        position: 1,
+        action: "put",
+        kind: "items",
+        id: item,
+        generation: 1,
+        body: { id: item, title, text: firstText },
+      },
+      { position: 2, action: "typed", record: add },
+    ]);
+    await publish(db, "second", [
+      {
+        position: 3,
+        action: "put",
+        kind: "items",
+        id: other,
+        generation: 1,
+        body: { id: other, title, text: secondText },
+      },
+      { ...(await change(2, { command: "Add", item: other })), position: 4 },
+    ]);
+    expect(await listResourceSummaries(db, binding)).toEqual(summaries);
+    db.close();
+    db = await openStore(name, () => {});
+    expect(await listResourceSummaries(db, binding)).toEqual(summaries);
+    expect(await searchResources(db, binding, "café")).toEqual({
+      matches: [item],
+      summaries,
+      folders: [],
     });
   } finally {
     db.close();
