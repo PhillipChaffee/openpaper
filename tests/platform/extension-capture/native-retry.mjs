@@ -111,6 +111,7 @@ export async function verifyNativeRetry(page) {
       desktop = fresh.locator("#desktop"),
       status = fresh.locator("output");
     const library = "library:550e8400-e29b-41d4-a716-446655440000";
+    await fresh.getByText("Other save options", { exact: true }).click();
     await address.fill("https://example.org/review");
     await desktop.fill(library);
     await fresh.evaluate(() => {
@@ -141,6 +142,7 @@ export async function verifyNativeRetry(page) {
     assert.equal(await save.isDisabled(), true);
     assert.ok((await status.textContent()).includes(id));
     assert.ok((await status.textContent()).includes(library));
+    await fresh.getByText("Other save options", { exact: true }).click();
     await desktop.fill("library:22222222-2222-4222-8222-222222222222");
     await address.fill("https://example.org/replacement");
     await fresh.locator("form").evaluate((form) => form.requestSubmit());
@@ -300,6 +302,7 @@ export async function verifyNativeRetry(page) {
     ]);
     assert.equal(await fresh.locator("#receipts li").count(), 4);
     await fresh.evaluate(() => localStorage.removeItem("nativeGrant"));
+    await fresh.getByText("Other save options", { exact: true }).click();
     await address.fill("https://example.org/local-only");
     await desktop.fill("");
     await save.click();

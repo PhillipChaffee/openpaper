@@ -1,16 +1,19 @@
 import "fake-indexeddb/auto";
-import { expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { openStore, commitRows } from "./storage";
+import { showArticles } from "./articles";
 import { mountAccountPicker } from "./account-picker";
 
 import { applyPage, initializeStore } from "./web";
 import { readFixture } from "../../../tests/contracts/read-fixture.mjs";
 import { browserStoreBinary } from "../../../tests/platform/web-offline/wasm.mjs";
+vi.mock("./articles", () => ({ showArticles: vi.fn() }));
 await initializeStore({ module_or_path: browserStoreBinary() });
 const u = "11111111-1111-4111-8111-111111111111";
 const library = "library:" + u;
 const remote = { server: "server:" + u, account: "account:" + u, library };
 const operation = "operation:test";
+const pending = "Pending edit";
 const replica = {
   remote,
   epoch: "incarnation:" + u,
@@ -20,6 +23,21 @@ const replica = {
 };
 const binding = JSON.stringify({ local: library, ...replica });
 const empty = "library:22222222-2222-4222-8222-222222222222";
+beforeEach(() => {
+  vi.stubGlobal(
+    "Option",
+    class {
+      constructor(
+        public text: string,
+        public value: string,
+      ) {}
+    },
+  );
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
 /**
  * Seed stored bindings and one queued edit for the selector.
  * @param db - Browser fixture database.
@@ -84,8 +102,22 @@ function makeControls() {
     disabled: true,
     onclick: null as null | (() => Promise<void>),
   };
+  const download = { ...create, isConnected: true };
+  const downloadStatus = { value: "" } as HTMLOutputElement;
+  const clearArticles = vi.fn();
+  const articles = { replaceChildren: clearArticles } as unknown as HTMLElement;
   const items = { textContent: "" };
-  return { picker, added, status, items, create };
+  return {
+    picker,
+    added,
+    status,
+    items,
+    articles,
+    create,
+    clearArticles,
+    download,
+    downloadStatus,
+  };
 }
 
 /**
@@ -130,24 +162,27 @@ async function switchDuringCommit(
 
 it("shows the pending edit only for the account selected in the reader", async () => {
   const db = await openStore("picker", () => {});
-  const { picker, added, status, items, create } = makeControls();
-  vi.stubGlobal(
-    "Option",
-    class {
-      constructor(
-        public text: string,
-        public value: string,
-      ) {}
-    },
-  );
+  const {
+    picker,
+    added,
+    status,
+    items,
+    articles,
+    create,
+    download,
+    downloadStatus,
+  } = makeControls();
   try {
     await seed(db);
     await publish(db);
     await mountAccountPicker(db, {
       picker: picker as unknown as HTMLSelectElement,
       status: status as HTMLOutputElement,
+      articles,
       items: items as HTMLElement,
       create: create as unknown as HTMLButtonElement,
+      download: download as unknown as HTMLButtonElement,
+      downloadStatus,
     });
     expect(picker.disabled).toBe(false);
     expect([...added.keys()].sort()).toEqual([empty, library].sort());
@@ -165,7 +200,7 @@ it("shows the pending edit only for the account selected in the reader", async (
     await picker.onchange();
     expect(status.value).toContain("No pending edits");
     await create.onclick?.();
-    expect(status.value).toContain("Pending edit");
+    expect(status.value).toContain(pending);
     await commitRows(db, ["library", library], {
       expected: 3,
       rows: [["binding", "null"]],
@@ -177,12 +212,54 @@ it("shows the pending edit only for the account selected in the reader", async (
     picker.value = empty;
     await picker.onchange();
     await staleError;
-    expect(status.value).toContain("Pending edit");
+    expect(status.value).toContain(pending);
     picker.value = "";
     await picker.onchange();
     expect(status.value).toBe("");
   } finally {
-    vi.unstubAllGlobals();
+    db.close();
+  }
+});
+
+it("preserves the reader subtree while a folder write refreshes its library", async () => {
+  const db = await openStore("picker-reader", () => {});
+  const {
+    picker,
+    status,
+    items,
+    articles,
+    create,
+    clearArticles,
+    download,
+    downloadStatus,
+  } = makeControls();
+  try {
+    await seed(db);
+    await mountAccountPicker(db, {
+      picker: picker as unknown as HTMLSelectElement,
+      status: status as HTMLOutputElement,
+      articles,
+      items: items as HTMLElement,
+      create: create as unknown as HTMLButtonElement,
+      download: download as unknown as HTMLButtonElement,
+      downloadStatus,
+    });
+    picker.value = empty;
+    await picker.onchange();
+    clearArticles.mockClear();
+    vi.mocked(showArticles).mockClear();
+    const creating = create.onclick?.();
+    expect(create.disabled).toBe(true);
+    await creating;
+    expect(status.value).toContain(pending);
+    expect(create.disabled).toBe(false);
+    expect(clearArticles).not.toHaveBeenCalled();
+    expect(showArticles).not.toHaveBeenCalled();
+    picker.value = library;
+    await picker.onchange();
+    expect(clearArticles).toHaveBeenCalledOnce();
+    expect(showArticles).toHaveBeenCalledOnce();
+  } finally {
     db.close();
   }
 });
@@ -190,15 +267,6 @@ it("shows the pending edit only for the account selected in the reader", async (
 it("scopes authenticated choices to the server, account and library and fences previous devices", async () => {
   const db = await openStore("picker-scope", () => {});
   const view = makeControls();
-  vi.stubGlobal(
-    "Option",
-    class {
-      constructor(
-        public text: string,
-        public value: string,
-      ) {}
-    },
-  );
   try {
     await seed(db);
     const another = "33333333-3333-4333-8333-333333333333";
@@ -221,8 +289,11 @@ it("scopes authenticated choices to the server, account and library and fences p
       {
         picker: view.picker as unknown as HTMLSelectElement,
         status: view.status as HTMLOutputElement,
+        articles: view.articles,
         items: view.items as HTMLElement,
         create: view.create as unknown as HTMLButtonElement,
+        download: view.download as unknown as HTMLButtonElement,
+        downloadStatus: view.downloadStatus,
       },
       { local: empty, destination: remote },
     );
@@ -232,9 +303,13 @@ it("scopes authenticated choices to the server, account and library and fences p
     view.picker.value = library;
     await view.picker.onchange();
     expect(view.create.disabled).toBe(true);
+    expect(vi.mocked(showArticles).mock.calls.at(-1)).toMatchObject([
+      view.articles,
+      db,
+      { binding: { local: library } },
+    ]);
     expect(view.status.value).toContain(operation);
   } finally {
-    vi.unstubAllGlobals();
     db.close();
   }
 });

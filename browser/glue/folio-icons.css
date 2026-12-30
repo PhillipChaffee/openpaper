@@ -1,0 +1,100 @@
+/* Small 20px silhouettes inherit the surrounding text color in each theme. */
+#offline-articles {
+  --icon-search: path(
+    evenodd,
+    "M8.5 1.5a7 7 0 1 0 4.3 12.52l5 5 1.1-1.1-5-5A7 7 0 0 0 8.5 1.5ZM8.5 3a5.5 5.5 0 1 0 0 11 5.5 5.5 0 1 0 0-11Z"
+  );
+  --icon-star: path(
+    evenodd,
+    "M10 0.8 12.96 6.75 19.55 7.73 14.8 12.37 15.91 18.95 10 15.84 4.09 18.95 5.2 12.37.45 7.73 7.04 6.75ZM10 4 8 8.03 3.55 8.69 6.76 11.82 6 16.25 10 14.15 14 16.25 13.24 11.82 16.45 8.69 12 8.03Z"
+  );
+  --icon-starred: path(
+    "M10 .8 12.96 6.75 19.55 7.73 14.8 12.37 15.91 18.95 10 15.84 4.09 18.95 5.2 12.37.45 7.73 7.04 6.75Z"
+  );
+  --icon-archive: path(
+    evenodd,
+    "M1.5 2h17v5h-1v11h-15V7h-1ZM3 3.5v2h14v-2ZM4 7v9.5h12V7ZM7.5 9.3h5v1.4h-5Z"
+  );
+  --icon-trash: path(
+    evenodd,
+    "M7 1h6v2.5h5V5h-1.7L15 19H5L3.7 5H2V3.5h5ZM8.4 2.4v1.1h3.2V2.4ZM5.2 5l1.13 12.5h7.34L14.8 5ZM7.5 7H9v8H7.5ZM11 7h1.5v8H11Z"
+  );
+  --icon-folder: path(
+    evenodd,
+    "M1 3h7.5l2 2H19v12H1ZM2.5 4.5v11h15v-9H10L8 4.5Z"
+  );
+  --icon-inbox: path(
+    evenodd,
+    "M4 3h12l3 8v6H1v-6ZM5 4.5 2.7 11H8l1 2h2l1-2h5.3L15 4.5ZM2.5 12.5v3h15v-3h-4.6l-1 2H8.1l-1-2Z"
+  );
+  --icon-book: path(
+    evenodd,
+    "M1 3Q5 1 10 3.5Q15 1 19 3v14.5Q15 15.5 10 18Q5 15.5 1 17.5ZM2.5 4v11.4q3.5-.85 6.8.7V4.8Q6 3.1 2.5 4ZM10.7 4.8v11.3q3.3-1.55 6.8-.7V4q-3.5-.9-6.8.8Z"
+  );
+  --icon-close: path(
+    "M4.4 3.3 10 8.9l5.6-5.6 1.1 1.1-5.6 5.6 5.6 5.6-1.1 1.1-5.6-5.6-5.6 5.6-1.1-1.1L8.9 10 3.3 4.4Z"
+  );
+  --icon-send: path(
+    "M9.2 2.8 5 7 4 6 10 0 16 6 15 7 10.8 2.8V13H9.2ZM2 9h1.5v8h13V9H18v9.5H2Z"
+  );
+  --icon-back: path("M8.6 3 9.7 4.1 4.6 9.2H19v1.6H4.6l5.1 5.1L8.6 17l-7-7Z");
+}
+
+#offline-articles
+  :is(
+    .folio-nav button,
+    .article-search button,
+    .folio-search-toggle,
+    .folio-favorite,
+    .article-find summary,
+    .article-export summary
+  )::before {
+  content: "";
+  display: block;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  background: currentColor;
+  clip-path: var(--symbol);
+}
+[data-shelf="inbox"] {
+  --symbol: var(--icon-inbox);
+}
+[data-shelf="folders"] {
+  --symbol: var(--icon-folder);
+}
+[data-shelf="archive"] {
+  --symbol: var(--icon-archive);
+}
+[data-shelf="trash"] {
+  --symbol: var(--icon-trash);
+}
+[data-shelf="favorites"],
+.folio-favorite {
+  --symbol: var(--icon-star);
+}
+.folio-favorite[aria-pressed="true"] {
+  --symbol: var(--icon-starred);
+}
+.folio-search-toggle,
+.article-search button[type="submit"],
+.article-find summary {
+  --symbol: var(--icon-search);
+}
+.article-search button[type="button"] {
+  --symbol: var(--icon-close);
+}
+.article-export summary {
+  --symbol: var(--icon-send);
+}
+@media (max-width: 760px) {
+  [data-shelf="inbox"] {
+    --symbol: var(--icon-book);
+  }
+}
+@media (forced-colors: active) {
+  #offline-articles :is(button, summary)::before {
+    forced-color-adjust: none;
+    background: ButtonText;
+  }
+}

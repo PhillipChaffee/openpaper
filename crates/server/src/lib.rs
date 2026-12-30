@@ -1,6 +1,8 @@
 //! Openpaper local and self-hosted HTTP service.
 pub mod api;
 pub mod auth;
+mod capture;
+pub use capture::receive_plaintext;
 pub mod feed;
 pub mod http;
 pub mod lease;
@@ -8,6 +10,7 @@ pub mod projection;
 pub mod protocol;
 pub mod reseed;
 pub mod uploads;
+pub mod web_reader;
 
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 use serde_json::{Value, json};

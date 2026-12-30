@@ -6,44 +6,20 @@ import {
   readCheckpoint,
   storageCapability,
 } from "./storage";
+import { verifyBlob, replayCapture, type Intake } from "./capture-integrity";
 import initializeStore, {
   CapturePlan,
   prepare_edit,
   prepare_page,
 } from "../../../target/browser-store/openpaper_browser";
+import { confirmedScope, type Binding } from "./confirmed";
 import type { Wire } from "./generated/wire";
 
 export { initializeStore, storageCapability };
 
 type Mutation = Wire["MutationEnvelopeV1"];
-type Binding = {
-  local: string;
-  remote: Mutation["identity"]["destination"];
-  epoch: string;
-  device: string;
-  incarnation: string;
-  last_sequence: number;
-};
 const initialRevision = 0n;
 type Image = { revision: bigint; bytes: Uint8Array };
-
-/**
- * Name the confirmed replica independently of the optimistic local state.
- * @param binding - Complete identity of the replicated projection.
- * @returns Ordered namespace components for its checkpoint.
- */
-function confirmedScope(binding: Binding) {
-  return [
-    "confirmed",
-    binding.local,
-    binding.remote.server,
-    binding.remote.account,
-    binding.remote.library,
-    binding.epoch,
-    binding.device,
-    binding.incarnation,
-  ];
-}
 
 /**
  * Reopen an existing replica for the independently selected account and library.
@@ -187,7 +163,8 @@ export async function applyPage(
     "cursor",
   ]);
   if ((values[1] ?? null) !== expectedCursor) throw new Error("Cursor changed");
-  const state = values[0] as (Image & { position: number }) | undefined;
+  const state = values[0] as
+    (Image & { position: number; highWater?: number }) | undefined;
   const page = prepare_page(
     JSON.stringify(binding),
     state?.revision ?? initialRevision,
@@ -196,6 +173,13 @@ export async function applyPage(
     frame,
   );
   try {
+    if (
+      state?.highWater !== undefined &&
+      state.position < state.highWater &&
+      page.high_water !== state.highWater
+    ) {
+      throw new Error("Change snapshot boundary changed");
+    }
     return await commitRows(db, scope, {
       expected: generation,
       rows: [
@@ -205,6 +189,7 @@ export async function applyPage(
           {
             revision: page.revision,
             position: page.position,
+            highWater: page.high_water,
             bytes: page.state,
           },
         ],
@@ -231,13 +216,6 @@ function captureScope(destination: Destination) {
         destination.Connected.library,
       ];
 }
-
-type Intake = {
-  begin: Uint8Array;
-  hash: string;
-  receipt?: Uint8Array;
-  status: "queued" | "local-intake";
-};
 
 /**
  * Prepare the inbox edit and receipt that accompany local capture publication.
@@ -271,20 +249,13 @@ function localIntakeRows(
   }
 }
 
-/**
- * Verify one immutable blob outside the publication transaction.
- * @param plan - Rust verifier for the original manifest.
- * @param blob - Source bytes owned by this capture.
- * @returns Verified blob record for the publication transaction.
- */
-async function verifyBlob(plan: CapturePlan, blob: Blob) {
-  const chunk = plan.start_blob(BigInt(blob.size));
-  for (let start = 0; start < blob.size; start += chunk) {
-    const slice = blob.slice(start, start + chunk);
-    plan.update_blob(new Uint8Array(await slice.arrayBuffer()));
-  }
-  return ["blob/" + plan.finish_blob(), blob] as [string, Blob];
-}
+type CaptureRequest = {
+  destination: Destination;
+  begin: Uint8Array;
+  item: string;
+  blobs: readonly Blob[];
+  expectedCapture?: string;
+};
 
 /**
  * Commit verified source blobs and the local intake or connected queue record together.
@@ -294,38 +265,36 @@ async function verifyBlob(plan: CapturePlan, blob: Blob) {
  * @param request.begin - Original encoded capture manifest.
  * @param request.item - Item identity for local intake.
  * @param request.blobs - Immutable source materials.
+ * @param request.expectedCapture - Capture ID selected from the extension outbox.
  * @returns Durable intake record for this capture.
+ * @throws UnboundCaptureError when a legacy local capture lacks a verifiable
+ * item binding or matching original extension draft.
  */
-export async function capture(
-  db: IDBDatabase,
-  request: {
-    destination: Destination;
-    begin: Uint8Array;
-    item: string;
-    blobs: readonly Blob[];
-  },
-) {
+export async function capture(db: IDBDatabase, request: CaptureRequest) {
   const destination = structuredClone(request.destination);
   const blobs = structuredClone(request.blobs);
   const item = request.item;
   const frozen = new Uint8Array(request.begin);
   const plan = new CapturePlan(frozen, JSON.stringify(destination));
   try {
+    const id = plan.capture();
+    if (request.expectedCapture !== undefined && request.expectedCapture !== id)
+      throw new Error("Capture ID does not match its outbox key");
     const scope = captureScope(destination);
-    const captureKey = "capture/" + plan.capture();
-    const { generation, values } = await readCheckpoint(db, scope, [
-      captureKey,
-      "state",
-    ]);
+    const captureKey = "capture/" + id;
+    const itemKey = "local-item/" + id;
+    const blobKeys = plan.pending_blobs().map((id) => "blob/" + id);
+    const keys = [captureKey, "state", itemKey, ...blobKeys];
+    const { generation, values } = await readCheckpoint(db, scope, keys);
     const prior = values[0] as Intake | undefined;
-    if (prior) {
-      if (
-        prior.hash !== plan.hash() ||
-        prior.begin.length !== frozen.length ||
-        !prior.begin.every((byte, index) => byte === frozen[index])
-      ) {
-        throw new Error("Capture ID already has a different request");
-      }
+    if (prior !== undefined) {
+      const [, , committedItem, ...stored] = values;
+      await replayCapture(db, plan, {
+        prior,
+        destination,
+        retry: { frozen, committedItem, blobKeys, stored },
+        publication: { scope, generation, itemKey },
+      });
       return prior;
     }
     const rows: [string, unknown][] = [];
@@ -338,12 +307,10 @@ export async function capture(
       : { status: "queued", hash: plan.hash(), begin: frozen };
     rows.push([captureKey, intake]);
     if ("Local" in destination) {
+      const state = values[1] as Image | undefined;
       rows.push(
-        ...localIntakeRows(
-          destination.Local,
-          item,
-          values[1] as Image | undefined,
-        ),
+        [itemKey, item],
+        ...localIntakeRows(destination.Local, item, state),
       );
     }
     await commitRows(db, scope, {
@@ -376,3 +343,10 @@ export async function bootOffline() {
   await navigator.serviceWorker.register("./sw.js", { type: "module" });
   return db;
 }
+
+export {
+  applyResourcePage,
+  listResourceSummaries,
+  prepareResourcePoll,
+  readResources,
+} from "./resources";

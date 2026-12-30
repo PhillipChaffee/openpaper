@@ -81,6 +81,23 @@ impl CapturePlan {
     /// # Errors
     /// Rejects malformed frames, other message kinds and mismatched receipt identities.
     pub fn verify_receipt(&self, bytes: &[u8]) -> Result<(), String> {
+        self.receipt_item(bytes).map(|_| ())
+    }
+
+    /// Check a local retry against the item committed with the capture.
+    ///
+    /// # Errors
+    /// Rejects invalid acknowledgements, connected destinations and substituted items.
+    pub fn verify_local_receipt(&self, bytes: &[u8], item: &str) -> Result<(), String> {
+        if !matches!(self.manifest.destination, Destination::Local(_))
+            || self.receipt_item(bytes)? != item.parse::<ItemId>().map_err(|_| "Invalid item")?
+        {
+            return Err("Local receipt does not match the committed item".into());
+        }
+        Ok(())
+    }
+
+    fn receipt_item(&self, bytes: &[u8]) -> Result<ItemId, String> {
         let WirePayload::Receipt(receipt) = WireMessage::decode(bytes)
             .map_err(crate::error_text)?
             .payload
@@ -93,13 +110,19 @@ impl CapturePlan {
         {
             return Err("Desktop receipt does not match the frozen capture".into());
         }
-        Ok(())
+        Ok(receipt.item)
     }
 
     /// The scoped capture key for durable retry lookup.
     #[must_use]
     pub fn capture(&self) -> String {
         self.manifest.capture.to_string()
+    }
+
+    /// Distinct blob IDs still requiring verification, excluding missing attachments.
+    #[must_use]
+    pub fn pending_blobs(&self) -> Vec<String> {
+        self.missing.keys().cloned().collect()
     }
 
     /// Start an immutable blob of a declared length and return the maximum read size.

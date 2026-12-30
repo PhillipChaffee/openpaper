@@ -1,8 +1,15 @@
 //! HTTP framing and secure web-session behavior over loopback.
+#[path = "http/folder_names.rs"]
+pub mod folder_names;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use openpaper_server::web_reader::ReaderAssets;
+use sha2::{Digest as _, Sha256};
 use std::{
     error::Error,
+    fs,
     io::{Read as _, Write as _},
     net::{Shutdown, TcpStream},
+    path::Path,
     thread,
     time::Duration,
 };
@@ -21,7 +28,10 @@ fn send(port: u16, method: &str, path: &str, headers: &str, body: &str) -> std::
 }
 #[test]
 fn session_cookie_headers_and_input_boundaries() -> Result<(), Box<dyn Error>> {
-    let server = Running::start(0)?;
+    session_cookie_behavior(Running::start(0)?)
+}
+
+fn session_cookie_behavior(server: Running) -> Result<(), Box<dyn Error>> {
     let port = server.port;
     let sample = r#"{"username":"synthetic-http","password":"synthetic passphrase"}"#;
     let content = "Content-Type: application/json\r\n";
@@ -115,10 +125,119 @@ fn process_rejects_bad_configuration_and_occupied_listener() -> Result<(), Box<d
             .env("OPENPAPER_DATABASE", tmp.path().join("service.db"))
             .env("OPENPAPER_PORT", port)
             .env("OPENPAPER_MODE", mode)
+            .env_remove("OPENPAPER_WEB_ROOT")
             .output()?;
         assert!(!result.status.success());
         assert!(result.stdout.is_empty());
     }
+    Ok(())
+}
+
+const HTML: &str = "<p>Synthetic reader</p>";
+const SCRIPT: &str = "// Synthetic service worker";
+
+fn reader_package(root: &Path) -> Result<ReaderAssets, Box<dyn Error>> {
+    let mut entries = Vec::new();
+    for (path, body) in [("index.html", HTML), ("sw.js", SCRIPT)] {
+        fs::write(root.join(path), body)?;
+        entries.push(serde_json::json!({
+            "path": path,
+            "integrity": format!("sha256-{}", STANDARD.encode(Sha256::digest(body)))
+        }));
+    }
+    fs::write(
+        root.join("reader-assets.json"),
+        serde_json::to_vec(&entries)?,
+    )?;
+    Ok(ReaderAssets::load(root)?)
+}
+
+#[test]
+fn reader_serving_is_optional_and_preserves_api_and_session_boundaries()
+-> Result<(), Box<dyn Error>> {
+    let api_only = Running::start(0)?;
+    let reply = send(api_only.port, "GET", "/", "", "")?;
+    assert!(reply.starts_with("HTTP/1.1 401"));
+    assert!(reply.contains("Content-Type: application/json"));
+    api_only.stop()?;
+
+    let dir = tempfile::tempdir()?;
+    let reader = reader_package(dir.path())?;
+    fs::write(dir.path().join("unlisted.js"), "synthetic unlisted file")?;
+    let server = Running::start_with_reader(0, Some(reader))?;
+    let port = server.port;
+    fs::remove_file(dir.path().join("index.html"))?;
+    for path in ["/", "/index.html", "/index.html?version=1"] {
+        let reply = send(
+            port,
+            "GET",
+            path,
+            "Cookie: __Host-openpaper=synthetic\r\n",
+            "",
+        )?;
+        assert!(reply.starts_with("HTTP/1.1 200"));
+        assert!(reply.contains("Content-Type: text/html; charset=utf-8"));
+        assert!(reply.contains("Cache-Control: no-cache"));
+        assert!(reply.contains("X-Content-Type-Options: nosniff"));
+        assert!(!reply.contains("Set-Cookie:"));
+        assert_eq!(reply.split_once("\r\n\r\n").ok_or("missing body")?.1, HTML);
+    }
+    let worker = send(port, "GET", "/sw.js", "", "")?;
+    assert!(worker.starts_with("HTTP/1.1 200"));
+    assert!(worker.contains("Content-Type: text/javascript; charset=utf-8"));
+    assert!(worker.ends_with(SCRIPT));
+    let head = send(port, "HEAD", "/", "", "")?;
+    assert!(head.starts_with("HTTP/1.1 200"));
+    assert!(head.contains(&format!("Content-Length: {}", HTML.len())));
+    assert_eq!(head.split_once("\r\n\r\n").ok_or("missing headers")?.1, "");
+    for (method, path) in [
+        ("POST", "/index.html"),
+        ("GET", "/unlisted.js"),
+        ("GET", "/reader-assets.json"),
+        ("GET", "/%69ndex.html"),
+        ("GET", "/v1/session"),
+    ] {
+        let reply = send(port, method, path, "", "")?;
+        assert!(reply.starts_with("HTTP/1.1 401"));
+        assert!(reply.contains("Content-Type: application/json"));
+        assert!(!reply.contains(HTML));
+    }
+    session_cookie_behavior(server)
+}
+
+#[test]
+fn public_reader_requests_do_not_consume_api_admission() -> Result<(), Box<dyn Error>> {
+    let dir = tempfile::tempdir()?;
+    let server = Running::start_with_reader(119, Some(reader_package(dir.path())?))?;
+    assert!(send(server.port, "GET", "/", "", "")?.starts_with("HTTP/1.1 200"));
+    assert!(send(server.port, "GET", "/v1/session", "", "")?.starts_with("HTTP/1.1 401"));
+    assert!(send(server.port, "GET", "/v1/session", "", "")?.starts_with("HTTP/1.1 429"));
+    assert!(send(server.port, "GET", "/sw.js", "", "")?.starts_with("HTTP/1.1 200"));
+    server.stop()
+}
+
+#[test]
+fn process_rejects_invalid_package_before_binding() -> Result<(), Box<dyn Error>> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().join("reader");
+    fs::create_dir(&root)?;
+    fs::write(root.join("reader-assets.json"), "[]")?;
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_openpaper-server"));
+    command
+        .env("OPENPAPER_DATABASE", dir.path().join("service.db"))
+        .env("OPENPAPER_PORT", listener.local_addr()?.port().to_string())
+        .env("OPENPAPER_MODE", "single")
+        .env("OPENPAPER_WEB_ROOT", &root);
+    let output = command.output()?;
+    assert!(!output.status.success());
+    let error = String::from_utf8(output.stderr)?;
+    assert!(error.contains("invalid web reader package"));
+    assert!(!error.contains(&*root.to_string_lossy()));
+    reader_package(&root)?;
+    let output = command.output()?;
+    assert!(!output.status.success());
+    assert!(!String::from_utf8(output.stderr)?.contains("invalid web reader package"));
     Ok(())
 }
 
@@ -160,6 +279,13 @@ struct Running {
 }
 impl Running {
     fn start(budget: i64) -> Result<Self, Box<dyn Error>> {
+        Self::start_with_reader(budget, None)
+    }
+
+    fn start_with_reader(
+        budget: i64,
+        reader: Option<ReaderAssets>,
+    ) -> Result<Self, Box<dyn Error>> {
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
         let port = listener.local_addr()?.port();
         listener.set_nonblocking(true)?;
@@ -176,10 +302,22 @@ impl Running {
                 .build()?;
             rt.block_on(async {
                 let listener = tokio::net::TcpListener::from_std(listener)?;
-                openpaper_server::http::serve(db, listener, true, "".into(), async {
+                let stop = async {
                     let _ = stopped.await;
-                })
-                .await
+                };
+                if let Some(reader) = reader {
+                    openpaper_server::http::serve_with_reader(
+                        db,
+                        listener,
+                        true,
+                        "".into(),
+                        Some(reader),
+                        stop,
+                    )
+                    .await
+                } else {
+                    openpaper_server::http::serve(db, listener, true, "".into(), stop).await
+                }
             })?;
             Ok(())
         });
@@ -243,6 +381,7 @@ fn mutation_retries_bind_original_http_bytes() -> Result<(), Box<dyn Error>> {
         &frame.to_string(),
     )?)?;
     assert_eq!(changed["error"], "changed_payload");
+    folder_names::check(port, &headers, &frame["payload"]["Mutation"]["identity"])?;
     server.stop()?;
     Ok(())
 }

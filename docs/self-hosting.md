@@ -1,0 +1,611 @@
+# Self-host Openpaper
+
+The Rust HTTP service stores accounts, library data and synchronization state
+in a SQLite database on your machine. You choose its location. Optional object
+storage is planned. SQLite is the currently available server backend.
+
+## Run the reader and API together
+
+[Build the browser reader](#package-the-browser-reader) once, then start
+the Rust service from the repository root. Use a private folder outside
+the generated package for the database. This example creates that folder
+if needed and reuses it on subsequent starts.
+
+```sh
+umask 077
+data="$HOME/openpaper-data"
+mkdir -p -m 700 "$data" &&
+  OPENPAPER_WEB_ROOT="$PWD/target/offline-reader" \
+  OPENPAPER_DATABASE="$data/service.db" \
+  OPENPAPER_MODE=single \
+  cargo run --locked -p openpaper-server
+```
+
+Open `http://127.0.0.1:8742/` on this computer. Choose **Create account**
+to [register locally](#register-your-account) before exposing
+the service through a proxy. Return to sign-in when ready. The reader
+and the API now share one address. For access from a phone or another
+computer, forward an HTTPS origin to the loopback listener as described
+in [service identity and ownership](decisions/service-auth.md).
+
+Point `OPENPAPER_WEB_ROOT` at a trusted, complete build. During startup
+the service reads `reader-assets.json`, verifies each listed file against
+its checksum and keeps the verified contents in memory. A missing or
+mismatched file prevents startup. Keep the package stable during startup
+and restart the service after replacing the package. The inventory limit
+is 64 KiB, with up to 256 public files, 16 MiB per file and 32 MiB total.
+Leave the variable unset for an API-only server.
+
+## Start the local API
+
+From a checkout of this repository, you need Rust 1.98.0 (the pinned toolchain
+in `rust-toolchain.toml`), a C compiler and linker for bundled SQLite, and a
+shell on macOS or Linux. The following checks use `curl`, Python 3 and the
+`sqlite3` command-line tool. With Rustup installed, Cargo selects the pinned
+Rust toolchain automatically.
+
+Run from the repository root. Choose a new directory on a local disk with
+space for your data and SQLite's journal files. Change the path below to use
+another location that only your operating-system account can access.
+
+```sh
+umask 077
+data="$HOME/openpaper-data"
+mkdir -m 700 "$data" &&
+  export OPENPAPER_DATABASE="$data/service.db" &&
+  export OPENPAPER_MODE=single &&
+  cargo run --locked -p openpaper-server
+```
+
+The service creates the database and initializes its schema. It listens on
+`127.0.0.1:8742` by default and runs in single-user mode. Set `OPENPAPER_PORT`
+to use a different port. Single-user mode allows one account and closes
+registration after that account is created. Keep this default for personal use.
+
+In another terminal, check that the server answers the protected capabilities
+route. The expected status without a session is `401`.
+
+```sh
+curl --noproxy '*' -sS -o /dev/null -w '%{http_code}\n' \
+  http://127.0.0.1:8742/v1/capabilities
+```
+
+## Register your account
+
+Complete registration over loopback before adding a TLS front end.
+
+1. Open your local reader while it can reach the service. Choose **Create
+   account** beside **Sign in**.
+2. Enter a username, a password and the same password again. The username
+   can take 1 to 128 UTF-8 bytes and the password 12 to 1,024 UTF-8 bytes.
+   Select **Create account** to submit.
+3. Save the one-time recovery code offline before leaving the page.
+   Acknowledge that you saved it. Sign in with your username and password.
+
+If a name is taken, choose **Create account** again to try a different
+one. If registration is closed, use an existing account. A lost response
+may mean the server already created the account. Try signing in before
+submitting another request. The reader never resends the form on its own.
+The service cannot show the same recovery code again.
+
+### Register through the API
+
+If you run the standalone API, you can register from a terminal instead.
+Skip this step if you already created your account in the reader.
+In the second terminal, set `data` to the same directory you chose above.
+The script prompts for a username and a password of at least 12 bytes. It saves
+registration's one-time recovery response in a new private file and prints
+only the HTTP status. If you changed the port, update the URL in the script.
+
+```sh
+umask 077
+data="$HOME/openpaper-data"
+python3 -c '
+import getpass
+import json
+import sys
+import urllib.request
+
+username = input("Username: ")
+password = getpass.getpass("Password: ")
+body = json.dumps({"username": username, "password": password}).encode()
+request = urllib.request.Request(
+    "http://127.0.0.1:8742/v1/register", data=body,
+    headers={"Content-Type": "application/json"},
+)
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+with open(sys.argv[1], "xb") as output:
+    with opener.open(request) as response:
+        output.write(response.read())
+        print("HTTP", response.status)
+' "$data/registration.json"
+```
+
+Expect `HTTP 200`. The response JSON contains `recovery_code`. Save it in a
+protected offline location and remove the temporary response file once you
+have verified the saved code. The service does not send email. Keep your
+password and recovery code safe. If the registration request disconnects or the
+response cannot be saved, the service may already have created your account.
+Use the sign-in check below before retrying. A successful sign-in means that
+registration committed. If it did, a missing one-time recovery code cannot be
+retrieved by repeating registration. Keep your password safe. If sign-in fails,
+check the credentials and service status before retrying registration with a
+new response filename.
+See [service identity and ownership](decisions/service-auth.md) for details.
+
+## Verify account identity
+
+Save this helper in your private data directory. It prompts for credentials,
+uses an authenticated session to read the server, account and library IDs, then
+signs out. The password, session cookie and CSRF token stay in memory. The
+helper prints a status message and can save an identity reference for recovery
+checks. Adjust `base` if you changed the local port.
+
+```sh
+umask 077
+cat > "$data/verify-identity.py" <<'PY'
+import getpass
+import json
+from pathlib import Path
+import sys
+import urllib.error
+import urllib.request
+
+base = "http://127.0.0.1:8742/v1/"
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+credentials = json.dumps({
+    "username": input("Username: "),
+    "password": getpass.getpass("Password: "),
+}).encode()
+try:
+    login = urllib.request.Request(base + "login", data=credentials,
+                                   headers={"Content-Type": "application/json"})
+    with opener.open(login, timeout=10) as response:
+        cookie = response.headers["Set-Cookie"].split(";", 1)[0]
+        csrf = json.load(response)["csrf"]
+    try:
+        session = urllib.request.Request(base + "session", headers={"Cookie": cookie})
+        with opener.open(session, timeout=10) as response:
+            info = json.load(response)
+        identity = {key: info[key] for key in ("server", "account", "library")}
+    finally:
+        logout = urllib.request.Request(base + "logout", data=b"{}", headers={
+            "Cookie": cookie, "X-CSRF-Token": csrf,
+            "Content-Type": "application/json",
+        })
+        with opener.open(logout, timeout=10):
+            pass
+except urllib.error.HTTPError as error:
+    sys.exit(f"Account check failed (HTTP {error.code}).")
+
+mode = sys.argv[1]
+if mode == "record":
+    with Path(sys.argv[2]).open("x") as output:
+        json.dump(identity, output)
+    print("Authenticated identity recorded.")
+elif mode == "compare":
+    with Path(sys.argv[2]).open() as saved:
+        if json.load(saved) != identity:
+            sys.exit("Identity differs from the recorded account.")
+    print("Authenticated server, account and library match.")
+elif mode == "check":
+    print("Authenticated account verified.")
+else:
+    sys.exit("Choose check, record or compare.")
+PY
+python3 "$data/verify-identity.py" check
+```
+
+## Stop and reopen
+
+Press Ctrl+C in the server terminal. To restart later, use the same checkout,
+private directory and port. In a new server terminal, reestablish the database
+path before launching.
+
+```sh
+umask 077
+export OPENPAPER_DATABASE="$HOME/openpaper-data/service.db"
+export OPENPAPER_MODE=single
+cargo run --locked -p openpaper-server
+```
+
+The account and library persist in this file across process restarts. Repeat
+the authenticated account check above using your existing credentials.
+
+## Back up and restore your server data
+
+The service uses SQLite write-ahead logging (WAL). Committed changes may still
+be in the adjacent journal file. Use SQLite's backup command to create a
+consistent snapshot. Copying the database file alone can omit those changes.
+See [SQLite backup documentation](https://www.sqlite.org/backup.html) and
+[WAL documentation](https://www.sqlite.org/wal.html).
+
+Before stopping the API, create a fresh backup directory in the second
+terminal. Run the helper to capture the authenticated identity reference in
+that directory and keep the helper alongside it. Set `data` to the directory
+of your current service database if it differs from the default below.
+Repeat these commands for every new backup.
+
+```sh
+umask 077
+data="$HOME/openpaper-data"
+backup_dir=$(mktemp -d "$HOME/openpaper-backup.XXXXXXXX") &&
+  python3 "$data/verify-identity.py" record "$backup_dir/identity.json" &&
+  cp "$data/verify-identity.py" "$backup_dir/verify-identity.py"
+```
+
+Expect `Authenticated identity recorded.` Stop the API with Ctrl+C in the
+server terminal. Return to the second terminal and create the database snapshot
+in the same backup directory. Keep `data` and `backup_dir` from the previous
+commands.
+
+```sh
+umask 077
+export OPENPAPER_DATABASE="$data/service.db"
+test -s "$OPENPAPER_DATABASE" &&
+  test -s "$backup_dir/identity.json" &&
+  test -s "$backup_dir/verify-identity.py" &&
+  test ! -e "$backup_dir/service.db" &&
+  (cd "$backup_dir" && sqlite3 "$OPENPAPER_DATABASE" '.backup service.db') &&
+  sqlite3 "$backup_dir/service.db" 'PRAGMA integrity_check;'
+```
+
+The backup command must succeed and the integrity check must return `ok`.
+If either step fails, start another backup in a fresh directory.
+Retain backups separately from the original disk in protected storage. They
+contain private account and library state. You can now restart normally.
+
+To recover, stop the service and choose an existing backup directory. Restore
+into a fresh directory so you can retain the old database and journal files.
+In the server terminal, set `backup_dir` to the exact absolute path of your
+chosen backup before running the following commands.
+
+```sh
+umask 077
+test -s "$backup_dir/service.db" &&
+  restored=$(mktemp -d "$HOME/openpaper-restored.XXXXXXXX") &&
+  (cd "$backup_dir" && sqlite3 "$restored/service.db" '.restore service.db') &&
+  sqlite3 "$restored/service.db" 'PRAGMA integrity_check;' &&
+  cp "$backup_dir/verify-identity.py" "$restored/verify-identity.py"
+```
+
+After successful restore and an `ok` check, start the API from the checkout
+against the recovered database. Keep the restored path for subsequent starts.
+
+```sh
+export OPENPAPER_DATABASE="$restored/service.db"
+export OPENPAPER_MODE=single
+cargo run --locked -p openpaper-server
+```
+
+In the second terminal, set `backup_dir` to the absolute path of the selected
+backup. Sign in with your original account credentials and compare the restored
+identity against the reference in the backup.
+
+```sh
+python3 "$backup_dir/verify-identity.py" compare "$backup_dir/identity.json"
+```
+
+Expect `Authenticated server, account and library match.` Your restored account
+and library state reflect the time of that backup. Keep the prior data
+directory until you have verified the recovered state.
+
+## Package the browser reader
+
+For the offline-capable reader, install Node.js 22.18 or newer, npm, the
+`wasm32-unknown-unknown` Rust target and `wasm-bindgen-cli` 0.2.129. From the
+repository root, run the package build.
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install --locked wasm-bindgen-cli --version 0.2.129
+npm ci --prefix browser/glue
+npm --prefix browser/glue run build:offline
+```
+
+The deployable static reader is in `target/offline-reader/`, including its
+service worker. Opening the package shows the Openpaper library and sign-in
+controls. The synthetic reader workload is built separately in
+`target/offline-reader-proof/` by `npm --prefix browser/glue run test:web-offline`.
+You can [run the reader and API together](#run-the-reader-and-api-together)
+or serve the package separately at the root of an HTTPS origin. When using
+a separate web server, proxy requests
+for `/v1/` and `/v2/` at that same origin to `http://127.0.0.1:8742`. The
+browser sign-in uses a Secure, HttpOnly session cookie and same-origin requests.
+Use HTTPS for the reader, preserve API paths at the proxy and keep the API
+listener on loopback. See [service identity and ownership](decisions/service-auth.md)
+for cookie and proxy requirements.
+
+## Install the web reader
+
+Open the reader over HTTPS. For development on this computer, you can use
+a loopback address. Opening `index.html` directly from disk will not work.
+Serve `manifest.webmanifest` as `application/manifest+json`, the icons as
+`image/png` and `sw.js` as JavaScript. Keep the manifest, service worker
+and start page together at the root of the reader.
+
+1. Use the browser's **Install** or **Add to Home Screen** command where
+   available. You can also keep reading in a regular browser tab.
+2. Launch Openpaper from its icon while online. Sign in if prompted.
+   The installed app can have separate storage from the browser tab.
+3. Open **Settings**, choose **Download articles** and wait for the download
+   to finish. Open an article and try reopening it with the network
+   disconnected before relying on your offline copy.
+
+Installing the reader does not turn on automatic downloads. The reader
+checks for new articles while visible if you turn that option on. To use
+the browser extension, keep a signed-in tab open in that browser profile.
+
+## Save an article
+
+While signed in and online, open **Save an article**. Enter a title, paste the
+article text and choose **Save to library**. You can include an HTTP or HTTPS
+source URL. The reader stores the URL as a reference. It does not fetch the
+page. Remove any private query parameters before saving.
+
+The browser keeps one pending article for this account and library until the
+server confirms the save. After confirmation the reader starts downloading
+updates if a download is not already running. On a different device, sign in
+to the same library and choose **Download articles** in **Settings**.
+
+If confirmation fails, keep the browser data intact. After reconnecting,
+reload the same reader and choose **Retry save**. This sends the same request
+so the server can return the original receipt. Opening the reader alone
+does not send a pending save. If another tab has a pending article, follow
+the review link to resolve it without leaving your current draft.
+
+To abandon a retry, open **Stop retrying** and choose **Remove pending copy**.
+This removes the local pending copy. An article already accepted by the
+server stays in the library.
+
+## Send a page from the extension
+
+Build the [reader and extension](../README.md#build-the-reader-and-extensions)
+from the same revision. Use a browser profile you control and a reader you
+trust.
+
+- In Chrome, open **Manage extensions**, enable **Developer mode**, choose
+  **Load unpacked** and select `target/extension/chrome/`.
+- In Firefox, open `about:debugging#/runtime/this-firefox`, choose **Load
+  Temporary Add-on** and select `target/extension/firefox/manifest.json`.
+  Firefox removes temporary add-ons on restart. See the
+  [Firefox consent and qualification notes](../tests/platform/extension-capture/firefox-consent.md).
+
+### Save to the extension on this device
+
+Open Openpaper from the toolbar on the article page and choose **Save visible
+page text**. The extension saves the title, visible top-frame text and URL,
+omitting the query and fragment. Open **Other save options** to enter a
+**Page URL** and choose **Save URL**, or use **Attach a file** to include a file.
+Leave **Desktop library ID** blank for extension storage. Open **Saved
+receipts** to check completed saves. These saves stay in the extension library
+on this device. To use a [registered Linux desktop library](../packaging/native-host/README.md),
+enter its ID and grant the requested permissions.
+
+### Send to your self-hosted reader
+
+1. Sign in to your reader at its HTTPS address. For local development,
+   use a loopback address. In **Settings**, select **Allow extension saves in
+   this tab**.
+2. In that tab, open the Openpaper extension and select **Link this reader**.
+   Check the displayed origin and account before choosing **Confirm link**.
+   Leave the reader tab open.
+3. In a different tab, open an article. Choose **Send page text to reader**
+   in the extension. Wait for **Saved to your reader**.
+4. On your phone or another computer, sign in to the same library. In
+   **Settings**, choose **Download articles** or turn on automatic downloads.
+
+This sends the page title, visible article text and source address through
+the linked tab. It omits the URL query and fragment, files and selection
+annotations. Review the page first. Text on a page you signed in to may
+contain private information. The reader handles authentication. The
+extension asks for temporary access to the tabs you select.
+
+Firefox also asks for [permission to send page addresses and
+content](../tests/platform/extension-capture/firefox-consent.md) when you
+send to a linked reader. Declining keeps a pending retry local and stops a
+new send before the extension reads the page. You can still save locally.
+
+If confirmation fails, the extension keeps one pending article in this
+browser profile. Reopen the extension and check the pending title. **Retry
+send** submits the original article, even on a different page. If the reader
+tab closed or reloaded, repeat the linking steps with the same account and
+library before retrying. Opening the popup alone leaves the copy unsent.
+**Stop retrying** and **Remove pending copy** discard the local retry
+without deleting any article already received by the service.
+
+Choose **Stop receiving extension saves** in the reader to turn off that
+tab's invitation. Use **Disconnect** in the extension to forget the reader
+once you have resolved any pending send.
+
+## Download articles
+
+Sign in, open **Settings** and choose the matching account under **Saved
+account and library**. Select **Download articles** while online. The reader
+saves each verified page to browser storage. If it pauses after 64 pages,
+select **Download articles** again to continue. Once downloaded, articles can be searched,
+read, printed or saved individually as JSON or EPUB.
+
+In **Settings**, turn on **Download new articles automatically while this tab is visible**
+to receive new articles without pressing the button each time. This preference
+starts off and applies to this browser's signed-in device,
+account and library. The reader checks immediately, every 30 seconds
+after a successful check, and when a connected tab becomes visible again.
+An open reader that loses its connection also checks on reconnect.
+
+Automatic checks pause when the tab is hidden or offline. After an error,
+the reader gradually increases the delay up to eight minutes. You can still
+choose **Download articles** to try sooner. Uncheck the option to stop
+automatic checks and leave downloaded articles in place. A browser opened
+from an offline cache must first verify its session online.
+
+When the reader opens offline, the saved articles remain available and
+**Download articles** stays disabled. After reconnecting, reload the page
+so the service can verify the session. Sign in again if prompted.
+
+The current [reader](../crates/browser/src/resources.rs) accepts new
+plain-text items, moves between Inbox, Archive and Trash, folder creation and
+changes to an article's folder. It reads from the
+start of the library's change history. A checkpoint can hold up to 256
+articles and 4,096 article events within 4 MiB, including metadata and
+change records. Each item's serialized body must fit in 256 KiB. A
+download can reach the byte limit before the article count.
+
+The download stops if the change stream has been replaced, the checkpoint
+is full or the reader encounters an unsupported change such as a permanent deletion
+or a text replacement. The last verified page stays saved. Retrying cannot
+skip an unsupported change. Keep the browser data intact and export any
+local articles you need to preserve.
+
+## Browse and search your reading list
+
+Choose **Reading list** (shown as **Library** in the compact layout) for
+Inbox articles. Open an article and toggle the **Favorite** star to find it
+again in **Favorites**. Choose **Unread** for articles with no recorded
+reading progress or **In progress** for unfinished articles with progress.
+Favorites and reading progress belong to the current device and selected
+account and library. Installing the web reader can give the app separate
+storage from a normal browser tab.
+
+Choose **Search library** on the compact layout or press `/` while browsing
+the library to focus search. Enter your query and press Enter. Choose
+**Clear search** in the wide layout or **Cancel search** in the compact
+layout to remove the query. Press Escape to clear search in either layout.
+
+## Adjust reading style
+
+Open a downloaded article and expand **Reading style**. Choose a serif,
+sans-serif or monospace font, adjust line spacing and width, or justify the
+text. The reader keeps your place as the text moves. **Reset reading style**
+restores the defaults and leaves the separate **Large type** toggle alone.
+
+These choices apply to this browser profile on this site, including when
+offline. If the browser blocks local storage, you can still change how the
+current article looks. Other devices keep their own settings.
+
+Expand **Export and print** to choose **Save article JSON**, **Save EPUB**
+or **Print article**. The display settings leave the saved text and print
+layout unchanged.
+
+## Find a phrase in an article
+
+Open **Find in article** and type a word or phrase. Press **Enter** or
+choose **Find**. Use **Previous match** and **Next match** to move between
+results. Press **Escape** to close the search and keep your reading place.
+
+The search looks for adjacent whole words in the downloaded text. For
+example, `cafe lantern` finds “CAFÉ lantern”. The reader uses the same
+word boundaries and accent handling as library search. Enter up to 32
+words within 1,024 UTF-8 bytes. Punctuation alone does not count as a word.
+
+This search works offline. It never sends the query to your server or
+changes the article. Closing the panel clears the query and highlight.
+The browser can still remember your reading position.
+
+## Archive or restore an article
+
+Open a downloaded article in a signed-in reader while online. Choose
+**Archive** to move it out of Inbox. The article stays open, and you can
+still read it offline. To bring it back, choose **Move to Inbox**.
+
+When a library contains archived articles, **Show articles** lets you
+choose **Inbox**, **Archive** or **All**. Search works inside the selected
+view. On another device, download articles or turn on automatic downloads
+to see the change. Each browser displays only the changes it has received
+from the service.
+
+If a move needs confirmation, the list names the article. Open it in the
+same browser and choose **Retry archive** or **Retry move to Inbox**.
+The browser reuses the original request, even if a download
+already shows the change. Opening an article or downloading again never
+resends a pending move. Keep the original sign-in and browser data until
+the server confirms it.
+
+## Move an article to Trash
+
+Update the reader on every device before you use Trash. Earlier versions
+stop downloading when they reach a Trash event. If this happens, open the
+updated reader online and choose **Download articles** to continue.
+
+Open an article in Inbox or Archive and choose **Move to Trash** while
+signed in and online. The article stays open. To find it later, open
+**Show articles** and choose **Trash**. Inbox, Archive and All exclude it.
+You can still search Trash, filter it by folder and read downloaded text
+offline.
+
+Choose **Restore to Inbox** to bring back the article with its original
+text and folder. Restore it before choosing a different folder or
+archiving it. Trash retains the article on the server and in downloaded
+copies. It does not erase the data.
+
+If a reply is lost, open the article in the original browser. Select
+**All folders** and check Inbox, Archive and Trash if necessary. Choose
+**Retry move to Trash** or **Retry move to Inbox** to confirm the original
+request. Download articles on your other devices to see the result.
+
+## Organize articles in folders
+
+After you download a library with folders, use **Folder** to show **All
+folders**, **No folder** or a particular folder. The list includes empty
+folders in creation order. Search and the Inbox, Archive and Trash filters
+work inside the selected folder, including offline.
+
+To move an article, sign in and open it. Choose a folder or **No folder**
+and press **Move article**. The article stays open, and its Inbox or
+Archive status stays the same. Download on another device to see the
+change there.
+
+If the connection drops, open the article in the original browser and
+choose **Retry folder move**. Use **All folders** if the article has
+already moved. The reader resends the original destination and operation
+even if a later download changed the article's location.
+
+## Name a folder
+
+In **Library settings**, choose **Create folder**, then **Send pending
+folder**. After the download, choose the new numbered folder from the
+article list. Enter a **Folder name** and press **Save folder name**.
+Names are private to the account. The number stays beside the name so
+you can still tell two folders with the same name apart.
+
+You can set the name once. Use up to 128 UTF-8 bytes with no leading or
+trailing whitespace or control characters. If the connection drops, choose
+**Download articles** to check for the name before trying the same name
+again. If two devices choose different names, the server keeps the first
+one it accepted.
+
+The reader checks names when the library opens and after a download. You
+can read cached names offline. If you use an older service without the
+folder name endpoints, you can still filter by numbered folders and move
+articles.
+
+## Send a queued folder
+
+If an older folder edit blocks an article move, open **Library settings**
+in the browser that created the folder. Sign in to the original account
+if needed. Choose **Send pending folder** once for each change you want
+to confirm. The reader sends the oldest queued change first. A separate
+tab can show an older queue. In that case the first click updates the
+entry shown there and you must click again to send it.
+
+If confirmation fails, keep the same browser data and sign-in. You can
+safely send the same queued change again. The service recognizes the
+original request and returns its existing receipt. Opening the library
+or downloading the feed never sends a queued folder. If an earlier
+article move or archive action needs confirmation, retry it first.
+
+## Local preferences and storage
+
+The web reader's Appearance control follows the system setting by default.
+Choose Light or Dark to keep an explicit appearance in this browser's local
+storage for the same origin, including offline. If preference storage is
+unavailable, a selection takes effect for the open page. Printed articles use
+black text on white. Appearance requires a browser with CSS `light-dark()`
+support.
+
+The browser's offline data lives in origin-scoped browser storage, including
+its downloaded articles and local work. Changing the HTTPS origin or clearing
+browser data affects access to that storage. Server backups cover synchronized
+server state. Exporting an article as JSON from the reader creates a separate
+portable article file. Preserve local-only work and your desired article
+exports separately from the server database backup.

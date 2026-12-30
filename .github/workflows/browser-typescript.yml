@@ -7,7 +7,7 @@ name: Browser TypeScript
 
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
   pull_request:
 
 concurrency:
@@ -20,7 +20,7 @@ jobs:
       run:
         working-directory: browser/glue
     runs-on: ubuntu-latest
-    timeout-minutes: 20  # bounds a hung network gate; GitHub's default is 360
+    timeout-minutes: 35  # includes the release-mode Wasm builds and browser proofs
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
       # Node 22 is the engines floor; 24 is the Active LTS the template is
@@ -45,6 +45,8 @@ jobs:
       # The 95% coverage gate: vitest fails the run under the thresholds
       # configured in vitest.config.ts (all four axes).
       - run: npm test
+      - name: Verify server capture receipts with the tested browser Wasm
+        run: node ../../tests/contracts/capture-receipt.mjs --use-built-wasm
       # knip reports unused dependencies, unused exports, and dead files;
       # its entry/project config is knip.jsonc.
       - name: Dependency hygiene (knip v6.35.1)
@@ -57,6 +59,42 @@ jobs:
       # entry point (rules and reasons in .dependency-cruiser.cjs).
       - name: Dependency graph (dependency-cruiser v18.3.1)
         run: npm run lint:graph
+      - name: Install the locked Playwright Chromium and system dependencies
+        run: |
+          node node_modules/playwright/cli.js install --with-deps --no-shell chromium
+          browser=$(node --input-type=module -e 'import { chromium } from "playwright"; console.log(chromium.executablePath())')
+          printf 'CHROMIUM_PATH=%s\nOPENPAPER_CHROMIUM=%s\n' "$browser" "$browser" >> "$GITHUB_ENV"
+      - name: Check quote anchors and changed page text in Chromium
+        working-directory: tests/platform/reader-proof
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run anchors
+      - name: Packaged offline reader proof (Chromium)
+        run: npm run test:web-offline
+      - name: Verify real server downloads and repeated saves across sessions
+        working-directory: .
+        run: |
+          cargo build --locked -p openpaper-server
+          node tests/platform/web-offline/reader-service.mjs
+          node tests/platform/web-offline/reader-service.mjs --capture
+          node tests/platform/web-offline/reader-service.mjs --hosted
+          node tests/platform/web-offline/reader-service.mjs --multi
+          node tests/platform/web-offline/reader-service.mjs --form
+          node tests/platform/web-offline/reader-service.mjs --archive
+          node tests/platform/web-offline/reader-service.mjs --trash
+          node tests/platform/web-offline/reader-service.mjs --folders
+      - name: Packaged extension capture proof (Chromium)
+        run: |
+          npm run build:extension
+          node ../../tests/platform/extension-capture/browser.mjs
+      - name: Check installed extension restart and toolbar saves in Chromium
+        run: |
+          node ../../tests/platform/extension-capture/installed.mjs
+          node ../../tests/platform/extension-capture/toolbar.mjs
+      - name: Send through the installed toolbar and reopen on a second offline reader
+        run: node ../../tests/platform/web-offline/reader-service.mjs --extension
+      - name: Receive a toolbar save automatically on a reconnecting reader
+        run: node ../../tests/platform/web-offline/reader-service.mjs --automatic
       # vitest writes coverage/lcov.info (reportOnFailure keeps it on a red
       # build). Free for public repositories, no account and no secret: the
       # action takes the built-in GITHUB_TOKEN. lcov is Coveralls' native

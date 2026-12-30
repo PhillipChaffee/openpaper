@@ -1,5 +1,5 @@
 //! Bounded loopback HTTP/1 transport for a TLS reverse proxy.
-use crate::{Failure, Reply, Request, admit, admitted};
+use crate::{Failure, Reply, Request, admit, admitted, web_reader::ReaderAssets};
 use http_body_util::{BodyExt as _, Full, Limited};
 use hyper::{
     Request as HttpRequest, Response,
@@ -17,6 +17,8 @@ use tokio::{net::TcpListener, sync::Mutex, task::JoinSet, time::timeout};
 const CONNECTIONS: usize = 16;
 const DEADLINE: Duration = Duration::from_secs(30);
 pub(crate) const METADATA_BYTES: usize = 256 * 1024;
+// Match the V2 frame envelope budget for JSON escaping plus base64 source bytes.
+pub(crate) const CAPTURE_BYTES: usize = 4 * openpaper_core::wire::WireMessage::MAX_BYTES;
 pub(crate) const MAX_BODY: usize = 23 * 1024 * 1024;
 type Database = Arc<Mutex<Connection>>;
 
@@ -38,14 +40,13 @@ async fn database<T: Send + 'static>(
         .map_err(|_| Failure(500))
 }
 fn body_limit(path: &str) -> usize {
-    if path.starts_with("/v1/blobs/") {
-        MAX_BODY
-    } else if path == "/v2/mutations" {
-        4 * openpaper_core::wire::WireMessage::MAX_BYTES
-    } else if path == "/v1/mutations" {
-        openpaper_core::wire::WireMessage::MAX_BYTES
-    } else {
-        METADATA_BYTES
+    match path {
+        "/v2/folders/name" | "/v2/folders/names" => 32 * 1024,
+        "/v1/captures" => CAPTURE_BYTES,
+        "/v2/mutations" => 4 * openpaper_core::wire::WireMessage::MAX_BYTES,
+        "/v1/mutations" => openpaper_core::wire::WireMessage::MAX_BYTES,
+        _ if path.starts_with("/v1/blobs/") => MAX_BODY,
+        _ => METADATA_BYTES,
     }
 }
 async fn dispatch(
@@ -156,14 +157,36 @@ pub async fn serve(
     redirect: Arc<str>,
     stop: impl Future<Output = ()>,
 ) -> io::Result<()> {
+    serve_with_reader(db, listener, single, redirect, None, stop).await
+}
+
+/// Serves the normal API and an optional verified reader package on one listener.
+///
+/// The public assets bypass database admission and authentication. API requests
+/// retain their existing admission policy and response handling. The same
+/// transport connection and deadline limits apply to both.
+///
+/// # Errors
+/// Returns listener errors. On shutdown, admitted connections drain within their deadline.
+pub async fn serve_with_reader(
+    db: Connection,
+    listener: TcpListener,
+    single: bool,
+    redirect: Arc<str>,
+    reader: Option<ReaderAssets>,
+    stop: impl Future<Output = ()>,
+) -> io::Result<()> {
     let db = Arc::new(Mutex::new(db));
+    let reader = reader.map(Arc::new);
     run_connections(
         || async {
             let (socket, address) = listener.accept().await?;
             let db = Arc::clone(&db);
             let redirect = Arc::clone(&redirect);
+            let reader = reader.clone();
             Ok(async move {
                 let service = service_fn(move |request| {
+                    let asset = reader.as_ref().and_then(|reader| reader.response(&request));
                     let result = dispatch(
                         Arc::clone(&db),
                         request,
@@ -172,6 +195,9 @@ pub async fn serve(
                         Arc::clone(&redirect),
                     );
                     async move {
+                        if let Some(asset) = asset {
+                            return Ok::<_, Infallible>(asset);
+                        }
                         Ok::<_, Infallible>(response(result.await.unwrap_or_else(Failure::reply)))
                     }
                 });
@@ -221,6 +247,13 @@ async fn within_deadline(work: impl Future) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capture_envelope_does_not_raise_other_metadata_limits() {
+        assert_eq!(body_limit("/v1/captures"), 4 * 1024 * 1024);
+        assert_eq!(body_limit("/v1/captures/other"), METADATA_BYTES);
+    }
+
     #[tokio::test(start_paused = true)]
     async fn waiting_for_io_has_an_absolute_deadline() {
         let start = tokio::time::Instant::now();

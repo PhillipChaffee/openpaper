@@ -140,6 +140,12 @@ impl LibraryState {
         }
     }
 
+    /// Reports whether the projection contains this folder, including empty folders.
+    #[must_use]
+    pub fn contains_folder(&self, folder: FolderId) -> bool {
+        self.folders.contains(&folder)
+    }
+
     /// Reads folder IDs in ascending ID order, including empty folders.
     /// Start with no cursor and continue after the last ID of a full page.
     #[must_use]

@@ -38,6 +38,15 @@ it("commits and reopens a scoped generation, aborting incomplete writes", async 
       ["bad", () => 0],
     ]),
   ).rejects.toThrow();
+  await expect(
+    commitRows(db, scope, {
+      expected: 1,
+      rows: [["x", 3]],
+      guard: () => {
+        throw Error("Selection changed before publication");
+      },
+    }),
+  ).rejects.toThrow("Selection changed before publication");
   expect(await readRow(db, scope, "x")).toBe(1);
   expect(await readCheckpoint(db, scope, ["x"])).toEqual({
     generation: 1,

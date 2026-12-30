@@ -1,0 +1,31 @@
+{
+  "name": "Openpaper",
+  "short_name": "Openpaper",
+  "description": "Save articles to your own library and read them offline.",
+  "lang": "en",
+  "id": "./",
+  "scope": "./",
+  "start_url": "./",
+  "display": "standalone",
+  "theme_color": "#fcfaf5",
+  "background_color": "#fcfaf5",
+  "categories": ["books", "productivity"],
+  "icons": [
+    {
+      "src": "./openpaper-192.png",
+      "type": "image/png",
+      "sizes": "192x192"
+    },
+    {
+      "src": "./openpaper-512.png",
+      "type": "image/png",
+      "sizes": "512x512"
+    },
+    {
+      "src": "./openpaper-maskable.png",
+      "type": "image/png",
+      "sizes": "512x512",
+      "purpose": "maskable"
+    }
+  ]
+}

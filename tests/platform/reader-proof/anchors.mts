@@ -85,6 +85,78 @@ try {
     true, "🙂&\n漢", ["2","6"], "漢字", ["8","10"], true,
     {Exact:["2","6"]}, true, true,
   ]);
+  const drift = await page.evaluate(async (snapshot) => {
+    const {captureSelection} = await import("/selection.js");
+    const wasm = await import("/openpaper_content.js");
+    const root = document.querySelector("article");
+    const [first, middle, last] = root.querySelectorAll("p");
+    const range = document.createRange();
+    range.setStart(first.firstChild, 2);
+    range.setEnd(last.childNodes[2], 1);
+    const prepared = wasm.prepare_browser_revision(
+      new TextEncoder().encode(snapshot),
+      JSON.stringify({mime: "text/html; charset=utf-8", provenance: "manual", byte_limit: 4096}),
+    );
+    try {
+      const capture = (points) => prepared.capture_dom_selection(points);
+      const valid = JSON.parse(captureSelection(root, range, capture));
+      middle.firstChild.data = "別文";
+      let rejected = false;
+      try { captureSelection(root, range, capture); } catch { rejected = true; }
+      return {quote: valid.quote, offsets: valid.range, rejected};
+    } finally {
+      prepared.free();
+    }
+  }, html);
+  assert.deepEqual(drift, {quote: "🙂&\n漢字\n漢", offsets: ["2", "9"], rejected: true});
+  const exclusions = await page.evaluate(async () => {
+    const {captureSelection} = await import("/selection.js");
+    const wasm = await import("/openpaper_content.js");
+    const snapshot = "<article><p>A</p><p hidden><b>secret</b></p><nav>links</nav><p>B</p><p>C</p></article>";
+    document.body.innerHTML = snapshot;
+    const root = document.querySelector("article");
+    const [first, hidden, nav, middle, last] = root.children;
+    const range = document.createRange();
+    range.setStart(first.firstChild, 0);
+    range.setEnd(last.firstChild, 1);
+    const prepared = wasm.prepare_browser_revision(
+      new TextEncoder().encode(snapshot),
+      JSON.stringify({mime: "text/html; charset=utf-8", provenance: "manual", byte_limit: 4096}),
+    );
+    try {
+      const read = () => {
+        try {
+          return JSON.parse(captureSelection(root, range, points => prepared.capture_dom_selection(points))).quote;
+        } catch { return null; }
+      };
+      const original = read();
+      hidden.hidden = false;
+      const revealed = read();
+      hidden.hidden = true;
+      middle.hidden = true;
+      const concealed = read();
+      middle.hidden = false;
+      root.hidden = true;
+      const ancestor = read();
+      root.hidden = false;
+      const restored = read();
+      middle.append("inserted");
+      const inserted = read();
+      middle.lastChild.remove();
+      middle.firstChild.data = "changed";
+      const changed = read();
+      middle.firstChild.data = "B";
+      hidden.append(nav.firstChild);
+      const moved = read();
+      return {original, revealed, concealed, ancestor, restored, inserted, changed, moved};
+    } finally {
+      prepared.free();
+    }
+  });
+  assert.deepEqual(exclusions, {
+    original: "A\nB\nC", revealed: null, concealed: null, ancestor: null,
+    restored: "A\nB\nC", inserted: null, changed: null, moved: null,
+  });
   await page.goto("https://reader.test/paragraph-edges");
   const paragraphEdges = await page.evaluate(async (snapshot) => {
     const {captureSelection} = await import("/selection.js");

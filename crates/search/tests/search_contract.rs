@@ -1,6 +1,33 @@
 //! Search contract over decomposed Unicode and document revisions.
-use openpaper_search::{Document, Field, Query, compile, matches};
+use openpaper_search::{Document, Field, Query, compile, literal_phrase_ranges, matches};
 use std::error::Error;
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn literal_phrase_reports_overlaps_in_original_scalars() -> Result<(), Box<dyn Error>> {
+    let text = "🪶 Cafe\u{301} CAFÉ, cafe";
+    let ranges = literal_phrase_ranges(text, "café café")?;
+    assert_eq!(
+        serde_json::to_value(ranges)?,
+        serde_json::json!([["2", "12"], ["8", "18"]])
+    );
+    assert!(literal_phrase_ranges(text, "cafe tea")?.is_empty());
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn literal_phrase_bounds_utf8_bytes_and_word_count_independently() -> Result<(), Box<dyn Error>> {
+    let longest = "é".repeat(512);
+    let most_words = "w ".repeat(32);
+    for phrase in [&longest, &most_words] {
+        assert_eq!(literal_phrase_ranges(phrase, phrase)?.len(), 1);
+    }
+    assert!(literal_phrase_ranges("", &(longest + "a")).is_err());
+    assert!(literal_phrase_ranges("", &(most_words + "w")).is_err());
+    assert!(literal_phrase_ranges("", "…").is_err());
+    Ok(())
+}
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
@@ -68,6 +95,39 @@ fn query_edges_and_original_fields() -> Result<(), Box<dyn Error>> {
     let mut big = document(3, "", "", false)?;
     big.body = "a".repeat(8 * 1024 * 1024 + 1);
     assert!(compile(&big).is_err());
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn plaintext_membership_agrees_with_indexed_matching() -> Result<(), Box<dyn Error>> {
+    use openpaper_search::matches_plaintext;
+    let mut doc = document(4, "Café mixed", "東京 repeated word repeated", false)?;
+    doc.notes.clear();
+    let indexed = compile(&doc)?;
+    for raw in [
+        "cafe 東京 repeated repeated",
+        "\"cafe mixed\" 東京",
+        "\"repeated word\" \"word repeated\"",
+        "\"mixed 東京\"",
+        "\"word missing\" repeated",
+        "unseen repeated",
+        "\"repeated\"",
+        "東京",
+    ] {
+        for field in [Field::Any, Field::Title, Field::Body, Field::Note] {
+            let query = Query::parse(raw, field, None)?;
+            assert_eq!(
+                matches_plaintext(&doc.title, &doc.body, &query),
+                matches(&indexed, &query).is_some()
+            );
+        }
+    }
+    assert!(!matches_plaintext(
+        &doc.title,
+        &doc.body,
+        &Query::parse("cafe", Field::Any, Some(false))?
+    ));
     Ok(())
 }
 

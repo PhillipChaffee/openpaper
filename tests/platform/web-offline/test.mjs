@@ -3,19 +3,33 @@ import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { stripTypeScriptTypes } from "node:module";
 import { once } from "node:events";
+import { checkAfterShellUpdate, checkArticleDownload, saveBeforeShellUpdate } from "./article-download.mjs";
+import { checkOfflineFonts } from "./installability.mjs";
+import { checkAppearance, checkContrast, checkLibraryShell, checkStandaloneShell } from "./appearance.mjs";
+import { checkSearchResponsiveness } from "./search-responsiveness.mjs";
+import { upgradeState, waitForRetiredShell, waitForWaitingShell, watchUpgrade, workerProbeSource } from "./worker-upgrade.mjs";
+
+// Only the reader's decorative bookmark belongs in the production shell.
+async function checkReaderMark(page, expect) {
+  const mark = page.locator(".masthead svg");
+  await expect(page.locator("img")).toHaveCount(0);
+  await expect(mark).toHaveAttribute("aria-hidden", "true");
+  await expect(page.locator(".masthead p")).toHaveText("Openpaper");
+  await expect(mark).toBeVisible();
+  const markSize = await mark.boundingBox();
+  assert.ok(markSize.width >= 12 && markSize.height >= 16);
+}
 
 export async function run(engine, expect) {
   const root = new URL("../../../", import.meta.url);
   const source = (path) => readFile(new URL(path, root), "utf8");
-  const data = (path) => readFile(new URL(path, root));
-  const ts = async (name) =>
-    stripTypeScriptTypes(await source("browser/glue/src/" + name + ".ts"));
   const shell = "<!doctype html><title>Store fixtures</title>";
-  const worker = await source("target/offline-reader/sw.js");
-  const originalVersion = /"version":"([a-f0-9]{64})"/u.exec(worker)[1];
-  let version = originalVersion;
+  const proofWorker = await source("target/offline-reader-proof/sw.js");
+  const readerWorker = await source("target/offline-reader/sw.js");
+  const originalVersion = /"version":"([a-f0-9]{64})"/u.exec(proofWorker)[1];
+  const version = /"version":"([a-f0-9]{64})"/u.exec(readerWorker)[1];
+  let upgraded = false;
   const assets = new Map([
     ["/", ["text/html", shell]],
     [
@@ -26,73 +40,81 @@ export async function run(engine, expect) {
       ],
     ],
     [
-      "/web.js",
-      [
-        "text/javascript",
-        (await ts("web"))
-          .replace('"./storage"', '"/storage.js"')
-          .replace(
-            '"../../../target/browser-store/openpaper_browser"',
-            '"/openpaper_browser.js"',
-          ),
-      ],
-    ],
-    ["/storage.js", ["text/javascript", await ts("storage")]],
-    [
       "/frames",
       ["application/json", await source("tests/fixtures/wire/valid.ndjson")],
     ],
-    [
-      "/openpaper_browser.js",
-      [
-        "text/javascript",
-        await source("target/browser-store/openpaper_browser.js"),
-      ],
-    ],
-    [
-      "/openpaper_browser_bg.wasm",
-      [
-        "application/wasm",
-        await data("target/browser-store/openpaper_browser_bg.wasm"),
-      ],
-    ],
   ]);
-  const packaged = new URL("target/offline-reader/", root);
   const types = {
     html: "text/html",
     css: "text/css",
     js: "text/javascript",
     wasm: "application/wasm",
+    woff2: "font/woff2",
     png: "image/png",
+    webmanifest: "application/manifest+json",
+    json: "application/json",
     txt: "text/plain",
   };
-  for (const entry of await readdir(packaged, {
-    recursive: true,
-    withFileTypes: true,
-  })) {
-    if (!entry.isFile()) continue;
-    const path = relative(
-      fileURLToPath(packaged),
-      join(entry.parentPath, entry.name),
-    );
-    assets.set("/reader/" + path, [
-      types[path.split(".").at(-1)],
-      await readFile(new URL(path, packaged)),
-    ]);
+  const packageAssets = async (name) => {
+    const packaged = new URL("target/" + name + "/", root);
+    const map = new Map();
+    for (const entry of await readdir(packaged, { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile()) continue;
+      const path = relative(fileURLToPath(packaged), join(entry.parentPath, entry.name));
+      map.set("/" + path, [types[path.split(".").at(-1)], await readFile(new URL(path, packaged))]);
+    }
+    map.set("/", map.get("/index.html"));
+    return map;
+  };
+  const proofAssets = await packageAssets("offline-reader-proof");
+  const readerAssets = await packageAssets("offline-reader");
+  assert.notEqual(originalVersion, version);
+  assert.ok(proofAssets.has("/reader.js"));
+  assert.ok(proofAssets.has("/assets/glaze-0.png"));
+  assert.ok(!proofAssets.has("/appearance.js"));
+  assert.ok(readerAssets.has("/appearance.js"));
+  for (const path of ["/dm-sans.woff2", "/newsreader.woff2"]) {
+    assert.ok(readerAssets.has(path), path);
+    assert.ok(!proofAssets.has(path), path);
   }
-  assets.set("/reader/", assets.get("/reader/index.html"));
+  for (const path of readerAssets.keys()) {
+    assert.ok(!/\/(assets\/|reader\.js$|openpaper_ui|captured-reader\.js$)/u.test(path), path);
+  }
+  for (const [path, asset] of readerAssets) {
+    if (path.endsWith(".js") || path.endsWith(".wasm")) assets.set(path, asset);
+  }
+  const workerRequests = [];
+  let articleService;
+  let articleServiceError;
+  const setArticleService = (service) => { articleService = service; };
   const server = createServer((req, res) => {
-    const asset =
-      req.url === "/reader/sw.js"
-        ? ["text/javascript", worker.replace(originalVersion, version)]
-        : assets.get(req.url.replace(/^\/sibling\//u, "/reader/"));
+    if (articleService && ["/v1/login", "/v1/session", "/v1/logout", "/v2/changes"].includes(req.url)) {
+      articleService(req, res).catch((error) => {
+        articleServiceError ??= error;
+        res.destroy();
+      });
+      return;
+    }
+    const reader = req.url.startsWith("/reader/");
+    const sibling = req.url.startsWith("/sibling/");
+    const fresh = req.url.startsWith("/fresh/");
+    const asset = reader
+      ? (upgraded ? readerAssets : proofAssets).get(req.url.slice("/reader".length))
+      : sibling
+        ? proofAssets.get(req.url.slice("/sibling".length))
+        : fresh
+          ? readerAssets.get(req.url.slice("/fresh".length))
+          : assets.get(req.url);
+    if (req.url.endsWith("/sw.js")) {
+      workerRequests.push({ path: req.url, upgraded, at: Date.now(), status: asset ? 200 : 404 });
+    }
     if (!asset) {
       res.writeHead(404).end();
       return;
     }
     res
       .writeHead(200, { "Content-Type": asset[0], "Cache-Control": "no-store" })
-      .end(asset[1]);
+      .end(req.url.endsWith("/sw.js") ? asset[1].toString("utf8") + workerProbeSource : asset[1]);
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -114,7 +136,46 @@ export async function run(engine, expect) {
     const prefix =
       "openpaper-scoped-shell/" + encodeURIComponent(origin + "/reader/") + "/";
     const context = browser;
-    const page = await context.newPage();
+    let page = await context.newPage();
+    setArticleService(async (req, res) => {
+      assert.equal(req.url, "/v1/session");
+      res.writeHead(401).end();
+    });
+    await page.goto(origin + "/fresh/");
+    await expect(page).toHaveTitle("Openpaper");
+    await expect(page.getByRole("main")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Your library", level: 1 })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Sign in to your library" })).toBeVisible();
+    await expect(page.locator("#session-status")).toHaveText("Signed out.");
+    await expect(page.locator("article, #saved-account")).toHaveCount(0);
+    await checkReaderMark(page, expect);
+    const viewport = page.viewportSize();
+    const tabKey = engine.name() === "webkit" && process.platform === "darwin" ? "Alt+Tab" : "Tab";
+    await page.setViewportSize({ width: 320, height: 640 });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    const appearance = page.getByLabel("Appearance");
+    await expect(appearance).toBeEnabled();
+    await page.getByLabel("Username").focus();
+    await expect(page.getByLabel("Username")).toBeFocused();
+    await page.keyboard.press(tabKey);
+    await expect(page.getByLabel("Password")).toBeFocused();
+    await page.keyboard.press(tabKey);
+    await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeFocused();
+    await appearance.focus();
+    await expect(appearance).toBeFocused();
+    await expect.poll(() => appearance.evaluate((node) => getComputedStyle(node).outlineWidth)).toBe("3px");
+    await checkContrast(page, [["#appearance", ".account-preferences", "outlineColor"]]);
+    await page.setViewportSize(viewport);
+    await checkAppearance({ page, context, expect });
+    await page.evaluate(async (version) => {
+      const registration = await navigator.serviceWorker.ready;
+      await registration.unregister();
+      await caches.delete("openpaper-scoped-shell/" + encodeURIComponent(registration.scope) + "/" + version);
+      localStorage.clear();
+    }, version);
+    setArticleService(undefined);
+    await page.close();
+    page = await context.newPage();
     await page.goto(origin);
 
     if (engine.name() === "chromium") {
@@ -290,6 +351,7 @@ export async function run(engine, expect) {
     await expect(contents).toHaveText(a.item);
     await expect(status).toHaveText(original);
     await context.setOffline(false);
+    const savedArticle = await saveBeforeShellUpdate({ page, expect, confirmed, setArticleService });
     const sibling = await context.newPage();
     await sibling.goto(origin + "/sibling/");
     await sibling.evaluate(async () =>
@@ -301,25 +363,27 @@ export async function run(engine, expect) {
       encodeURIComponent(origin + "/sibling/") +
       "/" +
       originalVersion;
-    version = "f".repeat(64);
-    await page.evaluate(async () => {
-      const r = await navigator.serviceWorker.ready;
-      await r.update();
-    });
-    await page.waitForFunction(async () =>
-      Boolean((await navigator.serviceWorker.ready).waiting),
-    );
+    const scope = origin + "/reader/";
+    const timeline = [];
+    const watch = await watchUpgrade(page, scope);
+    timeline.push({ event: "before update", watch, state: await upgradeState(page, scope) });
+    upgraded = true;
+    await waitForWaitingShell({ page, context, scope, timeline, workerRequests, expectedCaches: [
+      prefix + originalVersion, siblingCache, prefix + version,
+    ] });
     assert.deepEqual(await page.evaluate(() => caches.keys()), [
       prefix + originalVersion,
       siblingCache,
       prefix + version,
     ]);
+    // Release the old scope explicitly before closing the last reader client.
+    await page.goto(origin);
+    timeline.push({ event: "old client left scope", state: await upgradeState(page, scope) });
     await page.close();
     const fresh = await context.newPage();
     await fresh.goto(origin);
-    await expect
-      .poll(async () => fresh.evaluate(() => caches.keys()), { timeout: 15000 })
-      .toEqual([siblingCache, prefix + version]);
+    timeline.push({ event: "old client closed", state: await upgradeState(fresh, scope) });
+    await waitForRetiredShell({ page: fresh, context, expect, scope, timeline, workerRequests, expectedCaches: [siblingCache, prefix + version] });
     assert.deepEqual(await fresh.evaluate(() => caches.keys()), [
       siblingCache,
       prefix + version,
@@ -334,7 +398,33 @@ export async function run(engine, expect) {
         Promise.all(images.map((image) => image.decode())),
       );
     await fresh.goto(origin + "/reader/");
-    await fresh.locator("article").waitFor();
+    page = fresh;
+    await expect(page).toHaveTitle("Openpaper");
+    await expect(page.getByRole("heading", { level: 1, name: "Your library" })).toBeVisible();
+    await expect(page.locator("article")).toHaveCount(0);
+    await checkReaderMark(page, expect);
+    await checkOfflineFonts(page);
+    await checkLibraryShell(page, expect);
+    await checkAfterShellUpdate({ page, expect, saved: savedArticle });
+    await sibling.close();
+    // Release the synthetic login and preferences before exercising other saved replicas.
+    await page.evaluate(() => localStorage.clear());
+    setArticleService(undefined);
+    await page.reload();
+    const restoredPicker = page.getByRole("combobox", { name: "Saved account and library" });
+    await expect(restoredPicker.locator("option")).toHaveCount(4);
+    await checkStandaloneShell(page, expect);
+    await restoredPicker.selectOption(a.local);
+    await expect(page.locator("#replica-items")).toHaveText(a.item);
+    await expect(page.locator("#replica-status")).toHaveText(original);
+    const cached = await page.evaluate(async (name) => {
+      return (await (await caches.open(name)).keys()).map((request) => new URL(request.url).pathname);
+    }, prefix + version);
+    assert.ok(cached.every((path) => !/\/(assets\/|reader\.js$|openpaper_ui)/u.test(path)));
+    if (engine.name() === "chromium")
+      await checkSearchResponsiveness({ page, context, expect, mutation: edit, confirmed });
+    await context.setOffline(false);
+    await checkArticleDownload({ page, context, chromium: engine.name() === "chromium", origin, expect, confirmed, setArticleService, tabKey });
 
     console.log(
       engine.name(),
@@ -345,5 +435,6 @@ export async function run(engine, expect) {
     await browser?.close();
     server.closeAllConnections();
     server.close();
+    if (articleServiceError) throw articleServiceError;
   }
 }

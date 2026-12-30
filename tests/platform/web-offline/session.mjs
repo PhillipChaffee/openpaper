@@ -16,8 +16,10 @@ const types = {
   ".js": "text/javascript",
   ".html": "text/html",
   ".wasm": "application/wasm",
+  ".woff2": "font/woff2",
   ".css": "text/css",
   ".png": "image/png",
+  ".webmanifest": "application/manifest+json",
 };
 const server = createServer(async (req, res) => {
   if (req.url.startsWith("/v1/")) {

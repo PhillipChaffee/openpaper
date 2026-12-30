@@ -4,7 +4,7 @@ name: full-lint
 
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
   pull_request:
 
 # The called workflow sets no concurrency of its own (its github.workflow

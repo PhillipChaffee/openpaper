@@ -83,6 +83,22 @@ it("installs immutable public resources and clears the obsolete shell after acti
   expect(h.remove.mock.calls).toEqual([[prefix + "old"]]);
 });
 
+it("reopens a bookmarked reader section without treating queries or API paths as assets", async () => {
+  const h = harness();
+  registerAppCache(h.worker, {
+    version: "reader",
+    assets: [{ path: "./", integrity }],
+  });
+  const jump = "#library-settings";
+  const [reply] = await h.dispatch("fetch", new Request(scope + jump));
+  expect(reply).toBeInstanceOf(Response);
+  for (const path of ["?account=one", "v1/session", "v2/changes", "../"])
+    expect(await h.dispatch("fetch", new Request(scope + path + jump))).toEqual(
+      [],
+    );
+  expect(h.match).toHaveBeenCalledExactlyOnceWith(scope);
+});
+
 it.each(["https://elsewhere.test/", "shell.js?query", "shell.js#fragment"])(
   "rejects manifest path %s",
   (path) => {

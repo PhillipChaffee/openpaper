@@ -425,3 +425,131 @@ fn refresh_remembers_tag_additions_removed_between_pulls() -> Result {
     assert_eq!(reopened.snapshot()?, after_pull);
     Ok(())
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn downloaded_lifecycle_reserves_the_shared_sequence_without_editing_items() -> Result {
+    let id = identity()?;
+    let library = local()?;
+    let target = item(1)?;
+    let folder = "folder:550e8400-e29b-41d4-a716-446655440010".parse()?;
+    for present in [false, true] {
+        let mut state = LibraryState::new(library);
+        if present {
+            state.apply(&Command::Add { item: target }, None)?;
+        }
+        state.bind(ReplicaBinding {
+            local: library,
+            remote: id.destination.clone(),
+            epoch: id.epoch,
+            device: id.device,
+            incarnation: id.incarnation,
+            last_sequence: 0,
+        })?;
+        let initial = state.revision();
+        let trash = state.clone().reserve_downloaded_lifecycle(
+            target,
+            Lifecycle::Trashed,
+            id.clone(),
+            None,
+        )?;
+        assert_eq!(
+            trash.mutation().ok_or("missing trash receipt")?.command,
+            Command::SetLifecycle {
+                items: vec![target],
+                lifecycle: Lifecycle::Trashed
+            }
+        );
+        let receipt =
+            state.reserve_downloaded_lifecycle(target, Lifecycle::Archived, id.clone(), None)?;
+        assert_eq!(receipt.revision, initial + 1);
+        assert_eq!(state.lifecycle(target), present.then_some(Lifecycle::Inbox));
+        assert_eq!(
+            receipt.mutation().ok_or("missing mutation")?.command,
+            Command::SetLifecycle {
+                items: vec![target],
+                lifecycle: Lifecycle::Archived
+            }
+        );
+        let binding = state.binding().ok_or("missing binding")?;
+        assert_eq!(binding.last_sequence, 1);
+        let mut reopened =
+            LibraryState::restore_at(library, receipt.revision, Some(binding), &state.snapshot()?)?;
+        let next = MutationIdentity {
+            operation: "operation:550e8400-e29b-41d4-a716-446655440099".parse()?,
+            ..id.clone()
+        };
+        let create = Command::CreateFolder { folder };
+        assert_eq!(
+            reopened.apply_with_prior(&create, Some(next.clone()), None),
+            Err(ContractError::InvalidState)
+        );
+        reopened.apply_with_prior(
+            &create,
+            Some(MutationIdentity {
+                sequence: 2,
+                ..next
+            }),
+            None,
+        )?;
+        let saved = reopened.snapshot()?;
+        assert_eq!(
+            reopened.reserve_downloaded_lifecycle(
+                target,
+                Lifecycle::Inbox,
+                id.clone(),
+                Some(&receipt)
+            ),
+            Err(ContractError::ChangedPayload)
+        );
+        assert_eq!(
+            reopened.reserve_downloaded_lifecycle(
+                target,
+                Lifecycle::Archived,
+                id.clone(),
+                Some(&receipt)
+            )?,
+            receipt
+        );
+        assert_eq!(reopened.snapshot()?, saved);
+    }
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn downloaded_moves_leave_optimistic_folder_membership_unchanged() -> Result {
+    use openpaper_core::library::DownloadedTarget;
+    let identity = identity()?;
+    let folder: FolderId = "folder:550e8400-e29b-41d4-a716-446655440010".parse()?;
+    let item = item(1)?;
+    let mut state = LibraryState::new(local()?);
+    state.apply(&Command::Add { item }, None)?;
+    state.bind(ReplicaBinding {
+        local: local()?,
+        remote: identity.destination.clone(),
+        epoch: identity.epoch,
+        device: identity.device,
+        incarnation: identity.incarnation,
+        last_sequence: 0,
+    })?;
+    let target = DownloadedTarget::Folder(Some(folder));
+    let receipt = state.reserve_downloaded_article(item, target, identity.clone(), None)?;
+    assert_eq!(state.folder(item), None);
+    let snapshot = state.snapshot()?;
+    assert_eq!(
+        state.reserve_downloaded_article(
+            item,
+            DownloadedTarget::Folder(None),
+            identity.clone(),
+            Some(&receipt)
+        ),
+        Err(ContractError::ChangedPayload)
+    );
+    assert_eq!(
+        state.reserve_downloaded_article(item, target, identity, Some(&receipt))?,
+        receipt
+    );
+    assert_eq!(state.snapshot()?, snapshot);
+    Ok(())
+}

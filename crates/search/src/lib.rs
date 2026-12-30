@@ -145,29 +145,105 @@ impl Indexed<'_> {
         scope: Field,
         phrase: &'a [String],
     ) -> impl Iterator<Item = Occurrence> + 'a {
-        use openpaper_core::ids::ScalarOffset;
         self.fields()
             .filter(move |(field, _, _)| scope == Field::Any || *field == scope)
             .flat_map(move |(field, annotation, text)| {
-                let mut window = std::collections::VecDeque::with_capacity(phrase.len());
-                tokens(text).filter_map(move |word| {
-                    if window.len() == phrase.len() {
-                        window.pop_front();
-                    }
-                    let end = word.end;
-                    window.push_back(word);
-                    if !window.iter().map(|word| &word.term).eq(phrase) {
-                        return None;
-                    }
-                    let start = window.front()?.start;
-                    Some(Occurrence {
-                        field,
-                        annotation,
-                        range: ScalarRange::new(ScalarOffset::new(start), ScalarOffset::new(end))?,
-                    })
-                })
+                phrase_occurrences(field, annotation, text, phrase)
             })
     }
+}
+
+fn phrase_occurrences<'a>(
+    field: Field,
+    annotation: Option<AnnotationId>,
+    text: &'a str,
+    phrase: &'a [String],
+) -> impl Iterator<Item = Occurrence> + 'a {
+    use openpaper_core::ids::ScalarOffset;
+    let mut window = std::collections::VecDeque::with_capacity(phrase.len());
+    tokens(text).filter_map(move |word| {
+        if window.len() == phrase.len() {
+            window.pop_front();
+        }
+        let end = word.end;
+        window.push_back(word);
+        if !window.iter().map(|word| &word.term).eq(phrase) {
+            return None;
+        }
+        let start = window.front()?.start;
+        Some(Occurrence {
+            field,
+            annotation,
+            range: ScalarRange::new(ScalarOffset::new(start), ScalarOffset::new(end))?,
+        })
+    })
+}
+
+/// Find every occurrence of one literal phrase in a single text field.
+///
+/// Matching uses adjacent normalized word tokens, including overlapping occurrences.
+/// Ranges are ordered and measured in the original Unicode scalar sequence.
+/// The caller bounds the text size before scanning.
+///
+/// # Errors
+/// Rejects phrases longer than 1024 UTF-8 bytes or outside the range of 1 to 32 tokens.
+pub fn literal_phrase_ranges(text: &str, raw: &str) -> Result<Vec<ScalarRange>, SearchError> {
+    if raw.len() > 1024 {
+        return Err(SearchError("phrase exceeds query length"));
+    }
+    let phrase: Vec<_> = tokens(raw).map(|word| word.term).take(33).collect();
+    if phrase.is_empty() || phrase.len() > 32 {
+        return Err(SearchError("expected 1 to 32 phrase tokens"));
+    }
+    Ok(phrase_occurrences(Field::Body, None, text, &phrase)
+        .map(|hit| hit.range)
+        .collect())
+}
+
+/// Check a parsed query against confirmed title and body text with no revision or annotation
+/// coordinates.
+///
+/// Archive restrictions cannot be evaluated by this plaintext view.
+/// The caller bounds the title and body size before scanning.
+#[must_use]
+pub fn matches_plaintext(title: &str, body: &str, query: &Query) -> bool {
+    if query.archived.is_some() {
+        return false;
+    }
+    let fields = [(Field::Title, title), (Field::Body, body)];
+    let available = || {
+        fields
+            .into_iter()
+            .filter(|(field, _)| query.field == Field::Any || *field == query.field)
+    };
+    let mut remaining: std::collections::BTreeSet<_> = query
+        .groups
+        .iter()
+        .filter_map(|group| match group.as_slice() {
+            [word] => Some(word.as_str()),
+            _ => None,
+        })
+        .collect();
+    if !remaining.is_empty() {
+        for word in available().flat_map(|(_, text)| tokens(text)) {
+            remaining.remove(word.term.as_str());
+            if remaining.is_empty() {
+                break;
+            }
+        }
+    }
+    remaining.is_empty()
+        && query
+            .groups
+            .iter()
+            .filter(|phrase| phrase.len() > 1)
+            .all(|phrase| {
+                available().any(|(field, text)| {
+                    phrase_occurrences(field, None, text, phrase)
+                        .next()
+                        .is_some()
+                })
+            })
 }
 
 /// Evaluates the complete query and returns source-linked ranges.

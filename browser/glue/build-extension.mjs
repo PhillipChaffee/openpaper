@@ -1,36 +1,42 @@
 import { URL } from "node:url";
 // Package each browser's background entry point and local Wasm with the popup.
-import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
-import { stripTypeScriptTypes } from "node:module";
+import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { packageModules } from "./package-modules.mjs";
 const root = new URL("../../", import.meta.url);
+const popup = await readFile(
+  new URL("browser/extension/popup.html", root),
+  "utf8",
+);
+const packagedPopup = popup.replace(
+  'href="../glue/fonts.css"',
+  'href="./fonts.css"',
+);
 for (const engine of ["chrome", "firefox"]) {
   const output = new URL("target/extension/" + engine + "/", root);
+  await rm(output, { recursive: true, force: true });
   await mkdir(output, { recursive: true });
   await cp(new URL("browser/extension/", root), output, { recursive: true });
+  await writeFile(new URL("popup.html", output), packagedPopup);
   for (const file of ["openpaper_browser.js", "openpaper_browser_bg.wasm"])
     await cp(
       new URL("target/browser-store/" + file, root),
       new URL(file, output),
     );
-  for (const name of [
-    "storage",
-    "web",
-    "extension-page",
-    "native",
-    "extension-capture",
+  for (const file of [
+    "fonts.css",
+    "dm-sans.woff2",
+    "dm-sans.txt",
+    "newsreader.woff2",
+    "newsreader.txt",
   ]) {
-    const ts = await readFile(
-      new URL("src/" + name + ".ts", import.meta.url),
-      "utf8",
-    );
-    const js = stripTypeScriptTypes(ts)
-      .replace(
-        '"../../../target/browser-store/openpaper_browser"',
-        '"./openpaper_browser.js"',
-      )
-      .replaceAll('"./storage"', '"./storage.js"')
-      .replaceAll('"./web"', '"./web.js"');
-    await writeFile(new URL(name + ".js", output), js);
+    await cp(new URL(file, import.meta.url), new URL(file, output));
+  }
+  await packageModules(output, ["popup", "background"]);
+  const icons = {};
+  for (const size of [16, 32, 48, 128]) {
+    const name = "openpaper-" + size + ".png";
+    await cp(new URL("icons/" + name, import.meta.url), new URL(name, output));
+    icons[size] = name;
   }
   const manifest = {
     manifest_version: 3,
@@ -38,7 +44,8 @@ for (const engine of ["chrome", "firefox"]) {
     version: "0.1.0",
     permissions: ["activeTab", "scripting"],
     optional_permissions: ["nativeMessaging"],
-    action: { default_popup: "popup.html" },
+    icons,
+    action: { default_popup: "popup.html", default_icon: icons },
     content_security_policy: {
       extension_pages:
         "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'",
@@ -52,9 +59,15 @@ for (const engine of ["chrome", "firefox"]) {
           browser_specific_settings: {
             gecko: {
               id: "capture@openpaper.local",
-              data_collection_permissions: { required: ["none"] },
+              strict_min_version: "140.0",
+              data_collection_permissions: {
+                required: ["none"],
+                optional: ["browsingActivity", "websiteContent"],
+              },
             },
+            gecko_android: { strict_min_version: "142.0" },
           },
+          incognito: "not_allowed",
         }
       : {}),
   };
