@@ -59,6 +59,7 @@ it("binds exact Folio highlights through the shared navigation independently of 
   const stop = controls?.navigate?.(navigation, new Uint32Array());
   expect(mount).toHaveBeenCalledOnce();
   const scope = mount.mock.lastCall?.[2];
+  expect(scope?.title).toBe(first.title);
   expect(scope?.current()).toBe(true);
   const guard = vi.fn();
   scope?.open(guard);

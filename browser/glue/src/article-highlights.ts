@@ -4,6 +4,7 @@ import type {
   articleHighlightStore,
 } from "./article-highlight-store";
 import { articleHighlightsList } from "./article-highlights-list";
+import { highlightDownload } from "./highlight-download";
 import { highlightSelectionAction } from "./highlight-selection-action";
 import {
   paintHighlights,
@@ -14,6 +15,7 @@ import type { ReadingNavigation } from "./reading-position";
 type Store = ReturnType<typeof articleHighlightStore>;
 type Scope = {
   host: HTMLElement;
+  title: string;
   current: () => boolean;
   open: (guard: () => void) => Store;
 };
@@ -111,6 +113,28 @@ async function addPassage(
   return "Highlight saved on this device.";
 }
 
+/** Retire marks and controls if their immutable text changes.
+ * @param body - Original article viewport.
+ * @param active - Guard for this exact article opening.
+ * @param stop - Retire all resources for the opening.
+ * @returns Observer owned by this opening.
+ */
+function watchOpening(
+  body: HTMLElement,
+  active: () => boolean,
+  stop: () => void,
+) {
+  const observer = new MutationObserver(() => {
+    if (!active()) stop();
+  });
+  observer.observe(body, {
+    childList: true,
+    characterData: true,
+    subtree: true,
+  });
+  return observer;
+}
+
 /** Connect local highlights to the exact existing reader opening and navigation.
  * @param body - Immutable single-text article viewport.
  * @param navigation - Bound scalar navigation for this body.
@@ -128,19 +152,25 @@ export function articleHighlights(
   const guard = () => {
     if (!active()) throw Error("Article opening changed");
   };
+  const open = () => scope.open(guard);
+  const download = highlightDownload(
+    { exportNotes: (title, format) => open().exportNotes(title, format) },
+    scope.title,
+    active,
+  );
   const view = articleHighlightsList(scope.host, {
     jump: (row) => {
       jump(body, navigation, row);
     },
     change: (action) => state.change(action),
-    refresh: async () => {
-      await refresh();
-    },
+    refresh: () => refresh(),
     active,
   });
+  view.panel.append(download.panel);
   const state = new LocalHighlights(navigation, {
     active,
-    open: () => scope.open(guard),
+    open,
+    download,
     report: (message) => {
       view.status.textContent = message;
     },
@@ -167,20 +197,14 @@ export function articleHighlights(
     state.stop();
     view.stop();
   };
-  const observer = new MutationObserver(() => {
-    if (!active()) stop();
-  });
-  observer.observe(body, {
-    childList: true,
-    characterData: true,
-    subtree: true,
-  });
+  const observer = watchOpening(body, active, stop);
   return stop;
 }
 
 type StateOptions = {
   active: () => boolean;
   open: () => Store;
+  download: ReturnType<typeof highlightDownload>;
   report: (message: string) => void;
 };
 
@@ -222,6 +246,7 @@ class LocalHighlights {
       this.ready = true;
       this.clear();
       this.clear = paintHighlights(this.navigation, latest);
+      this.options.download.present(latest.length > 0);
       report(messages.success);
       return latest;
     } catch {
@@ -280,6 +305,7 @@ class LocalHighlights {
   }
 
   stop() {
+    this.options.download.stop();
     this.clear();
     this.clear = () => {};
     this.rows = [];

@@ -250,6 +250,7 @@ function navigationTools(
       source && digest && result.generation === generation && current()
         ? articleHighlights(controls.body, navigation, {
             host: panel,
+            title: displayTitle(summary.title),
             current,
             open: (guard) =>
               source.open({ item, generation, digest }, navigation.text, guard),
