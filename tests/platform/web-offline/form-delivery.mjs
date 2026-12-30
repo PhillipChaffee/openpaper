@@ -2,15 +2,15 @@ import assert from "node:assert/strict";
 import { expect } from "../../../browser/glue/node_modules/playwright/test.mjs";
 
 // Lose the first successful response *after* the service has committed the
-// article. Retain the synthetic receipt for comparison with the actual retry.
-export function loseFirstReply() {
+// write. Retain the synthetic receipt for comparison with the actual retry.
+export function loseFirstReply(path = "/v1/captures") {
   let saved;
   return {
     intercept(req, res, reply) {
       if (
         saved ||
         req.method !== "POST" ||
-        req.url !== "/v1/captures" ||
+        req.url !== path ||
         reply.statusCode !== 200
       )
         return false;

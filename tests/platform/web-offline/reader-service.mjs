@@ -3,10 +3,12 @@
 // npm --prefix browser/glue run build:offline
 // CHROMIUM_PATH=/path/to/chromium node tests/platform/web-offline/reader-service.mjs
 // Add --hosted for direct Rust hosting and signup, or --multi for signup on a multi-user server.
+// Add --archive for archive acknowledgement loss, retry and cross-device restore.
 // Add --capture to publish twice from a separate device and check replay.
 // Add --form to lose the first reply and retry in the signed-in reader.
 // Add --extension to repeat with two installed extension toolbar actions.
 // Add --automatic to reconnect a subscribed second reader after a toolbar save.
+import { checkArchiveRoundTrip } from "./archive-delivery.mjs";
 import { deliverSnapshot } from "./capture-delivery.mjs";
 import { registerInReader } from "./registration.mjs";
 import {
@@ -40,6 +42,8 @@ import {
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const bundle = join(root, "target/offline-reader");
 const loopback = "127.0.0.1";
+const archive = process.argv.includes("--archive");
+const archiveLoss = archive ? loseFirstReply("/v2/mutations") : null;
 const automatic = process.argv.includes("--automatic");
 const rejected = automatic ? rejectAndStall() : null;
 const extension = automatic || process.argv.includes("--extension");
@@ -47,7 +51,7 @@ const loss =
   extension || process.argv.includes("--form") ? loseFirstReply() : null;
 const multiple = process.argv.includes("--multi");
 const hosted = multiple || process.argv.includes("--hosted");
-if (hosted && loss)
+if (hosted && (loss || archiveLoss))
   throw new Error(
     "--hosted uses the Rust service directly and cannot inject fault responses.",
   );
@@ -87,7 +91,7 @@ function servePackage(apiPort) {
           headers: req.headers,
         },
         (reply) => {
-          if (loss?.intercept(req, res, reply)) return;
+          if (loss?.intercept(req, res, reply) || archiveLoss?.intercept(req, res, reply)) return;
           res.writeHead(reply.statusCode, reply.headers);
           reply.pipe(res);
         },
@@ -387,6 +391,8 @@ try {
     }
   }
   await openArticle();
+  if (archiveLoss)
+    await checkArchiveRoundTrip(page, { origin, credentials, device, article, loss: archiveLoss });
   if (automatic)
     await readAfterCheck({ page, origin, download, articles, article });
   const onlineFeedCount = feeds.length;
