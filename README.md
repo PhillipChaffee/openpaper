@@ -41,7 +41,8 @@ The builds replace the contents of these generated directories.
   proxy the API under the same HTTPS origin. Sign in to
   [save an article](docs/self-hosting.md#save-an-article).
   On another device, sign in to the same library and choose
-  [Download articles](docs/self-hosting.md#download-articles).
+  [Download articles](docs/self-hosting.md#download-articles) or enable
+  automatic downloads to pick up new articles while the reader is visible.
 - [Build the native reader demo](docs/decisions/reader-platform.md#build-and-repeat)
   to exercise Tauri and the synthetic reading workload. The platform notes
   list measured results and outstanding accessibility checks.

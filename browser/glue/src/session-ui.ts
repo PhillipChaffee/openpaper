@@ -1,5 +1,6 @@
 import { mountAccountPicker } from "./account-picker";
 import { stopAutomaticDownloads } from "./automatic-downloads";
+import { networkStep } from "./network-step";
 import {
   cacheKey,
   csrfFor,
@@ -51,7 +52,12 @@ function savedIdentity() {
  */
 async function readIdentity() {
   try {
-    return { identity: await currentSession(), offline: false };
+    const identity = await networkStep(
+      undefined,
+      currentSession,
+      "Session verification timed out. Sign in again or reload to retry.",
+    );
+    return { identity, offline: false };
   } catch (error) {
     if (!(error instanceof TypeError)) throw error;
     const cached = savedIdentity();
@@ -231,6 +237,7 @@ async function reconcileSession(
   const { form, logout, status, view } = controls;
   const grant = localStorage.getItem(sessionKey);
   clearLibrary(view);
+  status.value = "Checking your session…";
   logout.hidden = true;
   let resolved;
   try {
@@ -238,7 +245,11 @@ async function reconcileSession(
   } catch (error) {
     if (current()) {
       clearLibrary(view);
-      status.value = String(error);
+      form.hidden = false;
+      status.value =
+        error instanceof Error
+          ? error.message
+          : "Could not verify this session.";
     }
     return;
   }

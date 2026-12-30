@@ -331,6 +331,19 @@ page to browser storage. If it pauses after 64 pages, select **Download
 articles** again to continue. Once downloaded, articles can be searched,
 read, printed or saved individually as JSON or EPUB.
 
+To receive new articles without pressing the button each time, turn on
+**Download new articles automatically while this tab is visible**. This
+preference starts off and applies to this browser's signed-in device,
+account and library. The reader checks immediately, every 30 seconds
+after a successful check, and when a connected tab becomes visible again.
+An open reader that loses its connection also checks on reconnect.
+
+Automatic checks pause when the tab is hidden or offline. After an error,
+the reader gradually increases the delay up to eight minutes. You can still
+choose **Download articles** to try sooner. Uncheck the option to stop
+automatic checks and leave downloaded articles in place. A browser opened
+from an offline cache must first verify its session online.
+
 When the reader opens offline, the saved articles remain available and
 **Download articles** stays disabled. After reconnecting, reload the page
 so the service can verify the session. Sign in again if prompted.

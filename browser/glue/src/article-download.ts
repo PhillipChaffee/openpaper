@@ -1,4 +1,5 @@
 import { type Binding } from "./confirmed";
+import { networkStep } from "./network-step";
 import {
   applyResourcePage,
   prepareResourcePoll,
@@ -14,53 +15,7 @@ import {
 const maxPageBytes = 1_048_576;
 const maxPages = 64;
 const unauthorized = 401;
-const networkTimeout = 15_000;
-
-/**
- * Bound one network step, including response consumption, independently of
- * the time spent processing earlier verified pages.
- * @param parent - Optional cancellation owned by the current selected view.
- * @param operation - Network work that shares a single abort signal.
- * @returns Completed operation before cancellation or its deadline.
- */
-async function networkStep<T>(
-  parent: AbortSignal | undefined,
-  operation: (signal: AbortSignal) => Promise<T>,
-): Promise<T> {
-  parent?.throwIfAborted();
-  const controller = new AbortController();
-  const signal = controller.signal;
-  let rejectStopped: (reason: unknown) => void;
-  const stopped = new Promise<never>((_, reject) => {
-    rejectStopped = reject;
-  });
-  const abort = () => {
-    rejectStopped(signal.reason as unknown);
-  };
-  const forward = () => {
-    controller.abort(parent?.reason as unknown);
-  };
-  signal.addEventListener("abort", abort, { once: true });
-  parent?.addEventListener("abort", forward, { once: true });
-  const timer = setTimeout(() => {
-    controller.abort(Error("Article download timed out."));
-  }, networkTimeout);
-  try {
-    const result = await Promise.race([
-      Promise.resolve().then(() => operation(signal)),
-      stopped,
-    ]);
-    signal.throwIfAborted();
-    return result;
-  } catch (error) {
-    controller.abort(error);
-    throw error;
-  } finally {
-    clearTimeout(timer);
-    parent?.removeEventListener("abort", forward);
-    signal.removeEventListener("abort", abort);
-  }
-}
+const timedOut = "Article download timed out.";
 
 /**
  * Read a response incrementally so even a missing or incorrect Content-Length
@@ -189,8 +144,10 @@ export async function downloadArticles(
   const { binding, identity, check, signal } = request;
   signal?.throwIfAborted();
   check();
-  const csrf = await networkStep(signal, (step) =>
-    verifySession(binding, identity, step),
+  const csrf = await networkStep(
+    signal,
+    (step) => verifySession(binding, identity, step),
+    timedOut,
   );
   const guard = () => {
     signal?.throwIfAborted();
@@ -202,8 +159,10 @@ export async function downloadArticles(
     guard();
     const poll = await prepareResourcePoll(db, binding);
     guard();
-    const frame = await networkStep(signal, (step) =>
-      loadFrame(poll.body, csrf, { signal: step, guard }),
+    const frame = await networkStep(
+      signal,
+      (step) => loadFrame(poll.body, csrf, { signal: step, guard }),
+      timedOut,
     );
     guard();
     await applyResourcePage(db, { ...poll, frame }, guard);

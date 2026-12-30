@@ -51,6 +51,7 @@ npm --prefix browser/glue run test:extension-capture
 node tests/platform/extension-capture/installed.mjs
 node tests/platform/extension-capture/toolbar.mjs
 node tests/platform/web-offline/reader-service.mjs --extension
+node tests/platform/web-offline/reader-service.mjs --automatic
 ```
 
 The quote tests compare a selection against its original article after
@@ -71,6 +72,12 @@ page and loses the first successful response. A retry from another tab must
 send the same bytes and receive the original receipt. The second browser
 profile downloads one copy, then reopens it offline. Stopping the reader
 must prevent the next send from reaching the server.
+
+The `--automatic` case takes the second reader offline before the toolbar
+save. It checks automatic delivery on reconnect, reading through the next
+scheduled update and persisted opt-out. A separate fault rejects a feed
+request and stalls the follow-up session response. The reader must return
+to sign-in without displaying the previous account.
 
 ## Verify the Full Lint revision
 

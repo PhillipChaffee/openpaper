@@ -10,6 +10,17 @@ const { mount } = vi.hoisted(() => ({ mount: vi.fn() }));
 vi.mock("./account-picker", () => ({ mountAccountPicker: mount }));
 const u = "11111111-1111-4111-8111-111111111111";
 const signedOut = "Signed out.";
+
+/** Hold one session response until the test releases it.
+ * @returns A pending response and its completion callback.
+ */
+function deferredResponse() {
+  let respond: (response: Response) => void = () => {};
+  const pending = new Promise<Response>((resolve) => {
+    respond = resolve;
+  });
+  return { pending, respond };
+}
 const identity = {
   server: "server:" + u,
   account: "account:" + u,
@@ -175,13 +186,8 @@ it("reacts to another tab, preserves the verified offline selection and suppress
       expect(ui.status.value).toContain("Offline saved account");
     });
     expect(ui.logout.disabled).toBe(true);
-    let answer: (r: Response) => void = () => {};
-    f.mockImplementationOnce(
-      () =>
-        new Promise((r) => {
-          answer = r;
-        }),
-    );
+    const { pending, respond: answer } = deferredResponse();
+    f.mockReturnValueOnce(pending);
     ui.change(sessionKey);
     f.mockResolvedValueOnce(new Response(null, { status: 401 }));
     ui.change(sessionKey);
@@ -218,13 +224,8 @@ it("does not expose a cached library while a rejected cookie check is pending", 
     mount.mockClear();
     ui.memory.set(cacheKey, JSON.stringify(identity));
     ui.grant(identity.device);
-    let respond: (response: Response) => void = () => {};
-    f.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          respond = resolve;
-        }),
-    );
+    const { pending, respond } = deferredResponse();
+    f.mockReturnValueOnce(pending);
     const mounting = mountSession(db);
     await Promise.resolve();
     expect(mount).not.toHaveBeenCalled();
@@ -271,6 +272,42 @@ it("can sign out before the authenticated library finishes mounting", async () =
     await mounting;
     expect(ui.status.value).toBe(signedOut);
   } finally {
+    db.close();
+  }
+});
+
+it("retires a stalled session recheck and ignores its late successful response", async () => {
+  const ui = controls();
+  const db = await openStore("session-recheck-deadline", () => {});
+  const f = vi.fn<typeof fetch>();
+  vi.stubGlobal("fetch", f);
+  try {
+    mount.mockClear();
+    ui.grant(identity.device);
+    f.mockResolvedValueOnce(Response.json(identity));
+    await mountSession(db);
+    const selection = mount.mock.lastCall?.[2] as {
+      recheck: () => Promise<void>;
+    };
+    const { pending: response, respond: late } = deferredResponse();
+    f.mockReturnValueOnce(response);
+    vi.useFakeTimers();
+    const pending = selection.recheck();
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(ui.status.value).toContain("Checking");
+    expect(ui.memory.get(cacheKey)).toBe("null");
+    await vi.advanceTimersByTimeAsync(1);
+    await pending;
+    expect(f.mock.lastCall?.[1]?.signal?.aborted).toBe(true);
+    expect(ui.status.value).toContain("Session verification timed out");
+    expect(ui.form.hidden).toBe(false);
+    expect(ui.logout.hidden).toBe(true);
+    late(Response.json(identity));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(mount).toHaveBeenCalledOnce();
+    expect(ui.memory.get(cacheKey)).toBe("null");
+  } finally {
+    vi.useRealTimers();
     db.close();
   }
 });

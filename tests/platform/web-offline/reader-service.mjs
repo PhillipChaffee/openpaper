@@ -5,7 +5,15 @@
 // Add --capture to publish twice from a separate device and check replay.
 // Add --form to lose the first reply and retry in the signed-in reader.
 // Add --extension to repeat with two installed extension toolbar actions.
+// Add --automatic to reconnect a subscribed second reader after a toolbar save.
 import { deliverSnapshot } from "./capture-delivery.mjs";
+import {
+  subscribeAndDisconnect,
+  reconnect,
+  readAfterCheck,
+  verifyOptOut,
+  rejectAndStall,
+} from "./automatic-delivery.mjs";
 import { loseFirstReply, submitArticle } from "./form-delivery.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -24,7 +32,9 @@ import {
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const bundle = join(root, "target/offline-reader");
 const loopback = "127.0.0.1";
-const extension = process.argv.includes("--extension");
+const automatic = process.argv.includes("--automatic");
+const rejected = automatic ? rejectAndStall() : null;
+const extension = automatic || process.argv.includes("--extension");
 const loss =
   extension || process.argv.includes("--form") ? loseFirstReply() : null;
 const directory = await mkdtemp(join(tmpdir(), "openpaper-reader-service-"));
@@ -50,6 +60,7 @@ async function close(server) {
 function servePackage(apiPort) {
   return createServer(async (req, res) => {
     if (/^\/v[12]\//u.test(req.url)) {
+      if (rejected?.intercept(req, res)) return true;
       // Preserve the real service's cookies, CSRF headers, status, and body.
       const upstream = request(
         {
@@ -157,6 +168,7 @@ try {
     .toBe("activated");
   // The worker intentionally does not claim its installation client.
   const page = await context.newPage();
+  if (automatic) await page.clock.install();
   page.setDefaultTimeout(10_000);
   page.setDefaultNavigationTimeout(15_000);
   await page.goto(origin);
@@ -190,8 +202,19 @@ try {
   );
   const download = page.getByRole("button", { name: "Download articles" });
   const articles = page.locator("#offline-articles");
+  const refresh = page.locator("#automatic-downloads");
   await expect(download).toBeEnabled();
   await expect(articles).toContainText("0 confirmed articles.");
+  await expect(refresh).not.toBeChecked();
+  if (automatic)
+    await subscribeAndDisconnect({
+      page,
+      context,
+      refresh,
+      articles,
+      download,
+      origin,
+    });
 
   const source = {
     title: "Loopback article handbook",
@@ -246,7 +269,8 @@ try {
   page.on("response", (response) => {
     if (response.url() === origin + "/v2/changes") feeds.push(response);
   });
-  await download.click();
+  if (automatic) await reconnect({ page, origin, context });
+  else await download.click();
   await expect(page.locator("#download-status")).toHaveText(
     "Available articles downloaded.",
   );
@@ -299,6 +323,8 @@ try {
     await expect(body.locator("b")).toHaveCount(0);
   }
   await openArticle();
+  if (automatic)
+    await readAfterCheck({ page, origin, download, articles, article });
   const onlineFeedCount = feeds.length;
   await context.setOffline(true);
   const reloaded = await page.reload();
@@ -312,6 +338,7 @@ try {
   await expect(articles).toContainText("1 confirmed article.");
   await openArticle();
   await expect(download).toBeDisabled();
+  await expect(refresh).toBeDisabled();
   await expect(page.locator("#article-capture")).toBeHidden();
   assert.equal(feeds.length, onlineFeedCount);
   await context.setOffline(false);
@@ -320,6 +347,10 @@ try {
     "Signed in as " + owner,
   );
   await expect(download).toBeEnabled();
+  if (automatic) {
+    await verifyOptOut({ page, context, refresh, articles, download, feeds });
+    await rejected.verify(page, refresh);
+  }
   if (capture)
     console.log("Two device sessions, two sends, one saved article.");
   if (extension)
@@ -331,7 +362,7 @@ try {
       "Reader form recovered a lost reply after reload. One article reached the second device.",
     );
   console.log(
-    `Real service: signed in, downloaded ${pages.length} resource pages and reopened the exact plaintext after an offline reload.`,
+    `Real service: signed in, downloaded ${pages.length} resource ${pages.length === 1 ? "page" : "pages"} and reopened the exact plaintext after an offline reload.`,
   );
 } finally {
   try {
