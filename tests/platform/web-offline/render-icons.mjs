@@ -2,19 +2,21 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { chromium } from "../../../browser/glue/node_modules/playwright/index.mjs";
 
-const icons = new URL("../../../browser/glue/icons/", import.meta.url);
-const source = await readFile(new URL("openpaper.svg", icons), "utf8");
+const root = new URL("../../../browser/glue/", import.meta.url);
+const source = await readFile(new URL("icons/openpaper.svg", root), "utf8");
 const browser = await chromium.launch({
   executablePath: process.env.CHROMIUM_PATH,
 });
 try {
   const page = await browser.newPage({ offline: true, deviceScaleFactor: 1 });
   for (const [name, size, fullBleed] of [
-    ...[16, 32, 48, 128, 192, 512].map((size) => [
-      "openpaper-" + size,
+    ...[16, 32, 48, 128].map((size) => [
+      "icons/openpaper-" + size,
       size,
       false,
     ]),
+    ["openpaper-192", 192, false],
+    ["openpaper-512", 512, false],
     ["apple-touch-icon", 180, true],
     ["openpaper-maskable", 512, true],
   ]) {
@@ -46,7 +48,7 @@ try {
       },
       { source, fullBleed, size },
     );
-    await writeFile(new URL(name + ".png", icons), Buffer.from(data, "base64"));
+    await writeFile(new URL(name + ".png", root), Buffer.from(data, "base64"));
   }
 } finally {
   await browser.close();
