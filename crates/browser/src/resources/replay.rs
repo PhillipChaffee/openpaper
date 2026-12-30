@@ -1,8 +1,8 @@
-//! Replay immutable article captures and intervening lifecycle outcomes in feed order.
+//! Replay immutable article captures and intervening library organization in feed order.
 use super::{ARTICLE_LIMIT, ResourceSummary, plaintext};
 use crate::error_text;
 use openpaper_core::{
-    ids::{ItemId, PayloadHash},
+    ids::{FolderId, ItemId, PayloadHash},
     library::{LibraryCommand, Lifecycle},
     resource_feed::{ResourceChange, ResourceEvent},
     wire::{ChangeRecord, Rejection, TerminalResult},
@@ -14,16 +14,18 @@ pub(super) struct Articles {
     pub(super) changes: Vec<ChangeRecord>,
     pub(super) summaries: Vec<ResourceSummary>,
     pub(super) text: HashMap<ItemId, String>,
+    pub(super) folders: Vec<String>,
 }
 
 pub(super) fn articles(events: &[ResourceEvent], complete: bool) -> Result<Articles, String> {
     let mut result = Articles::default();
     let mut indices = HashMap::new();
     let mut operations = HashSet::new();
+    let mut folders = HashSet::new();
     let mut events = events.iter();
     while let Some(event) = events.next() {
         let typed = if let ResourceChange::Typed { record } = &event.change {
-            apply_outcome(record, &indices, &mut result.summaries)?;
+            apply_outcome(record, &indices, &mut folders, &mut result)?;
             record
         } else {
             let (item, body, summary) = plaintext(&event.change)?;
@@ -66,14 +68,15 @@ pub(super) fn articles(events: &[ResourceEvent], complete: bool) -> Result<Artic
 fn apply_outcome(
     record: &ChangeRecord,
     indices: &HashMap<ItemId, usize>,
-    summaries: &mut [ResourceSummary],
+    folders: &mut HashSet<FolderId>,
+    result: &mut Articles,
 ) -> Result<(), String> {
     if !record.versions.as_ref().is_empty() {
         return Err("Unexpected field revisions".into());
     }
     match (&record.effect, &record.outcome.result) {
         // The service omits the command for these terminal outcomes; they advance
-        // typed position without changing either the article or its generation.
+        // typed position without changing confirmed article or folder metadata.
         (
             None,
             TerminalResult::NoOp
@@ -85,18 +88,47 @@ fn apply_outcome(
                 Lifecycle::Archived => "Archived",
                 Lifecycle::Trashed => return Err("Unsupported lifecycle".into()),
             };
-            let mut changed = false;
-            for item in items {
-                let index = indices.get(item).ok_or("Unknown lifecycle target")?;
-                let summary = &mut summaries[*index];
-                changed |= summary.lifecycle != value;
+            edit_targets(items, indices, &mut result.summaries, |summary| {
+                let changed = summary.lifecycle != value;
                 value.clone_into(&mut summary.lifecycle);
+                changed
+            })
+        }
+        (Some(LibraryCommand::CreateFolder { folder }), TerminalResult::Accepted) => {
+            if !folders.insert(*folder) {
+                return Err("Accepted folder already exists".into());
             }
-            if !changed {
-                return Err("Accepted lifecycle has no effect".into());
-            }
+            result.folders.push(folder.to_string());
             Ok(())
+        }
+        (Some(LibraryCommand::Move { items, folder }), TerminalResult::Accepted) => {
+            if folder.is_some_and(|id| !folders.contains(&id)) {
+                return Err("Unknown destination folder".into());
+            }
+            let value = folder.map(|id| id.to_string());
+            edit_targets(items, indices, &mut result.summaries, |summary| {
+                let changed = summary.folder != value;
+                summary.folder.clone_from(&value);
+                changed
+            })
         }
         _ => Err("Unsupported article change".into()),
     }
+}
+
+fn edit_targets(
+    items: &[ItemId],
+    indices: &HashMap<ItemId, usize>,
+    summaries: &mut [ResourceSummary],
+    mut edit: impl FnMut(&mut ResourceSummary) -> bool,
+) -> Result<(), String> {
+    let mut changed = false;
+    for item in items {
+        let index = indices.get(item).ok_or("Unknown article edit target")?;
+        changed |= edit(&mut summaries[*index]);
+    }
+    if !changed {
+        return Err("Accepted article edit has no effect".into());
+    }
+    Ok(())
 }
