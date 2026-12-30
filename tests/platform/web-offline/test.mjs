@@ -5,7 +5,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { checkAfterShellUpdate, checkArticleDownload, saveBeforeShellUpdate } from "./article-download.mjs";
-import { checkAppearance, checkContrast, checkLibraryShell } from "./appearance.mjs";
+import { checkAppearance, checkContrast, checkLibraryShell, checkStandaloneShell } from "./appearance.mjs";
 import { checkSearchResponsiveness } from "./search-responsiveness.mjs";
 import { upgradeState, waitForRetiredShell, waitForWaitingShell, watchUpgrade, workerProbeSource } from "./worker-upgrade.mjs";
 
@@ -406,6 +406,7 @@ export async function run(engine, expect) {
     await page.reload();
     const restoredPicker = page.getByRole("combobox", { name: "Saved account and library" });
     await expect(restoredPicker.locator("option")).toHaveCount(4);
+    await checkStandaloneShell(page, expect);
     await restoredPicker.selectOption(a.local);
     await expect(page.locator("#replica-items")).toHaveText(a.item);
     await expect(page.locator("#replica-status")).toHaveText(original);

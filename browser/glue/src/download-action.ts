@@ -6,6 +6,7 @@ import { SessionRejected, type SessionIdentity } from "./session";
 type DownloadControls = {
   download: HTMLButtonElement;
   downloadStatus: HTMLOutputElement;
+  downloadNotice?: HTMLElement | null;
 };
 
 type Selection = {
@@ -43,6 +44,17 @@ async function repaint(download: HTMLButtonElement, selection: Selection) {
   }
 }
 
+/** Retain the complete download status and mirror actionable states in the library.
+ * @param controls - Current selection's settings and library notice.
+ * @param message - Detailed status, available through the live settings output.
+ * @param notice - Compact visual guidance for a paused or stopped download.
+ */
+function report(controls: DownloadControls, message: string, notice = "") {
+  if (controls.downloadStatus.value !== message)
+    controls.downloadStatus.value = message;
+  if (controls.downloadNotice) controls.downloadNotice.textContent = notice;
+}
+
 /** Share the session and busy checks between manual and automatic downloads.
  * @param db - Authoritative browser store.
  * @param controls - Stable controls for this reader selection.
@@ -77,7 +89,11 @@ export function downloadAction(
       const message = complete
         ? "Available articles downloaded."
         : "Download paused at its page limit. Download again to continue.";
-      if (downloadStatus.value !== message) downloadStatus.value = message;
+      report(
+        controls,
+        message,
+        complete ? "" : "Download paused. Download again in Settings.",
+      );
       return complete;
     } catch (error) {
       if (signal?.aborted) return false;
@@ -86,7 +102,11 @@ export function downloadAction(
         return false;
       }
       if (current()) {
-        downloadStatus.value = `Download stopped. Saved articles are retained. ${downloadReason(error)}`;
+        report(
+          controls,
+          `Download stopped. Saved articles are retained. ${downloadReason(error)}`,
+          "Download stopped. Check Library settings.",
+        );
       }
       return false;
     } finally {

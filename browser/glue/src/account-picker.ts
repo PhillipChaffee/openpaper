@@ -30,6 +30,7 @@ export type Controls = {
   create: HTMLButtonElement;
   download: HTMLButtonElement;
   downloadStatus: HTMLOutputElement;
+  downloadNotice?: HTMLElement | null;
   folders?: FolderControls | undefined;
   automatic?: HTMLInputElement | null;
   capture?: HTMLDetailsElement | null;
@@ -241,6 +242,7 @@ function resetActions(controls: Controls) {
   create.disabled = download.disabled = true;
   create.onclick = download.onclick = null;
   downloadStatus.value = "";
+  if (controls.downloadNotice) controls.downloadNotice.textContent = "";
 }
 
 /**

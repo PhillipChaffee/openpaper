@@ -4,15 +4,19 @@
     --gutter: clamp(24px, 6.5vw, 86px);
     --content-max: 996px;
     --bottom-nav-height: 74px;
+    --safe-area-top: env(safe-area-inset-top, 0px);
+    --safe-area-bottom: env(safe-area-inset-bottom, 0px);
   }
-  body:has(#session-library .library-actions) {
+  body:has(#session-library .library-actions):has(#session-login[hidden]) {
     padding-inline-start: var(--rail-width);
   }
   body:has(.library-actions) ::selection {
     background: var(--reader-active);
     color: var(--reader-text);
   }
-  body:has(.library-actions):not(:has(.article-text))::before {
+  body:has(.library-actions):has(#session-login[hidden]):not(
+      :has(.article-text)
+    )::before {
     content: "";
     position: fixed;
     inset: 0 auto 0 0;
@@ -21,7 +25,7 @@
     background: var(--reader-rail);
     pointer-events: none;
   }
-  body:has(.library-actions) .masthead {
+  body:has(.library-actions):has(#session-login[hidden]) .masthead {
     position: fixed;
     inset: 0 auto auto 0;
     z-index: 12;
@@ -37,7 +41,7 @@
     width: min(calc(100% - 2 * var(--gutter)), var(--content-max));
     padding-block: 26px 2rem;
   }
-  main:has(.library-actions) > h1 {
+  main:has(.library-actions):has(#session-login[hidden]) > h1 {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -46,22 +50,26 @@
     white-space: nowrap;
   }
   main:has(.library-actions) > #session-library {
-    order: 1;
     position: relative;
     min-width: 0;
     margin: 0;
   }
-  main:has(.library-actions) > #session-status {
+  main:has(.library-actions):has(#session-login[hidden]) > #session-library {
+    order: 1;
+  }
+  main:has(.library-actions):has(#session-login[hidden]) > #session-status {
     order: 2;
     margin-block: 1rem 0;
   }
-  main:has(.library-actions) > :is(#session-login, #session-registration) {
+  main:has(.library-actions):has(#session-login[hidden])
+    > :is(#session-login, #session-registration) {
     order: 3;
   }
-  main:has(.library-actions) > .account-preferences {
+  main:has(.library-actions):has(#session-login[hidden])
+    > .account-preferences {
     order: 4;
   }
-  main:has(.library-actions) > .storage-panel {
+  main:has(.library-actions):has(#session-login[hidden]) > .storage-panel {
     order: 5;
   }
   body:has(.library-actions)
@@ -82,6 +90,28 @@
   }
   #library-settings > :first-child {
     margin-top: 0;
+  }
+  .folio-notices {
+    display: flow-root;
+  }
+  .folio-notices p:empty {
+    display: none;
+  }
+  .folio-notices p:not(:empty) {
+    margin: 0 0 0.625rem;
+    padding: 0.375rem 0.625rem;
+    border-radius: 0.3rem;
+    background: var(--reader-active);
+    color: var(--reader-text);
+    font-size: 0.8125rem;
+    line-height: 1.4;
+  }
+  .library-actions {
+    position: relative;
+  }
+  .folio-notices:has(p:not(:empty)) + .library-actions {
+    /* Reserve two lines of notice text, its padding and bottom margin. */
+    --notice-clearance: 3.75rem;
   }
   .library-actions > a[href="#library-settings"] {
     display: flex;
@@ -106,6 +136,17 @@
   }
   .library-actions > a[href="#library-settings"] svg {
     flex: none;
+  }
+  body:has(#session-login:not([hidden]))
+    .library-actions
+    > a[href="#library-settings"] {
+    position: static;
+    width: fit-content;
+    min-height: 2.75rem;
+    height: auto;
+    border: 0;
+    background: transparent;
+    padding-inline: 0;
   }
   .library-actions #article-capture {
     position: absolute;
@@ -138,9 +179,23 @@
   #article-capture[open] > summary svg {
     transform: rotate(45deg);
   }
+  #article-capture[open] > summary {
+    margin-inline-start: auto;
+  }
+  .library-actions #article-capture[open] {
+    position: relative;
+    z-index: 9;
+    inset: auto;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    width: fit-content;
+    max-width: 100%;
+    margin-inline-start: auto;
+    margin-bottom: 0.75rem;
+  }
   #article-capture > form {
-    position: absolute;
-    inset: calc(100% + 0.5rem) 0 auto auto;
+    margin-top: 0.5rem;
     width: min(30rem, calc(100vw - 2 * var(--gutter)));
     max-height: calc(100dvh - 96px);
     overflow: auto;
@@ -160,10 +215,10 @@
     font-size: 1rem;
     font-weight: 400;
   }
-  body:has(.library-actions):has(.article-text) {
+  body:has(.library-actions):has(#session-login[hidden]):has(.article-text) {
     --rail-width: 0px;
   }
-  body:has(.library-actions):has(.article-text)
+  body:has(.library-actions):has(#session-login[hidden]):has(.article-text)
     :is(.masthead, .library-actions) {
     display: none;
   }
@@ -193,29 +248,38 @@
     --rail-width: 0px;
     --gutter: 24px;
   }
-  body:has(.library-actions):not(:has(.article-text)) {
-    padding-bottom: calc(
-      var(--bottom-nav-height) + env(safe-area-inset-bottom, 0px)
+  :root:has(.library-actions):has(#session-login[hidden]):not(
+      :has(.article-text)
+    ) {
+    scroll-padding-block-end: calc(
+      var(--bottom-nav-height) + var(--safe-area-bottom) + 0.75rem
     );
   }
-  body:has(.library-actions) .masthead,
-  body:has(.library-actions):not(:has(.article-text))::before {
+  body:has(.library-actions):has(#session-login[hidden]):not(
+      :has(.article-text)
+    ) {
+    padding-bottom: calc(var(--bottom-nav-height) + var(--safe-area-bottom));
+  }
+  body:has(.library-actions):has(#session-login[hidden]) .masthead,
+  body:has(.library-actions):has(#session-login[hidden]):not(
+      :has(.article-text)
+    )::before {
     display: none;
   }
   main:has(.library-actions) {
-    padding-block: env(safe-area-inset-top, 0px) 1.5rem;
+    padding-block: var(--safe-area-top) 1.5rem;
   }
   #session-library:not(:has(.article-text)) #offline-articles {
     min-height: calc(100dvh - var(--bottom-nav-height));
   }
   #library-settings {
-    scroll-margin-top: calc(1rem + env(safe-area-inset-top, 0px));
+    scroll-margin-top: calc(1rem + var(--safe-area-top));
   }
   .library-actions > a[href="#library-settings"] {
     flex-direction: column;
     justify-content: center;
     gap: 0.25rem;
-    inset: auto 8px env(safe-area-inset-bottom, 0px) auto;
+    inset: auto 8px var(--safe-area-bottom) auto;
     width: calc((100vw - 16px) / 5);
     height: var(--bottom-nav-height);
     border: 0;
@@ -224,9 +288,20 @@
     color: var(--reader-muted);
     font-size: 0.6875rem;
   }
+  body:has(#session-login:not([hidden]))
+    .library-actions
+    > a[href="#library-settings"] {
+    flex-direction: row;
+    gap: 0.5rem;
+    font-size: 0.875rem;
+  }
   .library-actions #article-capture {
     top: 9px;
     right: -8px;
+  }
+  .library-actions #article-capture[open] {
+    inset: 9px -8px auto auto;
+    margin-bottom: 1.25rem;
   }
   #article-capture > summary {
     position: relative;
@@ -251,8 +326,8 @@
   }
   #article-capture > form {
     max-height: calc(
-      100dvh - var(--bottom-nav-height) - 70px -
-        env(safe-area-inset-bottom, 0px)
+      100dvh - var(--bottom-nav-height) - 70px - var(--safe-area-bottom) -
+        var(--safe-area-top) - var(--notice-clearance, 0px)
     );
     padding: 1rem;
   }
