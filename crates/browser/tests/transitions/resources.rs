@@ -718,3 +718,6 @@ mod archive_request;
 
 #[path = "archive_reservation.rs"]
 mod archive_reservation;
+
+#[path = "article_move.rs"]
+mod article_move;

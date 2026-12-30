@@ -35,7 +35,7 @@ fn legacy_folder() -> Result<(FolderId, Value)> {
     ))
 }
 
-fn event(command: &LibraryCommand, typed: u32, position: u32) -> Result<Value> {
+pub(super) fn event(command: &LibraryCommand, typed: u32, position: u32) -> Result<Value> {
     let hash = PayloadHash::of(&serde_json::to_vec(command)?);
     let operation = format!("operation:550e8400-e29b-41d4-a716-{:012}", 1000 + typed);
     Ok(json!({"position":position,"action":"typed","record":{
