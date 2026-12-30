@@ -42,6 +42,7 @@ function browser() {
   vi.stubGlobal("localStorage", {
     getItem: (key: string) => values.get(key) ?? null,
     setItem: (key: string, value: string) => values.set(key, value),
+    removeItem: (key: string) => values.delete(key),
   });
   return { values, events, connection };
 }
@@ -61,6 +62,15 @@ export async function setup(
   const environment = browser();
   vi.mocked(listResourceSummaries).mockResolvedValue([summary]);
   vi.mocked(runFavoriteSync).mockResolvedValue(synced);
+  return { db, store, ...environment, ...mountFavoriteView(db, verified) };
+}
+
+/** Reopen the same browser database and local storage after retiring a view.
+ * @param db - Replica database kept across the simulated reload.
+ * @param verified - Whether this mount was verified online.
+ * @returns Recreated view controls and observed row.
+ */
+export function mountFavoriteView(db: IDBDatabase, verified: boolean) {
   const checkbox = {
     disabled: true,
     checked: false,
@@ -92,9 +102,6 @@ export async function setup(
     );
   };
   return {
-    db,
-    store,
-    ...environment,
     checkbox,
     status,
     controller,
