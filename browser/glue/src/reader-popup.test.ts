@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { readerPopupFixture } from "./reader-popup-test-fixture";
+import { readerExample, readerPopupFixture } from "./reader-popup-test-fixture";
 import { CaptureConsentError, type CapturePermission } from "./capture-consent";
 import { openLibrary } from "./client";
 import {
@@ -38,33 +38,14 @@ vi.mock("./connected-capture", () => ({
   discardConnectedCapture: vi.fn(),
 }));
 
-const link: ReaderLink = {
-  tabId: 4,
-  documentId: "original",
-  marker: "invitation",
-  nonce: "link",
-  origin: "https://reader.example",
-  identity: {
-    server: "server",
-    account: "account",
-    library: "library",
-    epoch: "epoch",
-    device: "device",
-  },
-};
-const page = {
-  title: "Open roads",
-  url: "https://article.example/path",
-  text: "Roads in spring",
-  selections: [],
-};
-const draft = { ...page, id: "capture:1" };
+const { link, page, draft } = readerExample;
 const collect = vi.fn((tab: number) => {
   expect(tab).toBe(link.tabId);
   return Promise.resolve(page);
 });
 const close = vi.fn();
 const db = { close } as unknown as IDBDatabase;
+const retry = "Retry send";
 const saved = "Saved to your reader.";
 const changed = "changed";
 const help = "before switching libraries";
@@ -173,7 +154,7 @@ it("rejects a changed document at confirmation and a stale destination before ca
   pending = draft;
   await ui.send.onclick();
   expect(sendLinkedCapture).not.toHaveBeenCalled();
-  expect(ui.send.textContent).toBe("Retry send");
+  expect(ui.send.textContent).toBe(retry);
   expect(setReaderLink).not.toHaveBeenCalled();
 });
 
@@ -206,6 +187,24 @@ it("stages once, preserves a failed send across a reopen and retries without rea
   expect(deliverToReader).toHaveBeenCalledTimes(2);
   expect(deliverToReader).toHaveBeenLastCalledWith(link, "frozen");
   expect(next.stop.hidden).toBe(true);
+});
+
+it("announces a send outcome only after the pending article has been reread", async () => {
+  const ui = fixture();
+  await ui.mount();
+  vi.mocked(deliverToReader).mockRejectedValueOnce(Error());
+  const observed: string[] = [];
+  vi.mocked(readPendingCapture).mockImplementation(() => {
+    observed.push(ui.message.textContent);
+    return Promise.resolve(pending);
+  });
+  await ui.send.onclick();
+  expect(ui.message.textContent).toContain("Save not confirmed");
+  expect(ui.send.textContent).toBe(retry);
+  await ui.send.onclick();
+  expect(ui.message.textContent).toBe(saved);
+  expect(ui.send.textContent).toBe("Send page text to reader");
+  expect(new Set(observed)).toEqual(new Set(["Sending…"]));
 });
 
 it("keeps a pending article in its original library until an explicit removal", async () => {
@@ -253,6 +252,19 @@ it("uses the source hostname when the article has no title and fences a closed p
   expect(sendLinkedCapture).toHaveBeenCalledOnce();
 });
 
+it("disables stale actions if the queue cannot be reread after sending", async () => {
+  const ui = fixture();
+  await ui.mount();
+  vi.mocked(readPendingCapture)
+    .mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce(Error("Could not refresh the outbox."));
+  await ui.send.onclick();
+  expect(ui.message.textContent).toContain("refresh the outbox");
+  expect(ui.send.disabled).toBe(true);
+  expect(ui.connect.disabled).toBe(true);
+  expect(close).toHaveBeenCalledTimes(2);
+});
+
 it("leaves the linked controls unavailable if their profile cannot be read", async () => {
   vi.mocked(readerSetting).mockRejectedValueOnce(null);
   const ui = fixture();
@@ -283,7 +295,7 @@ it("asks for Firefox opt-in only on Send or Retry, retaining just an already fro
   await reopened.mount();
   request.mockResolvedValueOnce(false);
   await reopened.send.onclick();
-  expect(reopened.send.textContent).toBe("Retry send");
+  expect(reopened.send.textContent).toBe(retry);
   expect(pending).toEqual(draft);
   expect(collect).not.toHaveBeenCalled();
   request.mockResolvedValue(true);

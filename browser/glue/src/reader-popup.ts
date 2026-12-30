@@ -231,18 +231,22 @@ async function run(popup: Popup, action: Action) {
   try {
     if (action === "send" && popup.snapshot?.link && !popup.proposal)
       await requestCaptureConsent(api, "reader");
-    await navigator.locks.request("openpaper-linked-reader", async () => {
-      const { db } = await openLibrary();
-      try {
-        ui.message.textContent = await perform(popup, db, action);
-      } finally {
+    ui.message.textContent = await navigator.locks.request(
+      "openpaper-linked-reader",
+      async () => {
+        const { db } = await openLibrary();
         try {
-          popup.snapshot = await state(popup.panel, db);
+          return await perform(popup, db, action);
         } finally {
-          db.close();
+          try {
+            popup.snapshot = undefined;
+            popup.snapshot = await state(popup.panel, db);
+          } finally {
+            db.close();
+          }
         }
-      }
-    });
+      },
+    );
   } catch (error) {
     popup.proposal = undefined;
     ui.message.textContent =

@@ -1,5 +1,30 @@
 import { mountReaderPopup } from "./reader-popup";
 import type { readActivePage } from "./extension-page";
+import type { ReaderLink } from "./extension-reader-link";
+
+const link: ReaderLink = {
+  tabId: 4,
+  documentId: "original",
+  marker: "invitation",
+  nonce: "link",
+  origin: "https://reader.example",
+  identity: {
+    server: "server",
+    account: "account",
+    library: "library",
+    epoch: "epoch",
+    device: "device",
+  },
+};
+const page = {
+  title: "Open roads",
+  url: "https://article.example/path",
+  text: "Roads in spring",
+  selections: [],
+};
+const draft = { ...page, id: "capture:1" };
+
+export const readerExample = { link, page, draft };
 
 /** Set up a new popup as if reopened after an extension lifecycle event.
  * @param collect - Toolbar source reader.
