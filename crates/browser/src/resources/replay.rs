@@ -30,18 +30,9 @@ pub(super) fn articles(events: &[ResourceEvent], complete: bool) -> Result<Artic
             if indices.len() == ARTICLE_LIMIT || indices.contains_key(&item) {
                 return Err("Excess or duplicate article".into());
             }
-            let Some(next) = events.next() else {
-                if complete {
-                    return Err("Missing capture Add".into());
-                }
+            let Some(record) = capture_add(events.next(), item, complete)? else {
                 break;
             };
-            let ResourceChange::Typed { record } = &next.change else {
-                return Err("Expected typed Add".into());
-            };
-            if record.effect != Some(LibraryCommand::Add { item }) {
-                return Err("Unmatched typed Add".into());
-            }
             indices.insert(item, result.summaries.len());
             result.summaries.push(summary);
             result.text.insert(item, body.to_owned());
@@ -61,6 +52,28 @@ pub(super) fn articles(events: &[ResourceEvent], complete: bool) -> Result<Artic
         result.changes.push(typed.clone());
     }
     Ok(result)
+}
+
+// An incomplete page may end at the capture. Only expose its text after
+// the next event verifies the matching Add.
+fn capture_add(
+    next: Option<&ResourceEvent>,
+    item: ItemId,
+    complete: bool,
+) -> Result<Option<&ChangeRecord>, String> {
+    let Some(next) = next else {
+        if complete {
+            return Err("Missing capture Add".into());
+        }
+        return Ok(None);
+    };
+    let ResourceChange::Typed { record } = &next.change else {
+        return Err("Expected typed Add".into());
+    };
+    if record.effect != Some(LibraryCommand::Add { item }) {
+        return Err("Unmatched typed Add".into());
+    }
+    Ok(Some(record))
 }
 
 fn apply_outcome(
