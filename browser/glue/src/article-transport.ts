@@ -9,9 +9,11 @@ import {
 
 const maxPageBytes = 1_048_576;
 const maxOutcomeBytes = 4096;
+const maxCapabilityBytes = 32_768;
 export const maxFolderLookupBytes = 32_768;
 const success = 200;
 const unauthorized = 401;
+const notFound = 404;
 export type ArticleSession = {
   binding: Binding;
   identity: SessionIdentity;
@@ -24,6 +26,8 @@ const responseLimits = {
   "/v2/changes": maxPageBytes,
   "/v2/folders/name": maxOutcomeBytes,
   "/v2/folders/names": maxFolderLookupBytes,
+  "/v2/favorites/changes": 32_768,
+  "/v2/favorites/set": maxOutcomeBytes,
 };
 type Endpoint = keyof typeof responseLimits;
 
@@ -157,6 +161,32 @@ async function loadFrame(
 }
 
 /**
+ * Read a bounded capability document under the same session fences as article requests.
+ * @param signal - Deadline covering the response and its streamed body.
+ * @param guard - Original account selection and grant check.
+ * @returns Original document bytes, or no document on legacy services.
+ */
+async function loadCapabilities(signal: AbortSignal, guard: () => void) {
+  signal.throwIfAborted();
+  guard();
+  const response = await fetch("/v1/capabilities", {
+    method: "GET",
+    credentials: "same-origin",
+    redirect: "error",
+    cache: "no-store",
+    signal,
+  });
+  signal.throwIfAborted();
+  guard();
+  if (response.status === unauthorized)
+    throw new SessionRejected("The server rejected this session.");
+  if (response.status === notFound) return undefined;
+  if (response.status !== success)
+    throw Error(`Capabilities unavailable (${String(response.status)}).`);
+  return frameBytes(response, maxCapabilityBytes, signal);
+}
+
+/**
  * Recheck the cookie and bind all subsequent I/O to the same live device.
  * @param request - Independently selected browser, session and liveness checks.
  * @param timedOut - Message if a network step exceeds its deadline.
@@ -202,5 +232,21 @@ export async function articleTransport(
       throw error;
     }
   };
-  return { guard, send };
+  const recheck = async () => {
+    guard();
+    const live = await verify();
+    guard();
+    if (live !== csrf) throw Error("Session changed.");
+  };
+  const capabilities = async () => {
+    guard();
+    const bytes = await networkStep(
+      signal,
+      (step) => loadCapabilities(step, guard),
+      timedOut,
+    );
+    guard();
+    return bytes;
+  };
+  return { guard, send, recheck, capabilities };
 }
