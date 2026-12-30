@@ -718,3 +718,6 @@ mod archive_request;
 
 #[path = "archive_reservation.rs"]
 mod archive_reservation;
+
+#[path = "folder_names.rs"]
+mod folder_names;
