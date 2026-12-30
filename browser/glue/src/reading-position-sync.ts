@@ -10,6 +10,11 @@ import {
 import { csrfFor, SessionRejected } from "./session";
 
 const assignmentLimit = 4;
+type SyncOptions = {
+  token: string;
+  article?: PositionRef | undefined;
+  verified?: (guard: () => void) => void;
+};
 
 /** Verify the caller's immutable session scope before touching the enrollment.
  * @param selected - Independently selected and pinned browser identity and replica.
@@ -36,18 +41,19 @@ function verifyScope(selected: ArticleSession) {
  * @param options - Captured opt-in token and optional open text reference.
  * @param options.token - Explicit durable enrollment captured by the caller.
  * @param options.article - Independently verified exact open text and scalar length.
+ * @param options.verified - Report a durable result for the active article before unrelated writes.
  * @returns Whether work remains and whether the open article's assignment conflicted.
  */
 export async function runReadingPositionSync(
   db: IDBDatabase,
   request: ArticleSession,
-  options: { token: string; article?: PositionRef | undefined },
+  options: SyncOptions,
 ): Promise<{
   result: "complete" | "partial" | "unsupported";
   conflict: boolean;
 }> {
   const selected = pinPreferenceSession(request);
-  const { token } = options;
+  const { token, verified } = options;
   const article =
     options.article === undefined ? undefined : checkedRef(options.article);
   const preferred = article && indexKey(article);
@@ -81,6 +87,7 @@ export async function runReadingPositionSync(
     guard();
     await store.observe(token, article, entry, guard);
     guard();
+    verified?.(guard);
   }
   let conflict = false;
   for (const assignment of assignments) {
@@ -88,7 +95,10 @@ export async function runReadingPositionSync(
     guard();
     const confirmed = await store.confirm(token, assignment, entry, guard);
     guard();
-    if (indexKey(assignment) === preferred) conflict = confirmed.conflict;
+    if (indexKey(assignment) === preferred) {
+      conflict = confirmed.conflict;
+      verified?.(guard);
+    }
   }
   const { waiting } = await checkEnrollment();
   guard();

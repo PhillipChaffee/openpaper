@@ -16,6 +16,8 @@ export const positionStatus = {
     "Sync stopped here. Could not save this change for other tabs.",
   pending:
     "Reading positions pending. Reconnect or download articles to retry.",
+  lookupFailed:
+    "Could not check reading positions. Download articles to retry.",
   offline: "Reading positions pending. Reconnect to sync.",
   offlineIdle: "Reading position sync is paused offline.",
   rejected: "Reading position sync paused. Sign in again or reload to retry.",
@@ -68,6 +70,7 @@ async function deliver(
   const check = () => {
     if (!active()) throw Error("Reading position view changed.");
   };
+  let verified: (() => void) | undefined;
   try {
     view.status("Syncing reading positions…");
     await view.ready();
@@ -75,42 +78,68 @@ async function deliver(
     const result = await runReadingPositionSync(
       db,
       { ...session, check },
-      { token, article: opening?.ref },
+      {
+        token,
+        article: opening?.ref,
+        verified: (guard) => {
+          verified = guard;
+        },
+      },
     );
     check();
     if (result.result === "unsupported") opening?.withdraw();
-    await opening?.refresh(token, result.result !== "unsupported");
+    await opening?.refresh(token, !!verified, verified);
     check();
     view.changed();
     view.status(completion(result));
   } catch (error) {
     if (!active()) return;
-    if (error instanceof SessionRejected) opening?.withdraw();
-    await opening?.refresh(token, false).catch(() => {});
-    if (active())
-      view.status(
-        error instanceof SessionRejected
-          ? positionStatus.rejected
-          : positionStatus.pending,
-      );
+    if (error instanceof SessionRejected) {
+      opening?.withdraw();
+      view.status(positionStatus.rejected);
+      return;
+    }
+    await opening?.refresh(token, !!verified, verified).catch(() => {
+      opening.withdraw();
+    });
+    if (active()) await reportQueue(view, active, true);
   }
 }
 
-/** Report offline consent using the durable pending index.
+/** Distinguish unsent movements from an idle queue when delivery is unavailable.
  * @param view - Selected preference presentation.
- * @param token - Exact enrollment initiating this local read.
+ * @param current - Enrollment and connectivity fence for the pending read.
+ * @param online - Whether a service request failed while connected.
  */
-async function reportOffline(view: View, token: string) {
-  const current = () => view.token() === token && !view.online();
+async function reportQueue(
+  view: View,
+  current: () => boolean,
+  online: boolean,
+) {
   try {
     const waiting = await view.waiting();
-    if (current())
-      view.status(
-        waiting > 0 ? positionStatus.offline : positionStatus.offlineIdle,
-      );
+    if (!current()) return;
+    const pending = online ? positionStatus.pending : positionStatus.offline;
+    const idle = online
+      ? positionStatus.lookupFailed
+      : positionStatus.offlineIdle;
+    view.status(waiting > 0 ? pending : idle);
   } catch {
     if (current()) view.status(positionStatus.unavailable);
   }
+}
+
+/** Report offline consent while the same enrollment is still offline.
+ * @param view - Selected library presentation and local storage operations.
+ * @param token - Exact enrollment initiating this local read.
+ * @returns Completion of the guarded status update.
+ */
+function reportOffline(view: View, token: string) {
+  return reportQueue(
+    view,
+    () => view.token() === token && !view.online(),
+    false,
+  );
 }
 
 /** Bound a trailing save timer over a burst of deliberate movement.
