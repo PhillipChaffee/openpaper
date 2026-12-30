@@ -1,8 +1,5 @@
-import {
-  Positions,
-  type Controls,
-  type Selection,
-} from "./reading-position-reader";
+import { Positions, type Controls } from "./reading-position-reader";
+import type { Selection } from "./reading-position-selection";
 
 const subscriptions = new WeakMap<HTMLInputElement, () => void>();
 

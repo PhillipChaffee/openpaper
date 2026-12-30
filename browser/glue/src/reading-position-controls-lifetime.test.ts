@@ -225,3 +225,20 @@ it("keeps consent failure visible and retires a failed opt-out before a fresh op
   ui.stop();
   ui.db.close();
 });
+
+it("reports a local offline queue read failure without inventing pending movements", async () => {
+  const ui = await setup(false, true);
+  await vi.waitFor(() => {
+    expect(ui.status.value).toMatch(/paused offline/iu);
+  });
+  vi.spyOn(storage, "readCheckpoint").mockRejectedValueOnce(
+    Error("Unavailable local queue"),
+  );
+  ui.controller.sync();
+  await vi.waitFor(() => {
+    expect(ui.status.value).toMatch(/unavailable/iu);
+  });
+  expect(ui.service.fetcher).not.toHaveBeenCalled();
+  ui.stop();
+  ui.db.close();
+});

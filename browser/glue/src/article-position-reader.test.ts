@@ -20,15 +20,19 @@ async function library() {
   const move = vi.fn();
   const stop = vi.fn();
   const connect = vi.fn<PositionReader["connect"]>(() => ({ move, stop }));
+  const prepare = vi.fn<NonNullable<PositionReader["prepare"]>>(() =>
+    Promise.resolve(connect),
+  );
   list.mockResolvedValue(librarySnapshot([first]));
-  const refresh = await show({ connect });
+  const refresh = await show({ connect, prepare });
   const open = root.at("li").at("button").onclick;
   const connector = () => position.mock.lastCall?.[2].connect;
-  return { root, refresh, open, connector, connect, move, stop };
+  return { root, refresh, open, connector, connect, prepare, move, stop };
 }
 
 it("connects the article generation and digest with the measured scalar length", async () => {
-  const { root, open, connector, connect, move, stop } = await library();
+  const { root, open, connector, connect, prepare, move, stop } =
+    await library();
   read.mockResolvedValueOnce({
     text: "雪 😀 e\u0301",
     articleGeneration: first.generation,
@@ -55,6 +59,12 @@ it("connects the article generation and digest with the measured scalar length",
     },
     expect.anything(),
   );
+  expect(prepare).toHaveBeenCalledExactlyOnceWith({
+    item: first.id,
+    generation: first.generation,
+    digest: "test-digest",
+    length: 6,
+  });
   const resume = root
     .find("button")
     .find((button) => button.textContent === "Resume from other device");
@@ -111,5 +121,27 @@ it("keeps local-only behavior when identity hashing is unavailable", async () =>
   });
   await open();
   expect(position.mock.lastCall?.[1]).toBeUndefined();
+  expect(connector()).toBeUndefined();
+});
+
+it("keeps reading available if local synchronization preparation fails", async () => {
+  const { root, open, connector, prepare, connect } = await library();
+  prepare.mockRejectedValueOnce(Error("Local position storage unavailable"));
+  read.mockResolvedValueOnce({
+    text: "body",
+    articleGeneration: first.generation,
+  });
+  await open();
+  const body = root.find("div").find((node) => node.textContent === "body");
+  expect(body?.hidden).toBe(false);
+  connector()?.({ current: () => 0, resume: vi.fn(), length: 4 });
+  expect(connect).toHaveBeenCalledOnce();
+});
+
+it("keeps empty verified text without requesting a scalar checkpoint", async () => {
+  const { open, connector, prepare } = await library();
+  read.mockResolvedValueOnce({ text: "", articleGeneration: first.generation });
+  await open();
+  expect(prepare).not.toHaveBeenCalled();
   expect(connector()).toBeUndefined();
 });

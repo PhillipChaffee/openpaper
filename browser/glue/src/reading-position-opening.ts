@@ -171,7 +171,7 @@ export class PositionOpening {
     if (scope.prepared) return Promise.resolve();
     scope.preparation ??= this.prepare(scope)
       .then(() => {
-        scope.prepared = true;
+        scope.prepared = scope.revision !== undefined && this.active(scope);
       })
       .catch((error: unknown) => {
         if (!this.enrolled(scope)) return;

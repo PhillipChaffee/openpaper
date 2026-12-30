@@ -1,4 +1,3 @@
-import type { Binding } from "./confirmed";
 import { positionDelivery, positionStatus } from "./reading-position-delivery";
 import { positionJournal } from "./reading-position-journal";
 import {
@@ -13,24 +12,17 @@ import type { PositionRef } from "./reading-position-transport";
 import { replicaConsent } from "./replica-consent";
 import { replicaEvents } from "./replica-events";
 import { replicaRevocations } from "./replica-revocations";
-import { csrfFor, type SessionIdentity } from "./session";
+import { positionCurrent, type Selection } from "./reading-position-selection";
 
 export type Controls = {
   checkbox: HTMLInputElement;
   status: HTMLOutputElement;
 };
-export type Selection = {
-  binding: Binding;
-  identity: SessionIdentity;
-  current: () => boolean;
-  verified: boolean;
-};
 
 export class Positions implements PositionReader {
   private readonly lifetime = new AbortController();
   private readonly controls: Controls;
-  private readonly selection: Selection;
-  private readonly grant;
+  private readonly current;
   private readonly store;
   private readonly journal;
   private readonly events;
@@ -38,6 +30,7 @@ export class Positions implements PositionReader {
   private readonly consent;
   private readonly delivery;
   private token: string | null = null;
+  private enrollmentVersion: string | null | undefined;
   private opening: PositionOpening | undefined;
   private revision = 0;
   private disabledHere = false;
@@ -47,8 +40,11 @@ export class Positions implements PositionReader {
 
   constructor(db: IDBDatabase, controls: Controls, selection: Selection) {
     this.controls = controls;
-    this.selection = selection;
-    this.grant = csrfFor(selection.identity);
+    this.current = positionCurrent(
+      selection,
+      controls.checkbox,
+      this.lifetime.signal,
+    );
     this.networkAllowed = selection.verified;
     this.store = readingPositionStore(db, selection.binding);
     this.journal = positionJournal(selection.binding, this.store);
@@ -89,10 +85,7 @@ export class Positions implements PositionReader {
       token: () => this.availableToken(),
       opening: () => this.opening,
       ready: () => this.settled(),
-      waiting: async () => {
-        await this.settled();
-        return (await this.store.view()).waiting;
-      },
+      waiting: () => this.waiting(),
       online: () => this.networkAllowed && navigator.onLine,
       status: (message) => {
         this.status(message);
@@ -104,23 +97,11 @@ export class Positions implements PositionReader {
     this.consent = this.createConsent();
   }
 
-  private current() {
-    if (
-      this.lifetime.signal.aborted ||
-      !this.controls.checkbox.isConnected ||
-      !this.selection.current()
-    )
-      return false;
-    try {
-      return !!this.grant && csrfFor(this.selection.identity) === this.grant;
-    } catch {
-      return false;
-    }
-  }
-
   private availableToken() {
     return this.current() &&
       this.token &&
+      this.enrollmentVersion !== undefined &&
+      this.events.enrollmentVersion() === this.enrollmentVersion &&
       this.revocations.marked(this.token) === false
       ? this.token
       : null;
@@ -135,6 +116,11 @@ export class Positions implements PositionReader {
     const token = this.availableToken();
     if (token) await this.opening?.activate(token);
     await this.journal.settled();
+  }
+
+  private async waiting() {
+    await this.settled();
+    return (await this.store.view()).waiting;
   }
 
   start() {
@@ -172,10 +158,14 @@ export class Positions implements PositionReader {
         this.status(positionStatus.unavailable);
       },
     });
-    return (actual, reader) => this.connect(actual, reader, prepared);
+    return (actual, reader) => this.connectPrepared(actual, reader, prepared);
   }
 
-  connect(
+  connect(...[ref, reader]: Parameters<PositionReader["connect"]>) {
+    return this.connectPrepared(ref, reader);
+  }
+
+  private connectPrepared(
     ref: PositionRef,
     reader: Parameters<PositionReader["connect"]>[1],
     prepared?: PreparedPosition,
@@ -227,9 +217,10 @@ export class Positions implements PositionReader {
     this.controls.checkbox.checked = !!token;
   }
 
-  private async read() {
+  private async read(retry = true) {
     if (!this.current() || this.consent.pending() || this.disabledHere) return;
     const revision = ++this.revision;
+    const version = this.events.enrollmentVersion();
     try {
       const { token } = await this.store.view();
       if (
@@ -238,9 +229,15 @@ export class Positions implements PositionReader {
         this.consent.pending()
       )
         return;
+      if (this.events.enrollmentVersion() !== version) {
+        if (retry) await this.read(false);
+        return;
+      }
       const marked = token && this.revocations.marked(token);
       const previous = this.token;
+      this.opening?.flush();
       this.adopt(marked === false ? token : null);
+      this.enrollmentVersion = version;
       this.consent.adopted();
       this.controls.checkbox.disabled = false;
       if (token && marked) {

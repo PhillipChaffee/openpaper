@@ -224,3 +224,53 @@ it("flushes delayed scrolls under the previous grant on sibling opt-in and rapid
   peer.stop();
   ui.db.close();
 });
+
+it("keeps a movement private after sibling retirement even before the storage event is processed", async () => {
+  const ui = await setup(false, true);
+  const first = await tracker(ui, ui.controller);
+  const peer = ui.mount(false);
+  await vi.waitFor(() => {
+    expect(peer.checkbox.checked).toBe(true);
+  });
+  peer.change(false);
+  await vi.waitFor(async () => {
+    expect(await ui.store.view()).toMatchObject({ token: null });
+  });
+  first.view.scroll(40);
+  await vi.waitFor(() => {
+    expect(ui.values.get(bookmark)).toBe("40");
+  });
+  expect(
+    [...ui.values.keys()].some((key) =>
+      key.startsWith("openpaper:reading-position-movement:"),
+    ),
+  ).toBe(false);
+  expect(ui.service.fetcher).not.toHaveBeenCalled();
+  first.close();
+  ui.stop();
+  peer.stop();
+  ui.db.close();
+});
+
+it("honors an intervening visible scroll when accepting an offered position", async () => {
+  const ui = await setup(true, true);
+  ui.service.post.mockResolvedValueOnce(reply(article, 1, 20));
+  const reading = await tracker(ui, ui.controller);
+  await vi.waitFor(() => {
+    expect(reading.prompt.hidden).toBe(false);
+  });
+  reading.view.body.scrollTop = 40;
+  reading.resume.onclick?.();
+  expect(reading.prompt.hidden).toBe(true);
+  expect(ui.values.get(bookmark)).toBe("40");
+  expect(reading.view.body.scrollTop).toBe(40);
+  await vi.waitFor(async () => {
+    expect(await ui.store.view(article)).toMatchObject({
+      value: 40,
+      waiting: 1,
+    });
+  });
+  ui.stop();
+  reading.close();
+  ui.db.close();
+});

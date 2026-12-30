@@ -23,6 +23,13 @@ export function replicaEvents(
     "openpaper:" + feature + ":1:" + JSON.stringify(confirmedScope(binding));
   const enrollmentKey = key + ":enrollment";
   return {
+    enrollmentVersion() {
+      try {
+        return localStorage.getItem(enrollmentKey);
+      } catch {
+        return undefined;
+      }
+    },
     notify(enrollment = false) {
       try {
         localStorage.setItem(

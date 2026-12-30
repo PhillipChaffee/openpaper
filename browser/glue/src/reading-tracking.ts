@@ -344,10 +344,12 @@ export class PositionTracking {
   resume = (start: number) => {
     if (!this.available() || !this.valid(start)) return false;
     // A local movement already visible to the reader takes precedence over a late reply.
+    const previous = this.anchor;
     this.checkpoint();
     const movedDuringLayout = this.movementDuringLayout;
     this.movementDuringLayout = false;
-    if (this.writer.persist() || movedDuringLayout) return false;
+    if (this.writer.persist() || movedDuringLayout || previous !== this.anchor)
+      return false;
     this.anchor = start;
     this.writer.persist(false);
     this.restore();
