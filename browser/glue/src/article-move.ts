@@ -91,7 +91,7 @@ function arm(
  * @param source.article - Article whose placement comes only from the feed.
  * @param source.folders - Current folders, including empty ones.
  * @param send - Explicit article action.
- * @returns A refresh callback for this open article only.
+ * @returns The two controls, their visibility and the current render callback.
  */
 export function articleMove(
   before: HTMLElement,
@@ -113,8 +113,7 @@ export function articleMove(
   group.append(label, button);
   before.before(group);
   const refresh = choices(select);
-  let restoreFocus = false;
-  return ({ busy, unavailable, pending }: Status) => {
+  const paint = ({ busy, unavailable, pending }: Status) => {
     const { article } = source;
     const folders = source.folders();
     const retry =
@@ -127,7 +126,6 @@ export function articleMove(
     button.onclick = null;
     select.onchange = null;
     if (group.hidden || busy) {
-      restoreFocus = busy && document.activeElement === button;
       button.disabled = true;
       select.disabled = true;
       return;
@@ -141,12 +139,6 @@ export function articleMove(
     };
     if (!retry) select.onchange = bind;
     bind();
-    if (
-      restoreFocus &&
-      document.activeElement === document.body &&
-      button.isConnected
-    )
-      (button.disabled ? select : button).focus();
-    restoreFocus = false;
   };
+  return { group, select, button, paint };
 }

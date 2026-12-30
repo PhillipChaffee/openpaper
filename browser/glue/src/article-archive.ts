@@ -88,7 +88,7 @@ function choice(summary: ArticleSummary, pending?: PendingArchive) {
  * @param article - Row whose summary is updated in place.
  * @param before - Insertion point in the article toolbar.
  * @param send - Explicit user action, never called by a feed or list refresh.
- * @returns Paint callback tied to this one reading session.
+ * @returns The lifecycle button, shared status and current render callback.
  */
 function archiveButton(
   article: Article,
@@ -101,15 +101,16 @@ function archiveButton(
   button.hidden = true;
   const status = document.createElement("div");
   status.className = "article-archive-status";
+  status.tabIndex = -1;
   status.setAttribute("role", "status");
   status.setAttribute("aria-label", "Article update status");
   before.before(button, status);
-  return (state: ArchiveState) => {
+  const paint = (state: ArchiveState) => {
     const { pending, busy, message } = state;
     const other = pending && pending.item !== article.summary.id;
     button.onclick = null;
     button.hidden = state.unavailable || !!other;
-    button.disabled = true;
+    button.disabled = busy || button.hidden;
     status.textContent = message;
     if (other) {
       status.textContent =
@@ -122,6 +123,7 @@ function archiveButton(
     }
     if (pending && isMoveTarget(pending.target)) {
       button.hidden = true;
+      button.disabled = true;
       status.textContent = "Confirmation is pending. Retry this folder move.";
       return;
     }
@@ -137,6 +139,7 @@ function archiveButton(
     };
     button.onclick = click;
   };
+  return { button, status, paint };
 }
 
 /** Attach both actions to a single reading session and pending state.
@@ -161,9 +164,31 @@ function editButtons(
     { article, folders: actions.folders },
     actions.send,
   );
+  const controls = [archive.button, move.select, move.button];
+  let displaced: HTMLElement | undefined;
   return (state: ArchiveState) => {
-    archive(state);
-    move(state);
+    const focused = controls.find((node) => node === document.activeElement);
+    const previous = focused ?? displaced;
+    archive.paint(state);
+    move.paint(state);
+    displaced = state.busy ? previous : undefined;
+    if (state.busy || !previous?.isConnected) return;
+    if (
+      document.activeElement !== previous &&
+      document.activeElement !== document.body
+    )
+      return;
+    const fallback = archive.button.hidden ? archive.status : archive.button;
+    const placement = move.button.disabled ? move.select : move.button;
+    if (previous === archive.button)
+      (archive.button.hidden && !move.group.hidden
+        ? placement
+        : fallback
+      ).focus();
+    else if (move.group.hidden) fallback.focus();
+    else if (previous === move.select && !move.select.disabled)
+      move.select.focus();
+    else placement.focus();
   };
 }
 
@@ -182,7 +207,7 @@ export function articleArchive(
   notice.className = "article-archive-notice";
   notice.setAttribute("role", "status");
   notice.hidden = true;
-  let render: ReturnType<typeof archiveButton> | undefined;
+  let render: ReturnType<typeof editButtons> | undefined;
   let version = 0;
   let busy = false;
   const refresh = async (message = "") => {
@@ -199,7 +224,9 @@ export function articleArchive(
       notice.textContent = pending
         ? "A move is pending for “" +
           names.title(pending.item) +
-          "”. Open it in Inbox or Archive to retry."
+          (names.folders().length
+            ? "”. Choose All folders, then check Inbox or Archive to retry."
+            : "”. Open it in Inbox or Archive to retry.")
         : "";
       render?.({ pending, message, busy, unavailable: false });
     } catch {
