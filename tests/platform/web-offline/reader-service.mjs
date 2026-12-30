@@ -404,7 +404,7 @@ try {
   await openArticle();
   if (folderLoss)
     await checkFolderDelivery(page, {
-      origin, device, csrf, article, loss: folderLoss,
+      origin, credentials, device, csrf, article, loss: folderLoss,
       destination: pages[0].destination,
       epoch: pages[0].epoch,
     });
