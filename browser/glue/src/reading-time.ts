@@ -18,10 +18,17 @@ export function readingTime(words: Uint32Array, anchor: number) {
     else high = middle;
   }
   const remaining = words.length - low;
-  const minutes = remaining / wordsPerMinute;
-  const duration =
-    minutes > 0 && minutes < 1
-      ? "under 1 min"
-      : `${String(Math.ceil(minutes))} min`;
+  const duration = readingDuration(remaining);
   return `Estimated time from here: ${duration} (${String(wordsPerMinute)} words/min)`;
+}
+
+/** Estimate time for a verified word count at the reader’s fixed pace.
+ * @param remaining - Words remaining in the confirmed article.
+ * @returns Rounded time using the same assumptions across library and reader.
+ */
+export function readingDuration(remaining: number) {
+  const minutes = remaining / wordsPerMinute;
+  return minutes > 0 && minutes < 1
+    ? "under 1 min"
+    : `${String(Math.ceil(minutes))} min`;
 }

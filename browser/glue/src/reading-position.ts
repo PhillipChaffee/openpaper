@@ -17,6 +17,7 @@ const complete = 100;
  * progress, independent of the saved scalar anchor and library state.
  * @param body - Scroll viewport whose layout has been restored.
  * @param indicator - Plain-text readout without live announcements.
+ * @returns Measured percentage of the available scroll distance.
  */
 function showProgress(body: HTMLElement, indicator: HTMLElement) {
   const extent = body.scrollHeight - body.clientHeight;
@@ -26,6 +27,7 @@ function showProgress(body: HTMLElement, indicator: HTMLElement) {
       : Math.max(0, Math.floor((body.scrollTop / extent) * complete));
   const message = `Reading progress: ${String(percent)}%`;
   if (indicator.textContent !== message) indicator.textContent = message;
+  return percent;
 }
 
 /**
@@ -119,6 +121,7 @@ type Readouts = {
   indicator: HTMLElement;
   estimate: HTMLElement;
   words: Uint32Array;
+  onProgress?: ((percent: number) => void) | undefined;
 };
 
 /**
@@ -128,7 +131,10 @@ type Readouts = {
  * @param start - First visible scalar after scrolling or restoring layout.
  */
 function updateDisplay(body: HTMLElement, display: Readouts, start: number) {
-  showProgress(body, display.indicator);
+  if (body.clientHeight > 0) {
+    const percent = showProgress(body, display.indicator);
+    display.onProgress?.(percent);
+  }
   const time = readingTime(display.words, start);
   if (display.estimate.textContent !== time)
     display.estimate.textContent = time;
@@ -258,7 +264,7 @@ export function bindReadingPosition(
   estimate.textContent = readingTime(words, 0);
   const tracking =
     body.firstChild instanceof Text
-      ? progress(body, body.firstChild, { key, indicator, estimate, words })
+      ? progress(body, body.firstChild, { ...controls, key })
       : undefined;
   const reflow = (change: () => void) => {
     if (!body.isConnected) return;
