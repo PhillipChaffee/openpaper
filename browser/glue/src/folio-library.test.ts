@@ -51,13 +51,17 @@ function installed() {
   };
   vi.stubGlobal("document", doc);
   const scrollTo = vi.fn();
-  vi.stubGlobal("window", { scrollX: 0, scrollY: 137, scrollTo });
-  let removed = () => {};
+  const events = new EventTarget();
+  vi.stubGlobal(
+    "window",
+    Object.assign(events, { scrollX: 0, scrollY: 137, scrollTo }),
+  );
+  const removals: (() => void)[] = [];
   vi.stubGlobal(
     "MutationObserver",
     class {
       constructor(callback: () => void) {
-        removed = callback;
+        removals.push(callback);
       }
       observe = vi.fn();
       disconnect = vi.fn();
@@ -84,11 +88,13 @@ function installed() {
     root,
     show,
     button,
+    events,
+    values,
     visibility,
     scrollTo,
     doc,
     removed: () => {
-      removed();
+      for (const callback of removals) callback();
     },
   };
 }
@@ -147,9 +153,9 @@ it("protects a later item generation and rejects detached favorite and progress 
   };
   list.mockResolvedValue(librarySnapshot([{ ...first, generation: 2 }]));
   await refresh();
+  expect(root.find("h2")).toHaveLength(0);
   await favorite.onclick();
   progress.onProgress(100);
-  await button("← Back to articles").onclick();
   await root.at("li").at("button").onclick();
   expect(button("Favorite").setAttribute).toHaveBeenCalledWith(
     pressed,
@@ -186,4 +192,30 @@ it("opens compact search, cancels it with Escape and retires the account shortcu
   root.replaceChildren();
   removed();
   expect(doc.removeEventListener).toHaveBeenCalledWith("keydown", shortcut);
+});
+
+it("repaints the open toggle and Favorites shelf on another tab’s storage changes", async () => {
+  const { events, values, root, button, show, visibility } = installed();
+  await show();
+  read.mockResolvedValue({ text: "Verified" });
+  await root.at("li").at("button").onclick();
+  await button("Favorite").onclick();
+  const key = [...values.keys()][0];
+  if (!key) throw Error("Missing favorite key");
+  const change = (value: string) => {
+    values.set(key, value);
+    events.dispatchEvent(
+      Object.assign(new Event("storage"), { key, storageArea: localStorage }),
+    );
+  };
+  change("false");
+  expect(button("Favorite").setAttribute).toHaveBeenLastCalledWith(
+    pressed,
+    "false",
+  );
+  await button("← Back to articles").onclick();
+  await button("Favorites").onclick();
+  expect(visibility()).toEqual([false, false, false]);
+  change("true");
+  expect(visibility()).toEqual([true, false, false]);
 });

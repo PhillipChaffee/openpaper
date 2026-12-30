@@ -26,6 +26,11 @@ it("remembers progress and favorites independently for one confirmed item genera
   expect(reload.progress).toBe(0);
   expect(reload.favorite).toBe(true);
   reload.record(100);
+  state.record(34);
+  expect(folioPreferences(binding, article).progress).toBe(100);
+  reload.toggle();
+  state.toggle();
+  expect(folioPreferences(binding, article).favorite).toBe(true);
   reload.record(12);
   expect(reload.progress).toBe(100);
   for (const different of [

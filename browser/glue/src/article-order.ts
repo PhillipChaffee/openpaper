@@ -5,6 +5,7 @@ import type { FolioPreferences } from "./folio-preferences";
 export type LibraryRow = {
   row: HTMLElement;
   summary: ArticleSummary;
+  storageChanged?: (key: string | null) => boolean;
   preferences?: FolioPreferences | undefined;
   update: (summary: ArticleSummary) => void;
 };

@@ -3,28 +3,42 @@ import type { ArticleSummary } from "./resources";
 
 export const completedPercent = 100;
 
-/** Read an optional local display preference, including in restricted browsers.
- * @param key - Namespace scoped to the selected confirmed item generation.
- * @returns Raw preference value when storage is available.
+/** Mirror one local scalar and retain changes when storage is blocked.
+ * @param key - Exact namespace for a confirmed generation.
+ * @returns Read, write and external-change operations.
  */
-function read(key: string) {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-/** Save a display choice while leaving the current view usable on quota failure.
- * @param key - Namespace for this confirmed generation.
- * @param value - Scalar preference with no article content.
- */
-function write(key: string, value: string) {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    /* Keep the choice in memory. */
-  }
+function scalar(key: string) {
+  let value: string | null = null;
+  let dirty = false;
+  const reload = () => {
+    try {
+      value = localStorage.getItem(key);
+      dirty = false;
+    } catch {
+      /* Keep memory. */
+    }
+  };
+  reload();
+  return {
+    key,
+    reload,
+    get value() {
+      return value;
+    },
+    latest() {
+      if (!dirty) reload();
+      return value;
+    },
+    set(next: string) {
+      value = next;
+      try {
+        localStorage.setItem(key, next);
+        dirty = false;
+      } catch {
+        dirty = true;
+      }
+    },
+  };
 }
 
 /** Keep favorites and last observed reading progress independent of delivery.
@@ -41,33 +55,39 @@ export function folioPreferences(
     article.id,
     article.generation,
   ]);
-  const favoriteKey = "openpaper:folio:favorite:1:" + scope;
-  const progressKey = "openpaper:folio:progress:1:" + scope;
-  let favorite = read(favoriteKey) === "true";
-  const raw = read(progressKey);
-  const value = Number(raw);
-  let progress =
-    String(value) === raw &&
-    Number.isInteger(value) &&
-    value >= 0 &&
-    value <= completedPercent
-      ? value
-      : undefined;
+  const favorite = scalar("openpaper:folio:favorite:1:" + scope);
+  const position = scalar("openpaper:folio:progress:1:" + scope);
+  const complete = scalar("openpaper:folio:complete:1:" + scope);
   return {
     get favorite() {
-      return favorite;
+      return favorite.value === "true";
     },
     get progress() {
-      return progress;
+      if (complete.value === "true") return completedPercent;
+      const raw = position.value;
+      const value = Number(raw);
+      return String(value) === raw &&
+        Number.isInteger(value) &&
+        value >= 0 &&
+        value <= completedPercent
+        ? value
+        : undefined;
+    },
+    reload(key: string | null) {
+      const changed = [favorite, position, complete].filter(
+        (field) => key === null || field.key === key,
+      );
+      for (const field of changed) field.reload();
+      return changed.length > 0;
     },
     toggle() {
-      favorite = !favorite;
-      write(favoriteKey, String(favorite));
+      favorite.set(String(favorite.latest() !== "true"));
     },
     record(percent: number) {
-      if (progress === percent || progress === completedPercent) return;
-      progress = percent;
-      write(progressKey, String(percent));
+      if (this.progress === percent || this.progress === completedPercent)
+        return;
+      if (percent === completedPercent) complete.set("true");
+      else position.set(String(percent));
     },
   };
 }
