@@ -64,6 +64,40 @@ it("keeps active save options available and presents destination and receipts se
   expect(view["#options-active"].textContent).toBe("");
 });
 
+it("retains the manual result near the action and restores keyboard focus", async () => {
+  const view = fixture();
+  await import("./popup");
+  const option = view["#save-options"];
+  view.focus.activeElement = view.save;
+  stagePage.mockImplementationOnce(() => {
+    view.focus.activeElement = view.focus.body;
+    return Promise.resolve(id);
+  });
+  replay.mockResolvedValueOnce([receipt()]);
+  view.form.onsubmit({ preventDefault: vi.fn() });
+  await vi.waitFor(() => {
+    expect(view.output.scrollIntoView).toHaveBeenCalledOnce();
+  });
+  expect(view["#manual-result"].append).toHaveBeenCalledWith(
+    view["#capture-result"],
+  );
+  expect(view.output.scrollIntoView).toHaveBeenCalledOnce();
+  expect(view.save.focus).toHaveBeenCalledWith({ preventScroll: true });
+  view["input[type=url]"].value = "";
+  option.open = false;
+  option.ontoggle();
+  expect(view["#quick-result"].append).toHaveBeenCalledWith(
+    view["#capture-result"],
+  );
+  view["input[type=url]"].value = snapshot.url;
+  view.focus.activeElement = view.save;
+  view.form.onsubmit({ preventDefault: vi.fn() });
+  await vi.waitFor(() => {
+    expect(view.output.scrollIntoView).toHaveBeenCalledTimes(2);
+  });
+  expect(view.save.focus).toHaveBeenCalledOnce();
+});
+
 it("recovers first-use failures and renders durable receipts and pending quota remediation", async () => {
   const view = fixture();
   openLibrary.mockRejectedValueOnce(new Error("Opening failed"));

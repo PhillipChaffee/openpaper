@@ -27,6 +27,9 @@ const picker = document.querySelector("#attachment") as HTMLInputElement & {
 const desktopInput = document.querySelector("#desktop") as HTMLInputElement;
 const urlInput = document.querySelector("input[type=url]") as HTMLInputElement;
 const options = document.querySelector("#save-options") as HTMLDetailsElement;
+const result = document.querySelector("#capture-result") as HTMLElement;
+const quick = document.querySelector("#quick-result") as HTMLElement;
+const manual = document.querySelector("#manual-result") as HTMLElement;
 let staged: string | undefined;
 let desktopDestination: string | undefined;
 let needsNativeGrant = false;
@@ -230,22 +233,19 @@ function offerRetry(error: unknown) {
 /** Keep selected desktop and attachment information beside the everyday save action. */
 function showSaveOptions() {
   const desktop = desktopInput.value.trim();
-  const destination = document.querySelector(
-    "#capture-destination",
-  ) as HTMLElement;
-  const attachment = document.querySelector(
-    "#capture-attachment",
-  ) as HTMLElement;
-  destination.textContent = desktop
+  const dest = document.querySelector("#capture-destination") as HTMLElement;
+  const file = document.querySelector("#capture-attachment") as HTMLElement;
+  dest.textContent = desktop
     ? "Save to desktop library " + desktop
     : "Save to your extension library on this device.";
-  attachment.textContent = picker.files[0]
+  file.textContent = picker.files[0]
     ? "Attachment: " + picker.files[0].name
     : "";
   const active = !!(desktop || picker.files[0] || urlInput.value);
   (document.querySelector("#options-active") as HTMLElement).textContent =
     active ? "Clear the fields to collapse these options." : "";
   if (active) options.open = true;
+  if (!options.open && result.parentElement === manual) quick.append(result);
 }
 
 /** Freeze the chosen source and attachment before replaying the staged capture.
@@ -328,14 +328,29 @@ try {
   urlInput.oninput = showSaveOptions;
   options.ontoggle = showSaveOptions;
   showSaveOptions();
-  retry.onclick = () => recover(true);
-  (document.querySelector("#page") as HTMLButtonElement).onclick = () =>
-    save(collectPage);
-  (document.querySelector("form") as HTMLFormElement).onsubmit = (event) => {
+  retry.onclick = async () => {
+    await recover(true);
+    output.scrollIntoView({ block: "nearest" });
+  };
+  (document.querySelector("#page") as HTMLButtonElement).onclick = () => {
+    quick.append(result);
+    return save(collectPage);
+  };
+  const form = document.querySelector("form") as HTMLFormElement;
+  form.onsubmit = async (event) => {
     event.preventDefault();
-    void save(() => ({
-      url: urlInput.value,
-    }));
+    if (staged || !retry.hidden) return;
+    const submit = form.querySelector("button") as HTMLButtonElement;
+    const restoreFocus = document.activeElement === submit;
+    manual.append(result);
+    await save(() => ({ url: urlInput.value }));
+    if (
+      restoreFocus &&
+      !submit.disabled &&
+      document.activeElement === document.body
+    )
+      submit.focus({ preventScroll: true });
+    output.scrollIntoView({ block: "nearest" });
   };
   await recover();
 } catch (error) {

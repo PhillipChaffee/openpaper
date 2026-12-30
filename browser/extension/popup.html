@@ -39,8 +39,12 @@
       >
         Save visible page text
       </button>
-      <button id="retry" hidden>Retry</button>
-      <output aria-live="polite"></output>
+      <div id="quick-result">
+        <div id="capture-result">
+          <button id="retry" hidden>Retry</button>
+          <output aria-live="polite"></output>
+        </div>
+      </div>
     </section>
     <section id="reader-actions" hidden aria-labelledby="reader-heading">
       <h2 id="reader-heading">Web reader</h2>
@@ -85,6 +89,7 @@
           <label>Page URL <input type="url" required /></label
           ><button disabled>Save URL</button>
         </form>
+        <div id="manual-result"></div>
         <label>Attach a file <input id="attachment" type="file" /></label>
         <label
           >Desktop library ID (leave blank for extension storage)

@@ -1,11 +1,14 @@
 // Exercise the packaged document with real receipt and destination text present.
 import assert from "node:assert/strict";
+import { verifyReaderPresentation } from "./popup-reader-appearance.mjs";
 
 export async function verifyPopupAppearance(page) {
   const wordmark = page
     .getByRole("banner")
     .getByRole("heading", { name: "Openpaper" });
   assert.equal(await wordmark.isVisible(), true);
+  await verifyManualStatus(page);
+  await verifyReaderPresentation(page);
   await verifyEmptyAnnouncements(page);
   for (const [colorScheme, paper, accent] of [
     ["light", "rgb(252, 250, 245)", "rgb(165, 61, 34)"],
@@ -127,45 +130,6 @@ async function verifyEmptyAnnouncements(page) {
       ),
       true,
     );
-    await initial.evaluate(() => {
-      for (const button of document.querySelectorAll("button"))
-        button.disabled = false;
-      document.querySelector("#reader-target").textContent =
-        "https://reader.example · account:demo — Pending article ‘A page’";
-      document.querySelector("#reader-send").textContent = "Retry send";
-      document.querySelector("#reader-stop").hidden = false;
-      document.querySelector("#reader-message").textContent =
-        "Save not confirmed. Retry when the reader is ready.";
-    });
-    for (const width of [320, 390, 400]) {
-      await initial.setViewportSize({ width, height: 498 });
-      await initial.evaluate(() => window.scrollTo(0, 0));
-      for (const selector of [
-        "#reader-target",
-        "#reader-send",
-        "#reader-message",
-      ]) {
-        await verifyInViewport(initial, selector);
-      }
-      await initial.locator("output").evaluate((element) => {
-        element.textContent = "Ready to save.";
-      });
-      if (width === 390) {
-        await verifyInViewport(initial, "#reader-send");
-        await verifyInViewport(initial, "#reader-message");
-      }
-      await initial.locator("output").evaluate((element) => {
-        element.textContent = "";
-      });
-      await verifyKeyboard(initial, [
-        "#page",
-        "#reader-send",
-        "#reader-link",
-        "#reader-stop summary",
-        "#save-options summary",
-        "#receipt-details summary",
-      ]);
-    }
   } finally {
     await initial.close();
   }
@@ -203,5 +167,88 @@ async function verifyKeyboard(page, controls) {
       true,
       selector,
     );
+  }
+}
+
+async function verifyManualStatus(page) {
+  const context = await page
+    .context()
+    .browser()
+    .newContext({
+      viewport: { width: 390, height: 498 },
+    });
+  try {
+    const popup = await context.newPage();
+    await popup.addInitScript(() => {
+      window.browser = { scripting: {} };
+    });
+    await popup.goto(page.url());
+    await popup.waitForFunction(
+      () =>
+        !document.querySelector("#reader-link").disabled &&
+        !document.querySelector("#page").disabled,
+    );
+    assert.equal(
+      await popup.evaluate(() => scrollY),
+      0,
+      "Opening must stay at the top",
+    );
+    await verifyKeyboard(popup, [
+      "#page",
+      "#reader-link",
+      "#save-options summary",
+    ]);
+    await popup.keyboard.press("Enter");
+    await popup.keyboard.press("Tab");
+    const address = popup.locator("input[type=url]");
+    assert.equal(
+      await address.evaluate((element) => element === document.activeElement),
+      true,
+    );
+    await popup.keyboard.type("https://user:pass@example.test/");
+    await popup.keyboard.press("Tab");
+    assert.equal(
+      await popup
+        .locator("form button")
+        .evaluate((element) => element === document.activeElement),
+      true,
+    );
+    assert.ok(
+      await popup.evaluate(() => scrollY > 0),
+      "Manual field must exercise the scrolled toolbar",
+    );
+    await popup.keyboard.press("Enter");
+    await popup.waitForFunction(() =>
+      document
+        .querySelector("output")
+        .textContent.includes("without credentials"),
+    );
+    await verifyInViewport(popup, "output");
+    assert.equal(
+      await popup
+        .locator("form button")
+        .evaluate((element) => element === document.activeElement),
+      true,
+      "Manual errors return focus to the submit button",
+    );
+    await address.focus();
+    await address.fill("https://example.test/manual");
+    await popup.keyboard.press("Tab");
+    await popup.keyboard.press("Enter");
+    await popup.waitForFunction(
+      () =>
+        document.querySelector("output").textContent ===
+        "Saved in extension library.",
+    );
+    await verifyInViewport(popup, "output");
+    assert.equal(
+      await popup
+        .locator("form button")
+        .evaluate((element) => element === document.activeElement),
+      true,
+      "Manual success returns focus to the submit button",
+    );
+  } finally {
+    await context.close();
   }
 }
