@@ -303,11 +303,11 @@ it("scopes authenticated choices to the server, account and library and fences p
     view.picker.value = library;
     await view.picker.onchange();
     expect(view.create.disabled).toBe(true);
-    expect(showArticles).toHaveBeenLastCalledWith(
+    expect(vi.mocked(showArticles).mock.calls.at(-1)).toMatchObject([
       view.articles,
       db,
-      expect.objectContaining({ local: library }),
-    );
+      { binding: { local: library } },
+    ]);
     expect(view.status.value).toContain(operation);
   } finally {
     db.close();

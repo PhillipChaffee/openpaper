@@ -48,6 +48,7 @@ node tests/platform/web-offline/reader-service.mjs --capture
 node tests/platform/web-offline/reader-service.mjs --hosted
 node tests/platform/web-offline/reader-service.mjs --multi
 node tests/platform/web-offline/reader-service.mjs --form
+node tests/platform/web-offline/reader-service.mjs --archive
 export OPENPAPER_CHROMIUM="$CHROMIUM_PATH"
 npm --prefix browser/glue run test:extension-capture
 node tests/platform/extension-capture/installed.mjs
@@ -66,6 +67,14 @@ request, the same receipt and exactly one article on a second device. It
 also checks how two tabs recover from competing saves and a discarded retry.
 The extension test checks both packages and runs their shared capture code
 in Chromium on a local test page.
+
+The `--archive` case drops a successful archive response after the Rust
+service commits it. A second browser must see the article in Archive before
+the first retries. Reloading the first browser and downloading the feed
+must leave the retry under user control. The explicit retry must send
+identical bytes and return the original receipt. The second browser moves
+the article back to Inbox. The first must see the change with the article
+open, then read the original text offline.
 
 The `--hosted` case starts the Rust binary with `OPENPAPER_WEB_ROOT`
 pointing to the packaged reader. It checks the root GET and HEAD responses,

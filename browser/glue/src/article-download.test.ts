@@ -204,7 +204,15 @@ it("searches the downloaded checkpoint only after its typed Add", async () => {
     expect(await downloadArticles(db, request)).toBe(true);
     const saved = {
       matches: [item],
-      summaries: [{ id: item, title: "Test article", url: null }],
+      summaries: [
+        {
+          id: item,
+          title: "Test article",
+          url: null,
+          lifecycle: "Inbox",
+          generation: 1,
+        },
+      ],
     };
     expect(await searchResources(db, binding, '"test article"')).toEqual(saved);
     expect(await searchResources(db, binding, "PLAINTEXT")).toEqual(saved);

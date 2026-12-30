@@ -145,8 +145,10 @@ async function discover(
  * @param selection.identity - Session identity available for revalidation.
  * @param selection.binding - Current selected browser replica.
  * @param selection.current - Whether the selected view still owns its controls.
- * @param selection.reader - Promise of the in-place reader refresh callback.
+ * @param selection.reader - Access to this selection’s in-place reader refresh callback.
+ * @param selection.refresh - Reconcile local authoring and outbox status.
  * @param selection.recheck - Session reconciliation after an explicit server rejection.
+ * @returns Article update callbacks only for a verified device.
  */
 function enableDownload(
   db: IDBDatabase,
@@ -155,7 +157,8 @@ function enableDownload(
     identity: SessionIdentity;
     binding: Binding;
     current: () => boolean;
-    reader: ReturnType<typeof showArticles>;
+    reader: () => ReturnType<typeof showArticles>;
+    refresh: () => Promise<void>;
     recheck: () => Promise<void>;
   },
 ) {
@@ -177,6 +180,14 @@ function enableDownload(
       current: active,
       run,
     });
+  return {
+    identity,
+    binding: selection.binding,
+    active,
+    recheck,
+    refresh: selection.refresh,
+    download: run,
+  };
 }
 
 /**
@@ -240,6 +251,15 @@ function scopeChanged(reading: Binding | undefined, binding: Binding) {
 }
 
 /**
+ * Clear the previous account before starting any asynchronous lookup.
+ * @param controls - Retained picker controls and library region.
+ */
+function resetSelection(controls: Controls) {
+  resetActions(controls);
+  controls.articles.replaceChildren();
+}
+
+/**
  * Own the selected replica view across local authoring and remote article reads.
  * @param db - Reader database.
  * @param controls - Account selection, visible contents and local edit controls.
@@ -253,13 +273,9 @@ function selectionRefresher(
 ) {
   const { status, items, articles, create } = controls;
   let generation = 0;
-  let reader: ReturnType<typeof showArticles>;
   const refresh = async (choice: Choice | undefined, reading?: Binding) => {
     const current = reading ? generation : ++generation;
-    if (!reading) {
-      resetActions(controls);
-      articles.replaceChildren();
-    }
+    if (!reading) resetSelection(controls);
     if (!choice) return;
     try {
       const view = await selectedView(db, choice);
@@ -269,18 +285,25 @@ function selectionRefresher(
         await refresh(choice);
         return;
       }
-      if (!reading) reader = showArticles(articles, db, binding);
+      const selected = !active || active.local === choice.local;
+      const update = () => refresh(choice, binding);
+      if (!reading) {
+        const archive =
+          selected && active?.identity
+            ? enableDownload(db, controls, {
+                identity: active.identity,
+                binding,
+                current: () => current === generation,
+                reader: () => reader,
+                recheck: active.recheck,
+                refresh: update,
+              })
+            : undefined;
+        const reader = showArticles(articles, db, { binding, archive });
+      }
       items.textContent = confirmedLibraryItems(view.replica).join("\n");
       status.value = view.status;
-      if (active && active.local !== choice.local) return;
-      if (!reading && active?.identity)
-        enableDownload(db, controls, {
-          identity: active.identity,
-          binding,
-          current: () => current === generation,
-          reader,
-          recheck: active.recheck,
-        });
+      if (!selected) return;
       create.disabled = false;
       create.onclick = () =>
         createFolder(db, {
@@ -288,14 +311,13 @@ function selectionRefresher(
           status,
           replica: view.replica,
           current: () => current === generation,
-          refresh: () => refresh(choice, binding),
+          refresh: update,
         });
     } catch (error) {
       if (current !== generation) return;
       if (reading) {
         ++generation;
-        resetActions(controls);
-        articles.replaceChildren();
+        resetSelection(controls);
       }
       status.value = String(error);
     }

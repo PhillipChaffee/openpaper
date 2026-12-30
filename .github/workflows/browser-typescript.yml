@@ -80,6 +80,7 @@ jobs:
           node tests/platform/web-offline/reader-service.mjs --hosted
           node tests/platform/web-offline/reader-service.mjs --multi
           node tests/platform/web-offline/reader-service.mjs --form
+          node tests/platform/web-offline/reader-service.mjs --archive
       - name: Packaged extension capture proof (Chromium)
         run: |
           npm run build:extension

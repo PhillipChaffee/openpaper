@@ -268,6 +268,44 @@ impl LibraryState {
         remote: Option<MutationIdentity>,
         prior: Option<&CommandReceipt>,
     ) -> Result<CommandReceipt, ContractError> {
+        self.author(command, remote, prior, |state| state.edit(command))
+    }
+
+    /// Reserves this replica's next mutation sequence for a downloaded article.
+    /// Its lifecycle remains in the confirmed feed until the service reports an effect.
+    ///
+    /// The caller must verify the item and its generation in the selected download
+    /// checkpoint, look up the operation's prior receipt, and atomically commit the
+    /// updated image, binding, receipt and frozen generation-bound request against
+    /// those checkpoints. Retrying also requires matching the original generation.
+    ///
+    /// # Errors
+    /// Rejects trash, an unbound or mismatched identity, an out-of-order sequence,
+    /// an inconsistent prior receipt, changed request bytes or revision exhaustion.
+    pub fn reserve_downloaded_lifecycle(
+        &mut self,
+        item: ItemId,
+        lifecycle: Lifecycle,
+        identity: MutationIdentity,
+        prior: Option<&CommandReceipt>,
+    ) -> Result<CommandReceipt, ContractError> {
+        if lifecycle == Lifecycle::Trashed {
+            return Err(ContractError::InvalidState);
+        }
+        let command = LibraryCommand::SetLifecycle {
+            items: vec![item],
+            lifecycle,
+        };
+        self.author(&command, Some(identity), prior, |_| Ok(()))
+    }
+
+    fn author(
+        &mut self,
+        command: &LibraryCommand,
+        remote: Option<MutationIdentity>,
+        prior: Option<&CommandReceipt>,
+        materialize: impl FnOnce(&mut Self) -> Result<(), ContractError>,
+    ) -> Result<CommandReceipt, ContractError> {
         if prior.is_some_and(|receipt| {
             receipt.library != self.library || receipt.revision > self.revision
         }) {
@@ -313,7 +351,7 @@ impl LibraryState {
             .revision
             .checked_add(1)
             .ok_or(ContractError::Exhausted)?;
-        self.edit(command)?;
+        materialize(self)?;
         let receipt = CommandReceipt {
             library: self.library,
             revision,
