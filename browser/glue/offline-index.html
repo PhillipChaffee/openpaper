@@ -278,6 +278,21 @@
               library when enabled.
             </p>
             <output id="favorites-status" aria-live="polite"></output>
+            <label class="sync-reading-positions">
+              <input
+                id="sync-reading-positions"
+                type="checkbox"
+                autocomplete="off"
+                aria-describedby="reading-positions-description"
+                disabled
+              />
+              Sync reading positions
+            </label>
+            <p id="reading-positions-description">
+              Only reading movements after enabling are shared with the selected
+              library.
+            </p>
+            <output id="reading-positions-status" aria-live="polite"></output>
             <button id="download-articles" disabled>Download articles</button>
             <output id="download-status" aria-live="polite"></output>
             <div id="extension-receiver" hidden>

@@ -15,6 +15,10 @@ import { enableDownload } from "./download-action";
 import { stopAutomaticDownloads } from "./automatic-downloads";
 import { csrfFor, type SessionIdentity } from "./session";
 import { mountFavorites, stopFavorites } from "./favorite-controls";
+import {
+  mountReadingPositions,
+  stopReadingPositions,
+} from "./reading-position-controls";
 import { confirmedScope, type Binding } from "./confirmed";
 import { readRow } from "./storage";
 import { retireReceiver } from "./reader-receiver";
@@ -31,6 +35,8 @@ export type Controls = {
   folders?: FolderControls | undefined;
   automatic?: HTMLInputElement | null;
   favorites?:
+    { checkbox: HTMLInputElement; status: HTMLOutputElement } | undefined;
+  positions?:
     { checkbox: HTMLInputElement; status: HTMLOutputElement } | undefined;
   capture?: HTMLDetailsElement | null;
   receiver?: HTMLElement | null;
@@ -185,6 +191,11 @@ function resetActions(controls: Controls) {
   if (controls.automatic) stopAutomaticDownloads(controls.automatic);
   if (controls.favorites)
     stopFavorites(controls.favorites.checkbox, controls.favorites.status);
+  if (controls.positions)
+    stopReadingPositions(
+      controls.positions.checkbox,
+      controls.positions.status,
+    );
   status.value = "";
   items.textContent = "";
   create.disabled = download.disabled = true;
@@ -247,6 +258,15 @@ function mountReader(
           verified: !!active?.identity,
         })
       : undefined;
+  const positions =
+    identity && controls.positions && csrfFor(identity)
+      ? mountReadingPositions(db, controls.positions, {
+          binding,
+          identity,
+          current,
+          verified: !!active?.identity,
+        })
+      : undefined;
   const archive = active?.identity
     ? enableDownload(db, controls, {
         identity: active.identity,
@@ -256,12 +276,14 @@ function mountReader(
         recheck: active.recheck,
         refresh,
         favorites,
+        positions,
       })
     : undefined;
   const reader = showArticles(controls.articles, db, {
     binding,
     archive,
     ...(favorites ? { favorites } : {}),
+    positions,
   });
   if (archive && controls.folders)
     return folderRecovery(db, controls.folders, archive);

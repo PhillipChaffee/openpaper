@@ -21,6 +21,7 @@ type Selection = {
   active: () => boolean;
   recheck: () => Promise<void>;
   favorites?: FavoriteControls | undefined;
+  positions?: { sync: () => void } | undefined;
 };
 
 /**
@@ -117,7 +118,10 @@ export function downloadAction(
       }
       return false;
     } finally {
-      if (downloaded && active()) selection.favorites?.sync();
+      if (downloaded && active()) {
+        selection.favorites?.sync();
+        selection.positions?.sync();
+      }
       await repaint(download, selection);
     }
   };
@@ -135,6 +139,7 @@ export function downloadAction(
  * @param selection.refresh - Reconcile local authoring and outbox status.
  * @param selection.recheck - Session reconciliation after an explicit server rejection.
  * @param selection.favorites - Optional independent Favorites pass after a successful article download.
+ * @param selection.positions - Optional position pass after refreshing confirmed articles.
  * @returns Article update callbacks only for a verified device.
  */
 export function enableDownload(
@@ -152,6 +157,7 @@ export function enableDownload(
     refresh: () => Promise<void>;
     recheck: () => Promise<void>;
     favorites?: FavoriteControls | undefined;
+    positions?: { sync: () => void } | undefined;
   },
 ) {
   const { download } = controls;

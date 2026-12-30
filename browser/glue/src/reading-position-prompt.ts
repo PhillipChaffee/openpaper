@@ -19,6 +19,7 @@ function promptControls(host: HTMLElement) {
   prompt.className = "article-position-prompt";
   prompt.setAttribute("role", "group");
   prompt.setAttribute("aria-label", "Saved reading position");
+  prompt.setAttribute("aria-live", "polite");
   prompt.hidden = true;
   const resume = label("button", "Resume from other device");
   const stay = label("button", "Stay here");
