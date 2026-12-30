@@ -261,6 +261,7 @@ function mountReader(
   const reader = showArticles(controls.articles, db, {
     binding,
     archive,
+    current,
     ...(favorites ? { favorites } : {}),
   });
   if (archive && controls.folders)

@@ -7,6 +7,11 @@ import { bindArticlePrint } from "./article-print";
 import type { articleArchive } from "./article-archive";
 import type { FolioPreferences } from "./folio-preferences";
 import { favoriteButton, folioSource } from "./folio-row";
+import { articleHighlights } from "./article-highlights";
+import type {
+  HighlightRef,
+  articleHighlightStore,
+} from "./article-highlight-store";
 
 type Summary = ArticleSummary;
 export type Article = {
@@ -18,6 +23,16 @@ export type Article = {
   openLifecycle?: HTMLElement;
   archive: ReturnType<typeof articleArchive> | undefined;
   positions?: PositionReader | undefined;
+  highlights?:
+    | {
+        current: () => boolean;
+        open: (
+          ref: HighlightRef,
+          text: string,
+          guard: () => void,
+        ) => ReturnType<typeof articleHighlightStore>;
+      }
+    | undefined;
   restoreFocus: () => void;
   read: () => Promise<
     | {
@@ -203,6 +218,54 @@ function positionConnection(
   };
 }
 
+/** Bind the existing reading tools and the exact, device-local highlights independently.
+ * @param panel - Reader controls and article viewport.
+ * @param article - Selected article and its current replica guard.
+ * @param opening - Metadata pinned before reading and the bound reading tools.
+ * @param opening.summary - Original article identity and generation.
+ * @param opening.result - Verified article body and digest.
+ * @param opening.controls - Existing navigation and body controls.
+ * @returns Binder sharing the original scalar navigation for this opening.
+ */
+function navigationTools(
+  panel: HTMLElement,
+  article: Article,
+  opening: {
+    summary: Summary;
+    result: NonNullable<Awaited<ReturnType<Article["read"]>>>;
+    controls: ReturnType<typeof readingControls>;
+  },
+) {
+  const { summary, result, controls } = opening;
+  const { id: item, generation } = summary;
+  const { digest } = result;
+  const source = article.highlights;
+  const current = () =>
+    !!source?.current() &&
+    article.summary.id === item &&
+    article.summary.generation === generation;
+  const bind: typeof controls.tools.bind = (navigation, words) => {
+    const stopTools = controls.tools.bind(navigation, words);
+    const stopHighlights =
+      source && digest && result.generation === generation && current()
+        ? articleHighlights(controls.body, navigation, {
+            host: panel,
+            current,
+            open: (guard) =>
+              source.open({ item, generation, digest }, navigation.text, guard),
+          })
+        : undefined;
+    return () => {
+      try {
+        stopHighlights?.();
+      } finally {
+        stopTools();
+      }
+    };
+  };
+  return bind;
+}
+
 /**
  * Read the selected body while retaining its original list and focus target.
  * @param panel - Container owned by this selection only.
@@ -234,7 +297,7 @@ export async function openArticle(
   const active = () =>
     status.isConnected && article.preferences === state && !!article.active?.();
   const controls = placeTools(panel, article, active);
-  const { size, share, indicator, estimate, body, style, tools } = controls;
+  const { size, share, indicator, estimate, body, style } = controls;
   heading.focus();
   const result = await article.read().catch(() => undefined);
   if (!status.isConnected) return;
@@ -260,7 +323,7 @@ export async function openArticle(
       if (active()) state?.record(percent);
     },
     style,
-    navigate: tools.bind,
+    navigate: navigationTools(panel, article, { summary, result, controls }),
     ...positionConnection(panel, article, { summary, result }),
   });
   if (document.activeElement === heading)
