@@ -1,0 +1,64 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Saved article navigation regression</title>
+<script type="module">
+import { mountLibrary } from "../../../crates/ui/captured-reader.js";
+
+const article = {revision:"indexed", text:"orchid", notes:[], extraction:"Ready"};
+const entry = {title:"Journal", key:{item:"saved-item"}};
+function require(condition, message) {
+  if (!condition) throw Error(message);
+}
+
+async function delayedOpen(fail) {
+  let resolveOpen, rejectOpen;
+  const pending = new Promise((resolve,reject) => {
+    resolveOpen = resolve;
+    rejectOpen = reject;
+  });
+  mountLibrary([entry], (command, args) => {
+    if (command === "open_captured_article") return pending;
+    require(command === "search_passages", "unexpected command");
+    return args.text === "old" ? {item:entry.key.item, revision:"indexed", ranges:[{range:["0","6"]}]} : null;
+  });
+  const form = document.querySelector("form");
+  const search = async value => {
+    form.querySelector("input").value = value;
+    form.requestSubmit();
+    await Promise.resolve();
+  };
+  await search("old");
+  const oldRow = document.querySelector("li button");
+  oldRow.click();
+  require(oldRow.disabled, "expected pending open");
+  await search("new");
+  require(!oldRow.isConnected, "new query retained old result");
+  if (fail) rejectOpen(Error("old error"));
+  else resolveOpen(article);
+  await Promise.resolve();
+  require(form.isConnected, "obsolete open replaced current query");
+  require(document.querySelector("[role=status]").textContent === "No matching articles.", "obsolete error replaced current status");
+}
+
+async function changedRevision() {
+  mountLibrary([entry], command => command === "open_captured_article" ? {...article,revision:"replacement"} :
+    {item:entry.key.item,revision:"indexed",ranges:[{range:["0","6"]}]});
+  document.querySelector("input").value = "orchid";
+  document.querySelector("form").requestSubmit();
+  await Promise.resolve();
+  document.querySelector("li button").click();
+  await Promise.resolve();
+  require(!document.querySelector("#captured-text"), "changed revision was opened");
+  require(document.querySelector("[role=status]").textContent.includes("article changed"), "missing stale revision feedback");
+}
+
+try {
+  await delayedOpen(false);
+  await delayedOpen(true);
+  await changedRevision();
+  document.body.textContent = "PASS navigation regression";
+} catch (error) {
+  document.body.textContent = "FAIL " + error.message;
+}
+await fetch("/verdict?" + encodeURIComponent(document.body.textContent));
+</script>

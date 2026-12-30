@@ -16,28 +16,63 @@ export function mountLibrary(entries, invoke) {
   status.setAttribute("role", "status");
   main.append(heading, list, status);
   document.body.replaceChildren(main);
-  for (const entry of entries) {
+  let search = 0;
+  let navigation = 0;
+  function add(entry, hit) {
     const row = document.createElement("li");
     const button = make("button", entry.title);
     row.append(button);
     list.append(row);
     button.onclick = async () => {
+      const query = search;
+      const request = ++navigation;
+      const current = () => query === search && request === navigation && row.isConnected;
       button.disabled = true;
       try {
         const article = await invoke("open_captured_article", {
           key: entry.key,
         });
-        if (main.isConnected) showArticle(entry, article, invoke);
+        if (!current()) return;
+        if (hit && (hit.item !== entry.key.item || hit.revision !== article.revision)) {
+          throw Error("This article changed. Search again to open the current passage.");
+        }
+        showArticle(entry, article, invoke, hit?.ranges[0]?.range);
       } catch (error) {
-        status.textContent = String(error);
+        if (current()) status.textContent = String(error);
       } finally {
         button.disabled = false;
       }
     };
   }
+  entries.forEach(entry => add(entry));
+  const form = document.createElement("form");
+  const input = document.createElement("input");
+  input.type = "search";
+  input.setAttribute("aria-label", "Search saved article text");
+  const submit = make("button", "Search saved article text");
+  form.append(input, submit);
+  list.before(form);
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const generation = ++search;
+    const query = input.value.trim();
+    list.replaceChildren();
+    status.textContent = "";
+    if (!query) { entries.forEach(entry => add(entry)); return; }
+    try {
+      for (const entry of entries) {
+        const hit = await invoke("search_passages", {key:entry.key, text:query});
+        if (generation !== search || !main.isConnected) return;
+        if (hit) add(entry, hit);
+      }
+      if (!list.children.length) status.textContent = "No matching articles.";
+    } catch (error) {
+      if (generation === search) status.textContent = String(error);
+    }
+  };
 }
 
-function showArticle(entry, article, invoke) {
+function showArticle(entry, article, invoke, passage) {
   const main = document.createElement("main");
   const back = document.createElement("button");
   back.textContent = "Saved articles";
@@ -173,4 +208,23 @@ function showArticle(entry, article, invoke) {
   document.body.replaceChildren(main);
   const closePosition = bindReadingPosition(text, size, entry.key, article.revision, scalars, status);
   text.focus({ preventScroll: true });
+  if (passage) {
+    const range = document.createRange();
+    const endpoint = offset => {
+      const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        const chars = Array.from(walker.currentNode.data);
+        if (offset <= chars.length) return [walker.currentNode, chars.slice(0, offset).join("").length];
+        offset -= chars.length;
+      }
+      throw Error("Search passage is outside the saved revision.");
+    };
+    range.setStart(...endpoint(Number(passage[0])));
+    range.setEnd(...endpoint(Number(passage[1])));
+    const selection = getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    text.scrollTop += range.getBoundingClientRect().top - text.getBoundingClientRect().top;
+    remember();
+  }
 }
