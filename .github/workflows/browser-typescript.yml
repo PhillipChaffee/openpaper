@@ -45,6 +45,8 @@ jobs:
       # The 95% coverage gate: vitest fails the run under the thresholds
       # configured in vitest.config.ts (all four axes).
       - run: npm test
+      - name: Verify server capture receipts with the tested browser Wasm
+        run: node ../../tests/contracts/capture-receipt.mjs --use-built-wasm
       # knip reports unused dependencies, unused exports, and dead files;
       # its entry/project config is knip.jsonc.
       - name: Dependency hygiene (knip v6.35.1)
@@ -64,6 +66,12 @@ jobs:
           printf 'CHROMIUM_PATH=%s\nOPENPAPER_CHROMIUM=%s\n' "$browser" "$browser" >> "$GITHUB_ENV"
       - name: Packaged offline reader proof (Chromium)
         run: npm run test:web-offline
+      - name: Verify real server downloads and repeated saves across sessions
+        working-directory: .
+        run: |
+          cargo build --locked -p openpaper-server
+          node tests/platform/web-offline/reader-service.mjs
+          node tests/platform/web-offline/reader-service.mjs --capture
       - name: Packaged extension capture proof (Chromium)
         run: |
           npm run build:extension

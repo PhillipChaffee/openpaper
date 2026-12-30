@@ -27,10 +27,19 @@ if [[ ! -d "$dir" && -z "${FULL_LINT_DIR:-}" ]]; then
 	mkdir -p "${dir%/*}"
 	tmp="$(mktemp -d "$dir.fetch.XXXXXX")"
 	trap 'rm -rf "$tmp"' EXIT
-	git -C "$tmp" init -q
-	git -C "$tmp" fetch -q --depth 1 https://github.com/PhillipChaffee/full-lint "$sha"
-	git -C "$tmp" -c advice.detachedHead=false checkout -q FETCH_HEAD
-	mv -T "$tmp" "$dir" 2>/dev/null || rm -rf "$tmp"
+	checkout="$tmp/$sha"
+	mkdir "$checkout"
+	git -C "$checkout" init -q
+	git -C "$checkout" fetch -q --depth 1 https://github.com/PhillipChaffee/full-lint "$sha"
+	git -C "$checkout" -c advice.detachedHead=false checkout -q FETCH_HEAD
+	# Move the SHA-named checkout into its parent, so mv cannot nest it
+	# inside a concurrent winner. A published checkout is nonempty.
+	if ! publish_error="$(mv -f "$checkout" "${dir%/*}" 2>&1)" && [[ ! -d "$dir/.git" ]]; then
+		echo "gates: cannot publish cache: $publish_error" >&2
+		exit 1
+	fi
+	rm -rf "$tmp"
+	trap - EXIT
 fi
 if [[ ! -x "$dir/bin/full-lint" ]]; then
 	echo "gates: $dir has no bin/full-lint; pin a full-lint commit that ships it" >&2

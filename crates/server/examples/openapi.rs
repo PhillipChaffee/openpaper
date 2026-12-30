@@ -122,6 +122,10 @@ fn document() -> io::Result<Value> {
             "MutationOutcomeV1",
             schemars::schema_for!(MutationOutcomeV1),
         ),
+        (
+            "CaptureReceiptV1",
+            schemars::schema_for!(openpaper_core::wire::CaptureReceiptV1),
+        ),
         ("ChangeBatchV1", schemars::schema_for!(ChangeBatchV1)),
         (
             "ResourcePageV2",
@@ -133,6 +137,7 @@ fn document() -> io::Result<Value> {
     for name in [
         "ResourcePageV2",
         "CapabilitiesV1",
+        "CaptureReceiptV1",
         "MutationEnvelopeV1",
         "MutationOutcomeV1",
         "ChangeBatchV1",
@@ -273,12 +278,80 @@ fn paths() -> Value {
     }
     resources(&mut paths);
     protocol_paths(&mut paths);
+    paths["/v1/captures"]["post"] = capture_operation();
     for (path, methods) in paths.as_object_mut().into_iter().flatten() {
         if path.contains("{id}") {
             methods["parameters"] = json!([{"name":"id","in":"path","required":true,"schema":{"type":"string","maxLength":128}}]);
         }
     }
     paths
+}
+
+fn capture_operation() -> Value {
+    let mut op = operation(
+        "Save a plaintext capture or replay its original receipt",
+        "post",
+        "write",
+    );
+    op["description"] = json!(
+        "Maximum envelope size is 4194304 bytes. Use the same capture ID, exact Begin bytes and source bytes to retry."
+    );
+    if let Some(parameters) = op["parameters"].as_array_mut() {
+        parameters.push(json!({"$ref":"#/components/parameters/replica"}));
+    }
+    let mut input = body("epoch frame data");
+    let schema = &mut input["content"]["application/json"]["schema"];
+    schema["additionalProperties"] = json!(false);
+    schema["properties"]["epoch"]["description"] = json!("Current server epoch from capabilities.");
+    schema["properties"]["frame"]["description"] = json!(
+        "Exact UTF-8 V1 Capture Begin frame, at most 1048576 bytes. One required text/plain source of kind PlainText or BrowserSnapshot, no selections or attachments."
+    );
+    schema["properties"]["data"] = json!({"type":"string", "contentEncoding":"base64", "maxLength":349_528, "description":"Standard padded base64 of up to 262144 UTF-8 bytes. The resulting item must also fit the metadata limit."});
+    op["requestBody"] = input;
+    let receipt = json!({
+        "type":"object","additionalProperties":false,"required":["version","payload"],
+        "properties":{"version":{"const":"v1"},"payload":{"type":"object","additionalProperties":false,"required":["Receipt"],"properties":{"Receipt":{"$ref":"#/components/schemas/CaptureReceiptV1"}}}}
+    });
+    let responses = &mut op["responses"];
+    responses["200"]["content"] = json!({"application/json":{"schema":receipt}});
+    responses["409"] = json!({"description":"Epoch or prior capture identity conflict."});
+    responses["413"] = json!({"$ref":"#/components/responses/Quota"});
+    responses["415"] = json!({"description":"Unsupported media type or capture shape."});
+    responses["422"] = json!({"description":"Source length, digest or UTF-8 mismatch."});
+    responses["426"] = capture_upgrade();
+    op
+}
+
+fn capture_upgrade() -> Value {
+    let mut variants = vec![json!({"$ref":"#/components/schemas/UnsupportedVersion"})];
+    let mut examples = json!({
+        "unsupported_version":{"value":{"status":426,"error":"unsupported_version","protocol":[1,1],"schema":[1,1]}}
+    });
+    for (error, recover) in [
+        ("device_lease_expired", "/v2/reseed/page"),
+        ("incarnation_mismatch", "/v2/changes"),
+    ] {
+        let body = [
+            ("status", json!(426)),
+            ("error", json!(error)),
+            ("recover", json!(recover)),
+            ("restart_cursor", Value::Null),
+            ("previous_cursor", Value::Null),
+            ("pending", json!("preserve_original_bytes")),
+        ];
+        let required: Vec<_> = body.iter().map(|(name, _)| name).collect();
+        let properties: Value = body
+            .iter()
+            .map(|(name, value)| (*name, json!({"const":value})))
+            .collect();
+        variants.push(json!({"type":"object","required":required,"properties":properties}));
+        let body: Value = body.into_iter().collect();
+        examples[error] = json!({"value":body});
+    }
+    json!({
+        "description":"For unsupported_version, negotiate the inclusive protocol and schema ranges. For replica recovery, preserve the original pending bytes and restart at the returned recover path with a null cursor.",
+        "content":{"application/json":{"schema":{"oneOf":variants},"examples":examples}}
+    })
 }
 
 fn protocol_paths(paths: &mut Value) {

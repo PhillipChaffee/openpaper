@@ -3,8 +3,7 @@
 Use the Rust toolchain in the root manifest and Node 22 or newer on Linux
 x86_64 with Clang available for the Wasm profiling runtime. The browser glue
 gates build the decoder with stable Rust and generate its JavaScript bindings
-with `wasm-bindgen`. On macOS, [verify a local Full Lint checkout](#verify-the-full-lint-revision)
-before the first gate. Install the browser prerequisites from the repository
+with `wasm-bindgen`. Install the browser prerequisites from the repository
 root.
 
 ```sh
@@ -35,19 +34,20 @@ driver matching the installed browser.
 ## Verify the Full Lint revision
 
 Both reusable Rust workflows and the local gate launcher use the full-lint merge
-commit `ed75925c3387abc6c40507b1891683d244655c3f`.
+commit `5cb959929f23fb3eaab486c5a80c5ddce35349f5`.
 
-On macOS, the launcher's first download requires GNU `mv -T`. To use the
-system tools, set `FULL_LINT_DIR` to a local checkout before running the
-first gate. The override uses that checkout directly. Verify its revision,
-tree and clean working state.
+Run `./gates version` to fetch the pinned checkout into the local cache and
+print the revision. Run `./gates sync --check` to verify the managed files.
+
+To use a local checkout instead, set `FULL_LINT_DIR`. The launcher uses that
+checkout directly. Verify its revision, tree and clean working state.
 
 ```sh
 export FULL_LINT_DIR=/path/to/full-lint
 test "$(git -C "$FULL_LINT_DIR" rev-parse HEAD)" = \
-  ed75925c3387abc6c40507b1891683d244655c3f
+  5cb959929f23fb3eaab486c5a80c5ddce35349f5
 test "$(git -C "$FULL_LINT_DIR" rev-parse 'HEAD^{tree}')" = \
-  738af3c6f91fb646e4aed84e4ce8f4ad346b1067
+  c8de206338a7ee75c254b939f1d4037485a53fa7
 test -z "$(git -C "$FULL_LINT_DIR" status --porcelain)"
 ```
 

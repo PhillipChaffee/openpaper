@@ -1,0 +1,317 @@
+// From the repository root with the pinned browser dependencies and wasm-bindgen CLI:
+// cargo build --locked -p openpaper-server
+// npm --prefix browser/glue run build:offline
+// CHROMIUM_PATH=/path/to/chromium node tests/platform/web-offline/reader-service.mjs
+// Add --capture to publish twice from a separate device and check replay.
+import { deliverSnapshot } from "./capture-delivery.mjs";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { createServer, request } from "node:http";
+import { tmpdir } from "node:os";
+import { extname, join, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  chromium,
+  expect,
+} from "../../../browser/glue/node_modules/playwright/test.mjs";
+
+const root = fileURLToPath(new URL("../../../", import.meta.url));
+const bundle = join(root, "target/offline-reader");
+const loopback = "127.0.0.1";
+const directory = await mkdtemp(join(tmpdir(), "openpaper-reader-service-"));
+const types = {
+  ".html": "text/html",
+  ".css": "text/css",
+  ".js": "text/javascript",
+  ".wasm": "application/wasm",
+  ".txt": "text/plain",
+};
+
+async function listen(server) {
+  server.listen(0, loopback);
+  await once(server, "listening");
+  return server.address().port;
+}
+
+async function close(server) {
+  server.closeAllConnections();
+  await new Promise((done) => server.close(done));
+}
+
+function servePackage(apiPort) {
+  return createServer(async (req, res) => {
+    if (/^\/v[12]\//u.test(req.url)) {
+      // Preserve the real service's cookies, CSRF headers, status, and body.
+      const upstream = request(
+        {
+          hostname: loopback,
+          port: apiPort,
+          path: req.url,
+          method: req.method,
+          headers: req.headers,
+        },
+        (reply) => {
+          res.writeHead(reply.statusCode, reply.headers);
+          reply.pipe(res);
+        },
+      );
+      upstream.on("error", () => {
+        if (res.headersSent) res.destroy();
+        else res.writeHead(503).end();
+      });
+      req.pipe(upstream);
+      return;
+    }
+    const file = resolve(
+      bundle,
+      "." + (req.url === "/" ? "/index.html" : req.url),
+    );
+    if (!file.startsWith(bundle + sep)) {
+      res.writeHead(404).end();
+      return;
+    }
+    try {
+      const contents = await readFile(file);
+      res
+        .writeHead(200, {
+          "Content-Type": types[extname(file)] ?? "application/octet-stream",
+          "Cache-Control": "no-store",
+        })
+        .end(contents);
+    } catch {
+      res.writeHead(404).end();
+    }
+  });
+}
+
+// The binary accepts an explicit port. Reserve an ephemeral port before handing
+// it to the isolated child, and fail if the child cannot bind that address.
+const reservation = createServer();
+let service, proxy, context;
+try {
+  const apiPort = await listen(reservation);
+  await close(reservation);
+  service = spawn(join(root, "target/debug/openpaper-server"), [], {
+    env: {
+      OPENPAPER_DATABASE: join(directory, "service.sqlite"),
+      OPENPAPER_MODE: "single",
+      OPENPAPER_PORT: String(apiPort),
+    },
+    stdio: ["ignore", "ignore", "inherit"],
+  });
+  await once(service, "spawn");
+  await expect
+    .poll(
+      async () => {
+        assert.equal(
+          service.exitCode,
+          null,
+          "Openpaper server exited during startup",
+        );
+        try {
+          const response = await fetch(
+            `http://${loopback}:${apiPort}/v1/session`,
+            {
+              signal: AbortSignal.timeout(500),
+            },
+          );
+          return response.status;
+        } catch {
+          return 0;
+        }
+      },
+      { timeout: 10_000 },
+    )
+    .toBe(401);
+
+  proxy = servePackage(apiPort);
+  const origin = `http://${loopback}:${await listen(proxy)}`;
+  context = await chromium.launchPersistentContext(join(directory, "profile"), {
+    executablePath:
+      process.env.CHROMIUM_PATH ??
+      (process.platform === "darwin"
+        ? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+        : "chromium"),
+  });
+  const initial = await context.newPage();
+  await initial.goto(origin, { timeout: 15_000 });
+  await expect
+    .poll(
+      () =>
+        initial.evaluate(
+          async () =>
+            (await navigator.serviceWorker.getRegistration())?.active?.state,
+        ),
+      { timeout: 10_000 },
+    )
+    .toBe("activated");
+  // The worker intentionally does not claim its installation client.
+  const page = await context.newPage();
+  page.setDefaultTimeout(10_000);
+  page.setDefaultNavigationTimeout(15_000);
+  await page.goto(origin);
+  await initial.close();
+  await expect
+    .poll(() =>
+      page.evaluate(() => navigator.serviceWorker.controller !== null),
+    )
+    .toBe(true);
+  await expect(page.locator("#session-status")).toHaveText("Signed out.");
+
+  const credentials = {
+    username: "reader-service-test",
+    password: randomUUID(),
+  };
+  const registration = await page.request.post(origin + "/v1/register", {
+    data: credentials,
+  });
+  assert.equal(registration.status(), 200, "Register synthetic account");
+  const { owner, library } = await registration.json();
+  await page.getByLabel("Username").fill(credentials.username);
+  await page.getByLabel("Password").fill(credentials.password);
+  const [login] = await Promise.all([
+    page.waitForResponse((response) => response.url() === origin + "/v1/login"),
+    page.getByRole("button", { name: "Sign in", exact: true }).click(),
+  ]);
+  assert.equal(login.status(), 200, "Sign in through packaged reader");
+  const { csrf, device } = await login.json();
+  await expect(page.locator("#session-status")).toHaveText(
+    "Signed in as " + owner,
+  );
+  const download = page.getByRole("button", { name: "Download articles" });
+  const articles = page.locator("#offline-articles");
+  await expect(download).toBeEnabled();
+  await expect(articles).toContainText("0 confirmed articles.");
+
+  const source = {
+    title: "Loopback article handbook",
+    url: "https://example.invalid/reader-service",
+    text: "Synthetic article 雪 😀\n\nLiteral <b>markup</b> & accents cafe\u0301.\n",
+  };
+  const capture = process.argv.includes("--capture");
+  const id = capture
+    ? await deliverSnapshot(
+        context.browser(),
+        origin,
+        credentials,
+        { device, owner, library },
+        source,
+      )
+    : "item:" + randomUUID();
+  const article = { ...source, id };
+  const itemPath = origin + "/v1/items/" + id;
+  if (!capture) {
+    const created = await page.request.put(itemPath, {
+      data: article,
+      headers: { "X-CSRF-Token": csrf },
+    });
+    assert.equal(created.status(), 200, "Publish a fresh plaintext item");
+  }
+  const stored = await page.request.get(itemPath);
+  assert.equal(stored.status(), 200);
+  assert.deepEqual(await stored.json(), article);
+  await expect(articles).toContainText("0 confirmed articles.");
+
+  const feeds = [];
+  page.on("response", (response) => {
+    if (response.url() === origin + "/v2/changes") feeds.push(response);
+  });
+  await download.click();
+  await expect(page.locator("#download-status")).toHaveText(
+    "Available articles downloaded.",
+  );
+  await expect(articles).toContainText("1 confirmed article.");
+  assert.ok(feeds.length > 0, "The reader requested the live resource feed");
+  const pages = await Promise.all(
+    feeds.map(async (response) => {
+      assert.equal(response.status(), 200);
+      const frame = await response.json();
+      assert.equal(frame.destination.account, owner);
+      assert.equal(frame.destination.library, library);
+      return frame;
+    }),
+  );
+  const events = pages.flatMap((frame) => frame.events);
+  assert.equal(events.filter((event) => event.kind === "items").length, 1);
+  assert.equal(events.filter((event) => event.action === "typed").length, 1);
+  const published = events.find(
+    (event) =>
+      event.action === "put" &&
+      event.kind === "items" &&
+      event.id === article.id,
+  );
+  assert.deepEqual(published?.body, article);
+  assert.ok(
+    events.some(
+      (event) =>
+        event.action === "typed" &&
+        event.record.effect.command === "Add" &&
+        event.record.effect.item === article.id,
+    ),
+  );
+
+  async function openArticle() {
+    await articles
+      .getByRole("button", { name: /Loopback article handbook/u })
+      .click();
+    const heading = articles.getByRole("heading", {
+      name: article.title,
+      exact: true,
+    });
+    const body = articles.locator(".article-text");
+    await expect(heading).toBeVisible();
+    await expect(
+      articles.getByText(article.url, { exact: true }),
+    ).toBeVisible();
+    await expect(body).toBeVisible();
+    assert.equal(await heading.textContent(), article.title);
+    assert.equal(await body.textContent(), article.text);
+    await expect(body.locator("b")).toHaveCount(0);
+  }
+  await openArticle();
+  const onlineFeedCount = feeds.length;
+  await context.setOffline(true);
+  const reloaded = await page.reload();
+  assert.ok(
+    reloaded.fromServiceWorker(),
+    "Offline navigation came from the packaged worker",
+  );
+  await expect(page.locator("#session-status")).toHaveText(
+    "Offline saved account " + owner,
+  );
+  await expect(articles).toContainText("1 confirmed article.");
+  await openArticle();
+  await expect(download).toBeDisabled();
+  assert.equal(feeds.length, onlineFeedCount);
+  await context.setOffline(false);
+  await page.reload();
+  await expect(page.locator("#session-status")).toHaveText(
+    "Signed in as " + owner,
+  );
+  await expect(download).toBeEnabled();
+  if (capture)
+    console.log("Two device sessions, two sends, one saved article.");
+  console.log(
+    `Real service: signed in, downloaded ${pages.length} resource pages and reopened the exact plaintext after an offline reload.`,
+  );
+} finally {
+  try {
+    await context?.close();
+  } finally {
+    if (proxy?.listening) await close(proxy);
+    if (reservation.listening) await close(reservation);
+    if (
+      service?.pid &&
+      service.exitCode === null &&
+      service.signalCode === null
+    ) {
+      const exited = once(service, "exit");
+      service.kill();
+      await exited;
+    }
+    await rm(directory, { recursive: true, force: true });
+  }
+}
