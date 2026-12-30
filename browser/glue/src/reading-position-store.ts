@@ -5,21 +5,26 @@ import type {
   PositionRef,
 } from "./reading-position-transport";
 import {
+  acceptsMovement,
+  acknowledgement,
   checkedAssignment,
   checkedEntry,
+  checkedJournalEdit,
   checkedOffset,
   checkedReceipt,
   checkedRef,
   disabled,
-  indexKey,
   isToken,
   packEnrollment,
+  position,
   reopen,
   rowKey,
+  selectPending,
   transition,
   type Action,
   type Enrollment,
-  type Projection,
+  type JournalRequest,
+  type Movement,
   type Row,
 } from "./reading-position-store-records";
 import { commitRows, readCheckpoint } from "./storage";
@@ -46,8 +51,9 @@ type Edit = {
   ref: PositionRef;
   action: Action;
   guard: Guard;
-  receipt?: string;
+  receipt?: string | null;
 };
+type JournalEdit = Edit & { journal: Movement & { recovering: boolean } };
 class Contention extends Error {}
 
 /** Retry only a lost generation comparison, including its enrollment checks.
@@ -187,33 +193,36 @@ async function disable(scope: Scope, token: string, guard: Guard) {
   });
 }
 
-/** Return only the values needed to present an explicit position transition.
- * @param projection - Result from the validated reducer.
- * @returns Authoritative coordinate, projected coordinate and conflict flag.
- */
-function position(projection: Projection) {
-  const { revision, offset, value, conflict } = projection;
-  return { revision, offset, value, conflict };
-}
-
 /** Apply an explicit action and its receipt only under the initiating enrollment.
  * @param scope - Pinned storage namespace.
  * @param edit - Exact document, transition and live ownership fence.
- * @returns Projection committed for this document.
+ * @returns Committed projection or whether a journal movement was newly accepted.
  */
-async function apply(scope: Scope, edit: Edit) {
+async function apply(scope: Scope, edit: JournalEdit): Promise<boolean>;
+async function apply(
+  scope: Scope,
+  edit: Edit,
+): Promise<ReturnType<typeof position>>;
+async function apply(scope: Scope, edit: Edit | JournalEdit) {
   return retry(async () => {
     const { token, ref, action, guard, receipt } = edit;
+    const journal = "journal" in edit ? edit.journal : undefined;
     const { generation, enrollment, rows } = await readSnapshot(
       scope,
       (current) => {
+        if (journal && current.token !== token) return [];
         requireToken(current, token);
         return [ref];
       },
       guard,
     );
     const row = rows[0];
-    if (receipt !== undefined && row?.receipt === receipt) {
+    if (
+      journal &&
+      (enrollment.token !== token || !acceptsMovement(row, journal))
+    )
+      return false;
+    if (!journal && receipt !== undefined && row?.receipt === receipt) {
       transition(ref, "null", action);
       return position(row.projection);
     }
@@ -225,36 +234,15 @@ async function apply(scope: Scope, edit: Edit) {
       token,
       state: projection.state,
       receipt: receipt ?? row?.receipt ?? null,
+      ...acknowledgement(row, projection, action),
     };
     await publish(scope, generation, {
       enrollment,
       rows: [[key, saved]],
       guard,
     });
-    return position(projection);
+    return journal ? true : position(projection);
   });
-}
-
-/** Read a bounded queue in first enqueue order with an optional exact preference.
- * @param enrollment - Checked durable queue.
- * @param limit - Validated positive batch size.
- * @param preferred - Optional independently selected current document.
- * @returns References for the rows to verify against the same generation.
- */
-function selectPending(
-  enrollment: Enrollment,
-  limit: number,
-  preferred?: PositionRef,
-) {
-  const indexed = preferred && enrollment.pending.get(rowKey(preferred));
-  const refs: PositionRef[] = [];
-  if (preferred && indexed && indexKey(indexed) === indexKey(preferred))
-    refs.push(indexed);
-  for (const ref of enrollment.pending.values()) {
-    if (refs.length === limit) break;
-    if (ref !== refs[0]) refs.push(ref);
-  }
-  return refs;
 }
 
 /** Bind read-only operations to the selected replica.
@@ -327,6 +315,8 @@ function writeMethods(scope: Scope) {
         guard,
         ...(receipt === undefined ? {} : { receipt: checkedReceipt(receipt) }),
       }),
+    journalMove: async (request: JournalRequest) =>
+      apply(scope, checkedJournalEdit(request)),
     observe: async (
       ...[token, ref, entry, guard]: [string, PositionRef, PositionEntry, Guard]
     ) =>

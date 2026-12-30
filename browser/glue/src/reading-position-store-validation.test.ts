@@ -89,6 +89,8 @@ it("rejects malformed current row envelopes and reducer state", async () => {
     { ...row, token: 4 },
     { ...row, state: 1 },
     { ...row, receipt: "invalid" },
+    { ...row, acknowledged: 0 },
+    { ...row, acknowledged: 1 },
     { ...row, extra: true },
     { ...row, state: "null" },
     { ...row, state: " " + row.state },
