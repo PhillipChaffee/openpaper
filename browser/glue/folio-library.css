@@ -51,6 +51,9 @@
     border-radius: 7px;
     color: var(--reader-text);
   }
+  #offline-articles .folio-nav [data-shelf][hidden] {
+    display: none;
+  }
   #offline-articles .folio-nav [data-shelf]::before {
     transform: scale(0.86);
   }
@@ -342,7 +345,6 @@
 
 @media screen and (min-width: 761px) {
   #offline-articles .folio-nav [data-shelf="folders"] {
-    order: 2;
     margin-top: 1.5rem;
   }
   #offline-articles .folio-nav [data-shelf="trash"] {
@@ -386,7 +388,6 @@
   #offline-articles .folio-nav [data-shelf]::before {
     transform: none;
   }
-  #offline-articles .folio-list .folio-nav [data-shelf="trash"],
   #offline-articles .folio-list .folio-nav .folio-long {
     display: none;
   }
