@@ -18,6 +18,7 @@ import {
   checkInstallability,
   checkInventory,
   checkOfflineIcons,
+  checkOfflineFonts,
 } from "./installability.mjs";
 import {
   subscribeAndDisconnect,
@@ -71,6 +72,7 @@ const types = {
   ".css": "text/css",
   ".js": "text/javascript",
   ".wasm": "application/wasm",
+  ".woff2": "font/woff2",
   ".txt": "text/plain",
   ".png": "image/png",
   ".webmanifest": "application/manifest+json",
@@ -435,7 +437,10 @@ try {
   await openArticle();
   await expect(download).toBeDisabled();
   await expect(refresh).toBeDisabled();
-  if (automatic || hosted) await checkOfflineIcons(page, origin);
+  if (automatic || hosted) {
+    await checkOfflineIcons(page, origin);
+    await checkOfflineFonts(page);
+  }
   await expect(page.locator("#article-capture")).toBeHidden();
   assert.equal(feeds.length, onlineFeedCount);
   await context.setOffline(false);

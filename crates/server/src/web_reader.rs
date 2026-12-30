@@ -145,6 +145,7 @@ fn content_type(name: &str) -> Option<&'static str> {
         "css" => "text/css; charset=utf-8",
         "js" => "text/javascript; charset=utf-8",
         "wasm" => "application/wasm",
+        "woff2" if matches!(name, "dm-sans.woff2" | "newsreader.woff2") => "font/woff2",
         "txt" if name == "reader-dependencies.txt" => "text/plain; charset=utf-8",
         "webmanifest" => "application/manifest+json",
         "png" => "image/png",
