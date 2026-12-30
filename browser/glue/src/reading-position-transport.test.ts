@@ -130,6 +130,10 @@ it("rejects malformed or wrong-route selections before posting data", async () =
     { ...ref, length: 0 },
     { ...ref, digest: ref.digest.toUpperCase().replace("6", "F") },
     { ...ref, unexpected: true },
+    { ...ref, unexpected: undefined },
+    { ...ref, [Symbol("unexpected")]: undefined },
+    { ...assignment, expected_revision: undefined, offset: undefined },
+    Object.defineProperty({ ...ref }, "unexpected", { value: undefined }),
     assignment,
   ]) {
     await expect(transport?.get(invalidRef)).rejects.toBeDefined();
@@ -140,10 +144,18 @@ it("rejects malformed or wrong-route selections before posting data", async () =
     { ...assignment, offset: ref.length },
     { ...assignment, offset: 1.5 },
     { ...assignment, unexpected: privateText },
+    { ...assignment, unexpected: undefined },
   ]) {
     await expect(transport?.set(invalidAssignment)).rejects.toBeDefined();
   }
   await expect(transport?.set(ref as typeof assignment)).rejects.toBeDefined();
+  await expect(
+    transport?.set({
+      ...assignment,
+      expected_revision: undefined,
+      offset: undefined,
+    } as unknown as typeof assignment),
+  ).rejects.toBeDefined();
   expect(service.posts()).toEqual([]);
 });
 

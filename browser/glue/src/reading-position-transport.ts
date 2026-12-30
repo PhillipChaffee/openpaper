@@ -29,8 +29,8 @@ export type PositionEntry = {
   offset: number | null;
 };
 
-const referenceMembers = 4;
-const assignmentMembers = 6;
+const referenceMembers = ["item", "generation", "digest", "length"];
+const assignmentMembers = [...referenceMembers, "expected_revision", "offset"];
 
 /** Freeze the exact selection before the first asynchronous fence.
  * @param position - Caller-selected plaintext coordinate or article reference.
@@ -39,9 +39,15 @@ const assignmentMembers = 6;
  */
 function selectionFor(position: PositionRef, assigned: boolean) {
   try {
-    const selection = JSON.stringify(position);
-    const count = Object.keys(JSON.parse(selection) as object).length;
-    if (count !== (assigned ? assignmentMembers : referenceMembers))
+    const expected = assigned ? assignmentMembers : referenceMembers;
+    const keys = Reflect.ownKeys(position);
+    if (
+      keys.length !== expected.length ||
+      !expected.every((key) => keys.includes(key))
+    )
+      throw Error();
+    const selection = JSON.stringify({ ...position });
+    if (Object.keys(JSON.parse(selection) as object).length !== expected.length)
       throw Error();
     return selection;
   } catch {
