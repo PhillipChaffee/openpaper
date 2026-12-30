@@ -5,20 +5,19 @@ import { readdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { checkAfterShellUpdate, checkArticleDownload, saveBeforeShellUpdate } from "./article-download.mjs";
-import { checkAppearance, checkContrast } from "./appearance.mjs";
+import { checkAppearance, checkContrast, checkLibraryShell } from "./appearance.mjs";
 import { checkSearchResponsiveness } from "./search-responsiveness.mjs";
 import { upgradeState, waitForRetiredShell, waitForWaitingShell, watchUpgrade, workerProbeSource } from "./worker-upgrade.mjs";
 
-// Only the reader's local, decorative mark belongs in the production shell.
+// Only the reader's decorative bookmark belongs in the production shell.
 async function checkReaderMark(page, expect) {
-  const mark = page.locator(".masthead img");
-  await expect(page.locator("img")).toHaveCount(1);
-  await expect(mark).toHaveAttribute("src", "./openpaper-192.png");
-  await expect(mark).toHaveAttribute("alt", "");
-  assert.equal(await mark.evaluate(async (image) => {
-    await image.decode();
-    return image.naturalWidth;
-  }), 192);
+  const mark = page.locator(".masthead svg");
+  await expect(page.locator("img")).toHaveCount(0);
+  await expect(mark).toHaveAttribute("aria-hidden", "true");
+  await expect(page.locator(".masthead p")).toHaveText("Openpaper");
+  await expect(mark).toBeVisible();
+  const markSize = await mark.boundingBox();
+  assert.ok(markSize.width >= 12 && markSize.height >= 16);
 }
 
 export async function run(engine, expect) {
@@ -150,16 +149,16 @@ export async function run(engine, expect) {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     const appearance = page.getByLabel("Appearance");
     await expect(appearance).toBeEnabled();
-    await appearance.focus();
-    await expect(appearance).toBeFocused();
-    await expect.poll(() => appearance.evaluate((node) => getComputedStyle(node).outlineWidth)).toBe("3px");
-    await checkContrast(page, [["#appearance", ".masthead", "outlineColor"]]);
-    await page.keyboard.press(tabKey);
+    await page.getByLabel("Username").focus();
     await expect(page.getByLabel("Username")).toBeFocused();
     await page.keyboard.press(tabKey);
     await expect(page.getByLabel("Password")).toBeFocused();
     await page.keyboard.press(tabKey);
     await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeFocused();
+    await appearance.focus();
+    await expect(appearance).toBeFocused();
+    await expect.poll(() => appearance.evaluate((node) => getComputedStyle(node).outlineWidth)).toBe("3px");
+    await checkContrast(page, [["#appearance", ".account-preferences", "outlineColor"]]);
     await page.setViewportSize(viewport);
     await checkAppearance({ page, context, expect });
     await page.evaluate(async (version) => {
@@ -398,6 +397,7 @@ export async function run(engine, expect) {
     await expect(page.getByRole("heading", { level: 1, name: "Your library" })).toBeVisible();
     await expect(page.locator("article")).toHaveCount(0);
     await checkReaderMark(page, expect);
+    await checkLibraryShell(page, expect);
     await checkAfterShellUpdate({ page, expect, saved: savedArticle });
     await sibling.close();
     // Release the synthetic login and preferences before exercising other saved replicas.

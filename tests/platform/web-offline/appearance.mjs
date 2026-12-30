@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 
 const colors = {
-  light: { page: "rgb(246, 245, 239)", article: "rgb(252, 250, 245)" },
-  dark: { page: "rgb(24, 32, 30)", article: "rgb(36, 46, 41)" },
+  light: { page: "rgb(252, 250, 245)", article: "rgb(252, 250, 245)" },
+  dark: { page: "rgb(33, 31, 27)", article: "rgb(33, 31, 27)" },
 };
 
 function luminance(color) {
@@ -57,6 +57,7 @@ export async function checkAppearance({ page, context, expect }) {
   const control = page.getByLabel("Appearance");
   const signInContrast = [
     [".masthead p", ".masthead"],
+    [".masthead svg", ".masthead"],
     ["#appearance", "#appearance"],
     ["#appearance", "#appearance", "borderTopColor"],
     ["h1", "html"],
@@ -90,6 +91,47 @@ export async function checkAppearance({ page, context, expect }) {
   await page.emulateMedia({ colorScheme: "dark" });
   await checkPalette(page, expect, "system", "dark");
   await context.setOffline(false);
+}
+
+export async function checkLibraryShell(page, expect) {
+  const viewport = page.viewportSize();
+  const settings = page.getByRole("link", { name: "Library settings" });
+  const masthead = page.locator(".masthead");
+  await expect(settings).toBeVisible();
+  for (const width of [320, 390, 1320]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const geometry = await page.evaluate(() => {
+      const main = document.querySelector("main").getBoundingClientRect();
+      return {
+        left: main.left,
+        width: main.width,
+        viewport: document.documentElement.clientWidth,
+        scrollWidth: document.documentElement.scrollWidth,
+        rail: parseFloat(getComputedStyle(document.body).paddingInlineStart),
+      };
+    });
+    assert.ok(geometry.scrollWidth <= width);
+    await expect(settings).toBeInViewport();
+    if (width <= 760) {
+      await expect(masthead).toBeHidden();
+      assert.equal(geometry.rail, 0);
+      assert.equal(geometry.left, 24);
+      assert.equal(geometry.width, geometry.viewport - 48);
+    } else {
+      await expect(masthead).toBeVisible();
+      assert.ok(Math.abs(geometry.rail - 240.9) < 1);
+      assert.ok(Math.abs(geometry.left - geometry.rail - 85.8) < 1);
+    }
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await settings.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#library-settings")).toBeFocused();
+  await expect(page.locator("#automatic-downloads")).toBeInViewport();
+  await expect(page.getByLabel("Appearance")).toBeVisible();
+  await page.setViewportSize(viewport);
+  await page.evaluate(() => window.scrollTo(0, 0));
 }
 
 export async function checkArticlePalette(page, expect, choice, theme) {

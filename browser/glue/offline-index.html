@@ -2,13 +2,16 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
     <meta
       http-equiv="Content-Security-Policy"
       content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; manifest-src 'self'; connect-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
     />
     <title>Openpaper</title>
-    <meta name="theme-color" content="#233431" />
+    <meta name="theme-color" content="#fcfaf5" />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" href="./openpaper-192.png" sizes="192x192" />
     <link
@@ -21,16 +24,19 @@
   <body>
     <header class="masthead">
       <p>
-        <img src="./openpaper-192.png" alt="" width="36" height="36" />Openpaper
+        <svg
+          width="16"
+          height="20"
+          viewBox="0 0 16 20"
+          aria-hidden="true"
+          focusable="false"
+        >
+          <path
+            fill="currentColor"
+            d="M3 0h10a3 3 0 0 1 3 3v17l-8-4.5L0 20V3a3 3 0 0 1 3-3Z"
+          /></svg
+        >Openpaper
       </p>
-      <label class="appearance-control"
-        ><span>Appearance</span>
-        <select id="appearance" disabled>
-          <option value="system">System</option>
-          <option value="light">Light</option>
-          <option value="dark">Dark</option>
-        </select>
-      </label>
     </header>
     <main>
       <h1>Your library</h1>
@@ -122,8 +128,22 @@
           </button>
         </section>
       </template>
-      <button id="session-logout" hidden>Sign out</button>
       <section id="session-library" aria-label="Saved library"></section>
+      <section
+        class="account-preferences"
+        aria-labelledby="account-preferences-heading"
+      >
+        <h2 id="account-preferences-heading">Account preferences</h2>
+        <label class="appearance-control"
+          ><span>Appearance</span>
+          <select id="appearance" disabled>
+            <option value="system">System</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </label>
+        <button id="session-logout" hidden>Sign out</button>
+      </section>
       <section class="storage-panel" aria-labelledby="storage-heading">
         <h2 id="storage-heading">Offline storage</h2>
         <output id="storage-status" aria-live="polite"
@@ -133,11 +153,24 @@
       </section>
       <template id="library-controls">
         <div class="library-actions">
-          <button id="download-articles" disabled>
-            Download<span> articles</span>
-          </button>
           <details id="article-capture" hidden>
-            <summary>Save an article</summary>
+            <summary>
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 16 16"
+                aria-hidden="true"
+                focusable="false"
+              >
+                <path
+                  d="M8 2v12M2 8h12"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                /></svg
+              >Save an article
+            </summary>
             <form method="post" autocomplete="off">
               <p>
                 Paste the text you want to read later. Your other devices can
@@ -183,8 +216,25 @@
               </details>
             </form>
           </details>
-          <a href="#library-settings" aria-label="Library settings">Settings</a>
-          <output id="download-status" aria-live="polite"></output>
+          <a href="#library-settings" aria-label="Library settings"
+            ><svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              aria-hidden="true"
+              focusable="false"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.65"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path
+                d="m10 3-.7 2.3-2 .9-2.2-1.1-2 3.4 1.7 1.7v2.5l-1.7 1.7 2 3.4 2.2-1.1 2 .9.7 2.4h4l.7-2.4 2-.9 2.2 1.1 2-3.4-1.7-1.7v-2.5l1.7-1.7-2-3.4-2.2 1.1-2-.9L14 3Z"
+              />
+              <circle cx="12" cy="11.5" r="3" /></svg
+            ><span>Settings</span></a
+          >
         </div>
         <section id="offline-articles" aria-label="Offline articles"></section>
         <aside
@@ -209,6 +259,8 @@
               />
               Download new articles automatically while this tab is visible
             </label>
+            <button id="download-articles" disabled>Download articles</button>
+            <output id="download-status" aria-live="polite"></output>
             <div id="extension-receiver" hidden>
               <button type="button" aria-pressed="false">
                 Allow extension saves in this tab
@@ -217,11 +269,7 @@
             </div>
           </div>
           <div class="confirmed-panel">
-            <h2>Confirmed library items</h2>
-            <pre
-              id="replica-items"
-              aria-label="First 256 confirmed items"
-            ></pre>
+            <h2>Library folders</h2>
             <button id="replica-create" type="button" disabled>
               Create folder
             </button>
@@ -237,6 +285,13 @@
               </button>
             </div>
             <output id="replica-status" aria-live="polite"></output>
+            <details class="confirmed-items">
+              <summary>Confirmed library items</summary>
+              <pre
+                id="replica-items"
+                aria-label="First 256 confirmed items"
+              ></pre>
+            </details>
           </div>
         </aside>
       </template>
