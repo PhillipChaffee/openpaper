@@ -54,6 +54,7 @@ it("opens the worker's own scoped store and returns only the matching metadata",
         lifecycle: "Archived",
         generation: 1,
         folder: null,
+        wordCount: 1,
       },
     ],
   };

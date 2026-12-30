@@ -190,6 +190,7 @@ export type ArticleSummary = {
   lifecycle: "Inbox" | "Archived" | "Trashed";
   generation: number;
   folder: string | null;
+  wordCount: number;
 };
 
 export type ArticleSnapshot = {
@@ -223,7 +224,15 @@ export function displayTitle(title: string | null) {
 function takeSummaries(rows: ResourceSummary[]): ArticleSummary[] {
   try {
     return rows.map(
-      ({ id, title, url, lifecycle, generation, folder }): ArticleSummary => {
+      ({
+        id,
+        title,
+        url,
+        lifecycle,
+        generation,
+        folder,
+        word_count,
+      }): ArticleSummary => {
         if (
           lifecycle !== "Inbox" &&
           lifecycle !== "Archived" &&
@@ -237,6 +246,7 @@ function takeSummaries(rows: ResourceSummary[]): ArticleSummary[] {
           lifecycle,
           generation,
           folder: folder ?? null,
+          wordCount: word_count,
         };
       },
     );
