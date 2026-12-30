@@ -19,6 +19,35 @@ export async function checkInventory(root) {
   }
 }
 
+// Fetch from the Rust port before a browser or service worker can cache anything.
+export async function checkHostedReader(origin, root) {
+  const get = (path, method = "GET") =>
+    fetch(origin + path, {
+      method,
+      redirect: "error",
+      signal: AbortSignal.timeout(5000),
+    });
+  const index = await readFile(join(root, "index.html"));
+  for (const method of ["HEAD", "GET"]) {
+    const page = await get("/", method);
+    assert.equal(page.status, 200);
+    assert.equal(page.headers.get("content-length"), String(index.length));
+    assert.match(page.headers.get("content-type"), /^text\/html\b/u);
+    assert.equal(page.headers.get("cache-control"), "no-cache");
+    assert.equal(page.headers.get("x-content-type-options"), "nosniff");
+    const body = Buffer.from(await page.arrayBuffer());
+    assert.deepEqual(body, method === "GET" ? index : Buffer.alloc(0));
+  }
+  const inventory = await get("/reader-assets.json");
+  assert.equal(
+    inventory.status,
+    401,
+    "Keep the inventory outside the public assets",
+  );
+  await inventory.body.cancel();
+  console.log("Rust served the reader and kept the build inventory private.");
+}
+
 // Ask Chromium to process the actual manifest in a controlled top-level client.
 export async function checkInstallability(context, page, origin) {
   const session = await withinBrowserTimeout(

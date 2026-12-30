@@ -2,12 +2,14 @@
 // cargo build --locked -p openpaper-server
 // npm --prefix browser/glue run build:offline
 // CHROMIUM_PATH=/path/to/chromium node tests/platform/web-offline/reader-service.mjs
+// Add --hosted to load the entire package from the Rust service without a proxy.
 // Add --capture to publish twice from a separate device and check replay.
 // Add --form to lose the first reply and retry in the signed-in reader.
 // Add --extension to repeat with two installed extension toolbar actions.
 // Add --automatic to reconnect a subscribed second reader after a toolbar save.
 import { deliverSnapshot } from "./capture-delivery.mjs";
 import {
+  checkHostedReader,
   checkInstallability,
   checkInventory,
   checkOfflineIcons,
@@ -42,6 +44,11 @@ const rejected = automatic ? rejectAndStall() : null;
 const extension = automatic || process.argv.includes("--extension");
 const loss =
   extension || process.argv.includes("--form") ? loseFirstReply() : null;
+const hosted = process.argv.includes("--hosted");
+if (hosted && loss)
+  throw new Error(
+    "--hosted uses the Rust service directly and cannot inject fault responses.",
+  );
 const directory = await mkdtemp(join(tmpdir(), "openpaper-reader-service-"));
 const types = {
   ".html": "text/html",
@@ -117,7 +124,7 @@ function servePackage(apiPort) {
 const reservation = createServer();
 let service, proxy, context;
 try {
-  if (automatic) await checkInventory(bundle);
+  if (automatic || hosted) await checkInventory(bundle);
   const apiPort = await listen(reservation);
   await close(reservation);
   service = spawn(join(root, "target/debug/openpaper-server"), [], {
@@ -125,6 +132,7 @@ try {
       OPENPAPER_DATABASE: join(directory, "service.sqlite"),
       OPENPAPER_MODE: "single",
       OPENPAPER_PORT: String(apiPort),
+      ...(hosted ? { OPENPAPER_WEB_ROOT: bundle } : {}),
     },
     stdio: ["ignore", "ignore", "inherit"],
   });
@@ -153,8 +161,9 @@ try {
     )
     .toBe(401);
 
-  proxy = servePackage(apiPort);
-  const origin = `http://${loopback}:${await listen(proxy)}`;
+  if (!hosted) proxy = servePackage(apiPort);
+  const origin = `http://${loopback}:${hosted ? apiPort : await listen(proxy)}`;
+  if (hosted) await checkHostedReader(origin, bundle);
   context = await chromium.launchPersistentContext(join(directory, "profile"), {
     executablePath:
       process.env.CHROMIUM_PATH ??
@@ -187,7 +196,7 @@ try {
     )
     .toBe(true);
   await expect(page.locator("#session-status")).toHaveText("Signed out.");
-  if (automatic) await checkInstallability(context, page, origin);
+  if (automatic || hosted) await checkInstallability(context, page, origin);
 
   const credentials = {
     username: "reader-service-test",
@@ -230,7 +239,7 @@ try {
     url: "https://example.invalid/reader-service",
     text: "Synthetic article 雪 😀\n\nLiteral <b>markup</b> & accents cafe\u0301.\n",
   };
-  const capture = process.argv.includes("--capture");
+  const capture = hosted || process.argv.includes("--capture");
   let id;
   if (extension) {
     const { sendFromToolbar } = await import("./linked-delivery.mjs");
@@ -348,7 +357,7 @@ try {
   await openArticle();
   await expect(download).toBeDisabled();
   await expect(refresh).toBeDisabled();
-  if (automatic) await checkOfflineIcons(page, origin);
+  if (automatic || hosted) await checkOfflineIcons(page, origin);
   await expect(page.locator("#article-capture")).toBeHidden();
   assert.equal(feeds.length, onlineFeedCount);
   await context.setOffline(false);

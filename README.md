@@ -35,11 +35,11 @@ The builds replace the contents of these generated directories.
 
 ## Run Openpaper
 
-- [Start the Rust API](docs/self-hosting.md#start-the-local-api) with a local
-  SQLite database and register the first account.
-- [Serve the reader](docs/self-hosting.md#package-the-browser-reader) and
-  proxy the API under the same HTTPS origin. Sign in to
-  [save an article](docs/self-hosting.md#save-an-article).
+- [Serve the reader and API together](docs/self-hosting.md#run-the-reader-and-api-together)
+  with one Rust process and a local SQLite database. The API can also
+  [run on its own](docs/self-hosting.md#start-the-local-api).
+- [Register the first account](docs/self-hosting.md#register-your-account)
+  locally. Sign in to [save an article](docs/self-hosting.md#save-an-article).
   On another device, sign in to the same library and choose
   [Download articles](docs/self-hosting.md#download-articles) or enable
   automatic downloads to pick up new articles while the reader is visible.
