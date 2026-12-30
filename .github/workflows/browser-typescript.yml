@@ -85,6 +85,7 @@ jobs:
           node tests/platform/web-offline/reader-service.mjs --folders
           node tests/platform/web-offline/reader-service.mjs --favorites
           node tests/platform/web-offline/reader-service.mjs --positions
+          node tests/platform/web-offline/reader-service.mjs --highlights
       - name: Packaged extension capture proof (Chromium)
         run: |
           npm run build:extension
