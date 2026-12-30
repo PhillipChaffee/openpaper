@@ -2,6 +2,7 @@
 use super::{Checked, INVALID, record::Record};
 use crate::article_display_title;
 use serde_json::{Value, json};
+use unicode_normalization::char::is_combining_mark;
 
 pub(super) fn render(
     article: &Value,
@@ -70,7 +71,58 @@ fn literal_markdown(output: &mut String, value: &str) {
     output.push('\n');
 }
 
+fn ordinary_prose(value: &str) -> bool {
+    // Ordinary words, combining marks and sentence punctuation need no
+    // Markdown escaping. Exclude significant whitespace and syntax markers.
+    if value.starts_with([' ', '-'])
+        || value.ends_with(' ')
+        || value.contains("  ")
+        || !value.chars().all(|character| {
+            character.is_alphanumeric()
+                || is_combining_mark(character)
+                || " .,!?;:'\"-()’‘“”–—…«»¿¡،؛؟。！？、".contains(character)
+        })
+    {
+        return false;
+    }
+    let after_digits = value.trim_start_matches(|character: char| character.is_ascii_digit());
+    if after_digits
+        .strip_prefix(['.', ')'])
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+    {
+        return false;
+    }
+    // Keep even bare domains and URI-like text literal in Markdown readers
+    // that support automatic links in addition to CommonMark.
+    !value
+        .chars()
+        .zip(value.chars().skip(1))
+        .any(|(left, right)| matches!(left, '.' | ':') && right.is_alphanumeric())
+}
+
+fn prose_markdown(title: &str, records: &[Record<'_>]) -> String {
+    let mut output = format!("# {title}\n");
+    for record in records {
+        output.push_str("\n> ");
+        output.push_str(record.quote);
+        output.push('\n');
+        if !record.note.is_empty() {
+            output.push_str("\n**Note:** ");
+            output.push_str(&record.note);
+            output.push('\n');
+        }
+    }
+    output
+}
+
 fn markdown(title: &str, records: &[Record<'_>]) -> String {
+    if ordinary_prose(title)
+        && records.iter().all(|record| {
+            ordinary_prose(record.quote) && (record.note.is_empty() || ordinary_prose(&record.note))
+        })
+    {
+        return prose_markdown(title, records);
+    }
     let mut output = String::from("# Article notes\n\n");
     literal_markdown(&mut output, title);
     for record in records {

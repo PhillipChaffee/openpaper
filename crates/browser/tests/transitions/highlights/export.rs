@@ -127,6 +127,71 @@ fn human_readable_exports_keep_literal_text_and_separate_notes() -> Result {
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
+fn ordinary_markdown_uses_a_title_quotes_and_note_prose() -> Result {
+    let text = "A brief excerpt. “مرحبا بالعالم”";
+    let first = step(
+        text,
+        "",
+        &add(FIRST, 0, 16, "Remember this: it's important."),
+    )?;
+    let second = step(text, image(&first)?, &add(SECOND, 17, 32, ""))?;
+    let markdown = export(text, image(&second)?, "Cafe\u{301} reading", "markdown")?;
+    assert_eq!(
+        markdown,
+        "# Cafe\u{301} reading\n\n> A brief excerpt.\n\n**Note:** Remember this: it's important.\n\n> “مرحبا بالعالم”\n"
+    );
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn markdown_falls_back_for_rendering_sensitive_values() -> Result {
+    let title = "Ordinary title";
+    let note = "Ordinary note.";
+    for quote in [
+        " Leading space",
+        "Trailing space ",
+        "Two  spaces",
+        "With\ta tab",
+        "Two\nlines",
+        "1. List",
+        "42)",
+        "- list",
+        "Text *emphasis*",
+        "Text &copy;",
+        "Text [link](https://invalid.example/path)",
+        "Text <img src=https://invalid.example/path>",
+        "Text `code`",
+        "Read www.invalid.example",
+        "Visit invalid.example",
+        "Write someone@invalid.example",
+        "Use tel:1234",
+    ] {
+        let added = step(
+            quote,
+            "",
+            &add(FIRST, 0, u32::try_from(quote.chars().count())?, note),
+        )?;
+        let markdown = export(quote, image(&added)?, title, "markdown")?;
+        assert!(markdown.starts_with("# Article notes\n\n"), "{quote}");
+        assert!(markdown.contains(&format!("\n{quote}\n")), "{quote}");
+    }
+    let text = "Ordinary excerpt.";
+    let added = step(
+        text,
+        "",
+        &add(FIRST, 0, 17, "Email somebody@invalid.example"),
+    )?;
+    let markdown = export(text, image(&added)?, title, "markdown")?;
+    assert!(markdown.starts_with("# Article notes\n\n"));
+    let added = step(text, "", &add(FIRST, 0, 17, note))?;
+    let markdown = export(text, image(&added)?, "Title [with syntax]", "markdown")?;
+    assert!(markdown.starts_with("# Article notes\n\n"));
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
 fn markdown_fences_and_title_limits_are_bounded() -> Result {
     let title = "`".repeat(1024);
     let quote = "~".repeat(8 * 1024) + &"`".repeat(8 * 1024);
