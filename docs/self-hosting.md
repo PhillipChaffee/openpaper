@@ -453,6 +453,21 @@ Expand **Export and print** to choose **Save article JSON**, **Save EPUB**
 or **Print article**. The display settings leave the saved text and print
 layout unchanged.
 
+## Find a phrase in an article
+
+Open **Find in article** and type a word or phrase. Press **Enter** or
+choose **Find**. Use **Previous match** and **Next match** to move between
+results. Press **Escape** to close the search and keep your reading place.
+
+The search looks for adjacent whole words in the downloaded text. For
+example, `cafe lantern` finds “CAFÉ lantern”. The reader uses the same
+word boundaries and accent handling as library search. Enter up to 32
+words within 1,024 UTF-8 bytes. Punctuation alone does not count as a word.
+
+This search works offline. It never sends the query to your server or
+changes the article. Closing the panel clears the query and highlight.
+The browser can still remember your reading position.
+
 ## Archive or restore an article
 
 Open a downloaded article in a signed-in reader while online. Choose

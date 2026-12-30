@@ -65,6 +65,12 @@ width and alignment, then checks the same text stays in view on a narrow
 screen. An offline reload must preserve the choices. Resetting them must
 leave **Large type** on.
 
+The same offline test checks **Find in article** against the original
+Unicode text. It wraps through repeated matches, finds an accented phrase
+near the end at 320 × 480, and verifies that the selection stays in view.
+Closing the panel or returning to the list must remove the highlight.
+The article must remain a single text node with unchanged contents.
+
 The quote tests compare a selection against its original article after
 changes to the page. The reader tests use temporary profiles and a local
 service with synthetic data. The `--capture` case sends one snapshot twice

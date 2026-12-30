@@ -51,7 +51,9 @@ The builds replace the contents of these generated directories.
 - [Move an article to Trash](docs/self-hosting.md#move-an-article-to-trash)
   and restore it to Inbox with its original text and folder.
 - [Adjust reading style](docs/self-hosting.md#adjust-reading-style) on each
-  device. Open **Export and print** for a printable copy, EPUB or JSON.
+  device. [Find a phrase](docs/self-hosting.md#find-a-phrase-in-an-article)
+  without leaving the article. Open **Export and print** for a printable
+  copy, EPUB or JSON.
 - [Install the web reader](docs/self-hosting.md#install-the-web-reader)
   on a supported phone or computer. Open it once online and download the
   articles you want to read offline.
