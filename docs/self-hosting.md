@@ -460,17 +460,38 @@ local articles you need to preserve.
 ## Browse and search your reading list
 
 Choose **Reading list** (shown as **Library** in the compact layout) for
-Inbox articles. Open an article and toggle the **Favorite** star to find it
-again in **Favorites**. Choose **Unread** for articles with no recorded
+Inbox articles. Open an article and toggle its star to find it again in
+**Favorites**. Choose **Unread** for articles with no recorded
 reading progress or **In progress** for unfinished articles with progress.
-Favorites and reading progress belong to the current device and selected
-account and library. Installing the web reader can give the app separate
-storage from a normal browser tab.
+Stars start local to this browser’s selected account and library. You can
+[sync Favorites](#sync-favorites) across devices. Reading progress and
+appearance stay local. An installed reader can have separate browser storage.
 
 Choose **Search library** on the compact layout or press `/` while browsing
 the library to focus search. Enter your query and press Enter. Choose
 **Clear search** in the wide layout or **Cancel search** in the compact
 layout to remove the query. Press Escape to clear search in either layout.
+
+## Sync Favorites
+
+The **Favorite on this device** star works offline. Sync starts unchecked.
+In each browser or installation, sign in to the same account and library.
+On your phone, use the server’s HTTPS address. In **Settings**, choose
+**Download articles** and check **Sync favorites**. This shares existing
+stars on downloaded
+articles, sends future choices and retrieves shared choices. The star is
+now called **Favorite**. Automatic downloads are optional.
+
+Change stars offline, then reconnect. Reload if the reader opened offline.
+Sign in again if prompted. If an update is missing, choose **Download
+articles** again to continue pending work and check for changes. Older
+services without Favorites support keep choices local. Update your service
+and reader if needed. The service keeps the newer accepted choice if an
+outdated one arrives. After refreshing, choose the star again if desired.
+
+Uncheck **Sync favorites** to keep visible stars and stop future sync here.
+Unsent changes may be discarded. Requests already sent may finish. Stars
+saved on the server or other devices remain there.
 
 ## Adjust reading style
 
