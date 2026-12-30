@@ -278,7 +278,7 @@ function librarySurface(
   const controls = searchControls();
   const folio =
     host.id === "offline-articles" && document.getElementById("appearance")
-      ? folioControls()
+      ? folioControls(panel)
       : undefined;
   const library = articleLibraryRows(controls.input, folio);
   const { displayed, elements } = library;
