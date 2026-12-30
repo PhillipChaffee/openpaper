@@ -24,7 +24,7 @@
         <img src="./openpaper-192.png" alt="" width="36" height="36" />Openpaper
       </p>
       <label class="appearance-control"
-        >Appearance
+        ><span>Appearance</span>
         <select id="appearance" disabled>
           <option value="system">System</option>
           <option value="light">Light</option>
@@ -64,85 +64,100 @@
         <button id="keep-storage">Keep offline data</button>
       </section>
       <template id="library-controls">
-        <div class="library-picker">
-          <label
-            >Saved account and library
-            <select id="saved-account" disabled>
-              <option value="">Choose a saved account</option>
-            </select></label
-          >
-          <button id="download-articles" disabled>Download articles</button>
-          <label class="automatic-downloads">
-            <input
-              id="automatic-downloads"
-              type="checkbox"
-              autocomplete="off"
-              disabled
-            />
-            Download new articles automatically while this tab is visible
-          </label>
-          <output id="download-status" aria-live="polite"></output>
-          <div id="extension-receiver" hidden>
-            <button type="button" aria-pressed="false">
-              Allow extension saves in this tab
-            </button>
-            <p role="status"></p>
-          </div>
-        </div>
-        <details id="article-capture" hidden>
-          <summary>Save an article</summary>
-          <form method="post" autocomplete="off">
-            <p>
-              Paste the text you want to read later. Your other devices can
-              download it from this library.
-            </p>
-            <label>
-              Title
-              <input id="capture-title" required dir="auto" />
-            </label>
-            <label>
-              Source URL (optional)
-              <input id="capture-url" type="url" inputmode="url" dir="ltr" />
-            </label>
-            <label>
-              Article text
-              <textarea
-                id="capture-text"
-                rows="7"
-                required
-                dir="auto"
-              ></textarea>
-            </label>
-            <button id="capture-submit" disabled>Save to library</button>
-            <output id="capture-status" aria-live="polite"></output>
-            <a
-              id="capture-review"
-              href="./"
-              target="_blank"
-              rel="noopener"
-              hidden
-            >
-              Review the pending article in a new tab
-            </a>
-            <details id="capture-stop" hidden>
-              <summary>Stop retrying</summary>
+        <div class="library-actions">
+          <button id="download-articles" disabled>
+            Download<span> articles</span>
+          </button>
+          <details id="article-capture" hidden>
+            <summary>Save an article</summary>
+            <form method="post" autocomplete="off">
               <p>
-                This removes the pending copy from this browser. If the server
-                already saved the article, it will stay in your library.
+                Paste the text you want to read later. Your other devices can
+                download it from this library.
               </p>
-              <button id="capture-discard" type="button" disabled>
-                Remove pending copy
-              </button>
-            </details>
-          </form>
-        </details>
-        <section id="offline-articles" aria-label="Offline articles"></section>
-        <div class="confirmed-panel">
-          <h2>Confirmed library items</h2>
-          <pre id="replica-items" aria-label="First 256 confirmed items"></pre>
-          <button id="replica-create" disabled>Create folder</button>
-          <output id="replica-status" aria-live="polite"></output>
+              <label>
+                Title
+                <input id="capture-title" required dir="auto" />
+              </label>
+              <label>
+                Source URL (optional)
+                <input id="capture-url" type="url" inputmode="url" dir="ltr" />
+              </label>
+              <label>
+                Article text
+                <textarea
+                  id="capture-text"
+                  rows="7"
+                  required
+                  dir="auto"
+                ></textarea>
+              </label>
+              <button id="capture-submit" disabled>Save to library</button>
+              <output id="capture-status" aria-live="polite"></output>
+              <a
+                id="capture-review"
+                href="./"
+                target="_blank"
+                rel="noopener"
+                hidden
+              >
+                Review the pending article in a new tab
+              </a>
+              <details id="capture-stop" hidden>
+                <summary>Stop retrying</summary>
+                <p>
+                  This removes the pending copy from this browser. If the server
+                  already saved the article, it will stay in your library.
+                </p>
+                <button id="capture-discard" type="button" disabled>
+                  Remove pending copy
+                </button>
+              </details>
+            </form>
+          </details>
+          <a href="#library-settings" aria-label="Library settings">Settings</a>
+          <output id="download-status" aria-live="polite"></output>
         </div>
+        <section id="offline-articles" aria-label="Offline articles"></section>
+        <aside
+          id="library-settings"
+          tabindex="-1"
+          aria-label="Library settings"
+        >
+          <div class="library-picker">
+            <h2>Library settings</h2>
+            <label
+              >Saved account and library
+              <select id="saved-account" disabled>
+                <option value="">Choose a saved account</option>
+              </select></label
+            >
+            <label class="automatic-downloads">
+              <input
+                id="automatic-downloads"
+                type="checkbox"
+                autocomplete="off"
+                disabled
+              />
+              Download new articles automatically while this tab is visible
+            </label>
+            <div id="extension-receiver" hidden>
+              <button type="button" aria-pressed="false">
+                Allow extension saves in this tab
+              </button>
+              <p role="status"></p>
+            </div>
+          </div>
+          <div class="confirmed-panel">
+            <h2>Confirmed library items</h2>
+            <pre
+              id="replica-items"
+              aria-label="First 256 confirmed items"
+            ></pre>
+            <button id="replica-create" disabled>Create folder</button>
+            <output id="replica-status" aria-live="polite"></output>
+          </div>
+        </aside>
       </template>
     </main>
     <script type="module" src="./offline.js"></script>

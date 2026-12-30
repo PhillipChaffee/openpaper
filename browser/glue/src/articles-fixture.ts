@@ -46,6 +46,7 @@ class Control {
   );
   parent?: Control;
   onclick: () => Promise<void> | void = () => {};
+  scrollIntoView = vi.fn();
   constructor(public tag: string) {}
   get isConnected(): boolean {
     return this.tag === "root" || !!this.parent?.isConnected;

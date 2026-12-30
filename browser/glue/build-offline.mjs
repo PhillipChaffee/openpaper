@@ -77,6 +77,10 @@ if (proof) {
     new URL("index.html", app),
   );
   await cp(new URL("reader.css", import.meta.url), new URL("reader.css", app));
+  await appendFile(
+    new URL("reader.css", app),
+    await readFile(new URL("library-layout.css", import.meta.url)),
+  );
   await cp(
     new URL("licenses/reader-dependencies.txt", root),
     new URL("reader-dependencies.txt", app),
