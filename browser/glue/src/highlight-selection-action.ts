@@ -5,6 +5,7 @@ type Passage = NonNullable<ReturnType<typeof selectedPassage>>;
 const messageDuration = 6000;
 const clearance = 8;
 const targetHeight = 52;
+const inlineClass = "article-highlight-context-inline";
 type Source = {
   text: string;
   active: () => boolean;
@@ -119,21 +120,23 @@ type Controls = {
 /** Keep the floating action inside the visible reading viewport, clear of footer controls.
  * @param body - Original scrollable article region.
  * @param selection - Current valid native selection.
+ * @param height - Measured action and announcement space including clearance.
  * @returns A top coordinate in the window, or no visible space for the action.
  */
-function contextualTop(body: HTMLElement, selection: Selection | null) {
+function contextualTop(
+  body: HTMLElement,
+  selection: Selection | null,
+  height: number,
+) {
   const { top, bottom } = body.getBoundingClientRect();
   const first = Math.max(top + clearance, clearance);
-  const last = Math.min(
-    bottom - targetHeight,
-    window.innerHeight - targetHeight,
-  );
+  const last = Math.min(bottom - height, window.innerHeight - height);
   if (first > last) return undefined;
   const rect = selection?.getRangeAt(0).getBoundingClientRect();
   if (!rect) return last;
   const below = rect.bottom + clearance;
   if (below >= first && below <= last) return below;
-  const above = rect.top - targetHeight;
+  const above = rect.top - height;
   if (above >= first && above <= last) return above;
   return last;
 }
@@ -145,7 +148,6 @@ class SelectionActionState {
   private focusPending = false;
   private invalidated = false;
   private pending = false;
-  private announce = true;
   private timer: ReturnType<typeof setTimeout> | undefined;
 
   private readonly body: HTMLElement;
@@ -172,22 +174,26 @@ class SelectionActionState {
   private hideMessage = () => {
     clearTimeout(this.timer);
     this.controls.status.textContent = "";
+    this.sync();
   };
 
-  private position() {
-    const selection = document.getSelection();
-    const top = contextualTop(this.body, selection);
-    if (top === undefined) return false;
-    this.controls.panel.style.setProperty(
-      "--highlight-context-top",
-      `${String(top)}px`,
+  private position(selection: Selection | null) {
+    const { panel, status } = this.controls;
+    panel.classList.toggle(inlineClass, false);
+    const height = Math.max(
+      targetHeight,
+      panel.getBoundingClientRect().height + clearance,
     );
+    const top = contextualTop(this.body, selection, height);
+    if (top === undefined) {
+      panel.classList.toggle(inlineClass, !!status.textContent);
+      return false;
+    }
+    panel.style.setProperty("--highlight-context-top", `${String(top)}px`);
     return true;
   }
 
   reposition = () => {
-    this.hideMessage();
-    this.announce = false;
     this.sync();
   };
 
@@ -209,10 +215,10 @@ class SelectionActionState {
     }
     button.hidden =
       !this.source.active() || this.pending || !(offered || preserved);
-    if (offered && !this.pending) {
-      this.hideMessage();
-      button.hidden = !this.position();
-    }
+    if (offered && !this.pending)
+      button.hidden = !this.position(document.getSelection());
+    else if (this.controls.status.textContent) this.position(null);
+    else this.controls.panel.classList.toggle(inlineClass, false);
   };
 
   focus = () => {
@@ -229,8 +235,6 @@ class SelectionActionState {
   };
 
   dismiss = () => {
-    this.announce = false;
-    this.hideMessage();
     this.release();
   };
 
@@ -259,8 +263,8 @@ class SelectionActionState {
   }
 
   private report(message: string) {
-    if (!this.announce) return;
     this.controls.status.textContent = message;
+    this.sync();
     clearTimeout(this.timer);
     this.timer = setTimeout(this.hideMessage, messageDuration);
   }
@@ -273,7 +277,8 @@ class SelectionActionState {
       this.release();
       return;
     }
-    this.pending = this.announce = true;
+    this.pending = true;
+    clearTimeout(this.timer);
     const focused = document.activeElement === button;
     button.hidden = true;
     if (focused) this.body.focus({ preventScroll: true });
@@ -281,12 +286,12 @@ class SelectionActionState {
     this.armed = undefined;
     this.pointerHeld = this.focusPending = false;
     status.textContent = "Saving highlight…";
+    this.sync();
     const message = await this.source
       .add(passage)
       .catch(() => "Could not save highlight. Try again.");
     this.pending = false;
     if (!this.source.active()) return;
-    this.sync();
     this.report(message);
   };
 

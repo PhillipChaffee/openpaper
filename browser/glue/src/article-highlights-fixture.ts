@@ -11,13 +11,36 @@ class Control extends EventTarget {
   value = "";
   hidden = false;
   disabled = false;
+  readOnly = false;
+  selectionStart = 0;
+  selectionEnd = 0;
+  selectionDirection: "forward" | "backward" | "none" = "none";
+  scrollTop = 0;
   className = "";
   firstChild?: object;
   childNodes: object[] = [];
   setAttribute = vi.fn();
-  focus = vi.fn();
+  focus = vi.fn(() => {
+    Object.assign(document, { activeElement: this });
+  });
+  setSelectionRange = vi.fn(
+    (
+      start: number,
+      end: number,
+      direction: "forward" | "backward" | "none",
+    ) => {
+      this.selectionStart = start;
+      this.selectionEnd = end;
+      this.selectionDirection = direction;
+    },
+  );
+  classList = { toggle: vi.fn() };
   scrollIntoView = vi.fn();
-  getBoundingClientRect = () => ({ top: 100, bottom: 500 });
+  getBoundingClientRect = (): {
+    top: number;
+    bottom: number;
+    height?: number;
+  } => ({ top: 100, bottom: 500, height: 0 });
   style = { setProperty: vi.fn() };
   constructor(public tag: string) {
     super();
@@ -128,24 +151,26 @@ function mutationEnvironment() {
 
 /** Mount real offline highlight storage beside the original text and its navigation.
  * @param decorate - Optional store wrapper to delay or deny operations.
+ * @param source - Exact immutable article and corresponding store reference.
  * @returns A live reader, native selection probe and cleanup.
  */
 export function setup(
   decorate: (
     store: ReturnType<typeof articleHighlightStore>,
   ) => ReturnType<typeof articleHighlightStore> = (value) => value,
+  source = { text, ref },
 ) {
   const host = new Control("root");
   const body = new Control("body");
-  const node = new Plaintext(text);
+  const node = new Plaintext(source.text);
   body.firstChild = node;
   body.childNodes = [node];
-  body.textContent = text;
+  body.textContent = source.text;
   host.append(body);
   const environment = selectionEnvironment(body, node);
   const mutations = mutationEnvironment();
   const navigation = {
-    text,
+    text: source.text,
     current: vi.fn(() => 0),
     span: vi.fn(),
     seek: vi.fn(),
@@ -156,7 +181,9 @@ export function setup(
     current,
     open: (guard) => {
       guard();
-      return decorate(articleHighlightStore(db, binding, ref, text, guard));
+      return decorate(
+        articleHighlightStore(db, binding, source.ref, source.text, guard),
+      );
     },
   });
   return {

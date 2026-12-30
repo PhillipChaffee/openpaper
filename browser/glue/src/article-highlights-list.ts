@@ -1,5 +1,6 @@
 import { label } from "./reading-controls";
 import type { Highlight, HighlightAction } from "./article-highlight-store";
+import { HighlightFocus } from "./article-highlights-focus";
 
 type Draft = {
   kind: "note" | "remove";
@@ -117,8 +118,18 @@ function noteEditor(
   });
   save.disabled = !matches;
   if (row && !matches) editor.append(label("p", revisionConflict));
-  editor.append(title, save, button(cancelLabel, actions.cancel));
-  return { editor, target: input };
+  const cancel = button(cancelLabel, actions.cancel);
+  editor.append(title, save, cancel);
+  return {
+    editor,
+    target: input,
+    input,
+    controls: {
+      "editor-input": input,
+      "editor-save": save,
+      "editor-cancel": cancel,
+    },
+  };
 }
 
 /** Ask for a second explicit action before removing a saved excerpt and note.
@@ -147,7 +158,12 @@ function removalEditor(
     confirm,
     cancel,
   );
-  return { editor, target: matches ? confirm : cancel };
+  return {
+    editor,
+    target: matches ? confirm : cancel,
+    input: undefined,
+    controls: { "editor-confirm": confirm, "editor-cancel": cancel },
+  };
 }
 
 /** Manage one list and one explicit edit for the lifetime of an opening.
@@ -174,11 +190,14 @@ class HighlightList {
   private rows: Highlight[] = [];
   private draft: Draft | undefined;
   private pending = false;
+  private readonly focus = new HighlightFocus();
+  private pendingFocus: ReturnType<HighlightFocus["claimEditor"]>;
   private readonly targets = new Map<
     string,
     { note: HTMLButtonElement; remove: HTMLButtonElement }
   >();
   private draftTarget: HTMLTextAreaElement | HTMLButtonElement | undefined;
+  private draftInput: HTMLTextAreaElement | undefined;
 
   private readonly controls: ReturnType<typeof listControls>;
   private readonly actions: Actions;
@@ -206,18 +225,22 @@ class HighlightList {
     const draft = this.draft;
     if (this.pending || !draft) return;
     this.pending = true;
-    if (this.draftTarget) this.draftTarget.disabled = true;
+    const owner = (this.pendingFocus = this.focus.claimEditor(draft.id));
+    if (this.draftInput) this.draftInput.readOnly = true;
     const result = await this.actions.change(action);
+    const returnFocus = owner?.owns();
+    owner?.release();
+    this.pendingFocus = undefined;
     this.pending = false;
     if (!this.actions.active()) return;
     if (!result) {
-      if (this.draftTarget) this.draftTarget.disabled = false;
-      this.draftTarget?.focus({ preventScroll: true });
+      if (this.draftInput) this.draftInput.readOnly = false;
+      if (returnFocus) this.draftTarget?.focus({ preventScroll: true });
       return;
     }
     this.draft = undefined;
     this.update(result);
-    this.focusReturn(draft);
+    if (returnFocus) this.focusReturn(draft);
   };
 
   private open(row: Highlight, kind: Draft["kind"]) {
@@ -245,6 +268,9 @@ class HighlightList {
         ? noteEditor(draft, row, handlers)
         : removalEditor(draft, row, handlers);
     this.draftTarget = view.target;
+    this.draftInput = view.input;
+    for (const [role, control] of Object.entries(view.controls))
+      this.focus.track(draft.id, role, control);
     return view.editor;
   }
 
@@ -261,6 +287,9 @@ class HighlightList {
     });
     note.disabled = remove.disabled = !!this.draft;
     this.targets.set(row.id, { note, remove });
+    this.focus.track(row.id, "jump", jump);
+    this.focus.track(row.id, "note", note);
+    this.focus.track(row.id, "remove", remove);
     const group = label("div", "");
     group.className = "article-highlight-actions";
     group.append(jump, note, remove);
@@ -270,8 +299,10 @@ class HighlightList {
   };
   private render() {
     const { list, orphan } = this.controls;
+    const focused = this.focus.remember();
+    this.focus.clear();
     this.targets.clear();
-    this.draftTarget = undefined;
+    this.draftTarget = this.draftInput = undefined;
     list.replaceChildren(...this.rows.map(this.item));
     orphan.replaceChildren();
     if (this.draft && !this.targets.has(this.draft.id)) {
@@ -283,6 +314,7 @@ class HighlightList {
         this.editor(undefined),
       );
     }
+    this.focus.restore(focused);
   }
 
   update = (latest: Highlight[]) => {
@@ -304,8 +336,10 @@ class HighlightList {
   };
 
   stop = () => {
+    this.pendingFocus?.release();
+    this.focus.clear();
     this.draft = undefined;
-    this.draftTarget = undefined;
+    this.draftTarget = this.draftInput = undefined;
     this.rows = [];
     this.targets.clear();
     this.controls.list.replaceChildren();

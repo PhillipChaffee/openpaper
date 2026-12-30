@@ -22,6 +22,18 @@ const pendingMessage = "Highlights are loading or saving. Try again shortly.";
 const refreshMessage = "Refresh highlights before making another change.";
 const duplicateMessage =
   "Already highlighted. Open Highlights and notes to edit it.";
+const fieldLimit = 16_384;
+const selectionLimitMessage =
+  "Select a shorter passage of 16,384 UTF-8 bytes or fewer.";
+const noteLimitMessage = "Shorten the note to 16,384 UTF-8 bytes or fewer.";
+
+/** Give immediate guidance for a known individual field limit before the Rust transition.
+ * @param text - Literal note or selected passage.
+ * @returns Whether the UTF-8 encoding exceeds the model's field size limit.
+ */
+function exceedsFieldLimit(text: string) {
+  return new TextEncoder().encode(text).length > fieldLimit;
+}
 
 /** Reject an opening if its canonical node has been replaced or its identity retired.
  * @param body - Original single-text viewport.
@@ -81,7 +93,10 @@ async function addPassage(
   state: LocalHighlights,
   update: (rows: Highlight[]) => void,
 ) {
-  const message = state.canAdd(passage);
+  if (exceedsFieldLimit(passage.quote)) return selectionLimitMessage;
+  const preparation = state.prepareAdd(passage, update);
+  const message =
+    typeof preparation === "string" ? preparation : await preparation;
   if (message) return message;
   const result = await state.change({
     op: "add",
@@ -230,6 +245,10 @@ class LocalHighlights {
   }
 
   change(action: HighlightAction) {
+    if (action.op === "edit" && exceedsFieldLimit(action.note)) {
+      if (this.options.active()) this.options.report(noteLimitMessage);
+      return Promise.resolve(undefined);
+    }
     const reason = this.blocked();
     if (reason) {
       if (this.options.active()) this.options.report(reason);
@@ -243,10 +262,21 @@ class LocalHighlights {
     });
   }
 
-  canAdd(passage: Passage) {
-    return (
-      this.blocked() || (duplicate(this.rows, passage) ? duplicateMessage : "")
-    );
+  prepareAdd(passage: Passage, update: (rows: Highlight[]) => void) {
+    const reason = this.blocked();
+    if (reason) return reason;
+    if (!duplicate(this.rows, passage)) return "";
+    return this.recheckDuplicate(passage, update);
+  }
+
+  private async recheckDuplicate(
+    passage: Passage,
+    update: (rows: Highlight[]) => void,
+  ) {
+    const latest = await this.read(false);
+    if (!latest) return refreshMessage;
+    update(latest);
+    return duplicate(latest, passage) ? duplicateMessage : "";
   }
 
   stop() {
