@@ -88,6 +88,8 @@ jobs:
           node ../../tests/platform/extension-capture/toolbar.mjs
       - name: Send through the installed toolbar and reopen on a second offline reader
         run: node ../../tests/platform/web-offline/reader-service.mjs --extension
+      - name: Receive a toolbar save automatically on a reconnecting reader
+        run: node ../../tests/platform/web-offline/reader-service.mjs --automatic
       # vitest writes coverage/lcov.info (reportOnFailure keeps it on a red
       # build). Free for public repositories, no account and no secret: the
       # action takes the built-in GITHUB_TOKEN. lcov is Coveralls' native

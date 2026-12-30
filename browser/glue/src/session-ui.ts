@@ -1,4 +1,6 @@
 import { mountAccountPicker } from "./account-picker";
+import { stopAutomaticDownloads } from "./automatic-downloads";
+import { networkStep } from "./network-step";
 import {
   cacheKey,
   csrfFor,
@@ -50,7 +52,12 @@ function savedIdentity() {
  */
 async function readIdentity() {
   try {
-    return { identity: await currentSession(), offline: false };
+    const identity = await networkStep(
+      undefined,
+      currentSession,
+      "Session verification timed out. Sign in again or reload to retry.",
+    );
+    return { identity, offline: false };
   } catch (error) {
     if (!(error instanceof TypeError)) throw error;
     const cached = savedIdentity();
@@ -59,6 +66,47 @@ async function readIdentity() {
       identity: cached,
     };
   }
+}
+
+/** Retire the current selection before removing it during a session transition.
+ * @param view - Region containing the account and its saved articles.
+ */
+function clearLibrary(view: HTMLElement) {
+  const control = view.querySelector<HTMLInputElement>("#automatic-downloads");
+  if (control) stopAutomaticDownloads(control);
+  view.replaceChildren();
+}
+
+/** Read the controls while they still belong to the template fragment.
+ * @param fragment - Fresh library DOM before insertion into the reader.
+ * @returns The visible account, article and transport controls.
+ */
+function libraryControls(fragment: DocumentFragment) {
+  const picker = element(fragment, "select", "select");
+  const status = element(fragment, "#replica-status", "output");
+  const download = element(fragment, "#download-articles", "button");
+  const downloadStatus = element(fragment, "#download-status", "output");
+  const articles = element(fragment, "section", "section");
+  const items = element(fragment, "pre", "pre");
+  const create = element(fragment, "#replica-create", "button");
+  const capture =
+    fragment.querySelector<HTMLDetailsElement>("#article-capture");
+  const receiver = fragment.querySelector<HTMLElement>("#extension-receiver");
+  const automatic = fragment.querySelector<HTMLInputElement>(
+    "#automatic-downloads",
+  );
+  return {
+    picker,
+    status,
+    items,
+    articles,
+    create,
+    download,
+    downloadStatus,
+    capture,
+    receiver,
+    automatic,
+  };
 }
 
 /**
@@ -85,16 +133,8 @@ async function showLibrary(
     "#library-controls",
     "template",
   ).content.cloneNode(true) as DocumentFragment;
-  const picker = element(fragment, "select", "select");
-  const status = element(fragment, "#replica-status", "output");
-  const download = element(fragment, "#download-articles", "button");
-  const downloadStatus = element(fragment, "#download-status", "output");
-  const articles = element(fragment, "section", "section");
-  const items = element(fragment, "pre", "pre");
-  const create = element(fragment, "#replica-create", "button");
-  const capture =
-    fragment.querySelector<HTMLDetailsElement>("#article-capture");
-  const receiver = fragment.querySelector<HTMLElement>("#extension-receiver");
+  const controls = libraryControls(fragment);
+  const { status } = controls;
   view.replaceChildren(fragment);
   try {
     const active = identity
@@ -110,21 +150,7 @@ async function showLibrary(
           },
         }
       : undefined;
-    await mountAccountPicker(
-      db,
-      {
-        picker,
-        status,
-        items,
-        articles,
-        create,
-        download,
-        downloadStatus,
-        capture,
-        receiver,
-      },
-      active,
-    );
+    await mountAccountPicker(db, controls, active);
   } catch (error) {
     status.value = String(error);
   }
@@ -210,15 +236,20 @@ async function reconcileSession(
   const { current, setActive } = session;
   const { form, logout, status, view } = controls;
   const grant = localStorage.getItem(sessionKey);
-  view.replaceChildren();
+  clearLibrary(view);
+  status.value = "Checking your session…";
   logout.hidden = true;
   let resolved;
   try {
     resolved = await readIdentity();
   } catch (error) {
     if (current()) {
-      view.replaceChildren();
-      status.value = String(error);
+      clearLibrary(view);
+      form.hidden = false;
+      status.value =
+        error instanceof Error
+          ? error.message
+          : "Could not verify this session.";
     }
     return;
   }
@@ -236,7 +267,7 @@ async function reconcileSession(
       offline,
       recheck: session.recheck,
     });
-  else view.replaceChildren();
+  else clearLibrary(view);
   if (!active && !knownService() && (identity === undefined || offline))
     await showLibrary(db, view);
 }
@@ -268,7 +299,7 @@ export async function mountSession(db: IDBDatabase) {
   form.onsubmit = async (event) => {
     event.preventDefault();
     submit.disabled = true;
-    view.replaceChildren();
+    clearLibrary(view);
     const password = secret.value;
     secret.value = "";
     try {
@@ -283,7 +314,7 @@ export async function mountSession(db: IDBDatabase) {
   logout.onclick = async () => {
     if (!active) return;
     logout.disabled = true;
-    view.replaceChildren();
+    clearLibrary(view);
     try {
       await signOut(active);
       await refresh();

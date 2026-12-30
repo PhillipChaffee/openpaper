@@ -167,6 +167,21 @@ output {
 .library-picker select {
   width: 100%;
 }
+.library-picker .automatic-downloads {
+  display: flex;
+  flex-basis: 100%;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 2.75rem;
+  cursor: pointer;
+}
+#automatic-downloads {
+  width: 1.2rem;
+  min-height: 1.2rem;
+  margin: 0;
+  flex: none;
+  accent-color: var(--reader-accent);
+}
 .library-picker output {
   flex-basis: 100%;
   margin: 0;

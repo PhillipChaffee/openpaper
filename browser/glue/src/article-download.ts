@@ -1,4 +1,5 @@
 import { type Binding } from "./confirmed";
+import { networkStep } from "./network-step";
 import {
   applyResourcePage,
   prepareResourcePoll,
@@ -14,30 +15,39 @@ import {
 const maxPageBytes = 1_048_576;
 const maxPages = 64;
 const unauthorized = 401;
+const timedOut = "Article download timed out.";
 
 /**
  * Read a response incrementally so even a missing or incorrect Content-Length
  * cannot allocate an unbounded frame before the Wasm verifier sees it.
  * @param response - Successful resource-feed reply.
+ * @param signal - Shared step deadline that also stops body consumption.
  * @returns The entire bounded frame, without JSON reserialization.
  */
-async function frameBytes(response: Response) {
+async function frameBytes(response: Response, signal: AbortSignal) {
+  signal.throwIfAborted();
   const reader = response.body?.getReader();
   if (!reader) throw Error("Missing article feed response.");
   const frame = new Uint8Array(maxPageBytes);
   let length = 0;
+  const cancel = () => {
+    void reader.cancel().catch(() => {});
+  };
+  signal.addEventListener("abort", cancel, { once: true });
   try {
     for (;;) {
       const chunk = await reader.read();
+      signal.throwIfAborted();
       if (chunk.done) return frame.slice(0, length);
       if (chunk.value.length > frame.length - length) {
-        await reader.cancel();
+        cancel();
         throw Error("Article feed response exceeds the supported size.");
       }
       frame.set(chunk.value, length);
       length += chunk.value.length;
     }
   } finally {
+    signal.removeEventListener("abort", cancel);
     reader.releaseLock();
   }
 }
@@ -46,10 +56,17 @@ async function frameBytes(response: Response) {
  * Check that the cookie and browser grant still belong to the selected replica.
  * @param selected - Binding selected independently of the HTTP reply.
  * @param identity - Service identity verified at application mount.
+ * @param signal - Shared deadline for the session GET and its JSON body.
  * @returns The anti-CSRF token for the live device.
  */
-async function verifySession(selected: Binding, identity: SessionIdentity) {
-  const live = await currentSession();
+async function verifySession(
+  selected: Binding,
+  identity: SessionIdentity,
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted();
+  const live = await currentSession(signal);
+  signal.throwIfAborted();
   if (live === undefined) throw Error("Could not verify the server session.");
   if (
     !live ||
@@ -71,6 +88,40 @@ async function verifySession(selected: Binding, identity: SessionIdentity) {
 }
 
 /**
+ * Retrieve a complete bounded frame before any page can be committed.
+ * @param body - Original poll bytes prepared from the verified checkpoint.
+ * @param csrf - Anti-CSRF grant bound to the current device.
+ * @param step - Deadline and liveness checks for this page.
+ * @param step.signal - Abort signal covering fetch and streaming response.
+ * @param step.guard - Current selected view and CSRF fence.
+ * @returns Original frame bytes suitable for Wasm verification.
+ */
+async function loadFrame(
+  body: Uint8Array,
+  csrf: string,
+  step: { signal: AbortSignal; guard: () => void },
+) {
+  step.signal.throwIfAborted();
+  step.guard();
+  const response = await fetch("/v2/changes", {
+    method: "POST",
+    credentials: "same-origin",
+    redirect: "error",
+    cache: "no-store",
+    headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+    body: new Uint8Array(body),
+    signal: step.signal,
+  });
+  step.signal.throwIfAborted();
+  step.guard();
+  if (response.status === unauthorized)
+    throw new SessionRejected("The server rejected this session.");
+  if (!response.ok)
+    throw Error(`Article feed unavailable (${String(response.status)}).`);
+  return frameBytes(response, step.signal);
+}
+
+/**
  * Download confirmed plaintext pages using the browser cookie and exact saved
  * cursor. A stopped download retains each independently verified checkpoint.
  * @param db - Authoritative local reader store.
@@ -78,40 +129,46 @@ async function verifySession(selected: Binding, identity: SessionIdentity) {
  * @param request.binding - Independently selected local replica.
  * @param request.identity - Identity resolved through the online session endpoint.
  * @param request.check - Throws after the view or session has been superseded.
+ * @param request.signal - Optional cancellation of this entire download action.
  * @returns True once the verified snapshot boundary has been reached.
  */
 export async function downloadArticles(
   db: IDBDatabase,
-  request: { binding: Binding; identity: SessionIdentity; check: () => void },
+  request: {
+    binding: Binding;
+    identity: SessionIdentity;
+    check: () => void;
+    signal?: AbortSignal;
+  },
 ) {
-  const { binding, identity, check } = request;
-  const csrf = await verifySession(binding, identity);
+  const { binding, identity, check, signal } = request;
+  signal?.throwIfAborted();
+  check();
+  const csrf = await networkStep(
+    signal,
+    (step) => verifySession(binding, identity, step),
+    timedOut,
+  );
   const guard = () => {
+    signal?.throwIfAborted();
     check();
+    signal?.throwIfAborted();
     if (csrfFor(identity) !== csrf) throw Error("Session changed.");
   };
   for (let page = 0; page < maxPages; page++) {
     guard();
     const poll = await prepareResourcePoll(db, binding);
     guard();
-    const response = await fetch("/v2/changes", {
-      method: "POST",
-      credentials: "same-origin",
-      redirect: "error",
-      cache: "no-store",
-      headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
-      body: new Uint8Array(poll.body),
-    });
-    guard();
-    if (response.status === unauthorized)
-      throw new SessionRejected("The server rejected this session.");
-    if (!response.ok)
-      throw Error(`Article feed unavailable (${String(response.status)}).`);
-    const frame = await frameBytes(response);
+    const frame = await networkStep(
+      signal,
+      (step) => loadFrame(poll.body, csrf, { signal: step, guard }),
+      timedOut,
+    );
     guard();
     await applyResourcePage(db, { ...poll, frame }, guard);
     guard();
     const checkpoint = await readResources(db, binding);
+    guard();
     if (checkpoint.position === checkpoint.highWater) return true;
   }
   return false;
