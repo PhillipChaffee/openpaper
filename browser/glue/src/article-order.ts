@@ -6,7 +6,11 @@ export type LibraryRow = {
   row: HTMLElement;
   summary: ArticleSummary;
   storageChanged?: (key: string | null) => boolean;
-  favoriteChanged?: (value: boolean | null, enrolled: boolean) => void;
+  favoriteChanged?: (
+    value: boolean | null,
+    enrolled: boolean,
+    ready?: boolean,
+  ) => void;
   preferences?: FolioPreferences | undefined;
   update: (summary: ArticleSummary) => void;
 };

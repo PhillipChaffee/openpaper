@@ -13,6 +13,20 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("releases the initially disabled star for local use when enrollment hydration fails", async () => {
+  const ui = await setup({ enrolled: true });
+  expect(ui.original.preferences.favoriteReady).toBe(false);
+  ui.db.close();
+  await vi.waitFor(() => {
+    expect(ui.original.preferences.favoriteReady).toBe(true);
+  });
+  expect(ui.status.value).toMatch(/unavailable/iu);
+  ui.original.preferences.toggle();
+  expect(ui.original.preferences.favorite).toBe(true);
+  expect(runFavoriteSync).not.toHaveBeenCalled();
+  ui.retire();
+});
+
 it("recovers an immediate reload after the newest offline choice before the durable queue writes", async () => {
   const ui = await setup({ enrolled: true, verified: false });
   await vi.waitFor(() => {

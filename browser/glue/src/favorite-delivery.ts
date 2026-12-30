@@ -66,9 +66,9 @@ export function favoriteDelivery(
       db,
       { ...session, token, signal: controller.signal },
       view,
-    ).then((retry) => {
+    ).then(() => {
       pass = undefined;
-      if (requested && (retry || controller.signal.aborted)) sync();
+      if (requested) sync();
     });
   };
   return {
@@ -84,7 +84,6 @@ export function favoriteDelivery(
  * @param db - Authoritative Favorites store.
  * @param session - Fixed selection, consent generation and cancellation signal.
  * @param view - Reader's live consent and presentation callbacks.
- * @returns Whether a newer explicit trigger may continue immediately.
  */
 async function deliver(
   db: IDBDatabase,
@@ -111,7 +110,6 @@ async function deliver(
     await view.refresh();
     check();
     view.status(completion(result));
-    return result !== "unsupported";
   } catch (error) {
     if (active()) {
       await view.refresh();
@@ -122,6 +120,5 @@ async function deliver(
             : view.pendingMessage(),
         );
     }
-    return false;
   }
 }

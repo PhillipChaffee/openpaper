@@ -101,7 +101,7 @@ export function favoriteButton(state: FolioPreferences, active: () => boolean) {
   };
   paint();
   button.onclick = () => {
-    if (!button.isConnected || !active()) return;
+    if (button.disabled || !button.isConnected || !active()) return;
     state.toggle();
     paint();
   };
@@ -118,4 +118,5 @@ export function paintFavoriteButton(
 ) {
   button.setAttribute(ariaLabel, state.favoriteName);
   button.setAttribute("aria-pressed", String(state.favorite));
+  button.disabled = !state.favoriteReady;
 }

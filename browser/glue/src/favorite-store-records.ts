@@ -2,7 +2,7 @@ import { favorite_transition } from "../../../target/browser-store/openpaper_bro
 import { commitRows, readCheckpoint } from "./storage";
 
 const maxRevision = 4294967295;
-const enrollmentKey = "enrollment";
+export const enrollmentKey = "enrollment";
 const contentionMessage = "Storage generation changed";
 const stale = "Favorites enrollment changed";
 const corrupt = "Invalid stored Favorites row or enrollment";
@@ -82,7 +82,7 @@ function isRevision(value: unknown): value is number {
  * @param value - Persisted enrollment identity.
  * @returns Whether the token has the complete UUIDv4 encoding.
  */
-function isToken(value: unknown): value is string {
+export function isToken(value: unknown): value is string {
   return (
     typeof value === "string" &&
     /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![\s\S])/iu.test(
@@ -186,8 +186,17 @@ export async function readEnrollment(scope: Scope) {
     scope.keys,
     [enrollmentKey],
   );
-  const missing = records[0] === undefined;
-  const enrollment = missing ? disabled() : decodeMetadata(records[0]);
+  return checkedEnrollment(generation, records[0]);
+}
+
+/** Validate enrollment metadata from an atomic storage snapshot.
+ * @param generation - Exact selected namespace's revision.
+ * @param raw - Persisted enrollment value, if present.
+ * @returns Canonical enrollment and storage revision.
+ */
+export function checkedEnrollment(generation: number, raw: unknown) {
+  const missing = raw === undefined;
+  const enrollment = missing ? disabled() : decodeMetadata(raw);
   if (
     !Number.isSafeInteger(generation) ||
     generation < 0 ||

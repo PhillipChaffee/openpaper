@@ -1,8 +1,10 @@
 import { verify_favorites_reply } from "../../../target/browser-store/openpaper_browser";
 import { confirmedScope, type Binding } from "./confirmed";
+import { revokeEnrollment } from "./favorite-retirement";
 import {
   batchLimit,
   disabled,
+  isToken,
   prepare,
   publish,
   readEnrollment,
@@ -78,14 +80,17 @@ async function guardedSnapshot(
 /** Store explicit stars against a new enrollment or return the already active one.
  * @param scope - Stable database and replica namespace.
  * @param starred - Confirmed local true choices captured before the first read.
- * @param guard - Synchronous live-view fence.
+ * @param options - Current enable request and its live-view fence.
+ * @param options.guard - Synchronous live-view fence.
+ * @param options.token - Optional proposed token captured at the consent click.
  * @returns Opt-in generation token.
  */
 async function enroll(
   scope: Scope,
   starred: readonly FavoriteRef[],
-  guard: Guard,
+  options: { guard: Guard; token?: string | undefined },
 ) {
+  const { guard } = options;
   let attempted = false;
   return retry(async () => {
     guard();
@@ -94,7 +99,8 @@ async function enroll(
     if (enrollment.token !== null) return enrollment.token;
     if (attempted) throw Error("Favorites enrollment changed during opt-in");
     attempted = true;
-    const token = crypto.randomUUID();
+    const token = options.token ?? crypto.randomUUID();
+    if (!isToken(token)) throw Error("Invalid Favorites enrollment");
     const snapshot: Snapshot = {
       generation,
       enrollment: { ...disabled(), token },
@@ -192,31 +198,14 @@ function readMethods(scope: Scope) {
  */
 function writeMethods(scope: Scope, binding: Binding) {
   return {
-    enable: async (starred: readonly FavoriteRef[], guard: Guard) =>
-      enroll(scope, structuredClone(starred), guard),
+    enable: async (
+      starred: readonly FavoriteRef[],
+      guard: Guard,
+      token?: string,
+    ) => enroll(scope, structuredClone(starred), { guard, token }),
     disable: async (token: string, guard: Guard) => retire(scope, token, guard),
-    choose: async (
-      ...[token, ref, favorite, guard, intent, replay]: [
-        token: string,
-        ref: FavoriteRef,
-        favorite: boolean,
-        guard: Guard,
-        intent?: string,
-        replay?: boolean,
-      ]
-    ) =>
-      apply(scope, {
-        token,
-        edits: [
-          {
-            ref: structuredClone(ref),
-            action: { kind: "choose", favorite },
-            intent,
-            replay,
-          },
-        ],
-        guard,
-      }),
+    revoke: (token: string) => revokeEnrollment(scope, token),
+    choose: async (...choice: LocalChoice) => applyChoice(scope, choice),
     confirm: async (
       ...[token, assignment, entry, guard]: [
         token: string,
@@ -248,6 +237,35 @@ function writeMethods(scope: Scope, binding: Binding) {
       await apply(scope, { token, edits, page: checked, guard });
     },
   };
+}
+
+type LocalChoice = [
+  token: string,
+  ref: FavoriteRef,
+  favorite: boolean,
+  guard: Guard,
+  intent?: string,
+  replay?: boolean,
+];
+
+/** Submit an exact user choice to the durable state machine.
+ * @param scope - Independent replica namespace.
+ * @param choice - Selected enrollment, item, preference and optional recovery receipt.
+ */
+async function applyChoice(scope: Scope, choice: LocalChoice) {
+  const [token, ref, favorite, guard, intent, replay] = choice;
+  await apply(scope, {
+    token,
+    edits: [
+      {
+        ref: structuredClone(ref),
+        action: { kind: "choose", favorite },
+        intent,
+        replay,
+      },
+    ],
+    guard,
+  });
 }
 
 /** Revoke the enrollment and its pending work with the same CAS fence as writes.

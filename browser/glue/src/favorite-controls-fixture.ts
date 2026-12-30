@@ -127,8 +127,10 @@ function row(article: typeof summary, controller: FavoriteControls) {
   return {
     summary: article,
     preferences,
-    favoriteChanged: vi.fn((favorite: boolean | null, enrolled: boolean) => {
-      preferences.setSynchronized(favorite, enrolled);
-    }),
+    favoriteChanged: vi.fn(
+      (favorite: boolean | null, enrolled: boolean, ready?: boolean) => {
+        preferences.setSynchronized(favorite, enrolled, ready);
+      },
+    ),
   };
 }

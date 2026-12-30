@@ -41,6 +41,20 @@ function scalar(key: string) {
   };
 }
 
+/** Interpret a recorded percentage only when storage has a canonical number.
+ * @param raw - Locally stored reading progress value.
+ * @returns Verified percentage or absent progress.
+ */
+function localProgress(raw: string | null) {
+  const value = Number(raw);
+  return String(value) === raw &&
+    Number.isInteger(value) &&
+    value >= 0 &&
+    value <= completedPercent
+    ? value
+    : undefined;
+}
+
 /** Keep favorites and last observed reading progress independent of delivery.
  * @param binding - Selected local account and library replica.
  * @param article - Verified identity and generation from its checkpoint.
@@ -62,11 +76,13 @@ export function folioPreferences(
   const complete = scalar("openpaper:folio:complete:1:" + scope);
   let synchronized = false;
   return {
+    favoriteReady: true,
     get favoriteName() {
       return synchronized ? "Favorite" : "Favorite on this device";
     },
-    setSynchronized(value: boolean | null, enrolled: boolean) {
+    setSynchronized(value: boolean | null, enrolled: boolean, ready = true) {
       synchronized = enrolled;
+      this.favoriteReady = ready;
       if (value !== null) favorite.set(String(value));
     },
     get favorite() {
@@ -74,14 +90,7 @@ export function folioPreferences(
     },
     get progress() {
       if (complete.value === "true") return completedPercent;
-      const raw = position.value;
-      const value = Number(raw);
-      return String(value) === raw &&
-        Number.isInteger(value) &&
-        value >= 0 &&
-        value <= completedPercent
-        ? value
-        : undefined;
+      return localProgress(position.value);
     },
     reload(key: string | null) {
       const fields = synchronized

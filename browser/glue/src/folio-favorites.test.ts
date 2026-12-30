@@ -17,9 +17,13 @@ it("repaints the retained open reader and filtered library when known favorite d
   const arrived = favorites.present.mock.lastCall;
   if (!arrived) throw Error("Missing favorite presentation");
   const [rows, repaint] = arrived;
+  rows[0]?.favoriteChanged?.(null, false, false);
   read.mockResolvedValue({ text: "Verified" });
   await row.onclick();
   const toggle = button("Favorite");
+  expect((toggle as unknown as HTMLButtonElement).disabled).toBe(true);
+  await toggle.onclick();
+  expect(favorites.choose).not.toHaveBeenCalled();
   expect(toggle.setAttribute).toHaveBeenCalledWith(
     "aria-label",
     "Favorite on this device",
@@ -28,6 +32,7 @@ it("repaints the retained open reader and filtered library when known favorite d
   repaint();
   expect(toggle.setAttribute).toHaveBeenCalledWith("aria-label", "Favorite");
   expect(toggle.setAttribute).toHaveBeenCalledWith("aria-pressed", "true");
+  expect((toggle as unknown as HTMLButtonElement).disabled).toBe(false);
   expect(button("Favorite")).toBe(toggle);
   await toggle.onclick();
   expect(favorites.choose).toHaveBeenCalledWith(

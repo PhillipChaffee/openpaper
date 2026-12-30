@@ -65,6 +65,35 @@ it("coalesces a new explicit trigger during a pass without losing quick successi
   ui.db.close();
 });
 
+it("follows through on a separately requested choice when the preceding pass fails", async () => {
+  const ui = await setup();
+  let fail = () => {};
+  const delivery = new Promise<"complete">((_, reject) => {
+    fail = () => {
+      reject(Error("First pass failed"));
+    };
+  });
+  const mocked = vi.mocked(runFavoriteSync).mockReturnValueOnce(delivery);
+  await vi.waitFor(() => {
+    expect(ui.checkbox.disabled).toBe(false);
+  });
+  ui.change(true);
+  await vi.waitFor(() => {
+    expect(mocked).toHaveBeenCalledOnce();
+  });
+  ui.original.preferences.toggle();
+  await vi.waitFor(async () => {
+    expect(await ui.store.view([first])).toMatchObject({ values: [true] });
+  });
+  fail();
+  await vi.waitFor(() => {
+    expect(mocked).toHaveBeenCalledTimes(2);
+  });
+  expect(await ui.store.view([first])).toMatchObject({ values: [true] });
+  ui.retire();
+  ui.db.close();
+});
+
 it("retires an in-flight pass after another tab revokes and reenrolls the same replica", async () => {
   const ui = await setup();
   const firstPass = deferred();

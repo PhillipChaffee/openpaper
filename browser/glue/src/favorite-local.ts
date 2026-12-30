@@ -18,7 +18,11 @@ export type Selection = {
 export type FavoriteRow = {
   summary: ArticleSummary;
   preferences?: FolioPreferences | undefined;
-  favoriteChanged?: (value: boolean | null, enrolled: boolean) => void;
+  favoriteChanged?: (
+    value: boolean | null,
+    enrolled: boolean,
+    ready?: boolean,
+  ) => void;
 };
 
 /** Name an exact confirmed content generation for the Favorites store.

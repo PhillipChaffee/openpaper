@@ -62,9 +62,9 @@ export function mutableRow(
         paintFavoriteButton(current.openFavorite, current.preferences);
       return true;
     },
-    favoriteChanged(value, enrolled) {
+    favoriteChanged(value, enrolled, ready) {
       if (!current.preferences) return;
-      current.preferences.setSynchronized(value, enrolled);
+      current.preferences.setSynchronized(value, enrolled, ready);
       paint?.(current.preferences);
       if (current.openFavorite)
         paintFavoriteButton(current.openFavorite, current.preferences);
