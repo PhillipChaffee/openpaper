@@ -3,56 +3,76 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Openpaper capture</title>
+  <link rel="stylesheet" href="./fonts.css" />
   <link rel="stylesheet" href="./popup.css" />
-  <h1>Openpaper</h1>
-  <section id="reader-actions" hidden aria-labelledby="reader-heading">
-    <h2 id="reader-heading">Web reader</h2>
-    <p id="reader-target"></p>
-    <p>
-      Sending shares the page title, visible text and URL with the linked
-      reader. URL queries and fragments are omitted.
-    </p>
-    <button id="reader-send" hidden disabled>Send page text to reader</button>
-    <p id="reader-message" role="status"></p>
-    <div class="options">
-      <button id="reader-link" class="secondary" disabled>
-        Link this reader
-      </button>
-      <button id="reader-unlink" class="secondary" hidden disabled>
-        Disconnect
-      </button>
-    </div>
-    <details id="reader-stop" hidden>
-      <summary>Stop retrying</summary>
+  <header>
+    <h1>
+      <svg
+        width="16"
+        height="20"
+        viewBox="0 0 16 20"
+        aria-hidden="true"
+        focusable="false"
+      >
+        <path
+          fill="currentColor"
+          d="M3 0h10a3 3 0 0 1 3 3v17l-8-4.5L0 20V3a3 3 0 0 1 3-3Z"
+        /></svg
+      >Openpaper
+    </h1>
+  </header>
+  <main>
+    <section id="reader-actions" hidden aria-labelledby="reader-heading">
+      <h2 id="reader-heading">Web reader</h2>
+      <p id="reader-target"></p>
       <p>
-        Removing the pending copy leaves any article already saved on the server
-        in place.
+        Sending shares the page title, visible text and URL with the linked
+        reader. URL queries and fragments are omitted.
       </p>
-      <button id="reader-remove" type="button" class="secondary" disabled>
-        Remove pending copy
-      </button>
-    </details>
-  </section>
-  <h2>Browser or desktop</h2>
-  <button id="page" disabled>Save visible page text</button>
-  <form>
-    <label>Page URL <input type="url" required /></label
-    ><button disabled>Save URL</button>
-  </form>
-  <label>Attach a file <input id="attachment" type="file" /></label>
-  <label
-    >Desktop library ID (leave blank for extension storage)
-    <input id="desktop" type="text"
-  /></label>
-  <p>
-    Captures the top frame only. Entering a desktop library ID sends the capture
-    and any attachment to the desktop app.
-  </p>
-  <button id="retry" hidden>Retry</button>
-  <output aria-live="polite"></output>
-  <details>
-    <summary>Saved receipts</summary>
-    <ul id="receipts"></ul>
-  </details>
+      <button id="reader-send" hidden disabled>Send page text to reader</button>
+      <p id="reader-message" role="status"></p>
+      <div class="options">
+        <button id="reader-link" class="secondary" disabled>
+          Link this reader
+        </button>
+        <button id="reader-unlink" class="secondary" hidden disabled>
+          Disconnect
+        </button>
+      </div>
+      <details id="reader-stop" hidden>
+        <summary>Stop retrying</summary>
+        <p>
+          Removing the pending copy leaves any article already saved on the
+          server in place.
+        </p>
+        <button id="reader-remove" type="button" class="secondary" disabled>
+          Remove pending copy
+        </button>
+      </details>
+    </section>
+    <section aria-labelledby="capture-heading">
+      <h2 id="capture-heading">Browser or desktop</h2>
+      <button id="page" disabled>Save visible page text</button>
+      <form>
+        <label>Page URL <input type="url" required /></label
+        ><button disabled>Save URL</button>
+      </form>
+      <label>Attach a file <input id="attachment" type="file" /></label>
+      <label
+        >Desktop library ID (leave blank for extension storage)
+        <input id="desktop" type="text"
+      /></label>
+      <p>
+        Captures the top frame only. Entering a desktop library ID sends the
+        capture and any attachment to the desktop app.
+      </p>
+      <button id="retry" hidden>Retry</button>
+      <output aria-live="polite"></output>
+      <details>
+        <summary>Saved receipts</summary>
+        <ul id="receipts"></ul>
+      </details>
+    </section>
+  </main>
   <script type="module" src="./popup.js"></script>
 </html>

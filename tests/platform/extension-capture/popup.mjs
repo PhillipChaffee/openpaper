@@ -1,4 +1,5 @@
 // Exercise the packaged popup on the fixture origin with one permanently failing draft.
+import { verifyPopupAppearance } from "./popup-appearance.mjs";
 import { verifyFirstUseRetry, verifyReplayRetry } from "./retry.mjs";
 import { verifyNativeRetry } from "./native-retry.mjs";
 import { verifyQuotaRetry } from "./remediation.mjs";
@@ -29,6 +30,7 @@ export async function verifyPopup(page, url, previous) {
   const address = page.locator("input[type=url]");
   const history = page.locator("#receipts li");
   await page.waitForFunction(() => !document.querySelector("#page").disabled);
+  await verifyPopupAppearance(page);
   assert.equal(await save.isEnabled(), true);
   assert.match(await page.locator("output").textContent(), /Queued for retry/);
   assert.match(await history.first().textContent(), new RegExp(previous.item));

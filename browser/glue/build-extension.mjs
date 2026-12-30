@@ -13,6 +13,15 @@ for (const engine of ["chrome", "firefox"]) {
       new URL("target/browser-store/" + file, root),
       new URL(file, output),
     );
+  for (const file of [
+    "fonts.css",
+    "dm-sans.woff2",
+    "dm-sans.txt",
+    "newsreader.woff2",
+    "newsreader.txt",
+  ]) {
+    await cp(new URL(file, import.meta.url), new URL(file, output));
+  }
   await packageModules(output, ["popup", "background"]);
   const icons = {};
   for (const size of [16, 32, 48, 128]) {

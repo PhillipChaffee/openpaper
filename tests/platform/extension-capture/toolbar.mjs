@@ -52,6 +52,10 @@ try {
     await popup.waitFor(
       () => document.querySelector("#page")?.disabled === false,
     );
+    const width = await popup.evaluate(
+      () => document.body.getBoundingClientRect().width,
+    );
+    assert.ok(width >= 320 && width <= 400, `Toolbar popup width: ${width}px`);
     assert.equal(await popup.evaluate(() => chrome.runtime.id), extensionId);
     assert.equal(
       await popup.evaluate(
