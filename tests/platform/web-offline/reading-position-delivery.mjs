@@ -166,13 +166,15 @@ async function seek(reader, article, marker) {
 }
 
 async function settle({ page, requests }) {
-  const quiet = () =>
-    expect
-      .poll(requests.quiet, {
+  const quiet = () => {
+    const since = performance.now();
+    return expect
+      .poll(() => requests.quiet() && performance.now() - since >= 250, {
         message: "The real same-origin requests have settled",
         timeout: 10_000,
       })
       .toBe(true);
+  };
   await quiet();
   // Cover the fifteen-second throttle in steps shorter than the request timeout.
   // Each step must settle real exchanges before advancing the clock further.
