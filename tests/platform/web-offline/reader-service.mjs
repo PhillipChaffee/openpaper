@@ -322,6 +322,27 @@ try {
     ),
   );
 
+  if (hosted) {
+    for (const width of [320, 390, 1280]) {
+      await page.setViewportSize({ width, height: width === 320 ? 640 : 844 });
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await expect(articles.locator("li").first()).toBeInViewport({
+        ratio: 0.5,
+      });
+      await expect(
+        page.getByRole("link", { name: "Library settings" }),
+      ).toBeInViewport();
+      assert.ok(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      );
+    }
+    await page.getByRole("link", { name: "Library settings" }).click();
+    await expect(page.locator("#library-settings")).toBeFocused();
+    await expect(refresh).toBeInViewport();
+    await page.setViewportSize({ width: 320, height: 640 });
+  }
   async function openArticle() {
     await articles
       .getByRole("button", { name: /Loopback article handbook/u })
@@ -339,6 +360,24 @@ try {
     assert.equal(await heading.textContent(), article.title);
     assert.equal(await body.textContent(), article.text);
     await expect(body.locator("b")).toHaveCount(0);
+    if (hosted) {
+      await expect(heading).toBeFocused();
+      await expect(body).toBeInViewport();
+      await expect(
+        articles.getByRole("button", { name: /Back to articles/u }),
+      ).toBeInViewport();
+      assert.ok(
+        await body.evaluate(
+          (node) => node.getBoundingClientRect().top < innerHeight * 0.75,
+        ),
+        "The article starts with space for several lines on a narrow screen",
+      );
+      assert.ok(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      );
+    }
   }
   await openArticle();
   if (automatic)

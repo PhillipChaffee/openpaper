@@ -134,6 +134,8 @@ async function openArticle(
     estimate,
     words: result.wordEnds,
   });
+  if (document.activeElement === heading)
+    panel.scrollIntoView({ block: "start" });
 }
 
 /**
