@@ -1,0 +1,83 @@
+import { expect, it, vi } from "vitest";
+import { read } from "./articles-fixture";
+import { installed } from "./folio-fixture";
+
+const desktop = ["Reading list", "Favorites", "Archive", "Trash", "Folders"];
+const phone = ["Reading list", "Folders", "Favorites", "Archive", "Trash"];
+
+it("moves the same shelf controls across the compact breakpoint without changing the selection", async () => {
+  const { root, show, button, media, doc, scrollTo, visibility } = installed();
+  media.matches = true;
+  await show();
+  const nav = root.at("nav");
+  const names = () => nav.find("button").map((node) => node.textContent);
+  const folder = button("Folders");
+  const trash = button("Trash");
+  const archive = button("Archive");
+  const change = () => media.dispatchEvent(new Event("change"));
+  expect(names()).toEqual(phone);
+  expect(trash.hidden).toBe(true);
+  doc.activeElement = folder;
+  media.matches = false;
+  change();
+  expect(names()).toEqual(desktop);
+  expect(folder.focus).toHaveBeenCalledWith({ preventScroll: true });
+  expect(trash.hidden).toBe(false);
+  doc.activeElement = trash;
+  media.matches = true;
+  change();
+  expect(names()).toEqual(phone);
+  expect(button("Folders")).toBe(folder);
+  expect(trash.hidden).toBe(true);
+  expect(archive.focus).toHaveBeenCalledWith({ preventScroll: true });
+  expect(visibility()).toEqual([true, false, false]);
+  expect(scrollTo).not.toHaveBeenCalled();
+});
+
+it("retires only removed readers' media listeners on selection and teardown", async () => {
+  const { root, show, media, removed } = installed();
+  const added = vi.spyOn(media, "addEventListener");
+  const discarded = vi.spyOn(media, "removeEventListener");
+  await show();
+  const previous = root.at("nav");
+  const previousListener = added.mock.calls[0]?.[1];
+  removed();
+  expect(discarded).not.toHaveBeenCalled();
+  await show();
+  const current = root.at("nav");
+  media.matches = true;
+  media.dispatchEvent(new Event("change"));
+  expect(previous.find("button").map((node) => node.textContent)).toEqual(
+    desktop,
+  );
+  expect(current.find("button").map((node) => node.textContent)).toEqual(phone);
+  removed();
+  expect(discarded).toHaveBeenCalledWith("change", previousListener);
+  const currentListener = added.mock.calls[1]?.[1];
+  root.replaceChildren();
+  removed();
+  expect(discarded).toHaveBeenCalledWith("change", currentListener);
+  expect(discarded).toHaveBeenCalledTimes(2);
+  media.matches = false;
+  media.dispatchEvent(new Event("change"));
+  expect(current.find("button").map((node) => node.textContent)).toEqual(phone);
+});
+
+it("keeps responsive navigation available after reading without disturbing the article", async () => {
+  const { root, show, button, media, removed, doc } = installed();
+  const discarded = vi.spyOn(media, "removeEventListener");
+  await show();
+  const nav = root.at("nav");
+  read.mockResolvedValue({ text: "Verified" });
+  await root.at("li").at("button").onclick();
+  const back = button("← Back to articles");
+  doc.activeElement = back;
+  removed();
+  media.matches = true;
+  media.dispatchEvent(new Event("change"));
+  expect(discarded).not.toHaveBeenCalled();
+  expect(back.focus).not.toHaveBeenCalled();
+  await back.onclick();
+  expect(root.at("nav")).toBe(nav);
+  expect(nav.find("button").map((node) => node.textContent)).toEqual(phone);
+});

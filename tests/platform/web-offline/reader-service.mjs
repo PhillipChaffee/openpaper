@@ -13,7 +13,7 @@ import { checkArchiveRoundTrip, checkTrashRoundTrip } from "./archive-delivery.m
 import { checkFolderDelivery } from "./folder-delivery.mjs";
 import { deliverSnapshot } from "./capture-delivery.mjs";
 import { registerInReader } from "./registration.mjs";
-import { checkFolioLayout } from "./folio.mjs";
+import { checkFolioLayout, checkShelfOrder } from "./folio.mjs";
 import {
   checkHostedReader,
   checkInstallability,
@@ -235,6 +235,7 @@ try {
   const { owner, library } = hosted
     ? await registerInReader(page, origin, credentials, multiple)
     : await registerByApi();
+  if (hosted) await page.setViewportSize({ width: 1280, height: 844 });
   await page.getByLabel("Username").fill(credentials.username);
   await page.getByLabel("Password").fill(credentials.password);
   const [login] = await Promise.all([
@@ -351,6 +352,7 @@ try {
   );
 
   if (hosted) {
+    await checkShelfOrder(page, expect, articles.locator(".folio-nav"), false);
     for (const width of [320, 390, 1280]) {
       await page.setViewportSize({ width, height: width === 320 ? 640 : 844 });
       await page.evaluate(() => window.scrollTo(0, 0));
@@ -443,6 +445,8 @@ try {
     "Offline saved account " + owner,
   );
   await expect(articles).toContainText("1 confirmed article.");
+  if (hosted)
+    await checkShelfOrder(page, expect, articles.locator(".folio-nav"), true);
   await openArticle();
   await expect(download).toBeDisabled();
   await expect(refresh).toBeDisabled();
