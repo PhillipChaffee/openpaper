@@ -1,7 +1,7 @@
 import {
   SourceDigest,
   valid_replica,
-  verify_archive_retry,
+  verify_article_retry,
 } from "../../../target/browser-store/openpaper_browser";
 import { confirmedScope, type Binding } from "./confirmed";
 import { readCheckpoint } from "./storage";
@@ -191,7 +191,7 @@ export async function readVerified(
   )
     throw Error(invalid);
   const receipt = image(saved);
-  verify_archive_retry(
+  verify_article_retry(
     intentJson(library.binding, intent),
     library.state.revision,
     library.state.bytes,
