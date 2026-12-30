@@ -34,7 +34,7 @@ export async function favoritesTransport(
       supports: supports_favorites,
       request: favorites_request,
       verify: verify_favorites_reply,
-      rejected: checkedRejection,
+      prepareRejection,
     },
   );
   if (!transport) return undefined;
@@ -71,14 +71,16 @@ function favoriteRoutes(guard: () => void, exchange: PreferenceExchange) {
   };
 }
 
-/** Only retire a syntactically valid rejection that matches the original assignment.
+/** Propagate transport failures immediately and defer verification of a bounded reply.
  * @param binding - Independently pinned replica binding.
  * @param selection - Exact JSON used to build the request.
  * @param error - Rejection from the bounded wire exchange.
- * @returns The terminal outcome for this article generation.
+ * @returns A verifier to run after confirming that enrollment is still active.
  */
-function checkedRejection(binding: string, selection: string, error: unknown) {
+function prepareRejection(binding: string, selection: string, error: unknown) {
   if (!(error instanceof FavoriteRejection)) throw error;
-  verify_obsolete_favorite(binding, selection, error.status, error.bytes);
-  return "obsolete";
+  return () => {
+    verify_obsolete_favorite(binding, selection, error.status, error.bytes);
+    return "obsolete";
+  };
 }

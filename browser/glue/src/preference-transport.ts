@@ -15,7 +15,11 @@ type Protocol = {
   supports: (binding: string, bytes: Uint8Array) => boolean;
   request: (binding: string, selection: string) => Uint8Array;
   verify: (binding: string, selection: string, reply: Uint8Array) => string;
-  rejected?: (binding: string, selection: string, error: unknown) => string;
+  prepareRejection?: (
+    binding: string,
+    selection: string,
+    error: unknown,
+  ) => () => string;
 };
 
 export type PreferenceExchange = (
@@ -98,9 +102,8 @@ export async function preferenceTransport(
     const verify = await send(path, body).then(
       (reply) => () => protocol.verify(binding, selection, reply),
       (error: unknown) => {
-        const rejected = protocol.rejected;
-        if (!rejected) throw error;
-        return () => rejected(binding, selection, error);
+        if (!protocol.prepareRejection) throw error;
+        return protocol.prepareRejection(binding, selection, error);
       },
     );
     await verifyEnrollment();
