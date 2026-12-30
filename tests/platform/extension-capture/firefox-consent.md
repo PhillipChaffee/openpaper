@@ -42,12 +42,26 @@ On macOS, Firefox 162.0.2 accepted the package from commit
 `99e02ef280fb684d2f16ebb71cacc5bebfb507e1`, registered the UUID and removed the
 temporary add-on. Normal BiDi navigation to the installed `moz-extension:`
 popup and to `about:debugging` returned `unsupported operation` with the
-message `Navigation ... is not allowed in this context`. This leaves popup
-execution, IndexedDB persistence and optional browser consent prompts awaiting
-a browser UI test. The headless check does not use elevated browser privileges
-or change signature validation.
+message `Navigation ... is not allowed in this context`. The headless check
+does not use elevated browser privileges or change signature validation. Its popup navigation limitation is separate from the
+interactive results below.
 
 ## Manual browser UI qualification
+
+On macOS, Firefox 162.0.2 was tested interactively at commit
+`fe9f368e7cedb7d5dad475d9f127b368f2a7c928` with a temporary unpacked add-on
+and isolated profiles. With all optional grants off, Save URL and Save
+visible page text each produced one receipt that remained after closing and
+reopening the toolbar popup.
+
+The linked delivery test used synthetic loopback articles, a separate Rust
+reader and a fresh database. Declining consent created neither an article
+nor a draft. Granting consent delivered one visible article with Unicode and
+omitted a hidden marker, the query and the fragment. After reception was
+turned off, a second draft stayed pending. Website content permission was
+revoked and the same account relinked. Retrying on a different active tab
+prompted again. Denial kept the original draft and a later grant delivered
+exactly one copy of that article. No native messaging grant was made.
 
 Use a new disposable Firefox profile and synthetic loopback content. The
 reader must be a separate local deployment with a synthetic database and
@@ -64,26 +78,32 @@ origins on loopback.
    library ID blank, and choose Save URL. Confirm the extension reports a save
    without a consent request and one item appears under Saved receipts. Close
    and reopen the popup in the same profile and confirm the receipt remains.
-   The two data permissions should still be off.
-4. Sign in to the local reader as the synthetic user and choose Allow extension
-   saves in this tab. On that reader tab, open the extension, choose Link this
-   reader, review the displayed loopback destination and confirm the link.
+   The two data permissions should still be off. Open a synthetic loopback
+   article tab, open Openpaper from the toolbar and choose Save visible page
+   text. Confirm its receipt remains after reopening the popup.
+4. Sign in to the local reader as the synthetic user, open Settings and
+   choose Allow extension saves in this tab. On that reader tab, open the
+   extension, choose Link this reader, review the displayed loopback destination
+   and confirm the link.
 5. Open a second loopback tab with a synthetic visible article. From the
    toolbar, choose Send page text to reader and decline the Firefox consent
    request. Confirm neither a pending draft nor a new reader article appears.
-6. Choose Send again and accept the two data permissions. Confirm the reader
-   receives the synthetic article once, with the source URL query omitted.
+6. Choose Send page text to reader again and accept the two data permissions.
+   Confirm the reader receives the synthetic article once, with hidden text,
+   source URL query and fragment omitted.
 7. Stop receiving extension saves in the reader and send a second synthetic
    article. Wait for the extension to report an unconfirmed save and expose
-   Retry send. In `about:addons`, revoke either optional data permission.
+   Retry send. In `about:addons`, revoke the website content permission.
 8. Reopen and relink the same local reader account if necessary. Choose Retry
-   send and decline the permission request. Confirm the pending article is
-   retained and the reader still has no copy. Retry again, grant consent, and
-   confirm there is exactly one copy of the second article.
+   send on a different active tab and decline the permission request. Confirm
+   the pending article is retained and the reader still has no copy. Retry
+   again, grant consent, and confirm there is exactly one copy of the second
+   article.
 9. Remove the temporary add-on and discard the test profile and local fixtures.
 
-Firefox removes temporary add-ons on browser restart. The automated check
-does not establish persistence across a restart or signed-install behavior.
+Firefox removes temporary add-ons on browser restart. Neither the automated
+nor interactive check establishes persistence across a restart or
+signed-install behavior.
 
 ## Mozilla references
 
