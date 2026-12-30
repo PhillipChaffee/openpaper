@@ -102,20 +102,17 @@ function installed() {
 
 it("starts with the most recently saved article and retains the recorded order option", async () => {
   const { root, show } = installed();
-  list.mockResolvedValue(
-    librarySnapshot([
-      { ...first, title: "Original" },
-      { ...second, title: "New arrival" },
-    ]),
-  );
+  const original = { ...first, title: "Original" };
+  const latest = { ...second, title: "New arrival" };
+  list.mockResolvedValue(librarySnapshot([original, latest]));
   await show();
   const titles = () => root.find("strong").map((item) => item.textContent);
   const order = root.at("select");
   expect(order.value).toBe("recent");
-  expect(titles()).toEqual(["New arrival", "Original"]);
+  expect(titles()).toEqual([latest.title, original.title]);
   order.value = "recorded";
   order.onchange();
-  expect(titles()).toEqual(["Original", "New arrival"]);
+  expect(titles()).toEqual([original.title, latest.title]);
 });
 
 it("uses confirmed shelf membership, device reading progress and stable row focus", async () => {
