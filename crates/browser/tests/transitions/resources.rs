@@ -504,6 +504,38 @@ fn excerpts_follow_confirmed_body_in_list_and_search() -> Result {
     Ok(())
 }
 
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn excerpt_reserves_ellipsis_before_choosing_word_boundary() -> Result {
+    let (binding, mut page, _) = fixture()?;
+    let words = "word ".repeat(31);
+    let flags = "🇵🇪".repeat(95);
+    let cases = [
+        (
+            format!("{words}extra next"),
+            format!("{}…", words.trim_end()),
+        ),
+        (format!("{flags} 1234567 next"), format!("{flags}…")),
+        (format!("{flags} abcd xé"), format!("{flags} abcd…")),
+        (format!("{flags} abcd x!é"), format!("{flags} abcd…")),
+        (format!("{words}end next"), format!("{words}end…")),
+        (
+            format!("first second a{}", "\u{301}".repeat(500)),
+            "first second…".into(),
+        ),
+    ];
+    let mut actual = Vec::new();
+    let mut expected = Vec::new();
+    for (body, preview) in cases {
+        page["events"][0]["body"]["text"] = json!(body);
+        let saved = prepare_resources(&binding.to_string(), "", &[], &serde_json::to_vec(&page)?)?;
+        actual.push(saved.summaries()[0].excerpt.clone().ok_or("excerpt")?);
+        expected.push(preview);
+    }
+    assert_eq!(actual, expected);
+    Ok(())
+}
+
 fn legacy_image(binding: &Value, page: &Value) -> Result<Vec<u8>> {
     use openpaper_core::{resource_feed::ResourcePageV2, wire::ReplicaBinding};
     use sha2::{Digest as _, Sha256};

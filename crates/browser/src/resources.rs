@@ -104,12 +104,10 @@ fn article_excerpt(body: &str, title: Option<&str>) -> Option<String> {
     let mut excerpt = String::new();
     let mut count = 0;
     let mut separated = false;
-    let mut last_break = None;
     for grapheme in without_title_line(body, title).graphemes(true) {
         if grapheme.chars().all(char::is_whitespace) {
             if count > 0 {
                 separated = true;
-                last_break = Some((excerpt.len(), count));
             }
             continue;
         }
@@ -117,7 +115,7 @@ fn article_excerpt(body: &str, title: Option<&str>) -> Option<String> {
         if count + space + 1 > EXCERPT_GRAPHEME_LIMIT
             || excerpt.len() + space + grapheme.len() > EXCERPT_BYTE_LIMIT
         {
-            return Some(truncated_excerpt(excerpt, count, last_break));
+            return Some(truncated_excerpt(excerpt, count, separated));
         }
         if separated {
             excerpt.push(' ');
@@ -129,26 +127,24 @@ fn article_excerpt(body: &str, title: Option<&str>) -> Option<String> {
     (!excerpt.is_empty()).then_some(excerpt)
 }
 
-fn truncated_excerpt(
-    mut excerpt: String,
-    mut count: usize,
-    last_break: Option<(usize, usize)>,
-) -> String {
+fn truncated_excerpt(mut excerpt: String, mut count: usize, mut at_word_end: bool) -> String {
     // Reserve space for the ellipsis only after observing more nonblank content.
     while count >= EXCERPT_GRAPHEME_LIMIT || excerpt.len() + '…'.len_utf8() > EXCERPT_BYTE_LIMIT {
-        let Some((index, _)) = excerpt.grapheme_indices(true).next_back() else {
+        let Some((index, grapheme)) = excerpt.grapheme_indices(true).next_back() else {
             break;
         };
+        at_word_end = grapheme == " ";
         excerpt.truncate(index);
         count -= 1;
     }
-    if let Some((byte, word_count)) = last_break
-        && byte <= excerpt.len()
-        && count.saturating_sub(word_count) <= EXCERPT_WORD_TAIL_LIMIT
+    // If truncation lands inside a word, look for a nearby preceding boundary.
+    if !at_word_end
+        && let Some((index, _)) = excerpt
+            .grapheme_indices(true)
+            .rev()
+            .take(EXCERPT_WORD_TAIL_LIMIT)
+            .find(|(_, grapheme)| *grapheme == " ")
     {
-        excerpt.truncate(byte);
-    }
-    if let Some((index, " ")) = excerpt.grapheme_indices(true).next_back() {
         excerpt.truncate(index);
     }
     excerpt.push('…');
