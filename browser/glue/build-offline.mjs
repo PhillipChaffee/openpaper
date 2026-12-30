@@ -59,12 +59,14 @@ if (proof) {
     "openpaper-maskable.png",
     "apple-touch-icon.png",
   ];
+  const fonts = ["dm-sans", "newsreader"];
   names = [
     "index.html",
     "reader.css",
     "reader-dependencies.txt",
     "manifest.webmanifest",
     ...icons,
+    ...fonts.map((font) => font + ".woff2"),
   ];
   await cp(
     new URL("manifest.webmanifest", import.meta.url),
@@ -81,10 +83,21 @@ if (proof) {
     new URL("reader.css", app),
     await readFile(new URL("library-layout.css", import.meta.url)),
   );
-  await cp(
-    new URL("licenses/reader-dependencies.txt", root),
-    new URL("reader-dependencies.txt", app),
+  await appendFile(
+    new URL("reader.css", app),
+    await readFile(new URL("fonts.css", import.meta.url)),
   );
+  const notices = new URL("reader-dependencies.txt", app);
+  await cp(new URL("licenses/reader-dependencies.txt", root), notices);
+  for (const font of fonts) {
+    const file = font + ".woff2";
+    await cp(new URL(file, import.meta.url), new URL(file, app));
+    await appendFile(
+      notices,
+      "\n\n" +
+        (await readFile(new URL(font + ".txt", import.meta.url), "utf8")),
+    );
+  }
 }
 await appendFile(
   new URL("reader.css", app),
