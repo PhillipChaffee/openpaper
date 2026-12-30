@@ -1,3 +1,4 @@
+import { isRevision } from "./favorite-validation";
 import { confirmedScope, type Binding } from "./confirmed";
 import type { FavoriteRef } from "./favorite-store";
 
@@ -6,21 +7,26 @@ export type LocalIntent = {
   id: string;
   raw: string;
   value: boolean;
+  revision: number;
 };
-const intentFields = 3;
 const uuid =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![\s\S])/u;
 
 /** Validate the exact per-article record before recovery.
  * @param raw - Stored local intent envelope or absent value.
+ * @param key - Exact replica, enrollment and confirmed generation being restored.
  * @returns Checked recovery record when its identities and choice are canonical.
  */
-function decodeIntent(raw: string | null): LocalIntent | undefined {
+function decodeIntent(
+  raw: string | null,
+  key: string,
+): LocalIntent | undefined {
   if (!raw) return undefined;
   const parsed = JSON.parse(raw) as {
     token?: unknown;
     id?: unknown;
     value?: unknown;
+    revision?: unknown;
   } | null;
   if (
     !parsed ||
@@ -29,10 +35,13 @@ function decodeIntent(raw: string | null): LocalIntent | undefined {
     typeof parsed.id !== "string" ||
     !uuid.test(parsed.id) ||
     typeof parsed.value !== "boolean" ||
-    Object.keys(parsed).length !== intentFields
+    !isRevision(parsed.revision)
   )
     return undefined;
-  return { token: parsed.token, id: parsed.id, raw, value: parsed.value };
+  const { token, id, value, revision } = parsed;
+  if (JSON.stringify({ token, id, value, revision, key }) !== raw)
+    return undefined;
+  return { token, id, raw, value, revision };
 }
 
 /** Retain one latest explicit choice per enrollment and confirmed generation across navigation.
@@ -46,22 +55,27 @@ export function favoriteIntents(binding: Binding) {
     prefix + JSON.stringify([...scope, token, ref.item, ref.generation]);
   return {
     save(
-      token: string,
-      ref: FavoriteRef,
-      value: boolean,
+      ...[token, ref, value, revision = 0]: [
+        string,
+        FavoriteRef,
+        boolean,
+        number?,
+      ]
     ): LocalIntent | undefined {
       try {
         const id = crypto.randomUUID();
-        const raw = JSON.stringify({ token, id, value });
-        localStorage.setItem(key(token, ref), raw);
-        return { token, id, raw, value };
+        const name = key(token, ref);
+        const raw = JSON.stringify({ token, id, value, revision, key: name });
+        localStorage.setItem(name, raw);
+        return { token, id, raw, value, revision };
       } catch {
         return undefined;
       }
     },
     read(token: string, ref: FavoriteRef): LocalIntent | undefined {
       try {
-        const saved = decodeIntent(localStorage.getItem(key(token, ref)));
+        const name = key(token, ref);
+        const saved = decodeIntent(localStorage.getItem(name), name);
         return saved?.token === token ? saved : undefined;
       } catch {
         return undefined;

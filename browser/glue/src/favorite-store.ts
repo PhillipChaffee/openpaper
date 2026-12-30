@@ -27,11 +27,15 @@ export type {
   FavoriteEntry,
   FavoriteRef,
 } from "./favorite-store-records";
+export class SupersededChoice extends Error {}
+
+export type Authority = { revision: number; pending?: boolean | undefined };
 type Edit = {
   ref: FavoriteRef;
   action: Action;
   intent?: string | undefined;
   replay?: boolean | undefined;
+  observed?: Authority | undefined;
 };
 const pickRef = ({ item, generation }: FavoriteRef) => ({ item, generation });
 
@@ -146,6 +150,7 @@ async function apply(
     if (page && page.after !== snapshot.enrollment.after)
       throw Error("Stale Favorites page");
     if (edits.length === 0) return;
+    for (const edit of edits) checkAuthority(snapshot, edit);
     const change = prepare(snapshot, edits, page?.entries.at(-1)?.revision);
     if (!change.rows.length && !page) return;
     await publish(scope, snapshot, { ...change, guard });
@@ -178,6 +183,16 @@ function readMethods(scope: Scope) {
       after: enrollment.after,
       waiting: enrollment.pending.length,
       values: keys.map((key) => rows.get(key)?.value ?? null),
+      authority: (ref: FavoriteRef): Authority => {
+        const row = rows.get(rowKey(ref));
+        return {
+          revision: row?.revision ?? 0,
+          pending:
+            row?.pending?.expected_revision === row?.revision
+              ? row?.pending?.favorite
+              : undefined,
+        };
+      },
       receipts: keys.map((key) => rows.get(key)?.intent ?? null),
     };
   };
@@ -258,6 +273,7 @@ type LocalChoice = [
   guard: Guard,
   intent?: string,
   replay?: boolean,
+  observed?: Authority,
 ];
 
 /** Submit an exact user choice to the durable state machine.
@@ -265,7 +281,7 @@ type LocalChoice = [
  * @param choice - Selected enrollment, item, preference and optional recovery receipt.
  */
 async function applyChoice(scope: Scope, choice: LocalChoice) {
-  const [token, ref, favorite, guard, intent, replay] = choice;
+  const [token, ref, favorite, guard, intent, replay, observed] = choice;
   await apply(scope, {
     token,
     edits: [
@@ -274,6 +290,7 @@ async function applyChoice(scope: Scope, choice: LocalChoice) {
         action: { kind: "choose", favorite },
         intent,
         replay,
+        observed: structuredClone(observed),
       },
     ],
     guard,
@@ -290,4 +307,23 @@ async function retire(scope: Scope, token: string, guard: Guard) {
     const snapshot = await guardedSnapshot(scope, { token, keys: [], guard });
     await publish(scope, snapshot, { rows: [], enrollment: disabled(), guard });
   });
+}
+
+/** Keep a live reversal of a just-acknowledged assignment while rejecting stale recovery.
+ * @param snapshot - Row state on this attempt to commit a local choice.
+ * @param edit - Original tap with its displayed authority and any pending assignment.
+ */
+function checkAuthority(snapshot: Snapshot, edit: Edit) {
+  const { ref, observed, action } = edit;
+  if (!observed) return;
+  const current = snapshot.rows.get(rowKey(ref));
+  if (observed.revision === (current?.revision ?? 0)) return;
+  if (
+    current?.accepted === observed.revision &&
+    current.value === observed.pending &&
+    action.kind === "choose" &&
+    action.favorite !== current.value
+  )
+    return;
+  throw new SupersededChoice();
 }

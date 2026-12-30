@@ -1,10 +1,16 @@
-import { type favoriteStore, type FavoriteRef } from "./favorite-store";
+import {
+  SupersededChoice,
+  type Authority,
+  type favoriteStore,
+  type FavoriteRef,
+} from "./favorite-store";
 import { type favoriteIntents, type LocalIntent } from "./favorite-intents";
 import { refOf, rowKey, type FavoriteRow } from "./favorite-local";
 
 export type Choice = {
   value: boolean;
   failed: boolean;
+  observed: Authority;
   saved?: LocalIntent | undefined;
   recovered?: boolean;
   replaces?: boolean;
@@ -42,6 +48,7 @@ export function favoriteChoiceQueue(
   view: QueueView,
 ) {
   let writes = Promise.resolve();
+  let authority: (ref: FavoriteRef) => Authority = () => ({ revision: 0 });
   const enqueue = (ref: FavoriteRef, choice: Choice) => {
     const token = view.token();
     const intent = view.intent();
@@ -54,15 +61,37 @@ export function favoriteChoiceQueue(
     });
   };
   return {
-    enqueue,
+    observe(read: typeof authority) {
+      authority = read;
+    },
+    choose(ref: FavoriteRef, value: boolean) {
+      const token = view.token();
+      const observed = token ? authority(ref) : { revision: 0 };
+      const saved = token
+        ? intents.save(token, ref, value, observed.revision)
+        : undefined;
+      const replaces = !saved && token ? intents.read(token, ref) : undefined;
+      enqueue(ref, {
+        value,
+        failed: false,
+        observed,
+        saved: saved ?? replaces,
+        replaces: !!replaces,
+      });
+    },
     recover(token: string, rows: FavoriteRow[], receipts: (string | null)[]) {
       for (const [index, row] of rows.entries()) {
         const ref = refOf(row.summary);
         if (view.optimistic.has(rowKey(ref))) continue;
         const saved = intents.read(token, ref);
-        if (saved && saved.id !== receipts[index])
+        if (
+          saved &&
+          saved.id !== receipts[index] &&
+          saved.revision === authority(ref).revision
+        )
           enqueue(ref, {
             value: saved.value,
+            observed: { revision: saved.revision },
             failed: false,
             saved,
             recovered: true,
@@ -131,7 +160,9 @@ async function persistEnrolledChoice(
   const { view, ref, choice, token, intent, enrolled, key, forget } = request;
   const saved =
     choice.saved ??
-    (token ? undefined : intents.save(enrolled, ref, choice.value));
+    (token
+      ? undefined
+      : intents.save(enrolled, ref, choice.value, choice.observed.revision));
   const matches = () => !saved || intents.matches(enrolled, ref, saved);
   const superseded = () => matches() === false;
   if (superseded()) {
@@ -152,12 +183,13 @@ async function persistEnrolledChoice(
       check,
       saved?.id,
       !choice.replaces,
+      choice.observed,
     );
     if (!active()) return;
     forget();
     view.committed(!!choice.recovered);
-  } catch {
-    if (superseded()) {
+  } catch (error) {
+    if (error instanceof SupersededChoice || superseded()) {
       forget();
       view.superseded();
       return;
