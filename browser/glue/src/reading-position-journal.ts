@@ -11,7 +11,8 @@ import type { PositionRef } from "./reading-position-transport";
 const prefix = "openpaper:reading-position-movement:1:";
 const markerLimit = 4096;
 const legacyMarkerFields = 4;
-const markerFields = 5;
+const singleFenceMarkerFields = 5;
+const markerFields = 6;
 type Store = ReturnType<typeof readingPositionStore>;
 type Selection = { token: string; ref: PositionRef; guard: () => void };
 type RecordRequest = Selection & { offset: number; revision: number };
@@ -70,14 +71,16 @@ function decode(selected: { key: string; ref: PositionRef }, raw: string) {
     const fields: unknown = JSON.parse(raw);
     if (
       !Array.isArray(fields) ||
-      (fields.length !== markerFields &&
-        fields.length !== legacyMarkerFields) ||
+      fields.length < legacyMarkerFields ||
+      fields.length > markerFields ||
       fields[0] !== selected.key
     )
       return undefined;
-    const [key, receipt, revision, offset, witness = null] =
+    const [key, receipt, revision, offset, witness = null, preceding = null] =
       fields as unknown[];
     const recoveryFence = witness === null ? null : checkedReceipt(witness);
+    const precedingFence =
+      preceding === null ? null : checkedReceipt(preceding);
     const movement = checkedMovement(selected.ref, {
       receipt,
       revision,
@@ -89,9 +92,10 @@ function decode(selected: { key: string; ref: PositionRef }, raw: string) {
       movement.revision,
       movement.offset,
     ];
-    if (fields.length === markerFields) canonical.push(recoveryFence);
+    if (fields.length >= singleFenceMarkerFields) canonical.push(recoveryFence);
+    if (fields.length === markerFields) canonical.push(precedingFence);
     if (JSON.stringify(canonical) !== raw) return undefined;
-    return { ...movement, recoveryFence };
+    return { ...movement, recoveryFence, precedingFence };
   } catch {
     return undefined;
   }
@@ -133,6 +137,7 @@ type Context = {
   pending: Map<string, string>;
   knownFences: Map<string, string>;
   enqueue: ReturnType<typeof serial>["enqueue"];
+  inFlight?: { key: string; receipt: string };
 };
 
 /** Learn the latest durable fence for future deliberate choices in this opening.
@@ -196,6 +201,70 @@ async function recover(context: Context, request: RecoverRequest) {
   });
 }
 
+/** Stage a deliberate movement immediately, then submit it at the serial boundary.
+ * @param context - Exact storage and pending movements for this journal.
+ * @param request - Independently selected enrollment, document, and deliberate anchor.
+ * @returns Whether the movement was newly accepted by the durable store.
+ */
+async function record(context: Context, request: RecordRequest) {
+  const { scope, store, enqueue, pending, knownFences } = context;
+  try {
+    check(request.guard);
+  } catch {
+    return false;
+  }
+  const selected = select(scope, request);
+  const { key, ref, token } = selected;
+  const { offset, revision, guard } = request;
+  const receipt = crypto.randomUUID();
+  const movement = checkedMovement(ref, { receipt, revision, offset });
+  const recoveryFence = knownFences.get(key) ?? null;
+  // A preceding unbacked write may be durable while its completion is still pending.
+  const precedingFence =
+    context.inFlight?.key === key ? context.inFlight.receipt : null;
+  const raw = JSON.stringify([
+    key,
+    receipt,
+    revision,
+    offset,
+    recoveryFence,
+    precedingFence,
+  ]);
+  const backed = stage(key, raw);
+  const prior = backed ? raw : read(key);
+  pending.set(key, receipt);
+  const fence = () => {
+    check(guard);
+    if (pending.get(key) !== receipt) throw new Superseded();
+    const saved = read(key);
+    if (saved !== prior) throw new Superseded();
+  };
+  return enqueue(() => {
+    if (!backed) context.inFlight = { key, receipt };
+    return store
+      .journalMove({
+        ...movement,
+        recoveryFence,
+        precedingFence,
+        unbacked: !backed,
+        ref,
+        token,
+        guard: fence,
+        recovering: false,
+      })
+      .then(async (accepted) => {
+        if (accepted && !backed) knownFences.set(key, receipt);
+        else if (!accepted)
+          await learnFence({ store, knownFences }, selected, guard);
+        return accepted;
+      })
+      .finally(() => {
+        if (!backed) delete context.inFlight;
+        if (pending.get(key) === receipt) pending.delete(key);
+      });
+  });
+}
+
 /** Protect the last deliberate position across an interruption before its database commit.
  * The marker remains bounded to this enrollment and document; retaining it avoids
  * deleting a sibling tab's replacement. The database decides whether it was consumed.
@@ -204,58 +273,17 @@ async function recover(context: Context, request: RecoverRequest) {
  * @returns Explicit movement recording, exact recovery and a serial write boundary.
  */
 export function positionJournal(binding: Binding, store: Store) {
-  const scope = confirmedScope(binding);
   const { enqueue, settled } = serial();
-  const pending = new Map<string, string>();
-  const knownFences = new Map<string, string>();
-  const record = async (request: RecordRequest) => {
-    try {
-      check(request.guard);
-    } catch {
-      return false;
-    }
-    const selected = select(scope, request);
-    const { key, ref, token } = selected;
-    const { offset, revision, guard } = request;
-    const receipt = crypto.randomUUID();
-    const movement = checkedMovement(ref, { receipt, revision, offset });
-    const recoveryFence = knownFences.get(key) ?? null;
-    const raw = JSON.stringify([key, receipt, revision, offset, recoveryFence]);
-    const backed = stage(key, raw);
-    const prior = backed ? raw : read(key);
-    pending.set(key, receipt);
-    const fence = () => {
-      check(guard);
-      if (pending.get(key) !== receipt) throw new Superseded();
-      const saved = read(key);
-      if (saved !== prior) throw new Superseded();
-    };
-    return enqueue(() =>
-      store
-        .journalMove({
-          ...movement,
-          recoveryFence,
-          unbacked: !backed,
-          ref,
-          token,
-          guard: fence,
-          recovering: false,
-        })
-        .then(async (accepted) => {
-          if (accepted && !backed) knownFences.set(key, receipt);
-          else if (!accepted)
-            await learnFence({ store, knownFences }, selected, guard);
-          return accepted;
-        })
-        .finally(() => {
-          if (pending.get(key) === receipt) pending.delete(key);
-        }),
-    );
+  const context: Context = {
+    scope: confirmedScope(binding),
+    store,
+    enqueue,
+    pending: new Map(),
+    knownFences: new Map(),
   };
   return {
-    record,
-    recover: (request: RecoverRequest) =>
-      recover({ scope, store, pending, knownFences, enqueue }, request),
+    record: (request: RecordRequest) => record(context, request),
+    recover: (request: RecoverRequest) => recover(context, request),
     settled,
   };
 }

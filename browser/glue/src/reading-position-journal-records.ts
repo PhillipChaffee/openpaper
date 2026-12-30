@@ -1,17 +1,27 @@
 import type { PositionRef } from "./reading-position-transport";
 import {
+  checkedEnrollment,
+  enrollmentKey,
+} from "./reading-position-retirement";
+import { readCheckpoint } from "./storage";
+import {
   checkedMovement,
   checkedReceipt,
   checkedRef,
+  reopen,
+  rowKey,
   type Action,
   type Movement,
   type Projection,
   type Row,
+  type Scope,
+  type Snapshot,
 } from "./reading-position-store-records";
 
 export type JournalMovement = Movement & {
   recovering: boolean;
   recoveryFence: string | null;
+  precedingFence: string | null;
   unbacked: boolean;
 };
 export type JournalRequest = JournalMovement & {
@@ -19,6 +29,36 @@ export type JournalRequest = JournalMovement & {
   ref: PositionRef;
   guard: () => void;
 };
+
+/** Read the exact journal row and its enrollment in one consistent checkpoint.
+ * @param scope - Pinned confirmed replica storage namespace.
+ * @param selection - Independently validated document, enrollment token and live view.
+ * @param selection.ref - Exact plaintext identity and scalar count.
+ * @param selection.token - Captured user consent for the selected replica.
+ * @param selection.guard - Synchronous ownership check surrounding the read.
+ * @returns Generation and verified row, or no row if the enrollment was retired.
+ */
+export async function readJournalSnapshot(
+  scope: Scope,
+  selection: { ref: PositionRef; token: string; guard: () => void },
+): Promise<Snapshot> {
+  const { ref, token, guard } = selection;
+  guard();
+  const saved = await readCheckpoint(scope.db, scope.keys, [
+    enrollmentKey,
+    rowKey(ref),
+  ]);
+  guard();
+  const { generation, enrollment } = checkedEnrollment(
+    saved.generation,
+    saved.values[0],
+  );
+  const rows =
+    enrollment.token === token
+      ? [reopen(ref, saved.values[1], enrollment)]
+      : [];
+  return { generation, enrollment, rows };
+}
 
 /** Detach an exact journal transition before any asynchronous store operation.
  * @param request - Captured scalar, authority revision and enrollment fence.
@@ -43,6 +83,10 @@ export function checkedJournalEdit(request: JournalRequest) {
         request.recoveryFence === null
           ? null
           : checkedReceipt(request.recoveryFence),
+      precedingFence:
+        request.precedingFence === null
+          ? null
+          : checkedReceipt(request.precedingFence),
     },
   };
 }
@@ -64,7 +108,8 @@ export function acceptsMovement(
       firstReceipt === undefined ||
       (row?.receipt ?? null) === firstReceipt) &&
     (row?.recoveryFence === undefined ||
-      row.recoveryFence === request.recoveryFence) &&
+      row.recoveryFence === request.recoveryFence ||
+      row.recoveryFence === request.precedingFence) &&
     ((row?.projection.revision ?? 0) === request.revision ||
       (!request.recovering && row?.acknowledged === request.revision + 1))
   );

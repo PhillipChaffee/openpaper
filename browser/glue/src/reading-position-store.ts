@@ -8,6 +8,7 @@ import {
   acceptsMovement,
   checkedJournalEdit,
   movementMetadata,
+  readJournalSnapshot,
   type JournalMovement,
   type JournalRequest,
 } from "./reading-position-journal-records";
@@ -190,15 +191,16 @@ async function apply(scope: Scope, edit: Edit | JournalEdit) {
   return retry(async () => {
     const { token, ref, action, guard, receipt } = edit;
     const journal = "journal" in edit ? edit.journal : undefined;
-    const { generation, enrollment, rows } = await readSnapshot(
-      scope,
-      (current) => {
-        if (journal && current.token !== token) return [];
-        requireToken(current, token);
-        return [ref];
-      },
-      guard,
-    );
+    const { generation, enrollment, rows } = journal
+      ? await readJournalSnapshot(scope, { token, ref, guard })
+      : await readSnapshot(
+          scope,
+          (current) => {
+            requireToken(current, token);
+            return [ref];
+          },
+          guard,
+        );
     const row = rows[0];
     if (
       journal &&
@@ -237,14 +239,11 @@ async function apply(scope: Scope, edit: Edit | JournalEdit) {
 function readMethods(scope: Scope) {
   return {
     journalFence: async (token: string, ref: PositionRef, guard: Guard) => {
-      const pinned = checkedRef(ref);
-      const { rows } = await retry(() =>
-        readSnapshot(
-          scope,
-          (enrollment) => (enrollment.token === token ? [pinned] : []),
-          guard,
-        ),
-      );
+      const { rows } = await readJournalSnapshot(scope, {
+        token,
+        ref: checkedRef(ref),
+        guard,
+      });
       return rows[0]?.recoveryFence ?? null;
     },
     view: async (ref?: PositionRef) => {
