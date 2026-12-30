@@ -33,9 +33,17 @@ export function folioSource(url: string | null) {
 /** Show confirmed reading time and the last observed local percentage.
  * @param button - Existing row opener retaining its keyboard identity.
  * @param summary - Verified article metadata used for time and source.
+ * @param row - Stable metadata for accessible naming.
+ * @param row.index - Unique recorded position within the library.
+ * @param row.title - Visible story title including any fallback.
+ * @param row.marker - Current archive or trash label.
  * @returns Painter for updates to local progress.
  */
-export function folioRow(button: HTMLButtonElement, summary: ArticleSummary) {
+export function folioRow(
+  button: HTMLButtonElement,
+  summary: ArticleSummary,
+  row: { index: number; title: HTMLElement; marker: HTMLElement },
+) {
   const source = folioSource(summary.url);
   if (source) button.append(source);
   const duration = label(
@@ -55,11 +63,24 @@ export function folioRow(button: HTMLButtonElement, summary: ArticleSummary) {
   if (summary.excerpt) {
     const excerpt = label("span", summary.excerpt, "auto");
     excerpt.className = "folio-excerpt";
-    excerpt.setAttribute("aria-hidden", "true");
+    excerpt.id = "folio-excerpt-" + String(row.index);
+    button.setAttribute("aria-describedby", excerpt.id);
     button.append(excerpt);
   }
   button.append(duration, progress);
   return (state: FolioPreferences) => {
+    button.setAttribute(
+      ariaLabel,
+      [
+        row.title.textContent,
+        summary.url,
+        !row.marker.hidden && row.marker.textContent,
+        state.favorite && "Favorite on this device",
+        duration.textContent,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    );
     button.classList.toggle("folio-starred", state.favorite);
     progress.hidden = state.progress === undefined;
     progress.value = state.progress ?? 0;
