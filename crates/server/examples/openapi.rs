@@ -1,4 +1,6 @@
 //! Emits the public `OpenAPI` contract.
+#[path = "openapi/favorites.rs"]
+pub mod favorites;
 #[path = "openapi/folder_names.rs"]
 pub mod folder_names;
 #[path = "openapi/reseed.rs"]
@@ -115,6 +117,7 @@ fn document() -> io::Result<Value> {
     error_contract(&mut spec);
     reseed::install(&mut spec);
     folder_names::install(&mut spec);
+    favorites::install(&mut spec);
     // Move schemars definitions to the document root to retain their reference targets.
     for (name, schema) in [
         (

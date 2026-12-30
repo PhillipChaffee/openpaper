@@ -41,7 +41,10 @@ async fn database<T: Send + 'static>(
 }
 fn body_limit(path: &str) -> usize {
     match path {
-        "/v2/folders/name" | "/v2/folders/names" => 32 * 1024,
+        "/v2/folders/name"
+        | "/v2/folders/names"
+        | "/v2/favorites/set"
+        | "/v2/favorites/changes" => 32 * 1024,
         "/v1/captures" => CAPTURE_BYTES,
         "/v2/mutations" => 4 * openpaper_core::wire::WireMessage::MAX_BYTES,
         "/v1/mutations" => openpaper_core::wire::WireMessage::MAX_BYTES,

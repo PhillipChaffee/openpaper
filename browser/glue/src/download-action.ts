@@ -1,7 +1,11 @@
 import { downloadArticles } from "./article-download";
 import type { showArticles } from "./articles";
 import type { Binding } from "./confirmed";
-import { SessionRejected, type SessionIdentity } from "./session";
+import { csrfFor, SessionRejected, type SessionIdentity } from "./session";
+import type { FavoriteControls } from "./favorite-controls";
+import { mountAutomaticDownloads } from "./automatic-downloads";
+import { mountCaptureForm } from "./capture-form";
+import { mountReceiver } from "./reader-receiver";
 
 type DownloadControls = {
   download: HTMLButtonElement;
@@ -16,6 +20,7 @@ type Selection = {
   current: () => boolean;
   active: () => boolean;
   recheck: () => Promise<void>;
+  favorites?: FavoriteControls | undefined;
 };
 
 /**
@@ -72,6 +77,7 @@ export function downloadAction(
     if (download.disabled) return false;
     download.disabled = true;
     if (!signal) downloadStatus.value = "Downloading articles…";
+    let downloaded = false;
     const check = () => {
       signal?.throwIfAborted();
       if (!active()) throw Error("Library selection changed.");
@@ -86,6 +92,7 @@ export function downloadAction(
       };
       const complete = await downloadArticles(db, request);
       check();
+      downloaded = true;
       const message = complete
         ? "Available articles downloaded."
         : "Download paused at its page limit. Download again to continue.";
@@ -110,7 +117,67 @@ export function downloadAction(
       }
       return false;
     } finally {
+      if (downloaded && active()) selection.favorites?.sync();
       await repaint(download, selection);
     }
+  };
+}
+
+/**
+ * Connect an explicit download to the independently selected device and visible view.
+ * @param db - Authoritative reader database.
+ * @param controls - Download button and status display.
+ * @param selection - Verified device, binding, and the view-owned liveness fence.
+ * @param selection.identity - Session identity available for revalidation.
+ * @param selection.binding - Current selected browser replica.
+ * @param selection.current - Whether the selected view still owns its controls.
+ * @param selection.reader - Access to this selection’s in-place reader refresh callback.
+ * @param selection.refresh - Reconcile local authoring and outbox status.
+ * @param selection.recheck - Session reconciliation after an explicit server rejection.
+ * @param selection.favorites - Optional independent Favorites pass after a successful article download.
+ * @returns Article update callbacks only for a verified device.
+ */
+export function enableDownload(
+  db: IDBDatabase,
+  controls: DownloadControls & {
+    capture?: HTMLDetailsElement | null;
+    receiver?: HTMLElement | null;
+    automatic?: HTMLInputElement | null;
+  },
+  selection: {
+    identity: SessionIdentity;
+    binding: Binding;
+    current: () => boolean;
+    reader: () => ReturnType<typeof showArticles>;
+    refresh: () => Promise<void>;
+    recheck: () => Promise<void>;
+    favorites?: FavoriteControls | undefined;
+  },
+) {
+  const { download } = controls;
+  const { identity, current, recheck } = selection;
+  const csrf = csrfFor(identity);
+  if (!csrf) return;
+  const active = () =>
+    current() && download.isConnected && csrfFor(identity) === csrf;
+  const view = { identity, current: active, recheck, download };
+  if (controls.capture) void mountCaptureForm(db, controls.capture, view);
+  if (controls.receiver) mountReceiver(controls.receiver, view);
+  download.disabled = false;
+  const run = downloadAction(db, controls, { ...selection, active });
+  download.onclick = () => run();
+  if (controls.automatic)
+    mountAutomaticDownloads(controls.automatic, {
+      identity,
+      current: active,
+      run,
+    });
+  return {
+    identity,
+    binding: selection.binding,
+    active,
+    recheck,
+    refresh: selection.refresh,
+    download: run,
   };
 }

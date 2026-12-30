@@ -82,6 +82,30 @@ it("validates the cookie identity and distinguishes unavailable services from si
   fetcher.mockResolvedValueOnce(Response.json(identity));
   expect(await currentSession()).toEqual(identity);
 });
+it.each([
+  [401, null],
+  [404, undefined],
+] as const)(
+  "releases the unused session response body for status %s",
+  async (status, expected) => {
+    const cancel = vi.fn();
+    fetcher.mockResolvedValueOnce(
+      new Response(new ReadableStream({ cancel }), { status }),
+    );
+    expect(await currentSession()).toBe(expected);
+    expect(cancel).toHaveBeenCalledOnce();
+  },
+);
+it("releases a failed session response without exposing its contents", async () => {
+  const cancel = vi.fn(() => Promise.reject(Error("Cannot release response")));
+  fetcher.mockResolvedValueOnce(
+    new Response(new ReadableStream({ cancel }), { status: 503 }),
+  );
+  await expect(currentSession()).rejects.toThrow(
+    "Could not verify the server session.",
+  );
+  expect(cancel).toHaveBeenCalledOnce();
+});
 it("keeps the cookie in the browser and binds logout CSRF to its device", async () => {
   expect(knownService()).toBe(false);
   fetcher.mockResolvedValueOnce(new Response(null, { status: 401 }));

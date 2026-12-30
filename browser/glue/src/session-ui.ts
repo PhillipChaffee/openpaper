@@ -1,5 +1,6 @@
 import { mountAccountPicker } from "./account-picker";
 import { stopAutomaticDownloads } from "./automatic-downloads";
+import { stopFavorites } from "./favorite-controls";
 import { networkStep } from "./network-step";
 import { mountRegistration } from "./registration-ui";
 import {
@@ -75,6 +76,9 @@ async function readIdentity() {
 function clearLibrary(view: HTMLElement) {
   const control = view.querySelector<HTMLInputElement>("#automatic-downloads");
   if (control) stopAutomaticDownloads(control);
+  const checkbox = view.querySelector<HTMLInputElement>("#sync-favorites");
+  const status = view.querySelector<HTMLOutputElement>("#favorites-status");
+  if (checkbox && status) stopFavorites(checkbox, status);
   view.replaceChildren();
 }
 
@@ -100,6 +104,9 @@ function libraryControls(fragment: DocumentFragment) {
   const automatic = fragment.querySelector<HTMLInputElement>(
     "#automatic-downloads",
   );
+  const checkbox = fragment.querySelector<HTMLInputElement>("#sync-favorites");
+  const favoriteStatus =
+    fragment.querySelector<HTMLOutputElement>("#favorites-status");
   return {
     picker,
     status,
@@ -119,6 +126,10 @@ function libraryControls(fragment: DocumentFragment) {
     capture,
     receiver,
     automatic,
+    favorites:
+      checkbox && favoriteStatus
+        ? { checkbox, status: favoriteStatus }
+        : undefined,
   };
 }
 
@@ -159,7 +170,7 @@ async function showLibrary(
       ? {
           local: await sessionReplica(db, identity),
           ...(selection.offline
-            ? { identity: undefined }
+            ? { identity: undefined, cachedIdentity: identity }
             : { identity, recheck: selection.recheck }),
           destination: {
             server: identity.server,

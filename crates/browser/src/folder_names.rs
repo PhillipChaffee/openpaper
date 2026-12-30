@@ -1,5 +1,5 @@
 //! Owner-scoped request and reply verification for private folder names.
-use crate::error_text;
+use crate::{error_text, members};
 use openpaper_core::{ids::FolderId, wire::ReplicaBinding};
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -83,26 +83,6 @@ impl Selection {
         };
         Ok(rows)
     }
-}
-
-// After JSON decoding, count object members in the original valid input.
-// Value collapses duplicate keys; exact cardinality rejects those as well as
-// extra fields when all required keys and their values have been verified.
-fn members(bytes: &[u8]) -> usize {
-    let (mut quoted, mut escaped, mut count) = (false, false, 0);
-    for byte in bytes {
-        if escaped {
-            escaped = false;
-        } else {
-            match *byte {
-                b'\\' if quoted => escaped = true,
-                b'"' => quoted = !quoted,
-                b':' if !quoted => count += 1,
-                _ => {}
-            }
-        }
-    }
-    count
 }
 
 /// Encode a lookup for ordered confirmed IDs, or a one-time name assignment for a single ID.

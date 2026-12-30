@@ -9,6 +9,12 @@ use std::error::Error;
 #[path = "transitions/article_find.rs"]
 mod article_find;
 
+#[path = "transitions/favorite_capabilities.rs"]
+mod favorite_capabilities;
+
+#[path = "transitions/favorite_state.rs"]
+mod favorite_state;
+
 #[path = "transitions/reading_time.rs"]
 mod reading_time;
 

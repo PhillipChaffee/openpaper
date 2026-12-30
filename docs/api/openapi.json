@@ -411,6 +411,34 @@
           }
         ]
       },
+      "FavoriteEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "favorite": {
+            "type": "boolean"
+          },
+          "generation": {
+            "maximum": 4294967295,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "item": {
+            "$ref": "#/x-wire-definitions/ItemId"
+          },
+          "revision": {
+            "maximum": 4294967295,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "item",
+          "generation",
+          "revision",
+          "favorite"
+        ],
+        "type": "object"
+      },
       "MutationEnvelopeV1": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
@@ -726,6 +754,42 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "favorites": {
+                      "description": "Present when the account has favorite state; includes current and historical epochs.",
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "epoch": {
+                            "$ref": "#/x-wire-definitions/IncarnationId"
+                          },
+                          "favorite": {
+                            "type": "boolean"
+                          },
+                          "generation": {
+                            "maximum": 4294967295,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "item": {
+                            "$ref": "#/x-wire-definitions/ItemId"
+                          },
+                          "revision": {
+                            "maximum": 4294967295,
+                            "minimum": 1,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "item",
+                          "generation",
+                          "revision",
+                          "favorite",
+                          "epoch"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
                     "folder_names": {
                       "description": "Present for accounts with named folders.",
                       "items": {
@@ -812,6 +876,42 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "favorites": {
+                      "description": "Present when the account has favorite state; includes current and historical epochs.",
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "epoch": {
+                            "$ref": "#/x-wire-definitions/IncarnationId"
+                          },
+                          "favorite": {
+                            "type": "boolean"
+                          },
+                          "generation": {
+                            "maximum": 4294967295,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "item": {
+                            "$ref": "#/x-wire-definitions/ItemId"
+                          },
+                          "revision": {
+                            "maximum": 4294967295,
+                            "minimum": 1,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "item",
+                          "generation",
+                          "revision",
+                          "favorite",
+                          "epoch"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
                     "folder_names": {
                       "description": "Present for accounts with named folders.",
                       "items": {
@@ -1137,6 +1237,7 @@
     },
     "/v1/capabilities": {
       "get": {
+        "description": "The optional favorites_v1 feature enables the conditional favorite assignment and latest-state feed under /v2/favorites/.",
         "parameters": [
           {
             "$ref": "#/components/parameters/protocol"
@@ -2667,6 +2768,439 @@
         },
         "summary": "Pull exact resources and typed outcomes at a fixed boundary",
         "x-required-scope": "read"
+      }
+    },
+    "/v2/favorites/changes": {
+      "post": {
+        "description": "Start at revision zero. Entries are strictly ordered by revision and contain the newest value for each item generation, including historical generations. Continue from the last delivered revision irrespective of newer local assignments. The response echoes the requested cursor and may contain an empty page.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          },
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "after": {
+                    "maximum": 4294967295,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "destination": {
+                    "$ref": "#/x-wire-definitions/ConnectedDestination"
+                  },
+                  "epoch": {
+                    "$ref": "#/x-wire-definitions/IncarnationId"
+                  }
+                },
+                "required": [
+                  "destination",
+                  "epoch",
+                  "after"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "description": "At most 32 KiB of JSON.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "after": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "destination": {
+                      "$ref": "#/x-wire-definitions/ConnectedDestination"
+                    },
+                    "entries": {
+                      "items": {
+                        "$ref": "#/components/schemas/FavoriteEntry"
+                      },
+                      "maxItems": 64,
+                      "type": "array"
+                    },
+                    "epoch": {
+                      "$ref": "#/x-wire-definitions/IncarnationId"
+                    },
+                    "more": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "destination",
+                    "epoch",
+                    "after",
+                    "entries",
+                    "more"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "409": {
+            "description": "Epoch mismatch or cursor ahead of this account's stream."
+          },
+          "413": {
+            "$ref": "#/components/responses/Quota"
+          },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Read the latest private favorite states after an acknowledged revision",
+        "x-required-scope": "read"
+      }
+    },
+    "/v2/favorites/set": {
+      "post": {
+        "description": "Requires the current account, library and epoch, with a live matching article generation. Expected revision zero represents absent state. A matching revision changes the value at most once; a stale revision returns the authoritative row. Assigning false to absent state records an explicit false.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          },
+          {
+            "$ref": "#/components/parameters/csrf"
+          },
+          {
+            "$ref": "#/components/parameters/replica"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "destination": {
+                    "$ref": "#/x-wire-definitions/ConnectedDestination"
+                  },
+                  "epoch": {
+                    "$ref": "#/x-wire-definitions/IncarnationId"
+                  },
+                  "expected_revision": {
+                    "maximum": 4294967295,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "favorite": {
+                    "type": "boolean"
+                  },
+                  "generation": {
+                    "maximum": 4294967295,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "item": {
+                    "$ref": "#/x-wire-definitions/ItemId"
+                  }
+                },
+                "required": [
+                  "destination",
+                  "epoch",
+                  "item",
+                  "generation",
+                  "expected_revision",
+                  "favorite"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "description": "At most 32 KiB of JSON.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "destination": {
+                      "$ref": "#/x-wire-definitions/ConnectedDestination"
+                    },
+                    "entry": {
+                      "$ref": "#/components/schemas/FavoriteEntry"
+                    },
+                    "epoch": {
+                      "$ref": "#/x-wire-definitions/IncarnationId"
+                    }
+                  },
+                  "required": [
+                    "destination",
+                    "epoch",
+                    "entry"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Only favorite_obsolete with matching scope, status, item and generation proves that the requested generation was deleted or replaced. Other errors retain pending choices.",
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "destination": {
+                          "$ref": "#/x-wire-definitions/ConnectedDestination"
+                        },
+                        "epoch": {
+                          "$ref": "#/x-wire-definitions/IncarnationId"
+                        },
+                        "error": {
+                          "const": "favorite_obsolete"
+                        },
+                        "generation": {
+                          "maximum": 4294967295,
+                          "minimum": 1,
+                          "type": "integer"
+                        },
+                        "item": {
+                          "$ref": "#/x-wire-definitions/ItemId"
+                        },
+                        "status": {
+                          "const": 404
+                        }
+                      },
+                      "required": [
+                        "destination",
+                        "epoch",
+                        "status",
+                        "error",
+                        "item",
+                        "generation"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "not": {
+                            "const": "favorite_obsolete"
+                          }
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "No live article with the requested item identifier."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Only favorite_obsolete with matching scope, status, item and generation proves that the requested generation was deleted or replaced. Other errors retain pending choices.",
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "destination": {
+                          "$ref": "#/x-wire-definitions/ConnectedDestination"
+                        },
+                        "epoch": {
+                          "$ref": "#/x-wire-definitions/IncarnationId"
+                        },
+                        "error": {
+                          "const": "favorite_obsolete"
+                        },
+                        "generation": {
+                          "maximum": 4294967295,
+                          "minimum": 1,
+                          "type": "integer"
+                        },
+                        "item": {
+                          "$ref": "#/x-wire-definitions/ItemId"
+                        },
+                        "status": {
+                          "const": 409
+                        }
+                      },
+                      "required": [
+                        "destination",
+                        "epoch",
+                        "status",
+                        "error",
+                        "item",
+                        "generation"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "not": {
+                            "const": "favorite_obsolete"
+                          }
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Epoch or live generation mismatch, expected revision ahead of current state, or exhausted revision range."
+          },
+          "413": {
+            "$ref": "#/components/responses/Quota"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "device_lease_expired": {
+                    "value": {
+                      "error": "device_lease_expired",
+                      "pending": "preserve_original_bytes",
+                      "previous_cursor": null,
+                      "recover": "/v2/reseed/page",
+                      "restart_cursor": null,
+                      "status": 426
+                    }
+                  },
+                  "incarnation_mismatch": {
+                    "value": {
+                      "error": "incarnation_mismatch",
+                      "pending": "preserve_original_bytes",
+                      "previous_cursor": null,
+                      "recover": "/v2/changes",
+                      "restart_cursor": null,
+                      "status": 426
+                    }
+                  },
+                  "unsupported_version": {
+                    "value": {
+                      "error": "unsupported_version",
+                      "protocol": [
+                        1,
+                        1
+                      ],
+                      "schema": [
+                        1,
+                        1
+                      ],
+                      "status": 426
+                    }
+                  }
+                },
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/UnsupportedVersion"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "const": "device_lease_expired"
+                        },
+                        "pending": {
+                          "const": "preserve_original_bytes"
+                        },
+                        "previous_cursor": {
+                          "const": null
+                        },
+                        "recover": {
+                          "const": "/v2/reseed/page"
+                        },
+                        "restart_cursor": {
+                          "const": null
+                        },
+                        "status": {
+                          "const": 426
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "error",
+                        "recover",
+                        "restart_cursor",
+                        "previous_cursor",
+                        "pending"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "const": "incarnation_mismatch"
+                        },
+                        "pending": {
+                          "const": "preserve_original_bytes"
+                        },
+                        "previous_cursor": {
+                          "const": null
+                        },
+                        "recover": {
+                          "const": "/v2/changes"
+                        },
+                        "restart_cursor": {
+                          "const": null
+                        },
+                        "status": {
+                          "const": 426
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "error",
+                        "recover",
+                        "restart_cursor",
+                        "previous_cursor",
+                        "pending"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "For unsupported_version, negotiate the inclusive protocol and schema ranges. For replica recovery, preserve the original pending bytes and restart at the returned recover path with a null cursor."
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Conditionally assign a favorite to a live article generation",
+        "x-required-scope": "write"
       }
     },
     "/v2/folders/name": {

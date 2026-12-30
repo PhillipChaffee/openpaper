@@ -9,6 +9,7 @@ import {
   untitled,
 } from "./articles-fixture";
 import type { Binding } from "./confirmed";
+import type { FavoriteControls } from "./favorite-controls";
 
 const binding: Binding = {
   local: "local",
@@ -56,12 +57,13 @@ function removalEvents() {
 }
 
 /** Mount the installed-reader entry point with deterministic browser storage and events.
+ * @param favorites - Optional replica-specific favorites presentation and delivery callbacks.
  * @returns Retained controls and probes for this confirmed library.
  */
-export function installed() {
+export function installed(favorites?: FavoriteControls) {
   const root = new Element("root");
   root.id = "offline-articles";
-  const { show } = setup(root, binding);
+  const { show } = setup(root, binding, favorites);
   const doc = {
     createElement: (tag: string) => new Element(tag),
     getElementById: () => true,

@@ -51,6 +51,7 @@ The builds replace the contents of these generated directories.
   search and filter by folder or archive status offline.
 - [Move an article to Trash](docs/self-hosting.md#move-an-article-to-trash)
   and restore it to Inbox with its original text and folder.
+- [Sync Favorites across devices](docs/self-hosting.md#sync-favorites).
 - [Adjust reading style](docs/self-hosting.md#adjust-reading-style) on each
   device. [Find a phrase](docs/self-hosting.md#find-a-phrase-in-an-article)
   without leaving the article. Open **Export and print** for a printable

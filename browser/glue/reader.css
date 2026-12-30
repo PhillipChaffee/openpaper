@@ -230,7 +230,8 @@ output {
 .library-picker select {
   width: 100%;
 }
-.library-picker .automatic-downloads {
+.library-picker .automatic-downloads,
+.library-picker .sync-favorites {
   display: flex;
   flex-basis: 100%;
   align-items: center;
@@ -239,12 +240,18 @@ output {
   cursor: pointer;
   line-height: 1.4;
 }
-#automatic-downloads {
+#automatic-downloads,
+#sync-favorites {
   width: 1.2rem;
   min-height: 1.2rem;
   margin: 0;
   flex: none;
   accent-color: var(--reader-accent);
+}
+#favorites-description {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 0.875rem;
 }
 .library-picker output {
   flex-basis: 100%;

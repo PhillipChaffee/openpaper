@@ -263,6 +263,21 @@
               />
               Download new articles automatically while this tab is visible
             </label>
+            <label class="sync-favorites">
+              <input
+                id="sync-favorites"
+                type="checkbox"
+                autocomplete="off"
+                aria-describedby="favorites-description"
+                disabled
+              />
+              Sync favorites
+            </label>
+            <p id="favorites-description">
+              Your existing favorites on this device will sync with the selected
+              library when enabled.
+            </p>
+            <output id="favorites-status" aria-live="polite"></output>
             <button id="download-articles" disabled>Download articles</button>
             <output id="download-status" aria-live="polite"></output>
             <div id="extension-receiver" hidden>

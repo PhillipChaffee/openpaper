@@ -9,9 +9,25 @@ import {
 
 const maxPageBytes = 1_048_576;
 const maxOutcomeBytes = 4096;
+const maxCapabilityBytes = 32_768;
 export const maxFolderLookupBytes = 32_768;
 const success = 200;
 const unauthorized = 401;
+const notFound = 404;
+const conflict = 409;
+const favoriteSet = "/v2/favorites/set";
+
+export class FavoriteRejection extends Error {
+  readonly status: number;
+  readonly bytes: Uint8Array;
+
+  constructor(status: number, bytes: Uint8Array) {
+    super("Favorite assignment rejected.");
+    this.status = status;
+    this.bytes = bytes;
+  }
+}
+
 export type ArticleSession = {
   binding: Binding;
   identity: SessionIdentity;
@@ -24,6 +40,8 @@ const responseLimits = {
   "/v2/changes": maxPageBytes,
   "/v2/folders/name": maxOutcomeBytes,
   "/v2/folders/names": maxFolderLookupBytes,
+  "/v2/favorites/changes": 32_768,
+  [favoriteSet]: maxOutcomeBytes,
 };
 type Endpoint = keyof typeof responseLimits;
 
@@ -147,6 +165,20 @@ async function loadFrame(
     body: new Uint8Array(body),
     signal: step.signal,
   });
+  if (
+    step.path === favoriteSet &&
+    (response.status === notFound || response.status === conflict) &&
+    response.headers.get("Content-Type") === "application/json"
+  ) {
+    step.guard();
+    const bytes = await frameBytes(response, maxOutcomeBytes, step.signal);
+    throw new FavoriteRejection(response.status, bytes);
+  }
+  if (
+    response.status !== success &&
+    (step.path === "/v2/favorites/changes" || step.path === favoriteSet)
+  )
+    void response.body?.cancel().catch(() => {});
   step.signal.throwIfAborted();
   step.guard();
   if (response.status === unauthorized)
@@ -154,6 +186,33 @@ async function loadFrame(
   if (response.status !== success)
     throw Error(`Article service unavailable (${String(response.status)}).`);
   return frameBytes(response, responseLimits[step.path], step.signal);
+}
+
+/**
+ * Read a bounded capability document under the same session fences as article requests.
+ * @param signal - Deadline covering the response and its streamed body.
+ * @param guard - Original account selection and grant check.
+ * @returns Original document bytes, or no document on legacy services.
+ */
+async function loadCapabilities(signal: AbortSignal, guard: () => void) {
+  signal.throwIfAborted();
+  guard();
+  const response = await fetch("/v1/capabilities", {
+    method: "GET",
+    credentials: "same-origin",
+    redirect: "error",
+    cache: "no-store",
+    signal,
+  });
+  if (response.status !== success) void response.body?.cancel().catch(() => {});
+  signal.throwIfAborted();
+  guard();
+  if (response.status === unauthorized)
+    throw new SessionRejected("The server rejected this session.");
+  if (response.status === notFound) return undefined;
+  if (response.status !== success)
+    throw Error(`Capabilities unavailable (${String(response.status)}).`);
+  return frameBytes(response, maxCapabilityBytes, signal);
 }
 
 /**
@@ -202,5 +261,21 @@ export async function articleTransport(
       throw error;
     }
   };
-  return { guard, send };
+  const recheck = async () => {
+    guard();
+    const live = await verify();
+    guard();
+    if (live !== csrf) throw Error("Session changed.");
+  };
+  const capabilities = async () => {
+    guard();
+    const bytes = await networkStep(
+      signal,
+      (step) => loadCapabilities(step, guard),
+      timedOut,
+    );
+    guard();
+    return bytes;
+  };
+  return { guard, send, recheck, capabilities };
 }
