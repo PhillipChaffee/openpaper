@@ -124,6 +124,47 @@ function returnToLibrary(
   article.restoreFocus();
 }
 
+/** Keep focus order aligned with the installed toolbar, body and footer.
+ * @param panel - The connected article panel.
+ * @param article - The item, including optional local reader preferences.
+ * @param active - Whether its local preferences still belong to this item.
+ * @returns Controls in their keyboard order for the current layout.
+ */
+function placeTools(
+  panel: HTMLElement,
+  article: Article,
+  active: () => boolean,
+) {
+  const controls = readingControls();
+  const { size, share, indicator, estimate, body, style, find } = controls;
+  if (!article.preferences) {
+    panel.append(
+      size,
+      share,
+      style.panel,
+      find.panel,
+      indicator,
+      estimate,
+      body,
+    );
+    return controls;
+  }
+  const favorite = favoriteButton(article.preferences, active);
+  style.panel.name = find.panel.name;
+  article.openFavorite = favorite;
+  panel.append(
+    style.panel,
+    favorite,
+    indicator,
+    body,
+    size,
+    share,
+    find.panel,
+    estimate,
+  );
+  return controls;
+}
+
 /**
  * Read the selected body while retaining its original list and focus target.
  * @param panel - Container owned by this selection only.
@@ -141,8 +182,6 @@ export async function openArticle(
   const heading = articleHeading(article.summary);
   const lifecycle = openMarker(article);
   const status = actionStatus();
-  const controls = readingControls();
-  const { size, share, indicator, estimate, body, style, find } = controls;
   let close = () => {};
   back.onclick = article.leave = () => {
     close();
@@ -152,12 +191,11 @@ export async function openArticle(
   panel.replaceChildren(back);
   if (meter) panel.append(meter);
   appendTitle(panel, article, heading);
-  panel.append(lifecycle, status, size, share, style.panel, find.panel);
+  panel.append(lifecycle, status);
   const active = () =>
     status.isConnected && article.preferences === state && !!article.active?.();
-  if (state)
-    panel.append((article.openFavorite = favoriteButton(state, active)));
-  panel.append(indicator, estimate, body);
+  const controls = placeTools(panel, article, active);
+  const { size, share, indicator, estimate, body, style, find } = controls;
   heading.focus();
   const result = await article.read().catch(() => undefined);
   if (!status.isConnected) return;
@@ -172,7 +210,7 @@ export async function openArticle(
   bindArticleExport(controls.save, status, result.portable);
   bindArticlePrint(controls.print, status);
   bindArticleEpub(controls.epub, status, result.portable);
-  void article.archive?.open(article, indicator);
+  void article.archive?.open(article, indicator, state ? estimate : indicator);
   close = bindReadingPosition(body, result.key, {
     button: size,
     indicator,

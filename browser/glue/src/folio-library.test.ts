@@ -169,6 +169,47 @@ it("protects a later item generation and rejects detached favorite and progress 
   expect(root.at("progress").hidden).toBe(true);
 });
 
+it("keeps excerpts literal and non-web sources out of the hostname label", async () => {
+  const { root, show } = installed();
+  const excerpt = "A literal <b>title</b> and 雪";
+  list.mockResolvedValue(
+    librarySnapshot([
+      { ...first, url: "mailto:editor@example.invalid", excerpt },
+    ]),
+  );
+  await show();
+  const row = root.at("li").at("button");
+  const preview = row.find("span").find((item) => item.textContent === excerpt);
+  expect(preview?.setAttribute).toHaveBeenCalledWith("aria-hidden", "true");
+  expect(row.find("small").map((node) => node.textContent)).toContain(
+    "mailto:editor@example.invalid",
+  );
+  expect(
+    row
+      .find("small")
+      .some((node) => (node as Element).className === "folio-source"),
+  ).toBe(false);
+});
+
+it("leaves shortcuts in editors, form fields and dialogs alone", async () => {
+  const { root, show, doc } = installed();
+  await show();
+  const shortcut = doc.addEventListener.mock.lastCall?.[1] as (
+    event: unknown,
+  ) => void;
+  const target = root.at("input") as Element;
+  const event = { key: "/", target, preventDefault: vi.fn() };
+  target.closest.mockReturnValue(target);
+  shortcut(event);
+  target.closest.mockReturnValue(null);
+  shortcut({
+    ...event,
+    target: Object.assign(target, { isContentEditable: true }),
+  });
+  expect(event.preventDefault).not.toHaveBeenCalled();
+  expect(target.focus).not.toHaveBeenCalled();
+});
+
 it("opens compact search, cancels it with Escape and retires the account shortcut", async () => {
   const { root, show, button, doc, removed } = installed();
   await show();

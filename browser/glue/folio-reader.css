@@ -1,10 +1,11 @@
 @media screen {
   #offline-articles .folio-reader {
+    --column: 45rem;
     position: relative;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    max-width: 45rem;
+    max-width: var(--column);
     margin-inline: auto;
     padding-top: 8px;
     color: var(--reader-text);
@@ -14,6 +15,12 @@
   #offline-articles .folio-reader > * {
     max-width: 100%;
     min-width: 0;
+  }
+  #offline-articles .folio-reader:has([data-reading-width="narrow"]) {
+    --column: 35rem;
+  }
+  #offline-articles .folio-reader:has([data-reading-width="wide"]) {
+    --column: 56rem;
   }
   #offline-articles .folio-reader [hidden],
   #offline-articles .folio-reader > [role="status"]:empty {
@@ -148,11 +155,13 @@
   #offline-articles .folio-reader > .article-text {
     order: 4;
     width: 100%;
+    max-width: var(--column);
     margin: 24px auto 18px;
     max-height: clamp(11rem, 100dvh - 20rem, 65dvh);
     max-height: round(down, clamp(11rem, 100dvh - 20rem, 65dvh), 1lh);
     font-family: var(--font-serif);
-    font-size: clamp(1.33rem, 1.8vw, 1.5rem);
+    --reading-size: clamp(1.33rem, 1.8vw, 1.5rem);
+    font-size: var(--reading-size);
     line-height: 1.6;
     scrollbar-width: thin;
     scrollbar-color: var(--reader-control-border) transparent;
@@ -166,7 +175,7 @@
       monospace;
   }
   #offline-articles .folio-reader .article-text.large-type {
-    font-size: clamp(1.6rem, 3vw, 2rem);
+    font-size: clamp(var(--reading-size) * 1.2, 3vw, 2rem);
   }
   #offline-articles
     .folio-reader

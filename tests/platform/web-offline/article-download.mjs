@@ -36,6 +36,22 @@ async function readingPosition(page, body, sizeControl, expect, tabKey) {
       );
       return key ? [key, Number(localStorage.getItem(key))] : null;
     }, preferencePrefix);
+  const favorite = page.getByRole("button", { name: "Favorite on this device" });
+  const archive = page.getByRole("button", { name: "Archive", exact: true });
+  await page.keyboard.press(tabKey);
+  await expect(page.locator(".article-typography summary")).toBeFocused();
+  await page.keyboard.press(tabKey);
+  await expect(favorite).toBeFocused();
+  await expect(favorite).toHaveAttribute("aria-pressed", "false");
+  await page.keyboard.press("Space");
+  await expect(favorite).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Space");
+  await expect(favorite).toHaveAttribute("aria-pressed", "false");
+  await expect(archive).toBeEnabled();
+  await page.keyboard.press(tabKey);
+  await expect(archive).toBeFocused();
+  await page.keyboard.press(tabKey);
+  await expect(body).toBeFocused();
   await page.keyboard.press(tabKey);
   await expect(sizeControl).toBeFocused();
   await expect(sizeControl).toHaveAttribute("aria-pressed", "false");
@@ -56,16 +72,10 @@ async function readingPosition(page, body, sizeControl, expect, tabKey) {
   await page.keyboard.press(tabKey);
   await expect(page.getByRole("button", { name: "Save EPUB" })).toBeFocused();
   await page.keyboard.press(tabKey);
-  await expect(page.locator(".article-typography summary")).toBeFocused();
-  await page.keyboard.press(tabKey);
   await expect(page.locator(".article-find summary")).toBeFocused();
-  const archive = page.getByRole("button", { name: "Archive", exact: true });
-  await expect(archive).toBeEnabled();
-  await page.keyboard.press(tabKey);
-  await expect(archive).toBeFocused();
   await page.keyboard.press(tabKey);
   await expect(page.getByRole("button", { name: "Move to Trash", exact: true })).toBeFocused();
-  await page.keyboard.press(tabKey);
+  await body.focus();
   await expect(body).toBeFocused();
   await expect.poll(() => body.evaluate((node) => node.scrollTop)).toBe(0);
   await page.keyboard.press("PageDown");
@@ -343,7 +353,13 @@ async function checkArticleDirection({ articles, expect, page }) {
   await expect(url).toHaveText(directionUrl);
   await expect(url).toHaveCSS("direction", "ltr");
   await expect(row).toHaveCSS("direction", "ltr");
-  assert.ok((await row.locator("span").boundingBox()).x < (await title.boundingBox()).x);
+  assert.ok(await title.evaluate((node) => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const ink = range.getBoundingClientRect();
+    const box = node.getBoundingClientRect();
+    return ink.left >= box.left - 1 && Math.abs(ink.right - box.right) < 2;
+  }), "The Arabic title starts at the right edge of its row");
   await row.click();
   const heading = articles.locator("h2");
   await expect(heading).toHaveText(directionTitle);
@@ -1068,7 +1084,8 @@ export async function checkArticleDownload({
   await expect(titles).toHaveText([
     leadingBom, leadingNel, "Downloaded article handbook", "Downloaded article handbook", "zebra", "Untitled article", "Untitled article", "Untitled article", "Untitled article",
   ]);
-  await expect(results.locator("span")).toHaveText(["05", "06", "01", "02", "03", "04", "07", "08", "09"]);
+  await expect(results.locator(".folio-ordinal")).toHaveText(["05", "06", "01", "02", "03", "04", "07", "08", "09"]);
+  await expect(results.locator(".folio-excerpt")).toHaveCount(9);
   await expect(results.nth(2)).toContainText("example.invalid/first");
   await expect(results.nth(3)).toContainText("example.invalid/second");
   await expect(results.nth(5)).toContainText("000000000111");

@@ -36,6 +36,7 @@ export async function checkFind(page, body, text, expect) {
   await summary.focus();
   await page.keyboard.press("Enter");
   await expect(input).toBeFocused();
+  await expect(page.locator(".article-typography")).not.toHaveAttribute("open");
   await locate("missing horticulture");
   await expect(status).toHaveText("No matches in this article.");
   await locate("!");
