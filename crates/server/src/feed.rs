@@ -97,14 +97,17 @@ pub(crate) fn ensure(db: &Connection, owner: &str, epoch: &str) -> Result<()> {
 #[path = "feed_graveyard.rs"]
 mod graveyard;
 
-/// Starts a fresh recoverable baseline if historical documents exceed the remaining capacity.
-pub(crate) fn bound_history(db: &Connection, owner: &str, available: i64) -> Result<()> {
-    let archives: i64 = db.query_row(
+pub(crate) fn archive_bytes(db: &Connection, owner: &str) -> Result<i64> {
+    Ok(db.query_row(
         "SELECT coalesce(sum(length(CAST(body AS BLOB))),0) FROM resource_events WHERE owner=?1",
         [owner],
         |r| r.get(0),
-    )?;
-    if archives <= available {
+    )?)
+}
+
+/// Starts a fresh recoverable baseline if historical documents exceed the remaining capacity.
+pub(crate) fn bound_history(db: &Connection, owner: &str, available: i64) -> Result<()> {
+    if archive_bytes(db, owner)? <= available {
         return Ok(());
     }
     db.execute_batch("CREATE TEMP TABLE IF NOT EXISTS resource_positions(epoch TEXT,old INTEGER,fresh INTEGER,PRIMARY KEY(epoch,old)); DELETE FROM resource_positions;")?;
