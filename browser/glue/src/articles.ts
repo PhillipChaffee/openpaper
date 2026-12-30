@@ -100,11 +100,12 @@ function articleRow(
     restoreFocus: () => {
       folio?.render();
       if (current.preferences) paint?.(current.preferences);
-      const target = row.hidden ? fallback : button;
+      const target =
+        folio && !fallback.getClientRects().length ? folio.fallback : fallback;
       if (folio && !row.hidden) {
         button.focus({ preventScroll: true });
         window.scrollTo(returnX, returnY);
-      } else target.focus();
+      } else (row.hidden ? target : button).focus();
     },
   };
   if (current.preferences) paint?.(current.preferences);
@@ -242,7 +243,7 @@ function reconcileRows(
         archive,
         summary,
         index,
-        fallback: source.folio?.fallback ?? controls.input,
+        fallback: controls.input,
         folio: source.folio,
         read: () => loadArticle(db, binding, summary.id),
       });
@@ -352,10 +353,7 @@ export async function showArticles(
     },
   });
   if (folio) observePreferences(panel, library.displayed, render);
-  folio?.bind(() => {
-    if (folio.shelf !== "folders") library.folder.value = "all";
-    library.folder.dispatchEvent(new Event("change"));
-  });
+  folio?.bind(render);
   const refresh = async () => {
     await search();
     void folders.refresh();
