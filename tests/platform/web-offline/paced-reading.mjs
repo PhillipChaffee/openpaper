@@ -23,6 +23,8 @@ export async function checkPaced({ page, body, text, expect, item, articles, reo
   await expect(word).toHaveText("greenhouse");
   await expect(play).toHaveText("Play");
   await expect(rate).toHaveValue("300");
+  await checkFocusedViewport(page, expect);
+  const focusedScroll = await page.evaluate(() => scrollY);
   const position = /^Word (\d+) of (\d+)$/u.exec(await progress.textContent());
   assert.ok(position);
   const size = Number(position[2]);
@@ -39,6 +41,7 @@ export async function checkPaced({ page, body, text, expect, item, articles, reo
   await expect(progress).toHaveText(`Word ${size} of ${size}`);
   await expect(play).toHaveText("Play");
   await expect(play).toBeFocused();
+  assert.equal(await page.evaluate(() => scrollY), focusedScroll);
   await expect(next).toHaveAttribute("aria-disabled", "true");
   const lastOffset = Array.from(text.slice(0, text.indexOf("lantern"))).length;
   const saved = () => page.evaluate((id) => {
@@ -80,9 +83,16 @@ export async function checkPaced({ page, body, text, expect, item, articles, reo
   await expect(play).toHaveText("Play");
   const held = await progress.textContent();
   const original = page.viewportSize();
-  for (const width of [320, 390]) {
-    await page.setViewportSize({ width, height: 640 });
-    await checkBounds(page, panel, width);
+  for (const viewport of [{ width: 320, height: 640 }, { width: 390, height: 844 }]) {
+    await summary.click();
+    await expect(panel).not.toHaveAttribute("open");
+    await expect(summary).toBeFocused();
+    await expect(page.locator(".article-find")).toBeInViewport();
+    await page.setViewportSize(viewport);
+    await summary.click();
+    await expect(progress).toHaveText(held);
+    await checkFocusedViewport(page, expect);
+    await checkBounds(page, panel, viewport.width);
   }
   await expect(progress).toHaveText(held);
   await page.setViewportSize(original);
@@ -121,10 +131,21 @@ export async function checkPaced({ page, body, text, expect, item, articles, reo
   await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
   await checkBounds(page, panel, 320);
   assert.ok(await word.evaluate((node) => node.scrollWidth <= node.clientWidth));
+  await page.setViewportSize({ width: 320, height: 300 });
+  const settings = page.getByRole("heading", { name: "Library settings" });
+  await rate.focus();
+  await expect(rate).toBeInViewport();
+  await settings.scrollIntoViewIfNeeded();
+  await expect(settings).toBeInViewport();
   await word.focus();
+  await expect(word).toBeInViewport();
   await page.keyboard.press("Escape");
   await expect(summary).toBeFocused();
   await expect(panel).not.toHaveAttribute("open");
+  await expect(summary).toBeInViewport();
+  await expect(page.locator(".article-find")).toBeInViewport();
+  await page.locator(".article-size").scrollIntoViewIfNeeded();
+  await expect(page.locator(".article-size")).toBeInViewport();
   await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.setViewportSize({ width: 390, height: 640 });
@@ -172,6 +193,23 @@ export async function checkPaced({ page, body, text, expect, item, articles, reo
   await expect(word).toHaveText("");
   assert.equal(await body.textContent(), text);
   assert.equal(await body.evaluate((node) => node.childNodes.length), 1);
+}
+
+async function checkFocusedViewport(page, expect) {
+  await expect.poll(() => page.evaluate(() => {
+    const viewport = document.documentElement.clientHeight;
+    const visible = (node) => {
+      const box = node.getBoundingClientRect();
+      return box.height > 0 && box.top < viewport && box.bottom > 0;
+    };
+    const controls = document.querySelectorAll(".article-pace summary, .article-pace-word, .article-pace-progress, .article-pace button, .article-pace select");
+    const offscreen = [...controls].filter((node) => {
+      const box = node.getBoundingClientRect();
+      return box.top < -1 || box.bottom > viewport + 1 || !visible(node);
+    }).map((node) => node.textContent);
+    const unrelated = document.querySelectorAll(".article-text, .article-size, .article-export, .article-find, .article-placement, .article-trash, #library-settings");
+    return { offscreen, unrelated: [...unrelated].filter(visible).map((node) => node.className || node.id) };
+  })).toEqual({ offscreen: [], unrelated: [] });
 }
 
 async function checkCoalescedClose(page, panel, play, expect) {

@@ -1,129 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { pacedReading, type Player } from "./paced-reading";
-import { observers } from "./reading-position-fixture";
+import { pacedReading } from "./paced-reading";
+import { setup, type Control } from "./paced-reading-fixture";
 
 const key = "openpaper:browser:reading-pace:1";
-const words = ["First", "<literal>", "مرحبا", "Last"];
-const starts = [0, 6, 16, 22];
-
-class Control {
-  children: Control[] = [];
-  value = "";
-  textContent = "";
-  className = "";
-  type = "";
-  hidden = false;
-  open = false;
-  onclick: (() => void) | null = null;
-  onchange: (() => void) | null = null;
-  ontoggle: (() => void) | null = null;
-  attributes = new Map<string, string>();
-  setAttribute(name: string, value: string) {
-    this.attributes.set(name, value);
-  }
-  append(...children: Control[]) {
-    this.children.push(...children);
-  }
-  constructor(public tag: string) {}
-  find(tag: string): Control[] {
-    return [
-      ...(this.tag === tag ? [this] : []),
-      ...this.children.flatMap((child) => child.find(tag)),
-    ];
-  }
-}
-
-class Events extends EventTarget {
-  hidden = false;
-  createElement(tag: string) {
-    return new Control(tag);
-  }
-}
-
-/** Inject the canonical stream API while preserving movement and release semantics.
- * @param anchor - Stored character offset, including an offset inside a word.
- * @returns The instrumented local player.
- */
-function createPlayer(anchor: number) {
-  let index = starts.filter((start) => start <= anchor).length - 1;
-  return {
-    count: () => words.length,
-    index: () => index,
-    start: () => starts[index] ?? 0,
-    word: () => words[index] ?? "",
-    seek: vi.fn((next: number) => {
-      index = next;
-    }),
-    advance: vi.fn(() => {
-      if (index === words.length - 1) return false;
-      index += 1;
-      return true;
-    }),
-    free: vi.fn(),
-  } satisfies Player;
-}
-
-/** Supply the real panel with a DOM, lifecycle events, and local player factory.
- * @param saved - Existing device's preference, if available.
- * @returns User-facing controls and observable effects.
- */
-function setup(saved: string | null = null) {
-  vi.useFakeTimers();
-  const doc = new Events();
-  const win = new Events();
-  const read = vi.fn(() => saved);
-  const write = vi.fn();
-  vi.stubGlobal("document", doc);
-  vi.stubGlobal("window", win);
-  vi.stubGlobal("localStorage", { getItem: read, setItem: write });
-  observers();
-  const pace = pacedReading();
-  const panel = pace.panel as unknown as Control;
-  const [play, previous, next, restart] = panel.find("button");
-  const rate = panel.find("select")[0];
-  const fields = panel.find("section")[0];
-  if (!play || !previous || !next || !restart || !rate || !fields)
-    throw Error("Missing speed reading controls");
-  const [word] = fields.find("div");
-  const [progress] = fields.find("p");
-  if (!word || !progress) throw Error("Missing speed reading display");
-  const current = vi.fn(() => 7);
-  const seek = vi.fn((anchor: number) => {
-    current.mockReturnValue(anchor);
-  });
-  const players: ReturnType<typeof createPlayer>[] = [];
-  const open = vi.fn((anchor: number) => {
-    const player = createPlayer(anchor);
-    players.push(player);
-    return player;
-  });
-  const options = { current, seek, open };
-  const expand = (expanded: boolean) => {
-    panel.open = expanded;
-    panel.ontoggle?.();
-  };
-  return {
-    pace,
-    panel,
-    play,
-    previous,
-    next,
-    restart,
-    rate,
-    word,
-    progress,
-    doc,
-    win,
-    read,
-    write,
-    current,
-    seek,
-    open,
-    players,
-    options,
-    expand,
-  };
-}
 
 afterEach(() => {
   vi.useRealTimers();
@@ -172,6 +51,59 @@ it("opens lazily at the current canonical word and does not jump on a stationary
   expect(f.panel.open).toBe(false);
   expect(f.play.onclick).toBeNull();
   expect(f.panel.ontoggle).toBeNull();
+});
+
+it("scrolls on expansion once and restores the originating summary on explicit close", () => {
+  const f = setup();
+  const unbind = f.pace.bind(f.options);
+  f.expand(true);
+  expect(f.panel.scrollIntoView).toHaveBeenCalledExactlyOnceWith({
+    block: "start",
+    behavior: "instant",
+  });
+  f.expand(true);
+  f.next.onclick?.();
+  f.play.onclick?.();
+  vi.advanceTimersByTime(200);
+  expect(f.panel.scrollIntoView).toHaveBeenCalledTimes(1);
+  f.summary.onclick?.();
+  f.expand(false);
+  expect(f.summary.focus).toHaveBeenCalledWith({ preventScroll: true });
+  expect(f.summary.scrollIntoView).toHaveBeenCalledExactlyOnceWith({
+    block: "center",
+    behavior: "instant",
+  });
+  f.expand(true);
+  f.expand(false);
+  expect(f.summary.scrollIntoView).toHaveBeenCalledTimes(1);
+  f.expand(true);
+  const preventDefault = vi.fn();
+  f.panel.onkeydown?.({
+    key: "Escape",
+    isComposing: false,
+    preventDefault,
+  } as unknown as KeyboardEvent);
+  f.panel.ontoggle?.();
+  expect(preventDefault).toHaveBeenCalledOnce();
+  expect(f.summary.scrollIntoView).toHaveBeenCalledTimes(2);
+  unbind();
+  expect(f.summary.onclick).toBeNull();
+});
+
+it("does not reposition an absent, hidden, or ordinary reader", () => {
+  for (const scenario of ["disconnected", "hidden", "ordinary"]) {
+    const f = setup();
+    if (scenario === "disconnected") f.panel.isConnected = false;
+    if (scenario === "hidden") f.doc.hidden = true;
+    if (scenario === "ordinary") f.panel.closest.mockReturnValue(null);
+    const unbind = f.pace.bind(f.options);
+    f.expand(true);
+    expect(f.panel.scrollIntoView).not.toHaveBeenCalled();
+    f.summary.onclick?.();
+    f.expand(false);
+    expect(f.summary.scrollIntoView).not.toHaveBeenCalled();
+    unbind();
+  }
 });
 
 it("uses the selected interval, holds the final word for a full interval, and syncs at the end", () => {

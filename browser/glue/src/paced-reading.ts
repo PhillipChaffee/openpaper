@@ -291,14 +291,34 @@ function watchClose(panel: HTMLDetailsElement, playback: Playback) {
 function bind(ui: Controls, options: Options) {
   const playback = new Playback(ui, options);
   const observer = watchClose(ui.panel, playback);
+  const folio = ui.panel.closest(".folio-reader") !== null;
+  let wasOpen = ui.panel.open;
+  let returnToSummary = false;
   ui.panel.hidden = false;
-  ui.panel.ontoggle = playback.toggle;
+  ui.panel.ontoggle = () => {
+    playback.toggle();
+    const changed = ui.panel.open !== wasOpen;
+    wasOpen = ui.panel.open;
+    if (folio && changed && ui.panel.isConnected && !document.hidden) {
+      if (wasOpen) {
+        ui.panel.scrollIntoView({ block: "start", behavior: "instant" });
+      } else if (returnToSummary) {
+        ui.summary.focus({ preventScroll: true });
+        ui.summary.scrollIntoView({ block: "center", behavior: "instant" });
+      }
+    }
+    returnToSummary = false;
+  };
+  ui.summary.onclick = () => {
+    returnToSummary = ui.panel.open;
+  };
   ui.panel.onkeydown = (event) => {
     if (event.key !== "Escape" || !ui.panel.open || event.isComposing) return;
     event.preventDefault();
+    returnToSummary = true;
     ui.panel.open = false;
     playback.close();
-    ui.summary.focus();
+    ui.summary.focus({ preventScroll: folio });
   };
   ui.play.onclick = playback.play;
   ui.previous.onclick = playback.previous;
@@ -313,6 +333,7 @@ function bind(ui: Controls, options: Options) {
     observer.disconnect();
     playback.close();
     ui.panel.ontoggle = ui.panel.onkeydown = null;
+    ui.summary.onclick = null;
     ui.play.onclick = null;
     ui.previous.onclick = null;
     ui.next.onclick = null;

@@ -24,6 +24,7 @@ class Control {
   onkeydown: ((event: KeyboardEvent) => void) | null = null;
   setAttribute = vi.fn();
   focus = vi.fn();
+  closest = vi.fn(() => null);
   constructor(public tag: string) {}
 
   append(...nodes: Control[]) {
