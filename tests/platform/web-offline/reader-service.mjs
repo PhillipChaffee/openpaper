@@ -47,6 +47,7 @@ const loopback = "127.0.0.1";
 const archive = process.argv.includes("--archive");
 const trash = process.argv.includes("--trash");
 const archiveLoss = archive || trash ? loseFirstReply("/v2/mutations") : null;
+let interceptLifecycle = archive;
 if (archive && trash) throw new Error("Run --archive and --trash separately.");
 const folderLoss = process.argv.includes("--folders")
   ? loseFirstReply("/v1/mutations")
@@ -102,7 +103,7 @@ function servePackage(apiPort) {
         (reply) => {
           if (
             loss?.intercept(req, res, reply) ||
-            archiveLoss?.intercept(req, res, reply) ||
+            (interceptLifecycle && archiveLoss?.intercept(req, res, reply)) ||
             folderLoss?.intercept(req, res, reply)
           ) return;
           res.writeHead(reply.statusCode, reply.headers);
@@ -416,6 +417,7 @@ try {
     await checkTrashRoundTrip(page, {
       origin, credentials, device, article, loss: archiveLoss, owner,
       destination: pages[0].destination,
+      loseNextReply() { interceptLifecycle = true; },
     });
   if (automatic)
     await readAfterCheck({ page, origin, download, articles, article });

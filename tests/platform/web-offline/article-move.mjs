@@ -66,7 +66,7 @@ async function nameFolder(page, proof, controls, folder, postOnClick) {
   return name;
 }
 
-async function move(page, proof, device, sequence, target, postOnClick) {
+export async function move(page, proof, device, sequence, target, postOnClick) {
   const controls = reader(page, proof.article);
   await checkOpen(controls, proof.article);
   await controls.target.selectOption(target);

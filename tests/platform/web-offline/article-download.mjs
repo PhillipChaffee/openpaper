@@ -668,6 +668,11 @@ export async function checkArticleDownload({
   await expect(articles.locator(".article-text")).toHaveText(text);
   await expect(articles.locator("h2")).toBeFocused();
   await checkArticlePalette(page, expect, "dark", "dark");
+  await expect(articles.locator(".article-trash")).toBeEnabled();
+  await checkContrast(page, [
+    [".article-trash", "#offline-articles"],
+    [".article-trash", "#offline-articles", "borderTopColor"],
+  ]);
   await appearance.selectOption("system");
   await checkArticlePalette(page, expect, "system", "light");
   await page.emulateMedia({ colorScheme: "dark" });

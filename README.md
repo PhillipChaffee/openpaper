@@ -48,6 +48,8 @@ The builds replace the contents of these generated directories.
   and [move them into folders](docs/self-hosting.md#organize-articles-in-folders).
   [Name folders](docs/self-hosting.md#name-a-folder) on the server, then
   search and filter by folder or archive status offline.
+- [Move an article to Trash](docs/self-hosting.md#move-an-article-to-trash)
+  and restore it to Inbox with its original text and folder.
 - [Adjust reading style](docs/self-hosting.md#adjust-reading-style) on each
   device. Open **Export and print** for a printable copy, EPUB or JSON.
 - [Install the web reader](docs/self-hosting.md#install-the-web-reader)

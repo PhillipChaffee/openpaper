@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { move } from "./article-move.mjs";
 import { expect } from "../../../browser/glue/node_modules/playwright/test.mjs";
 
 const endpoint = "/v2/mutations";
@@ -166,62 +166,40 @@ export async function checkArchiveRoundTrip(
   }
 }
 
-// The server must contain a real folder so that hiding placement in Trash
-// proves the restriction even when a destination is available.
-async function createFolder(page, destination, device) {
-  const operation = "operation:" + randomUUID();
-  const folder = "folder:" + randomUUID();
-  await page.evaluate(
-    async ({ destination, device, operation, folder }) => {
-      const { openStore } = await import("./storage.js");
-      const { applyEdit, selectReplica } = await import("./web.js");
-      const local = document.querySelector("#saved-account").value;
-      const db = await openStore("openpaper", () => {});
-      try {
-        const { binding, generation } = await selectReplica(
-          db, { local, destination }, operation,
-        );
-        if (binding.last_sequence !== 0 || binding.device !== device)
-          throw Error("Expected the fresh signed-in authoring device");
-        await applyEdit(db, {
-          library: local,
-          expectedGeneration: generation,
-          binding,
-          command: { command: "CreateFolder", folder },
-          identity: {
-            destination,
-            epoch: binding.epoch,
-            incarnation: binding.incarnation,
-            device,
-            sequence: 1,
-            operation,
-            base: [],
-          },
-        });
-      } finally {
-        db.close();
-      }
-    },
-    { destination, device, operation, folder },
-  );
-  await page.reload();
+// File the article through the public controls so restoring to Inbox must
+// preserve a real folder and Trash must hide an otherwise usable picker.
+async function fileArticle(page, first, proof) {
+  await first.back.click();
+  await page.locator("#replica-create").click();
   await page.locator("#folder-send").click();
   await expect(page.locator("#folder-status")).toHaveText("Folder saved.");
-  await expect(page.locator("#article-folder-filter")).toBeVisible();
+  const folders = page.locator("#article-folder-filter");
+  await expect(folders).toBeVisible();
+  const folder = await folders.getByRole("option", { name: "Folder 1" }).getAttribute("value");
+  assert.match(folder, /^folder:/u);
+  await first.row.click();
+  await expect(first.placement).toBeVisible();
+  await move(page, proof, proof.device, 2, folder,
+    (tab, button) => send(tab, proof.origin, button, "Move article"));
+  return folder;
 }
 
-async function openTrash(page, view, article) {
+async function openTrash(page, view, article, folder) {
   await expect(view.filter).toHaveValue("inbox");
   await expect(view.row).toHaveCount(0);
   await view.filter.selectOption("all");
   await expect(view.row).toHaveCount(0);
   await view.filter.selectOption("trash");
+  const folders = page.locator("#article-folder-filter");
+  await folders.selectOption("root");
+  await expect(view.row).toHaveCount(0);
+  await folders.selectOption(folder);
   await expect(view.row).toHaveCount(1);
   await expect(view.row.locator(".article-lifecycle")).toHaveText("In Trash");
   await view.search.fill("handbook");
   await view.submitSearch.click();
   await expect(page.locator("#offline-articles")).toContainText(
-    "1 matching article in Trash.",
+    "1 matching article in Trash, Folder 1.",
   );
   await expect(view.row).toHaveCount(1);
   await view.row.click();
@@ -234,7 +212,7 @@ async function openTrash(page, view, article) {
 
 export async function checkTrashRoundTrip(
   page,
-  { origin, credentials, device, article, loss, destination, owner },
+  { origin, credentials, device, article, loss, destination, owner, loseNextReply },
 ) {
   const first = controls(page, article);
   const context = page.context();
@@ -244,21 +222,21 @@ export async function checkTrashRoundTrip(
     if (request.url() === origin + endpoint && request.method() === "POST")
       sends++;
   };
-  page.on("request", countSend);
   try {
-    await createFolder(page, destination, device);
-    await first.row.click();
-    await expect(first.placement).toBeVisible();
+    const folder = await fileArticle(page, first, { origin, device, article, destination });
+    page.on("request", countSend);
+    loseNextReply();
     await expect(first.trash).toBeEnabled();
     const attempted = await send(page, origin, first.trash, "Move to Trash");
     assert.equal(attempted.reply.status(), 502);
     const committed = JSON.parse(loss.first().toString("utf8"));
     assert.equal(
       committed.operation,
-      checkMutation(attempted.bytes, article.id, "Trashed", device, 2),
+      checkMutation(attempted.bytes, article.id, "Trashed", device, 3),
     );
     assert.equal(committed.result, "Accepted");
     await expect(first.action).toHaveText("Retry move to Trash");
+    await expect(first.action).toBeFocused();
     await expect(first.trash).toBeHidden();
 
     await page.reload();
@@ -276,7 +254,7 @@ export async function checkTrashRoundTrip(
     const second = controls(other, article);
     await second.download.click();
     await expect(second.filter).toBeVisible();
-    await openTrash(other, second, article);
+    await openTrash(other, second, article, folder);
     await expect(second.action).toHaveText("Restore to Inbox");
 
     await first.download.click();
@@ -289,6 +267,7 @@ export async function checkTrashRoundTrip(
     assert.ok(retried.bytes.equals(attempted.bytes));
     assert.deepEqual(await retried.reply.json(), committed);
     await expect(first.action).toHaveText("Restore to Inbox");
+    await expect(first.action).toBeFocused();
     await expect(first.placement).toBeHidden();
 
     await context.setOffline(true);
@@ -296,14 +275,14 @@ export async function checkTrashRoundTrip(
       const reloaded = await page.reload();
       assert.ok(reloaded.fromServiceWorker());
       await expect(page.locator("#session-status")).toHaveText("Offline saved account " + owner);
-      await openTrash(page, first, article);
+      await openTrash(page, first, article, folder);
       await expect(first.action).toBeHidden();
     } finally {
       await context.setOffline(false);
     }
     await page.reload();
     await expect(page.locator("#session-status")).toHaveText("Signed in as " + owner);
-    await openTrash(page, first, article);
+    await openTrash(page, first, article, folder);
     await expect(first.action).toHaveText("Restore to Inbox");
 
     const restored = await send(other, origin, second.action, "Restore to Inbox");
@@ -320,8 +299,10 @@ export async function checkTrashRoundTrip(
     await expect(first.action).toHaveText("Archive");
     await expect(first.trash).toHaveText("Move to Trash");
     await expect(first.placement).toBeVisible();
+    await expect(page.locator("#article-move-target")).toHaveValue(folder);
     assert.equal(await first.body.textContent(), article.text);
     await first.back.click();
+    await expect(first.search).toBeFocused();
     await expect(first.row).toHaveCount(0);
     await first.filter.selectOption("inbox");
     await expect(first.row).toHaveCount(1);

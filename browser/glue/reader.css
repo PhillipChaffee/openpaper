@@ -281,6 +281,7 @@ pre {
     :is(
       .article-size,
       .article-archive,
+      .article-trash,
       .article-move,
       .article-save,
       .article-print

@@ -49,6 +49,7 @@ node tests/platform/web-offline/reader-service.mjs --hosted
 node tests/platform/web-offline/reader-service.mjs --multi
 node tests/platform/web-offline/reader-service.mjs --form
 node tests/platform/web-offline/reader-service.mjs --archive
+node tests/platform/web-offline/reader-service.mjs --trash
 node tests/platform/web-offline/reader-service.mjs --folders
 export OPENPAPER_CHROMIUM="$CHROMIUM_PATH"
 npm --prefix browser/glue run test:extension-capture
@@ -74,6 +75,13 @@ request, the same receipt and exactly one article on a second device. It
 also checks how two tabs recover from competing saves and a discarded retry.
 The extension test checks both packages and runs their shared capture code
 in Chromium on a local test page.
+
+The `--trash` case creates a folder and files an article using the reader.
+The Rust service commits the Trash move but the test proxy drops its reply.
+The browser must send identical bytes only after an explicit retry. A fresh
+device and an offline reload must find the text in Trash under the same
+folder. After the second device restores the article, the first must see
+one copy in Inbox with the original text and folder.
 
 The `--archive` case drops a successful archive response after the Rust
 service commits it. A second browser must see the article in Archive before

@@ -1,31 +1,20 @@
 //! Reversible article Trash is a typed edit of a live item at its original generation.
 use super::*;
 use openpaper_core::{
+    ids::{FolderId, ItemId},
     library::{LibraryCommand, LibraryState, Lifecycle},
     wire::MutationEnvelopeV1,
 };
 
-#[test]
-fn trash_retry_noop_and_restore_keep_one_plaintext_generation() -> Result<(), Box<dyn Error>> {
-    let mut db = Connection::open_in_memory()?;
-    let frames = fixture(&db)?;
-    let mut frame = frames[0].clone();
-    let original: MutationEnvelopeV1 =
-        serde_json::from_value(frame["payload"]["Mutation"].clone())?;
-    let key = format!("item:{ID}");
-    let path = format!("/v1/items/{key}");
-    let item = key.parse()?;
-    let article = json!({"id":key,"title":"Fixture","text":"Retained text"});
-    assert_eq!(request(&mut db, "PUT", &path, &article, TOKEN).status, 200);
-    let poll = json!({"epoch":original.identity.epoch});
-    let mut cursor = send(&mut db, "/v2/changes", &poll).body["cursor"].clone();
-    let folder = format!("folder:{ID}").parse()?;
+fn lifecycle_steps(
+    item: ItemId,
+    folder: FolderId,
+) -> [(u32, LibraryCommand, &'static str, Lifecycle); 6] {
     let lifecycle_edit = |lifecycle| LibraryCommand::SetLifecycle {
         items: vec![item],
         lifecycle,
     };
-    let mut trash_receipt = None;
-    for (sequence, command, result, lifecycle) in [
+    [
         (
             1,
             LibraryCommand::CreateFolder { folder },
@@ -65,7 +54,26 @@ fn trash_retry_noop_and_restore_keep_one_plaintext_generation() -> Result<(), Bo
             "Accepted",
             Lifecycle::Inbox,
         ),
-    ] {
+    ]
+}
+
+#[test]
+fn trash_retry_noop_and_restore_keep_one_plaintext_generation() -> Result<(), Box<dyn Error>> {
+    let mut db = Connection::open_in_memory()?;
+    let frames = fixture(&db)?;
+    let mut frame = frames[0].clone();
+    let original: MutationEnvelopeV1 =
+        serde_json::from_value(frame["payload"]["Mutation"].clone())?;
+    let key = format!("item:{ID}");
+    let path = format!("/v1/items/{key}");
+    let item = key.parse()?;
+    let article = json!({"id":key,"title":"Fixture","text":"Retained text"});
+    assert_eq!(request(&mut db, "PUT", &path, &article, TOKEN).status, 200);
+    let poll = json!({"epoch":original.identity.epoch});
+    let mut cursor = send(&mut db, "/v2/changes", &poll).body["cursor"].clone();
+    let folder = format!("folder:{ID}").parse()?;
+    let mut trash_receipt = None;
+    for (sequence, command, result, lifecycle) in lifecycle_steps(item, folder) {
         let mut identity = original.identity.clone();
         identity.sequence = sequence;
         identity.operation = format!("operation:550e8400-e29b-41d4-a716-{sequence:012}").parse()?;

@@ -424,7 +424,7 @@ When the reader opens offline, the saved articles remain available and
 so the service can verify the session. Sign in again if prompted.
 
 The current [reader](../crates/browser/src/resources.rs) accepts new
-plain-text items, moves between Inbox and Archive, folder creation and
+plain-text items, moves between Inbox, Archive and Trash, folder creation and
 changes to an article's folder. It reads from the
 start of the library's change history. A checkpoint can hold up to 256
 articles and 4,096 article events within 4 MiB, including metadata and
@@ -432,7 +432,7 @@ change records. Each item's serialized body must fit in 256 KiB. A
 download can reach the byte limit before the article count.
 
 The download stops if the change stream has been replaced, the checkpoint
-is full or the reader encounters an unsupported change such as a deletion
+is full or the reader encounters an unsupported change such as a permanent deletion
 or a text replacement. The last verified page stays saved. Retrying cannot
 skip an unsupported change. Keep the browser data intact and export any
 local articles you need to preserve.
@@ -465,19 +465,41 @@ view. On another device, download articles or turn on automatic downloads
 to see the change. Each browser displays only the changes it has received
 from the service.
 
-If a move needs confirmation, the list names the article. Open it in Inbox
-or Archive on the same browser and choose **Retry archive** or **Retry move
-to Inbox**. The browser reuses the original request, even if a download
+If a move needs confirmation, the list names the article. Open it in the
+same browser and choose **Retry archive** or **Retry move to Inbox**.
+The browser reuses the original request, even if a download
 already shows the change. Opening an article or downloading again never
 resends a pending move. Keep the original sign-in and browser data until
 the server confirms it.
+
+## Move an article to Trash
+
+Update the reader on every device before you use Trash. Earlier versions
+stop downloading when they reach a Trash event. If this happens, open the
+updated reader online and choose **Download articles** to continue.
+
+Open an article in Inbox or Archive and choose **Move to Trash** while
+signed in and online. The article stays open. To find it later, open
+**Show articles** and choose **Trash**. Inbox, Archive and All exclude it.
+You can still search Trash, filter it by folder and read downloaded text
+offline.
+
+Choose **Restore to Inbox** to bring back the article with its original
+text and folder. Restore it before choosing a different folder or
+archiving it. Trash retains the article on the server and in downloaded
+copies. It does not erase the data.
+
+If a reply is lost, open the article in the original browser. Select
+**All folders** and check Inbox, Archive and Trash if necessary. Choose
+**Retry move to Trash** or **Retry move to Inbox** to confirm the original
+request. Download articles on your other devices to see the result.
 
 ## Organize articles in folders
 
 After you download a library with folders, use **Folder** to show **All
 folders**, **No folder** or a particular folder. The list includes empty
-folders in creation order. Search and the Inbox or Archive filter work
-inside the selected folder, including offline.
+folders in creation order. Search and the Inbox, Archive and Trash filters
+work inside the selected folder, including offline.
 
 To move an article, sign in and open it. Choose a folder or **No folder**
 and press **Move article**. The article stays open, and its Inbox or
