@@ -36,7 +36,7 @@ it("recovers an immediate reload after the newest offline choice before the dura
   ui.db.close();
 });
 
-it("clears only the matching intent and recognizes an already durable choice on reload", async () => {
+it("keeps only the latest marker and recognizes an already durable choice on reload", async () => {
   const ui = await setup({ enrolled: true, verified: false });
   await vi.waitFor(() => {
     expect(ui.checkbox.checked).toBe(true);
@@ -47,7 +47,7 @@ it("clears only the matching intent and recognizes an already durable choice on 
   const earlier = intents.save(token, first, false);
   const latest = intents.save(token, first, true);
   if (!earlier || !latest) throw Error("Missing intent");
-  intents.clear(token, first, earlier);
+  expect(intents.matches(token, first, earlier)).toBe(false);
   expect(intents.read(token, first)).toEqual(latest);
   await ui.store.choose(token, first, true, guard, latest.id);
   const before = await ui.store.pending(token, 8);
@@ -56,7 +56,7 @@ it("clears only the matching intent and recognizes an already durable choice on 
   await vi.waitFor(() => {
     expect(reopened.checkbox.checked).toBe(true);
   });
-  expect(intents.read(token, first)).toBeUndefined();
+  expect(intents.read(token, first)).toEqual(latest);
   expect(await ui.store.pending(token, 8)).toEqual(before);
   reopened.retire();
   ui.db.close();
@@ -260,5 +260,36 @@ it("consumes a previously unqueued backup when the next explicit tap cannot repl
   });
   expect(reopened.original.preferences.favorite).toBe(true);
   reopened.retire();
+  ui.db.close();
+});
+
+it("does not overwrite a newer durable receipt when a replacement backup disappears", async () => {
+  const ui = await setup({ enrolled: true, verified: false });
+  await vi.waitFor(() => {
+    expect(ui.checkbox.checked).toBe(true);
+  });
+  const { token } = await ui.store.view([]);
+  if (!token) throw Error(missingEnrollment);
+  const intents = favoriteIntents(binding);
+  const previous = intents.save(token, first, false);
+  if (!previous) throw Error("Missing backup");
+  const newer = crypto.randomUUID();
+  await ui.store.choose(token, first, true, guard, newer);
+  vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+    throw Error("Backup denied");
+  });
+  ui.original.preferences.toggle();
+  expect(ui.original.preferences.favorite).toBe(false);
+  const key = [...ui.values].find(([, raw]) => raw === previous.raw)?.[0];
+  if (!key) throw Error("Missing backup key");
+  ui.values.delete(key);
+  await vi.waitFor(() => {
+    expect(ui.original.preferences.favorite).toBe(true);
+  });
+  expect(await ui.store.viewWithIntents([first])).toMatchObject({
+    values: [true],
+    receipts: [newer],
+  });
+  ui.retire();
   ui.db.close();
 });

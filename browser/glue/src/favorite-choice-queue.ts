@@ -60,9 +60,7 @@ export function favoriteChoiceQueue(
         const ref = refOf(row.summary);
         if (view.optimistic.has(rowKey(ref))) continue;
         const saved = intents.read(token, ref);
-        if (!saved) continue;
-        if (saved.id === receipts[index]) intents.clear(token, ref, saved);
-        else
+        if (saved && saved.id !== receipts[index])
           enqueue(ref, {
             value: saved.value,
             failed: false,
@@ -134,12 +132,7 @@ async function persistEnrolledChoice(
   const saved =
     choice.saved ??
     (token ? undefined : intents.save(enrolled, ref, choice.value));
-  const matches = () =>
-    !saved ||
-    intents.matches(enrolled, ref, {
-      intent: saved,
-      allowAbsent: choice.replaces,
-    });
+  const matches = () => !saved || intents.matches(enrolled, ref, saved);
   const superseded = () => matches() === false;
   if (superseded()) {
     forget();
@@ -160,7 +153,6 @@ async function persistEnrolledChoice(
       saved?.id,
       !choice.replaces,
     );
-    if (saved) intents.clear(enrolled, ref, saved);
     if (!active()) return;
     forget();
     view.committed(!!choice.recovered);
