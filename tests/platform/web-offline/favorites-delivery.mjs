@@ -300,12 +300,12 @@ export async function checkFavoritesDelivery(page, proof) {
     .toBe(1);
   await expect(page.locator("#sync-favorites")).not.toBeChecked();
   await expect(view.toggle).toHaveAccessibleName("Favorite on this device");
+  const initial = await idleCount(page, favoriteReply);
   assert.equal(
-    favoriteReply.count(),
+    initial,
     0,
     "Signed-in local readers must not negotiate favorites",
   );
-  const initial = await idleCount(page, favoriteReply);
   await confirmWithoutSync(page, view, proof, true, initial);
   await optIn(page, view, [
     origin + assignment,
