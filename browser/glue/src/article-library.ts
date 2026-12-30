@@ -27,6 +27,20 @@ function choiceControl(
   return { caption, select };
 }
 
+/** Offer the same order modes to compact and installed readers.
+ * @param folio - Use the short label and toolbar styling of the installed reader.
+ * @returns Labeled native select with feed order as the initial choice.
+ */
+function orderControl(folio: boolean) {
+  const order = choiceControl("Order articles", [
+    ["recorded", "Recorded order"],
+    ["recent", folio ? "Newest first" : "Most recently confirmed first"],
+    ["title", "Title A–Z"],
+  ]);
+  if (folio) order.caption.className += " folio-order";
+  return order;
+}
+
 const sections = new Map<string, ArticleSummary["lifecycle"]>([
   ["inbox", "Inbox"],
   ["archive", "Archived"],
@@ -216,17 +230,17 @@ export function articleLibraryRows(
   const rows = document.createElement("ol");
   if (folio) rows.className = "folio-stories";
   const displayed = new Map<string, LibraryRow>();
-  const order = choiceControl("Order articles", [
-    ["recorded", "Recorded order"],
-    ["recent", "Most recently confirmed first"],
-    ["title", "Title A–Z"],
-  ]);
+  const order = orderControl(!!folio);
   const folder = folderFilter(input);
   const note = document.createElement("small");
   note.className = "article-order-note";
   note.textContent = "Row numbers show recorded order.";
   const lifecycle = lifecycleControl(displayed, input, { folder, folio });
   const { count } = lifecycle;
+  if (folio) {
+    count.className = "folio-count";
+    status.className = "folio-empty";
+  }
   const { reorder, markLead } = rowOrdering(rows, displayed, order.select);
   const append = (entry: LibraryRow) => {
     rows.append(entry.row);

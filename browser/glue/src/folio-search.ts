@@ -62,6 +62,7 @@ export function folioSearch(
   trigger.type = "button";
   trigger.className = "folio-search-toggle";
   form.id = "folio-library-search";
+  clear.className = "folio-search-clear";
   trigger.setAttribute("aria-controls", form.id);
   trigger.setAttribute(expanded, "false");
   input.placeholder = "Search library";

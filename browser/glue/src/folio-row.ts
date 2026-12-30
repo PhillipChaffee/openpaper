@@ -52,8 +52,15 @@ export function folioRow(button: HTMLButtonElement, summary: ArticleSummary) {
   progress.className = "folio-progress";
   progress.max = completedPercent;
   progress.setAttribute(ariaLabel, "Reading progress on this device");
+  if (summary.excerpt) {
+    const excerpt = label("span", summary.excerpt, "auto");
+    excerpt.className = "folio-excerpt";
+    excerpt.setAttribute("aria-hidden", "true");
+    button.append(excerpt);
+  }
   button.append(duration, progress);
   return (state: FolioPreferences) => {
+    button.classList.toggle("folio-starred", state.favorite);
     progress.hidden = state.progress === undefined;
     progress.value = state.progress ?? 0;
   };

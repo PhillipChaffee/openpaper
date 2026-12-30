@@ -105,6 +105,25 @@ function articleHeading(summary: Summary) {
   return heading;
 }
 
+/** Retire controls before returning focus to the originating article row.
+ * @param article - Article owning the active read and pending actions.
+ * @param panel - Persistent selection panel.
+ * @param list - Original list with the user's filters and scroll state.
+ */
+function returnToLibrary(
+  article: Article,
+  panel: HTMLElement,
+  list: HTMLElement,
+) {
+  delete article.leave;
+  delete article.openFavorite;
+  delete article.openLifecycle;
+  article.archive?.close();
+  panel.className = "";
+  panel.replaceChildren(list);
+  article.restoreFocus();
+}
+
 /**
  * Read the selected body while retaining its original list and focus target.
  * @param panel - Container owned by this selection only.
@@ -118,6 +137,7 @@ export async function openArticle(
 ) {
   const back = label("button", "← Back to articles");
   back.type = "button";
+  const meter = readingMeter(panel, article, back);
   const heading = articleHeading(article.summary);
   const lifecycle = openMarker(article);
   const status = actionStatus();
@@ -125,16 +145,12 @@ export async function openArticle(
   const { size, share, indicator, estimate, body, style, find } = controls;
   let close = () => {};
   back.onclick = article.leave = () => {
-    delete article.leave;
-    delete article.openFavorite;
     close();
-    delete article.openLifecycle;
-    article.archive?.close();
-    panel.replaceChildren(list);
-    article.restoreFocus();
+    returnToLibrary(article, panel, list);
   };
   const state = article.preferences;
   panel.replaceChildren(back);
+  if (meter) panel.append(meter);
   appendTitle(panel, article, heading);
   panel.append(lifecycle, status, size, share, style.panel, find.panel);
   const active = () =>
@@ -163,6 +179,7 @@ export async function openArticle(
     estimate,
     words: result.wordEnds,
     onProgress: (percent) => {
+      if (meter) meter.value = percent;
       if (active()) state?.record(percent);
     },
     style,
@@ -170,4 +187,27 @@ export async function openArticle(
   });
   if (document.activeElement === heading)
     panel.scrollIntoView({ block: "start" });
+}
+
+/** Add the visual counterpart of the existing non-live progress text.
+ * @param panel - The reading surface for this specific selection.
+ * @param article - The selected item and its installed library preferences.
+ * @param back - Back action for returning to the originating library.
+ * @returns A decorative meter for the installed reader.
+ */
+function readingMeter(
+  panel: HTMLElement,
+  article: Article,
+  back: HTMLButtonElement,
+) {
+  if (!article.preferences) return undefined;
+  panel.className = "folio-reader";
+  back.className = "folio-back";
+  back.setAttribute("aria-label", "Back to articles in Library");
+  const meter = document.createElement("progress");
+  meter.className = "folio-progress";
+  meter.setAttribute("aria-hidden", "true");
+  meter.max = 100;
+  meter.value = 0;
+  return meter;
 }

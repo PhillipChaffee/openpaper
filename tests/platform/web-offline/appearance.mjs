@@ -116,8 +116,9 @@ export async function checkLibraryShell(page, expect) {
     if (width <= 760) {
       await expect(masthead).toBeHidden();
       assert.equal(geometry.rail, 0);
-      assert.equal(geometry.left, 24);
-      assert.equal(geometry.width, geometry.viewport - 48);
+      const gutter = width <= 375 ? 16 : 24;
+      assert.equal(geometry.left, gutter);
+      assert.equal(geometry.width, geometry.viewport - 2 * gutter);
     } else {
       await expect(masthead).toBeVisible();
       assert.ok(Math.abs(geometry.rail - 240.9) < 1);
