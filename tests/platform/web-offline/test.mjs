@@ -5,6 +5,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { checkAfterShellUpdate, checkArticleDownload, saveBeforeShellUpdate } from "./article-download.mjs";
+import { checkOfflineFonts } from "./installability.mjs";
 import { checkAppearance, checkContrast } from "./appearance.mjs";
 import { checkSearchResponsiveness } from "./search-responsiveness.mjs";
 import { upgradeState, waitForRetiredShell, waitForWaitingShell, watchUpgrade, workerProbeSource } from "./worker-upgrade.mjs";
@@ -49,6 +50,7 @@ export async function run(engine, expect) {
     css: "text/css",
     js: "text/javascript",
     wasm: "application/wasm",
+    woff2: "font/woff2",
     png: "image/png",
     webmanifest: "application/manifest+json",
     json: "application/json",
@@ -72,6 +74,10 @@ export async function run(engine, expect) {
   assert.ok(proofAssets.has("/assets/glaze-0.png"));
   assert.ok(!proofAssets.has("/appearance.js"));
   assert.ok(readerAssets.has("/appearance.js"));
+  for (const path of ["/dm-sans.woff2", "/newsreader.woff2"]) {
+    assert.ok(readerAssets.has(path), path);
+    assert.ok(!proofAssets.has(path), path);
+  }
   for (const path of readerAssets.keys()) {
     assert.ok(!/\/(assets\/|reader\.js$|openpaper_ui|captured-reader\.js$)/u.test(path), path);
   }
@@ -398,6 +404,7 @@ export async function run(engine, expect) {
     await expect(page.getByRole("heading", { level: 1, name: "Your library" })).toBeVisible();
     await expect(page.locator("article")).toHaveCount(0);
     await checkReaderMark(page, expect);
+    await checkOfflineFonts(page);
     await checkAfterShellUpdate({ page, expect, saved: savedArticle });
     await sibling.close();
     // Release the synthetic login and preferences before exercising other saved replicas.
