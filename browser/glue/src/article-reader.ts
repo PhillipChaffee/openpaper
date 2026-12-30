@@ -1,5 +1,6 @@
 import { displayTitle, type ArticleSummary } from "./resources";
 import { bindReadingPosition } from "./reading-position";
+import { positionPrompt, type PositionReader } from "./reading-position-prompt";
 import { label, readingControls } from "./reading-controls";
 import { bindArticleEpub, bindArticleExport } from "./article-export";
 import { bindArticlePrint } from "./article-print";
@@ -16,11 +17,14 @@ export type Article = {
   openFavorite?: HTMLButtonElement;
   openLifecycle?: HTMLElement;
   archive: ReturnType<typeof articleArchive> | undefined;
+  positions?: PositionReader | undefined;
   restoreFocus: () => void;
   read: () => Promise<
     | {
         text: string;
         key: string | undefined;
+        digest: string | undefined;
+        generation: number | undefined;
         portable: string | undefined;
         wordEnds: Uint32Array;
       }
@@ -165,6 +169,40 @@ function placeTools(
   return controls;
 }
 
+/** Bind a subscriber only if the body and the currently opened row agree.
+ * @param panel - Retained article panel containing the progress readouts.
+ * @param article - Selected row, which may have changed during the body read.
+ * @param opening - Summary pinned before the read and its verified result.
+ * @param opening.summary - Item metadata as it appeared when opened.
+ * @param opening.result - Verified immutable body from one checkpoint.
+ * @returns Optional connector for the exact immutable content generation.
+ */
+function positionConnection(
+  panel: HTMLElement,
+  article: Article,
+  opening: {
+    summary: Summary;
+    result: NonNullable<Awaited<ReturnType<Article["read"]>>>;
+  },
+) {
+  const { id: item, generation } = opening.summary;
+  const { digest } = opening.result;
+  if (
+    !article.positions ||
+    !digest ||
+    opening.result.generation !== generation ||
+    article.summary.generation !== generation
+  )
+    return {};
+  return {
+    connect: positionPrompt(
+      panel,
+      { item, generation, digest },
+      article.positions,
+    ),
+  };
+}
+
 /**
  * Read the selected body while retaining its original list and focus target.
  * @param panel - Container owned by this selection only.
@@ -178,6 +216,7 @@ export async function openArticle(
 ) {
   const back = label("button", "← Back to articles");
   back.type = "button";
+  const summary = article.summary;
   const meter = readingMeter(panel, article, back);
   const heading = articleHeading(article.summary);
   const lifecycle = openMarker(article);
@@ -222,6 +261,7 @@ export async function openArticle(
     },
     style,
     navigate: tools.bind,
+    ...positionConnection(panel, article, { summary, result }),
   });
   if (document.activeElement === heading)
     panel.scrollIntoView({ block: "start" });
