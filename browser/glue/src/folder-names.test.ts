@@ -8,7 +8,7 @@ import {
   refreshFolderNames,
 } from "./folder-names";
 import { confirmedScope } from "./confirmed";
-import { currentSession, csrfFor } from "./session";
+import { currentSession, csrfFor, SessionRejected } from "./session";
 import * as storage from "./storage";
 
 vi.mock("./session", () => ({
@@ -181,6 +181,32 @@ it("keeps previous names when service, reply or session validation fails", async
   expect(await readFolderNames(db, binding, [first, last])).toEqual(
     new Map([[first, "Good"]]),
   );
+});
+
+it("checks the cookie once after a rejected lookup without resending or remounting a valid session", async () => {
+  const cookie = vi.mocked(currentSession).mockClear();
+  post.mockImplementation(() =>
+    Promise.resolve(new Response(null, { status: 401 })),
+  );
+  await expect(refreshFolderNames(db, session, [first])).rejects.toThrow(
+    "Folder names are unavailable",
+  );
+  expect(cookie).toHaveBeenCalledTimes(2);
+  expect(post).toHaveBeenCalledOnce();
+  for (const changed of [null, { ...identity, device: "other" }]) {
+    cookie.mockResolvedValueOnce(identity).mockResolvedValueOnce(changed);
+    await expect(
+      refreshFolderNames(db, session, [first]),
+    ).rejects.toBeInstanceOf(SessionRejected);
+  }
+  cookie
+    .mockResolvedValueOnce(identity)
+    .mockRejectedValueOnce(Error("Offline"));
+  await expect(refreshFolderNames(db, session, [first])).rejects.toBeInstanceOf(
+    SessionRejected,
+  );
+  expect(post).toHaveBeenCalledTimes(4);
+  expect(await readFolderNames(db, binding, [first])).toEqual(new Map());
 });
 
 it("ignores damaged proof bytes, misdirected indexes and altered request arguments", async () => {
