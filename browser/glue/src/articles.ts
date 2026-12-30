@@ -13,7 +13,7 @@ import {
 import { searchInWorker } from "./article-search-client";
 import type { Binding } from "./confirmed";
 import { bindReadingPosition, positionKey } from "./reading-position";
-import { readingStyle } from "./reading-style";
+import { label, readingControls } from "./reading-controls";
 import { bindArticleEpub, bindArticleExport } from "./article-export";
 import { bindArticlePrint } from "./article-print";
 import { articleArchive } from "./article-archive";
@@ -40,52 +40,6 @@ type Article = {
 const ordinalDigits = 2;
 const unavailable = "This article is unavailable offline.";
 
-/**
- * Create a reading control using only literal text from the saved item.
- * @param tag - HTML element to create.
- * @param text - Visible content, never interpreted as markup.
- * @param direction - Text direction when it differs from the reader controls.
- * @returns A detached element.
- */
-function label<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  text: string,
-  direction?: "auto" | "ltr",
-) {
-  const node = document.createElement(tag);
-  node.textContent = text;
-  if (direction) node.setAttribute("dir", direction);
-  return node;
-}
-
-/**
- * Keep an article action unavailable until the confirmed body is shown.
- * @param name - Accessible action name.
- * @param className - Reader action styling.
- * @returns An initially hidden article button.
- */
-function articleControl(name: string, className: string) {
-  const button = label("button", name);
-  button.type = "button";
-  button.className = className;
-  button.hidden = true;
-  return button;
-}
-
-/**
- * Create the named keyboard scroll region before its body is available.
- * @returns A hidden viewport ready to receive literal text.
- */
-function articleBody() {
-  const body = label("div", "");
-  body.className = "article-text";
-  body.hidden = true;
-  body.tabIndex = 0;
-  body.setAttribute("role", "region");
-  body.setAttribute("aria-label", "Article text");
-  return body;
-}
-
 /** Display a verified Archive state without changing the article title or body.
  * @param summary - Metadata for the currently selected item.
  * @returns Lifecycle label, hidden for an Inbox article.
@@ -95,33 +49,6 @@ function lifecycleMarker(summary: Summary) {
   marker.className = "article-lifecycle";
   marker.hidden = summary.lifecycle !== "Archived";
   return marker;
-}
-
-/** Prepare controls that remain hidden until the selected article's body is ready.
- * @returns Reader actions, reading indicators and the text viewport.
- */
-function readingControls() {
-  const size = articleControl("Large type", "article-size");
-  const save = articleControl("Save article JSON", "article-save");
-  const print = articleControl("Print article", "article-print");
-  const epub = articleControl("Save EPUB", "article-save");
-  const indicator = label("p", "");
-  indicator.className = "article-progress";
-  indicator.hidden = true;
-  const estimate = label("p", "");
-  estimate.className = "article-estimate";
-  estimate.hidden = true;
-  const body = articleBody();
-  return {
-    size,
-    save,
-    print,
-    epub,
-    indicator,
-    estimate,
-    body,
-    style: readingStyle(body),
-  };
 }
 
 /**
@@ -145,7 +72,7 @@ async function openArticle(
   const status = label("div", "Opening article…");
   status.setAttribute("role", "status");
   status.setAttribute("aria-label", "Article actions");
-  const { size, save, print, epub, indicator, estimate, body, style } =
+  const { size, share, save, print, epub, indicator, estimate, body, style } =
     readingControls();
   let close = () => {};
   back.onclick = () => {
@@ -158,7 +85,7 @@ async function openArticle(
   panel.replaceChildren(back, heading);
   if (article.summary.url)
     panel.append(label("small", article.summary.url, "ltr"));
-  panel.append(lifecycle, status, size, save, print, epub, style.panel);
+  panel.append(lifecycle, status, size, share, style.panel);
   panel.append(indicator, estimate, body);
   heading.focus();
   const result = await article.read().catch(() => undefined);
@@ -171,6 +98,7 @@ async function openArticle(
   body.textContent = result.text;
   body.hidden = false;
   size.hidden = false;
+  share.hidden = false;
   style.panel.hidden = false;
   indicator.hidden = false;
   estimate.hidden = false;

@@ -48,6 +48,8 @@ The builds replace the contents of these generated directories.
   and [move them into folders](docs/self-hosting.md#organize-articles-in-folders).
   [Name folders](docs/self-hosting.md#name-a-folder) on the server, then
   search and filter by folder or archive status offline.
+- [Adjust reading style](docs/self-hosting.md#adjust-reading-style) on each
+  device. Open **Export and print** for a printable copy, EPUB or JSON.
 - [Install the web reader](docs/self-hosting.md#install-the-web-reader)
   on a supported phone or computer. Open it once online and download the
   articles you want to read offline.

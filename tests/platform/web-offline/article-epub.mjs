@@ -4,7 +4,13 @@ import { fileURLToPath } from "node:url";
 
 const verifier = fileURLToPath(new URL("verify-epub.py", import.meta.url));
 
+export async function openExport(articles) {
+  const menu = articles.locator(".article-export");
+  if (!(await menu.evaluate((node) => node.open))) await menu.locator("summary").click();
+}
+
 export async function checkArticleEpub(page, articles, expected, expect) {
+  await openExport(articles);
   const save = articles.getByRole("button", { name: "Save EPUB", exact: true });
   await expect(save).toBeVisible();
   await page.evaluate(() => {

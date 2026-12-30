@@ -438,6 +438,21 @@ skip an unsupported change. Keep the browser data intact and export any
 local articles you need to preserve.
 Saves made under **Browser or desktop** stay in the selected local library.
 
+## Adjust reading style
+
+Open a downloaded article and expand **Reading style**. Choose a serif,
+sans-serif or monospace font, adjust line spacing and width, or justify the
+text. The reader keeps your place as the text moves. **Reset reading style**
+restores the defaults and leaves the separate **Large type** toggle alone.
+
+These choices apply to this browser profile on this site, including when
+offline. If the browser blocks local storage, you can still change how the
+current article looks. Other devices keep their own settings.
+
+Expand **Export and print** to choose **Save article JSON**, **Save EPUB**
+or **Print article**. The display settings leave the saved text and print
+layout unchanged.
+
 ## Archive or restore an article
 
 Open a downloaded article in a signed-in reader while online. Choose

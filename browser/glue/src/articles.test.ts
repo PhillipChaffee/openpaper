@@ -63,7 +63,7 @@ it("opens duplicate titles by ID, keeps text literal and returns focus to the cl
         indicator,
         estimate,
         words: new Uint32Array(),
-        style: { panel: root.at("details") },
+        style: { panel: root.at("details", 1) },
       },
     ],
   ]);
@@ -84,10 +84,14 @@ it("offers printing only for a ready selected article", async () => {
   await show();
   read.mockResolvedValueOnce({ text: savedBody });
   const opening = root.at("li").at("button").onclick();
-  const control = root.at("button", 3);
+  const menu = root.at("details");
+  expect(menu.hidden).toBe(true);
+  const control = menu.at("button", 1);
   expect(control.hidden).toBe(true);
   await control.onclick();
   await opening;
+  expect(menu.hidden).toBe(false);
+  expect(menu.at("summary").textContent).toBe("Export and print");
   expect(control.hidden).toBe(false);
   expect(control.textContent).toBe("Print article");
   await root.at("button").onclick();

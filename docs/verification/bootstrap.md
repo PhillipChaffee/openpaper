@@ -58,6 +58,12 @@ node tests/platform/web-offline/reader-service.mjs --extension
 node tests/platform/web-offline/reader-service.mjs --automatic
 ```
 
+The offline reader test opens **Export and print** with the keyboard and
+checks the JSON, EPUB and print actions. It changes the font, line spacing,
+width and alignment, then checks the same text stays in view on a narrow
+screen. An offline reload must preserve the choices. Resetting them must
+leave **Large type** on.
+
 The quote tests compare a selection against its original article after
 changes to the page. The reader tests use temporary profiles and a local
 service with synthetic data. The `--capture` case sends one snapshot twice

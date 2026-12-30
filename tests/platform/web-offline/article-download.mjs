@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { checkArticleEpub } from "./article-epub.mjs";
+import { checkArticleEpub, openExport } from "./article-epub.mjs";
 import { checkArticlePrint, watchArticlePrint } from "./article-print.mjs";
 import { checkArticlePalette, checkContrast, checkPalette } from "./appearance.mjs";
 import { createHash } from "node:crypto";
@@ -38,6 +38,16 @@ async function readingPosition(page, body, sizeControl, expect, tabKey) {
   await page.keyboard.press(tabKey);
   await expect(sizeControl).toBeFocused();
   await expect(sizeControl).toHaveAttribute("aria-pressed", "false");
+  await page.keyboard.press(tabKey);
+  const menu = page.locator(".article-export");
+  await expect(menu.locator("summary")).toBeFocused();
+  await expect(menu.locator("summary")).toHaveText("Export and print");
+  await expect(menu).not.toHaveAttribute("open", "");
+  await expect(menu.locator("button")).toHaveCount(3);
+  for (const button of await menu.locator("button").all()) {
+    await expect(button).toBeHidden();
+  }
+  await page.keyboard.press("Enter");
   await page.keyboard.press(tabKey);
   await expect(page.getByRole("button", { name: "Save article JSON" })).toBeFocused();
   await page.keyboard.press(tabKey);
@@ -141,6 +151,15 @@ async function checkTypography(page, body, anchor, expect) {
     const control = panel.locator("#article-style-" + name);
     const before = await dimensions();
     await control.focus();
+    const alternate = { font: "sans", spacing: "compact", width: "wide" }[name];
+    if (alternate) {
+      await control.selectOption(alternate);
+      await expect(body).toHaveAttribute("data-reading-" + name, alternate);
+      await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
+      if (name === "font") await expect(body).toHaveCSS("font-family", /sans-serif/u);
+      if (name === "spacing") assert.ok((await dimensions()).spacing < before.spacing);
+      if (name === "width") assert.ok((await dimensions()).width > before.width);
+    }
     await control.selectOption(choice);
     await expect(control).toBeFocused();
     await expect(body).toHaveAttribute("data-reading-" + name, choice);
@@ -155,7 +174,8 @@ async function checkTypography(page, body, anchor, expect) {
   const original = page.viewportSize();
   await page.setViewportSize({ width: 320, height: 640 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-  for (const control of await panel.locator("select, button").all()) {
+  const controls = panel.locator("select, button").or(page.locator(".article-export button"));
+  for (const control of await controls.all()) {
     const box = await control.boundingBox();
     assert.ok(box && box.x >= 0 && box.x + box.width <= 320);
   }
@@ -726,6 +746,7 @@ export async function checkArticleDownload({
   await expect(body).toHaveText(secondText);
   await checkSavedTypography(page, body, expect);
   await checkArticlePalette(page, expect, "dark", "dark");
+  await openExport(articles);
   const save = articles.getByRole("button", { name: "Save article JSON" });
   await save.focus();
   const downloadEvent = page.waitForEvent("download");
@@ -1075,6 +1096,7 @@ export async function checkArticleDownload({
   await checkArticleEpub(page, articles, { id: "item:550e8400-e29b-41d4-a716-000000000116", title: "Untitled article", url: "https://example.invalid/000000000116", text: "Sort fixture" }, expect);
   await articles.getByRole("button", { name: /Back to articles/u }).click();
   await articles.getByRole("button", { name: /zebra/u }).click();
+  await openExport(articles);
   const refusedEpub = articles.getByRole("button", { name: "Save EPUB" });
   await refusedEpub.focus();
   await page.keyboard.press("Space");
