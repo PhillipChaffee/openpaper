@@ -1,28 +1,13 @@
-import { z } from "zod";
 import { favorite_transition } from "../../../target/browser-store/openpaper_browser";
-import { values } from "./generated/wire-values";
 import { commitRows, readCheckpoint } from "./storage";
 
 const maxRevision = 4294967295;
-const revision = z.int().min(0).max(maxRevision);
-const reference = z.strictObject({
-  item: values.ItemId,
-  generation: revision.min(1),
-});
-const tokenSchema = z.uuidv4();
-const metadata = z.strictObject({
-  token: tokenSchema.nullable(),
-  after: revision,
-  pending: z.array(z.string()),
-});
-const savedRow = z.strictObject({ token: tokenSchema, state: z.string() });
-const rowToken = z.object({ token: tokenSchema });
 const enrollmentKey = "enrollment";
 const contentionMessage = "Storage generation changed";
 const stale = "Favorites enrollment changed";
 const corrupt = "Invalid stored Favorites row or enrollment";
 const attempts = 4;
-export type FavoriteRef = z.infer<typeof reference>;
+export type FavoriteRef = { item: string; generation: number };
 export type FavoriteAssignment = FavoriteRef & {
   expected_revision: number;
   favorite: boolean;
@@ -33,7 +18,7 @@ export type FavoriteEntry = FavoriteRef & {
 };
 export type Guard = () => void;
 export type Page = { after: number; entries: FavoriteEntry[]; more: boolean };
-type Metadata = z.infer<typeof metadata>;
+type Metadata = { token: string | null; after: number; pending: string[] };
 type Projection = {
   state: string;
   value: boolean;
@@ -53,13 +38,97 @@ export type Snapshot = {
 };
 type Write = [string, unknown];
 
+/** Reject special structured-clone objects at the storage boundary.
+ * @param raw - Untrusted stored or caller-supplied value.
+ * @returns A plain object whose own fields still need validation.
+ */
+function record(raw: unknown): Record<string, unknown> {
+  if (
+    raw === null ||
+    typeof raw !== "object" ||
+    Object.getPrototypeOf(raw) !== Object.prototype
+  )
+    throw Error(corrupt);
+  return raw as Record<string, unknown>;
+}
+
+/** Require all named fields and reject extras before reading their values.
+ * @param raw - Plain envelope to inspect.
+ * @param keys - Complete set of persisted field names.
+ */
+function exactKeys(raw: Record<string, unknown>, keys: string[]) {
+  if (
+    Object.keys(raw).length !== keys.length ||
+    !keys.every((key) => Object.hasOwn(raw, key))
+  )
+    throw Error(corrupt);
+}
+
+/** Check an actual JS number in the protocol's unsigned 32-bit range.
+ * @param value - Untrusted numeric field.
+ * @returns Whether it fits the wire revision range.
+ */
+function isRevision(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= 0 &&
+    value <= maxRevision
+  );
+}
+
+/** Check the UUID version and variant used by crypto.randomUUID.
+ * @param value - Persisted enrollment identity.
+ * @returns Whether the token has the complete UUIDv4 encoding.
+ */
+function isToken(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![\s\S])/iu.test(
+      value,
+    )
+  );
+}
+
+/** Decode the enrollment envelope before trusting its cursor or row index.
+ * @param raw - Value read from IndexedDB.
+ * @returns Checked metadata with a detached pending index.
+ */
+function decodeMetadata(raw: unknown): Metadata {
+  const fields = record(raw);
+  exactKeys(fields, ["token", "after", "pending"]);
+  const { token, after, pending } = fields;
+  if (
+    (token !== null && !isToken(token)) ||
+    !isRevision(after) ||
+    !Array.isArray(pending)
+  )
+    throw Error(corrupt);
+  const stored: unknown[] = pending;
+  const keys = [...stored];
+  if (
+    !keys.every((key) => typeof key === "string") ||
+    Object.keys(pending).length !== keys.length
+  )
+    throw Error(corrupt);
+  return { token, after, pending: keys };
+}
+
 /** The durable row name is derived only from a confirmed item generation.
  * @param ref - Canonical item and generation.
  * @returns Scoped key for the opaque state.
  */
 export function rowKey(ref: FavoriteRef) {
-  const identity = reference.parse(ref);
-  return "row/" + identity.item + "/" + String(identity.generation);
+  const fields = record(ref);
+  exactKeys(fields, ["item", "generation"]);
+  const { item, generation } = fields;
+  if (typeof item !== "string" || !isRevision(generation)) throw Error(corrupt);
+  favorite_transition(
+    JSON.stringify({ item, generation }),
+    "null",
+    '{"kind":"read"}',
+  );
+  return "row/" + item + "/" + String(generation);
 }
 
 /** Recover a reference from its pending index key, rejecting ambiguous encodings.
@@ -68,7 +137,7 @@ export function rowKey(ref: FavoriteRef) {
  */
 function rowRef(key: string): FavoriteRef {
   const [, item, generation] = key.split("/");
-  const ref = reference.parse({ item, generation: Number(generation) });
+  const ref = { item: item ?? "", generation: Number(generation) };
   if (rowKey(ref) !== key) throw Error(corrupt);
   return ref;
 }
@@ -78,7 +147,8 @@ function rowRef(key: string): FavoriteRef {
  * @returns Validated batch limit.
  */
 export function batchLimit(limit: number) {
-  return revision.min(1).parse(limit);
+  if (!isRevision(limit) || limit === 0) throw Error(corrupt);
+  return limit;
 }
 
 /** Empty enrollment carries neither upload work nor a feed position.
@@ -116,7 +186,7 @@ export async function readEnrollment(scope: Scope) {
     [enrollmentKey],
   );
   const missing = records[0] === undefined;
-  const enrollment = missing ? disabled() : metadata.parse(records[0]);
+  const enrollment = missing ? disabled() : decodeMetadata(records[0]);
   if (
     !Number.isSafeInteger(generation) ||
     generation < 0 ||
@@ -180,10 +250,16 @@ function reopen(
  * @returns Canonical projection for a current row or null.
  */
 function storedProjection(key: string, raw: unknown, token: string | null) {
-  if (raw === undefined || rowToken.parse(raw).token !== token) return null;
-  const saved = savedRow.parse(raw);
-  const projection = transition(rowRef(key), saved.state, { kind: "read" });
-  if (projection.state !== saved.state) throw Error(corrupt);
+  if (raw === undefined) return null;
+  const fields = record(raw);
+  if (!isToken(fields["token"]) || !Object.hasOwn(fields, "token"))
+    throw Error(corrupt);
+  if (fields["token"] !== token) return null;
+  exactKeys(fields, ["token", "state"]);
+  const state = fields["state"];
+  if (typeof state !== "string") throw Error(corrupt);
+  const projection = transition(rowRef(key), state, { kind: "read" });
+  if (projection.state !== state) throw Error(corrupt);
   return projection;
 }
 
