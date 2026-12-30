@@ -212,7 +212,7 @@ fn rejects_unknown_missing_and_foreign_fields() -> Result {
         wrong["destination"][field] = json!(replacement);
         assert!(check(&binding, &selected, &wrong).is_err());
     }
-    let mut wrong = response.clone();
+    let mut wrong = response;
     wrong["epoch"] = json!("incarnation:550e8400-e29b-41d4-a716-446655440099");
     assert!(check(&binding, &selected, &wrong).is_err());
     Ok(())

@@ -1,5 +1,5 @@
 //! Owner-scoped wire requests and replies for exact plaintext reading positions.
-use crate::{favorite_capabilities::supports_feature, members};
+use crate::{members, supports_feature};
 use openpaper_core::{
     ids::{BlobId, ItemId},
     wire::ReplicaBinding,
