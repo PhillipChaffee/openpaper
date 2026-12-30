@@ -82,8 +82,8 @@ async function openArticle(
   const status = label("div", "Opening article…");
   status.setAttribute("role", "status");
   status.setAttribute("aria-label", "Article actions");
-  const { size, share, save, print, epub, indicator, estimate, body, style } =
-    readingControls();
+  const controls = readingControls();
+  const { size, share, indicator, estimate, body, style, find } = controls;
   let close = () => {};
   back.onclick = () => {
     close();
@@ -95,7 +95,7 @@ async function openArticle(
   panel.replaceChildren(back, heading);
   if (article.summary.url)
     panel.append(label("small", article.summary.url, "ltr"));
-  panel.append(lifecycle, status, size, share, style.panel);
+  panel.append(lifecycle, status, size, share, style.panel, find.panel);
   panel.append(indicator, estimate, body);
   heading.focus();
   const result = await article.read().catch(() => undefined);
@@ -106,15 +106,11 @@ async function openArticle(
   }
   status.textContent = "";
   body.textContent = result.text;
-  body.hidden = false;
-  size.hidden = false;
-  share.hidden = false;
-  style.panel.hidden = false;
-  indicator.hidden = false;
-  estimate.hidden = false;
-  bindArticleExport(save, status, result.portable);
-  bindArticlePrint(print, status);
-  bindArticleEpub(epub, status, result.portable);
+  for (const control of [body, size, share, style.panel, indicator, estimate])
+    control.hidden = false;
+  bindArticleExport(controls.save, status, result.portable);
+  bindArticlePrint(controls.print, status);
+  bindArticleEpub(controls.epub, status, result.portable);
   void article.archive?.open(article, indicator);
   close = bindReadingPosition(body, result.key, {
     button: size,
@@ -122,6 +118,7 @@ async function openArticle(
     estimate,
     words: result.wordEnds,
     style,
+    navigate: find.bind,
   });
   if (document.activeElement === heading)
     panel.scrollIntoView({ block: "start" });

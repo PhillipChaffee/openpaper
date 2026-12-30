@@ -1,4 +1,5 @@
 import { readingStyle } from "./reading-style";
+import { articleFind } from "./article-find";
 
 /**
  * Create a reading control using only literal text from the saved item.
@@ -75,5 +76,6 @@ export function readingControls() {
     estimate,
     body,
     style: readingStyle(body),
+    find: articleFind(),
   };
 }

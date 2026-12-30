@@ -1,5 +1,6 @@
 import { confirmedScope, type Binding } from "./confirmed";
 import { readingTime } from "./reading-time";
+import { firstVisible, textGeometry } from "./reading-geometry";
 import type { readingStyle } from "./reading-style";
 
 const prefix = "openpaper:browser:position:1:";
@@ -7,7 +8,6 @@ const sizePreference = "openpaper:browser:large-type:1";
 const saveDelay = 250;
 const hexRadix = 16;
 const hexDigits = 2;
-const halves = 2;
 const complete = 100;
 
 /**
@@ -109,47 +109,11 @@ function textSize(body: HTMLElement, button: HTMLButtonElement) {
   };
 }
 
-/**
- * Map logical Unicode scalar indexes to the UTF-16 offsets used by DOM ranges.
- * @param node - The single canonical plaintext text node.
- * @returns Scalar count and reusable character geometry lookup.
- */
-function textGeometry(node: Text) {
-  const offsets = new Uint32Array(node.length + 1);
-  let length = 0;
-  let units = 0;
-  for (const scalar of node.data) {
-    units += scalar.length;
-    offsets[length + 1] = units;
-    length++;
-  }
-  const range = document.createRange();
-  return {
-    length,
-    rect(index: number) {
-      range.setStart(node, offsets[index] ?? 0);
-      range.setEnd(node, offsets[index + 1] ?? 0);
-      return range.getBoundingClientRect();
-    },
-  };
-}
-
-/**
- * Find the first scalar on the visible top line with logarithmic range queries.
- * @param geometry - Cached logical character mapping for the revision.
- * @param edge - The top edge of the scrolling viewport.
- * @returns A logical scalar index, independent of repeated text and line widths.
- */
-function firstVisible(geometry: ReturnType<typeof textGeometry>, edge: number) {
-  let low = 0;
-  let high = geometry.length - 1;
-  while (low < high) {
-    const middle = Math.floor((high + low) / halves);
-    if (geometry.rect(middle).bottom <= edge) low = middle + 1;
-    else high = middle;
-  }
-  return low;
-}
+export type ReadingNavigation = {
+  text: string;
+  span: (start: number, end: number) => Range;
+  seek: (start: number) => void;
+};
 
 type Readouts = {
   indicator: HTMLElement;
@@ -168,6 +132,32 @@ function updateDisplay(body: HTMLElement, display: Readouts, start: number) {
   const time = readingTime(display.words, start);
   if (display.estimate.textContent !== time)
     display.estimate.textContent = time;
+}
+
+/** Save the latest scalar position once per scroll burst or explicit jump.
+ * @param key - Exact article revision in this replica.
+ * @param current - Current position, including any intervening reflow.
+ * @returns Scheduled and immediate writes, both deduplicated.
+ */
+function positionWriter(key: string | undefined, current: () => number) {
+  let saved = current();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const persist = () => {
+    if (timer !== undefined) clearTimeout(timer);
+    timer = undefined;
+    const anchor = current();
+    if (!key || saved === anchor) return;
+    saved = anchor;
+    try {
+      localStorage.setItem(key, String(anchor));
+    } catch {
+      /* A blocked preference store cannot block reading. */
+    }
+  };
+  const schedule = () => {
+    timer ??= setTimeout(persist, saveDelay);
+  };
+  return { persist, schedule };
 }
 
 /**
@@ -189,27 +179,15 @@ function progress(
   const { key } = display;
   const geometry = textGeometry(node);
   let anchor = remembered(key, geometry.length);
-  let saved = anchor;
+  const writer = positionWriter(key, () => anchor);
   let top = 0;
   let width = 0;
   let height = 0;
-  let timer: ReturnType<typeof setTimeout> | undefined;
   const layoutChanged = () =>
     body.clientWidth !== width || body.clientHeight !== height;
   const edge = () => body.getBoundingClientRect().top + body.clientTop;
   const visible = () =>
     body.scrollTop === 0 ? 0 : firstVisible(geometry, edge());
-  const persist = () => {
-    if (timer !== undefined) clearTimeout(timer);
-    timer = undefined;
-    if (!key || saved === anchor) return;
-    saved = anchor;
-    try {
-      localStorage.setItem(key, String(anchor));
-    } catch {
-      /* A blocked preference store cannot block reading. */
-    }
-  };
   const restore = () => {
     if (!body.isConnected) return;
     if (anchor) body.scrollTop += geometry.rect(anchor).top - edge();
@@ -229,17 +207,27 @@ function progress(
     anchor = visible();
     top = body.scrollTop;
     updateDisplay(body, display, anchor);
-    timer ??= setTimeout(persist, saveDelay);
+    writer.schedule();
   };
   const flush = () => {
     checkpoint();
-    persist();
+    writer.persist();
   };
   const resized = () => {
     if (layoutChanged()) restore();
   };
+  const navigation: ReadingNavigation = {
+    text: node.data,
+    span: geometry.span,
+    seek(start) {
+      if (!body.isConnected || start < 0 || start >= geometry.length) return;
+      anchor = start;
+      restore();
+      writer.persist();
+    },
+  };
   restore();
-  return { checkpoint, flush, resized, restore };
+  return { checkpoint, flush, resized, restore, navigation };
 }
 
 /**
@@ -252,6 +240,7 @@ function progress(
  * @param controls.estimate - Non-live reading-time text.
  * @param controls.words - Precomputed word ends from the exact confirmed body.
  * @param controls.style - Local typography choices, if provided.
+ * @param controls.navigate - Bind tools to the active article's original coordinates.
  * @returns Cleanup that checkpoints before Back detaches the viewport.
  */
 export function bindReadingPosition(
@@ -260,6 +249,7 @@ export function bindReadingPosition(
   controls: Readouts & {
     button: HTMLButtonElement;
     style?: ReturnType<typeof readingStyle>;
+    navigate?: (navigation: ReadingNavigation) => () => void;
   },
 ) {
   const { button, indicator, estimate, words } = controls;
@@ -286,12 +276,14 @@ export function bindReadingPosition(
   };
   if (!tracking) return stopControls;
   const { checkpoint, flush, resized } = tracking;
+  const stopNavigation = controls.navigate?.(tracking.navigation);
   const layout = new ResizeObserver(resized);
   const removal = new MutationObserver(() => {
     if (!body.isConnected) stop();
   });
   const stop = () => {
     flush();
+    stopNavigation?.();
     stopControls();
     layout.disconnect();
     removal.disconnect();

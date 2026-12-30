@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { checkArticleEpub, openExport } from "./article-epub.mjs";
+import { checkFind, checkFindClosed } from "./article-find.mjs";
 import { checkArticlePrint, watchArticlePrint } from "./article-print.mjs";
 import { checkArticlePalette, checkContrast, checkPalette } from "./appearance.mjs";
 import { createHash } from "node:crypto";
@@ -56,6 +57,8 @@ async function readingPosition(page, body, sizeControl, expect, tabKey) {
   await expect(page.getByRole("button", { name: "Save EPUB" })).toBeFocused();
   await page.keyboard.press(tabKey);
   await expect(page.locator(".article-typography summary")).toBeFocused();
+  await page.keyboard.press(tabKey);
+  await expect(page.locator(".article-find summary")).toBeFocused();
   const archive = page.getByRole("button", { name: "Archive", exact: true });
   await expect(archive).toBeEnabled();
   await page.keyboard.press(tabKey);
@@ -801,7 +804,9 @@ export async function checkArticleDownload({
   await expect(body).toHaveAttribute("data-reading-alignment", "start");
   await expect(sizeControl).toHaveAttribute("aria-pressed", "true");
   await expect.poll(() => visibleAnchor(body, resetAnchor)).toBe(true);
+  await checkFind(page, body, secondText, expect);
   await articles.getByRole("button", { name: /Back to articles/u }).click();
+  await checkFindClosed(page, expect);
   await expect(secondRow).toBeFocused();
   await articles.getByRole("button", { name: "Clear search" }).click();
   await row.click();

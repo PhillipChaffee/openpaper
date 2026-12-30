@@ -181,16 +181,21 @@
   margin-top: 0.25rem;
 }
 
-#offline-articles :is(.article-typography, .article-export) {
+#offline-articles :is(.article-typography, .article-export, .article-find) {
   margin-block-end: 0.5rem;
   margin-inline-end: 0.5rem;
 }
 #offline-articles
-  :is(.article-typography, .article-export):not([open], [hidden]) {
+  :is(.article-typography, .article-export, .article-find):not(
+    [open],
+    [hidden]
+  ) {
   display: inline-block;
   vertical-align: middle;
 }
-#offline-articles :is(.article-typography, .article-export) summary {
+#offline-articles
+  :is(.article-typography, .article-export, .article-find)
+  summary {
   cursor: pointer;
   min-height: 2.75rem;
   box-sizing: border-box;
@@ -198,6 +203,38 @@
   font:
     600 1rem/1.4 system-ui,
     sans-serif;
+}
+#offline-articles .article-find form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.5rem;
+}
+#offline-articles .article-find label {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+#offline-articles .article-find input {
+  display: block;
+  width: 100%;
+  min-height: 2.75rem;
+  margin-top: 0.25rem;
+  box-sizing: border-box;
+  color: inherit;
+  font: inherit;
+}
+#offline-articles .article-find output {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+}
+@media screen {
+  #offline-articles .article-find[open] ~ .article-text {
+    max-height: clamp(9rem, 100dvh - 24rem, 60vh);
+  }
+  #offline-articles .article-text::highlight(openpaper-match) {
+    color: #202117;
+    background-color: #ffe079;
+  }
 }
 #offline-articles .article-typography-fields {
   display: grid;
