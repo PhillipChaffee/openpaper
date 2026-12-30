@@ -1,5 +1,5 @@
 //! Capability proof accepts forward-compatible features and rejects ambiguity.
-use super::supports_favorites;
+use openpaper_browser::supports_favorites;
 use serde_json::{Value, json};
 
 fn fixture() -> (String, Value) {
@@ -11,7 +11,8 @@ fn fixture() -> (String, Value) {
     (binding.to_string(), capability)
 }
 
-#[test]
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
 fn accepts_only_exact_feature_under_matching_scope() -> Result<(), String> {
     let (binding, mut capability) = fixture();
     assert!(supports_favorites(
@@ -38,7 +39,8 @@ fn accepts_only_exact_feature_under_matching_scope() -> Result<(), String> {
     Ok(())
 }
 
-#[test]
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
 fn rejects_duplicate_members_in_original_bytes() -> Result<(), String> {
     let (binding, capability) = fixture();
     let raw = capability.to_string();

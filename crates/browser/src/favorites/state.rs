@@ -87,6 +87,7 @@ struct State {
     revision: u32,
     favorite: bool,
     pending: Option<Pending>,
+    local: Option<bool>,
 }
 
 impl State {
@@ -106,7 +107,9 @@ impl State {
             revision: number(&value["revision"])?,
             favorite: boolean(&value["favorite"])?,
             pending,
+            local: value.get("local").map(boolean).transpose()?,
         };
+        let count = count + usize::from(state.local.is_some());
         // Required typed keys plus the raw member count reject extra and duplicate keys.
         if members(raw.as_bytes()) != count || !state.valid() {
             return Err(INVALID.into());
@@ -116,6 +119,7 @@ impl State {
 
     fn valid(&self) -> bool {
         (self.revision != 0 || !self.favorite)
+            && (self.local.is_none() || self.pending.is_none())
             && self.pending.is_none_or(|pending| {
                 let assignment = pending.assignment;
                 let matches_authority = assignment.favorite == self.favorite;
@@ -127,7 +131,9 @@ impl State {
     }
 
     fn choose(&mut self, favorite: bool) -> Result<(), String> {
-        if let Some(pending) = &mut self.pending {
+        if let Some(local) = &mut self.local {
+            *local = favorite;
+        } else if let Some(pending) = &mut self.pending {
             pending.desired = favorite;
         } else if favorite != self.favorite {
             if self.revision == u32::MAX {
@@ -176,6 +182,17 @@ impl State {
             (Some("read"), 1) => Ok(()),
             (Some("choose"), 2) => self.choose(boolean(&value["favorite"])?),
             (Some("observe"), 6) => self.observe(&identity.entry(&value["entry"])?),
+            (Some("obsolete"), 6) => {
+                let assignment = &value["assignment"];
+                identity.require(assignment)?;
+                let pending = self.pending.ok_or(INVALID)?;
+                if pending.assignment != Assignment::parse(assignment)? {
+                    return Err(INVALID.into());
+                }
+                self.local = Some(pending.desired);
+                self.pending = None;
+                Ok(())
+            }
             (Some("ack"), 11) => {
                 let assignment = &value["assignment"];
                 identity.require(assignment)?;
@@ -189,11 +206,16 @@ impl State {
     }
 
     fn project(&self, identity: Identity) -> String {
-        let state = json!({"item":identity.item,"generation":identity.generation,
+        let mut state = json!({"item":identity.item,"generation":identity.generation,
             "revision":self.revision,"favorite":self.favorite,"pending":self.pending.map(Pending::saved)});
+        if let Some(local) = self.local {
+            state["local"] = json!(local);
+        }
         let value = self
             .pending
-            .map_or(self.favorite, |pending| pending.desired);
+            .map(|pending| pending.desired)
+            .or(self.local)
+            .unwrap_or(self.favorite);
         let pending = self
             .pending
             .map(|pending| pending.assignment.wire(identity));
@@ -212,7 +234,11 @@ impl State {
 /// An observation can advance authority without changing the frozen assignment. Acknowledgements
 /// consume that assignment and may enqueue only a different explicit follow-up choice.
 ///
-/// Actions use `kind` (`read`, `choose`, `observe` or `ack`), with `favorite` for a choice,
+/// A verified `obsolete` action carries the exact frozen `assignment`. It preserves the
+/// latest choice in `local` for that generation, even across historical feed entries.
+/// Later choices for the obsolete generation remain local.
+///
+/// Other actions use `kind` (`read`, `choose`, `observe` or `ack`), with `favorite` for a choice,
 /// an `entry` for observations, and an `assignment` and `entry` for acknowledgements. Entries and
 /// assignments carry the same identity and a `favorite`, with `revision` or `expected_revision`,
 /// respectively. The result contains the opaque `state`, projected `value`, authoritative

@@ -110,8 +110,11 @@ export class Favorites {
       committed: (recovered) => {
         ++this.revision;
         this.events.notify();
-        if (recovered) refresh();
-        else this.sync();
+        // Capture the frozen assignment before delivery can acknowledge it.
+        const token = this.token;
+        void this.read().then(() => {
+          if (!recovered && token === this.token) this.sync();
+        });
       },
       failed: () => {
         this.status(favoriteStatus.localFailure);
@@ -212,6 +215,7 @@ export class Favorites {
         return;
       const previous = this.token;
       this.adopt(view.token);
+      this.choices.observe(view.authority);
       this.consent.adopted();
       this.controls.checkbox.disabled = false;
       const available = this.availableToken();
@@ -296,16 +300,7 @@ export class Favorites {
   choose(ref: FavoriteRef, value: boolean) {
     const { checked, disabled } = this.controls.checkbox;
     if (!this.current() || (!checked && !disabled)) return;
-    const token = this.availableToken();
-    const saved = token ? this.intents.save(token, ref, value) : undefined;
-    const replaces =
-      !saved && token ? this.intents.read(token, ref) : undefined;
-    this.choices.enqueue(ref, {
-      value,
-      failed: false,
-      saved: saved ?? replaces,
-      replaces: !!replaces,
-    });
+    this.choices.choose(ref, value);
   }
 
   sync() {

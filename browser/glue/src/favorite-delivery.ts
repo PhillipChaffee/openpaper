@@ -40,6 +40,8 @@ function completion(result: Awaited<ReturnType<typeof runFavoriteSync>>) {
     return "This server does not support favorites sync. Choices are kept here.";
   if (result === "partial")
     return "More favorites pending. Download articles to continue.";
+  if (result === "local-only")
+    return "Favorites for deleted or replaced articles stay on this device.";
   return "Favorites synced.";
 }
 

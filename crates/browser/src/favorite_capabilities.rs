@@ -18,7 +18,3 @@ pub fn supports_favorites(binding_json: &str, bytes: &[u8]) -> Result<bool, Stri
     let binding: ReplicaBinding = serde_json::from_str(binding_json).map_err(error_text)?;
     supports_feature(&binding, bytes, "favorites_v1")
 }
-
-#[cfg(test)]
-#[path = "favorite_capabilities_tests.rs"]
-mod tests;

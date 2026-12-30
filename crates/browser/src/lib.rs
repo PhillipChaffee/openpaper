@@ -96,7 +96,9 @@ mod folder_recovery;
 pub use folder_recovery::{VerifiedFolder, verify_folder_retry};
 
 mod favorites;
-pub use favorites::{favorite_transition, favorites_request, verify_favorites_reply};
+pub use favorites::{
+    favorite_transition, favorites_request, verify_favorites_reply, verify_obsolete_favorite,
+};
 
 mod favorite_capabilities;
 pub use favorite_capabilities::supports_favorites;

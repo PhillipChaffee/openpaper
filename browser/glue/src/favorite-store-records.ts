@@ -1,11 +1,18 @@
+import {
+  checkedReceipts,
+  corrupt,
+  record,
+  exactKeys,
+  isRevision,
+  isToken,
+} from "./favorite-validation";
+export { isToken } from "./favorite-validation";
 import { favorite_transition } from "../../../target/browser-store/openpaper_browser";
 import { commitRows, readCheckpoint } from "./storage";
 
-const maxRevision = 4294967295;
 export const enrollmentKey = "enrollment";
 const contentionMessage = "Storage generation changed";
 const stale = "Favorites enrollment changed";
-const corrupt = "Invalid stored Favorites row or enrollment";
 const attempts = 4;
 export type FavoriteRef = { item: string; generation: number };
 export type FavoriteAssignment = FavoriteRef & {
@@ -18,9 +25,16 @@ export type FavoriteEntry = FavoriteRef & {
 };
 export type Guard = () => void;
 export type Page = { after: number; entries: FavoriteEntry[]; more: boolean };
-type Metadata = { token: string | null; after: number; pending: string[] };
+type Metadata = {
+  token: string | null;
+  after: number;
+  pending: string[];
+  localOnly?: true;
+};
 type Projection = {
   state: string;
+  revision: number;
+  accepted?: number | undefined;
   value: boolean;
   pending: FavoriteAssignment | null;
   intent?: string | undefined;
@@ -29,6 +43,7 @@ export type Action =
   | { kind: "read" }
   | { kind: "choose"; favorite: boolean }
   | { kind: "observe"; entry: FavoriteEntry }
+  | { kind: "obsolete"; assignment: FavoriteAssignment }
   | { kind: "ack"; assignment: FavoriteAssignment; entry: FavoriteEntry };
 export type Scope = { db: IDBDatabase; keys: readonly string[] };
 export type Snapshot = {
@@ -39,65 +54,16 @@ export type Snapshot = {
 };
 type Write = [string, unknown];
 
-/** Reject special structured-clone objects at the storage boundary.
- * @param raw - Untrusted stored or caller-supplied value.
- * @returns A plain object whose own fields still need validation.
- */
-function record(raw: unknown): Record<string, unknown> {
-  if (
-    raw === null ||
-    typeof raw !== "object" ||
-    Object.getPrototypeOf(raw) !== Object.prototype
-  )
-    throw Error(corrupt);
-  return raw as Record<string, unknown>;
-}
-
-/** Require all named fields and reject extras before reading their values.
- * @param raw - Plain envelope to inspect.
- * @param keys - Complete set of persisted field names.
- */
-function exactKeys(raw: Record<string, unknown>, keys: string[]) {
-  if (
-    Object.keys(raw).length !== keys.length ||
-    !keys.every((key) => Object.hasOwn(raw, key))
-  )
-    throw Error(corrupt);
-}
-
-/** Check an actual JS number in the protocol's unsigned 32-bit range.
- * @param value - Untrusted numeric field.
- * @returns Whether it fits the wire revision range.
- */
-function isRevision(value: unknown): value is number {
-  return (
-    typeof value === "number" &&
-    Number.isInteger(value) &&
-    value >= 0 &&
-    value <= maxRevision
-  );
-}
-
-/** Check the UUID version and variant used by crypto.randomUUID.
- * @param value - Persisted enrollment identity.
- * @returns Whether the token has the complete UUIDv4 encoding.
- */
-export function isToken(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![\s\S])/iu.test(
-      value,
-    )
-  );
-}
-
 /** Decode the enrollment envelope before trusting its cursor or row index.
  * @param raw - Value read from IndexedDB.
  * @returns Checked metadata with a detached pending index.
  */
 function decodeMetadata(raw: unknown): Metadata {
   const fields = record(raw);
-  exactKeys(fields, ["token", "after", "pending"]);
+  const names = ["token", "after", "pending"];
+  const localOnly = fields["localOnly"] === true;
+  if (localOnly) names.push("localOnly");
+  exactKeys(fields, names);
   const { token, after, pending } = fields;
   if (
     (token !== null && !isToken(token)) ||
@@ -112,7 +78,12 @@ function decodeMetadata(raw: unknown): Metadata {
     Object.keys(pending).length !== keys.length
   )
     throw Error(corrupt);
-  return { token, after, pending: keys };
+  const metadata: Metadata = { token, after, pending: keys };
+  if (localOnly) {
+    if (!token) throw Error(corrupt);
+    metadata.localOnly = true;
+  }
+  return metadata;
 }
 
 /** The durable row name is derived only from a confirmed item generation.
@@ -265,15 +236,16 @@ function storedProjection(key: string, raw: unknown, token: string | null) {
   if (!isToken(fields["token"]) || !Object.hasOwn(fields, "token"))
     throw Error(corrupt);
   if (fields["token"] !== token) return null;
-  const intent = Object.hasOwn(fields, "intent") ? fields["intent"] : undefined;
-  if (Object.hasOwn(fields, "intent")) {
-    exactKeys(fields, ["token", "state", "intent"]);
-    if (!isToken(intent)) throw Error(corrupt);
-  } else exactKeys(fields, ["token", "state"]);
+  const { intent, accepted } = checkedReceipts(fields);
   const state = fields["state"];
   if (typeof state !== "string") throw Error(corrupt);
   const projection = transition(rowRef(key), state, { kind: "read" });
   if (projection.state !== state) throw Error(corrupt);
+  if (typeof accepted === "number") {
+    if (projection.pending || accepted >= projection.revision)
+      throw Error(corrupt);
+    projection.accepted = accepted;
+  }
   return { ...projection, ...(typeof intent === "string" ? { intent } : {}) };
 }
 
@@ -352,7 +324,7 @@ export function prepare(
   }[],
   after = snapshot.enrollment.after,
 ) {
-  const { enrollment } = snapshot;
+  const enrollment = { ...snapshot.enrollment };
   const pending = new Set(enrollment.pending);
   const rows: Write[] = [];
   for (const { ref, action, intent, replay } of edits) {
@@ -365,18 +337,56 @@ export function prepare(
     const result = transition(ref, previous?.state ?? "null", action);
     if (result.pending === null) pending.delete(key);
     else pending.add(key);
+    if (action.kind === "obsolete") enrollment.localOnly = true;
     const receipt = intent ?? previous?.intent;
+    const accepted = acceptedAssignment(action, previous, result);
     rows.push([
       key,
       {
         token: enrollment.token,
         state: result.state,
-        ...(receipt ? { intent: receipt } : {}),
+        ...receiptFields(receipt, accepted),
       },
     ]);
   }
   return {
     rows,
     enrollment: { ...enrollment, after, pending: [...pending].sort() },
+  };
+}
+
+/** Retain the matched assignment only until a newer observation or choice supersedes it.
+ * @param action - Verified mutation of this exact row.
+ * @param previous - Prior durable projection.
+ * @param result - New authoritative state with its pending work.
+ * @returns Expected revision of a settled assignment matching the current authority.
+ */
+function acceptedAssignment(
+  action: Action,
+  previous: Projection | null | undefined,
+  result: Projection,
+) {
+  if (action.kind === "observe" && previous?.revision === result.revision)
+    return previous.accepted;
+  if (
+    action.kind === "ack" &&
+    previous?.revision === action.assignment.expected_revision &&
+    !result.pending &&
+    action.entry.revision === result.revision &&
+    action.assignment.favorite === result.value
+  )
+    return action.assignment.expected_revision;
+  return undefined;
+}
+
+/** Omit absent receipts from each canonical row.
+ * @param intent - Most recent committed choice identifier.
+ * @param accepted - Revision targeted by the last accepted assignment.
+ * @returns Exact optional storage fields.
+ */
+function receiptFields(intent?: string, accepted?: number) {
+  return {
+    ...(accepted === undefined ? {} : { accepted }),
+    ...(intent ? { intent } : {}),
   };
 }

@@ -15,6 +15,7 @@ type Protocol = {
   supports: (binding: string, bytes: Uint8Array) => boolean;
   request: (binding: string, selection: string) => Uint8Array;
   verify: (binding: string, selection: string, reply: Uint8Array) => string;
+  rejected?: (binding: string, selection: string, error: unknown) => string;
 };
 
 export type PreferenceExchange = (
@@ -94,9 +95,16 @@ export async function preferenceTransport(
     await verifyEnrollment(after);
     // A browser login has no reseed acknowledgement. Omitting Openpaper-Replica
     // lets the server reject recovered direct writes whose fence is unknown.
-    const reply = await send(path, body);
+    const verify = await send(path, body).then(
+      (reply) => () => protocol.verify(binding, selection, reply),
+      (error: unknown) => {
+        const rejected = protocol.rejected;
+        if (!rejected) throw error;
+        return () => rejected(binding, selection, error);
+      },
+    );
     await verifyEnrollment();
-    const verified = protocol.verify(binding, selection, reply);
+    const verified = verify();
     await recheck();
     await verifyEnrollment();
     return verified;

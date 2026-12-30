@@ -14,6 +14,20 @@ export const maxFolderLookupBytes = 32_768;
 const success = 200;
 const unauthorized = 401;
 const notFound = 404;
+const conflict = 409;
+const favoriteSet = "/v2/favorites/set";
+
+export class FavoriteRejection extends Error {
+  readonly status: number;
+  readonly bytes: Uint8Array;
+
+  constructor(status: number, bytes: Uint8Array) {
+    super("Favorite assignment rejected.");
+    this.status = status;
+    this.bytes = bytes;
+  }
+}
+
 export type ArticleSession = {
   binding: Binding;
   identity: SessionIdentity;
@@ -27,7 +41,7 @@ const responseLimits = {
   "/v2/folders/name": maxOutcomeBytes,
   "/v2/folders/names": maxFolderLookupBytes,
   "/v2/favorites/changes": 32_768,
-  "/v2/favorites/set": maxOutcomeBytes,
+  [favoriteSet]: maxOutcomeBytes,
   "/v2/reading-position/get": maxOutcomeBytes,
   "/v2/reading-position/set": maxOutcomeBytes,
 };
@@ -153,12 +167,16 @@ async function loadFrame(
     body: new Uint8Array(body),
     signal: step.signal,
   });
+  const rejection =
+    step.path === favoriteSet &&
+    (response.status === notFound || response.status === conflict) &&
+    response.headers.get("Content-Type") === "application/json";
   try {
     step.signal.throwIfAborted();
     step.guard();
     if (response.status === unauthorized)
       throw new SessionRejected("The server rejected this session.");
-    if (response.status !== success)
+    if (response.status !== success && !rejection)
       throw Error(`Article service unavailable (${String(response.status)}).`);
   } catch (error) {
     if (
@@ -167,6 +185,10 @@ async function loadFrame(
     )
       void response.body?.cancel().catch(() => {});
     throw error;
+  }
+  if (rejection) {
+    const bytes = await frameBytes(response, maxOutcomeBytes, step.signal);
+    throw new FavoriteRejection(response.status, bytes);
   }
   return frameBytes(response, responseLimits[step.path], step.signal);
 }

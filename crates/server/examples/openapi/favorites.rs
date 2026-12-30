@@ -51,6 +51,18 @@ pub(super) fn install(spec: &mut Value) {
     assign["responses"]["404"] =
         json!({"description":"No live article with the requested item identifier."});
     assign["responses"]["409"] = json!({"description":"Epoch or live generation mismatch, expected revision ahead of current state, or exhausted revision range."});
+    for status in [404, 409] {
+        let obsolete = scoped(
+            &["status", "error", "item", "generation"],
+            &json!({"status":{"const":status},"error":{"const":"favorite_obsolete"},
+                "item":{"$ref":"#/x-wire-definitions/ItemId"},
+                "generation":{"type":"integer","minimum":1,"maximum":u32::MAX}}),
+        );
+        assign["responses"][status.to_string()]["content"] = json!({"application/json":{"schema":{
+            "description":"Only favorite_obsolete with matching scope, status, item and generation proves that the requested generation was deleted or replaced. Other errors retain pending choices.",
+            "oneOf":[obsolete,{"type":"object","properties":{"error":{"not":{"const":"favorite_obsolete"}}}}]
+        }}});
+    }
     let mut poll = operation(
         "Read the latest private favorite states after an acknowledged revision",
         "post",

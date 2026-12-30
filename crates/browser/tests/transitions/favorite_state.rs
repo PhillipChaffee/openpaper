@@ -363,3 +363,27 @@ fn exhausted_revisions_do_not_freeze_impossible_assignments() -> Result {
     assert!(favorite_transition(&identity(), &corrupted, r#"{"kind":"read"}"#).is_err());
     Ok(())
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn obsolete_assignments_preserve_the_latest_local_choice() -> Result {
+    let retire =
+        |expected, favorite| json!({"kind":"obsolete","assignment":assignment(expected,favorite)});
+    let pending = step(&Value::Null, &choose(true))?;
+    assert!(step(&pending, &retire(1, true)).is_err());
+    assert!(step(&pending, &retire(0, false)).is_err());
+    let reversed = step(&pending, &choose(false))?;
+    let local = step(&reversed, &retire(0, true))?;
+    projection(&local, false, 0, &Value::Null);
+    assert!(step(&local, &retire(0, true)).is_err());
+    let historical = step(&local, &observe(4, true))?;
+    projection(&historical, false, 4, &Value::Null);
+    let changed = step(&historical, &choose(true))?;
+    projection(&changed, true, 4, &Value::Null);
+    projection(&step(&changed, &choose(false))?, false, 4, &Value::Null);
+    let local = step(&pending, &retire(0, true))?;
+    projection(&local, true, 0, &Value::Null);
+    let damaged = state(&pending)?.replace("\"pending\":", "\"local\":true,\"pending\":");
+    assert!(favorite_transition(&identity(), &damaged, r#"{"kind":"read"}"#).is_err());
+    Ok(())
+}
