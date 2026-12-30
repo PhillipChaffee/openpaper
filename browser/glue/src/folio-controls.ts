@@ -9,6 +9,11 @@ const shelves = {
   trash: "Trash",
 };
 const filters = { all: "All saves", unread: "Unread", progress: "In progress" };
+const lifecycleShelves = new Map<string, keyof typeof shelves>([
+  ["inbox", "inbox"],
+  ["archive", "archive"],
+  ["trash", "trash"],
+]);
 const pressed = "aria-pressed";
 
 /** Render mutually exclusive controls with native keyboard interaction.
@@ -40,7 +45,7 @@ function choices<K extends string>(
   });
   return {
     buttons: buttons.map((item) => item.button),
-    paint(selected: K) {
+    paint(selected: K | undefined) {
       for (const { button, key } of buttons)
         button.setAttribute(pressed, String(key === selected));
     },
@@ -65,13 +70,30 @@ function shelfElements() {
   return { nav, group, trash };
 }
 
+/** Describe the local predicates applied alongside the native selectors.
+ * @param shelf - Current shelf, if the native lifecycle matches one.
+ * @param filter - Independently selected reading status.
+ * @returns Names of the local restrictions for the result announcement.
+ */
+function resultScope(
+  shelf: keyof typeof shelves | undefined,
+  filter: keyof typeof filters,
+) {
+  return [
+    shelf === "favorites" && shelves.favorites,
+    filter !== "all" && filters[filter],
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
+
 /** Build the shelves and progress filters for one confirmed installed reader.
  * @returns Controls, their current predicates and a callback for repainting the list.
  */
 export function folioControls() {
   const elements = shelfElements();
   const { nav, group, trash } = elements;
-  let shelf: keyof typeof shelves = "inbox";
+  let shelf: keyof typeof shelves | undefined = "inbox";
   let mode = "inbox";
   let filter: keyof typeof filters = "all";
   let change = () => {};
@@ -106,12 +128,11 @@ export function folioControls() {
       return mode;
     },
     get scope() {
-      if (filter !== "all") return filters[filter];
-      return shelf === "favorites" ? shelves.favorites : undefined;
+      return resultScope(shelf, filter);
     },
     setLifecycle(value: string) {
       mode = value;
-      shelf = value === "archive" || value === "trash" ? value : "inbox";
+      shelf = lifecycleShelves.get(value);
       repaint();
     },
     bind(update: () => void) {

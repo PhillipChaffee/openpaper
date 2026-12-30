@@ -241,4 +241,18 @@ it("intersects native lifecycle, folder and reading filters", async () => {
   lifecycle.value = "all";
   lifecycle.onchange();
   expect(visibility()).toEqual([true, true, false]);
+  for (const shelf of root.at("nav").find("button")) {
+    expect(shelf.setAttribute).toHaveBeenLastCalledWith(pressed, "false");
+  }
+});
+
+it("announces both Favorites and Unread when their intersection is empty", async () => {
+  const { root, show, button, visibility } = installed();
+  await show();
+  await button("Favorites").onclick();
+  await button("Unread").onclick();
+  expect(visibility()).toEqual([false, false, false]);
+  expect(root.at("p").textContent).toBe(
+    "0 articles in Inbox and Archive, Favorites, Unread.",
+  );
 });
