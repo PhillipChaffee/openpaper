@@ -206,24 +206,17 @@ async function plaintext(view, source) {
 }
 
 async function checkLocalActions(page, run) {
-  const origin = new URL(page.url()).origin;
-  const requests = [];
-  const observe = (request) => {
-    const url = new URL(request.url());
-    if (
-      url.origin !== origin ||
-      request.method() !== "GET" ||
-      /^\/v[12]\//u.test(url.pathname)
-    )
-      requests.push(`${request.method()} ${url.pathname}`);
+  let requestCount = 0;
+  const observe = () => {
+    requestCount++;
   };
   page.context().on("request", observe);
   try {
     await run();
-    assert.deepEqual(
-      requests,
-      [],
-      "Highlight and note actions issue no service requests",
+    assert.equal(
+      requestCount,
+      0,
+      "Highlight and note actions issue no browser requests",
     );
   } finally {
     page.context().off("request", observe);
