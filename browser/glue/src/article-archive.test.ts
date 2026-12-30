@@ -3,6 +3,7 @@ import {
   type Control,
   first,
   list,
+  librarySnapshot,
   read,
   savedBody,
   search,
@@ -23,12 +24,13 @@ const submit = (root: Control, query: string) => {
 };
 const snapshot = {
   summaries: [archived, second],
+  folders: [],
   matches: [first.id, second.id],
 };
 
 it("retains archived IDs, counts every confirmed article, and combines lifecycle with search and ordering", async () => {
   const { root, show } = setup();
-  list.mockResolvedValueOnce([first, second]);
+  list.mockResolvedValueOnce(librarySnapshot([first, second]));
   const refresh = await show();
   const [row, other] = root.find("li") as [Control, Control];
   const input = root.at("input");
@@ -37,7 +39,7 @@ it("retains archived IDs, counts every confirmed article, and combines lifecycle
   expect(filter.value).toBe("inbox");
   expect(filter.parent?.hidden).toBe(true);
   Object.assign(document, { activeElement: row.at("button") });
-  list.mockResolvedValueOnce([archived, second]);
+  list.mockResolvedValueOnce(librarySnapshot([archived, second]));
   await refresh();
   expect(root.find("li")).toEqual([row, other]);
   expect(row.hidden).toBe(true);
@@ -62,7 +64,7 @@ it("retains archived IDs, counts every confirmed article, and combines lifecycle
   );
   choose(order, "recent");
   expect(root.find("li")).toEqual([other, row]);
-  list.mockResolvedValueOnce([archived, second]);
+  list.mockResolvedValueOnce(librarySnapshot([archived, second]));
   await root.at("button", 1).onclick();
   expect(root.at("p").textContent).toBe("2 articles in Inbox and Archive.");
   expect(root.at("p", 2).textContent).toBe(twoConfirmed);
@@ -70,7 +72,7 @@ it("retains archived IDs, counts every confirmed article, and combines lifecycle
 
 it("keeps the open body and row identity through archive and restore, then uses visible Back focus", async () => {
   const { root, show } = setup();
-  list.mockResolvedValueOnce([first]);
+  list.mockResolvedValueOnce(librarySnapshot([first]));
   const refresh = await show();
   const row = root.at("li");
   const button = row.at("button");
@@ -81,7 +83,7 @@ it("keeps the open body and row identity through archive and restore, then uses 
   const body = root.at("div", 2);
   const marker = root.at("small", 1);
   expect(marker.hidden).toBe(true);
-  list.mockResolvedValueOnce([archived]);
+  list.mockResolvedValueOnce(librarySnapshot([archived]));
   await refresh();
   expect(root.at("h2")).toBe(heading);
   expect(root.at("div", 2)).toBe(body);
@@ -96,7 +98,7 @@ it("keeps the open body and row identity through archive and restore, then uses 
   await button.onclick();
   const restoredMarker = root.at("small", 1);
   const restoredBody = root.at("div", 2);
-  list.mockResolvedValueOnce([first]);
+  list.mockResolvedValueOnce(librarySnapshot([first]));
   await refresh();
   expect(restoredMarker.hidden).toBe(true);
   expect(root.at("div", 2)).toBe(restoredBody);
@@ -113,9 +115,9 @@ it("keeps the open body and row identity through archive and restore, then uses 
 
 it("does not roll back a verified lifecycle when an older refresh completes after search", async () => {
   const { root, show } = setup();
-  list.mockResolvedValueOnce([first, second]);
+  list.mockResolvedValueOnce(librarySnapshot([first, second]));
   const refresh = await show();
-  let answer!: (value: (typeof first | typeof second)[]) => void;
+  let answer!: (value: ReturnType<typeof librarySnapshot>) => void;
   list.mockReturnValueOnce(
     new Promise((resolve) => {
       answer = resolve;
@@ -125,7 +127,7 @@ it("does not roll back a verified lifecycle when an older refresh completes afte
   search.mockResolvedValueOnce(snapshot);
   await submit(root, "saved");
   expect(root.at("li").hidden).toBe(true);
-  answer([first, second]);
+  answer(librarySnapshot([first, second]));
   await old;
   expect(root.at("li").hidden).toBe(true);
   expect(root.at("p").textContent).toBe("1 matching article in Inbox.");
@@ -136,13 +138,13 @@ it("does not roll back a verified lifecycle when an older refresh completes afte
 
 it("moves focus to search when restoring the last archived article hides the Inbox filter", async () => {
   const { root, show } = setup();
-  list.mockResolvedValueOnce([archived]);
+  list.mockResolvedValueOnce(librarySnapshot([archived]));
   const refresh = await show();
   const filter = root.at("select", 1);
   const row = root.at("li");
   Object.assign(document, { activeElement: filter });
   expect(filter.parent?.hidden).toBe(false);
-  list.mockResolvedValueOnce([first]);
+  list.mockResolvedValueOnce(librarySnapshot([first]));
   await refresh();
   expect(filter.parent?.hidden).toBe(true);
   expect(root.at("input").focus).toHaveBeenCalledOnce();
@@ -155,21 +157,21 @@ it.each(["clear", "empty submit"] as const)(
   "loads a fresh unfiltered snapshot when %s supersedes the initial read",
   async (action) => {
     const { root, show } = setup();
-    let answer!: (value: (typeof first | typeof second)[]) => void;
+    let answer!: (value: ReturnType<typeof librarySnapshot>) => void;
     list.mockReturnValueOnce(
       new Promise((resolve) => {
         answer = resolve;
       }),
     );
     const initial = show();
-    list.mockResolvedValueOnce([archived, second]);
+    list.mockResolvedValueOnce(librarySnapshot([archived, second]));
     await (action === "clear"
       ? root.at("button", 1).onclick()
       : submit(root, " "));
     expect(list).toHaveBeenCalledTimes(2);
     expect(root.find("li").map((row) => row.hidden)).toEqual([true, false]);
     expect(root.at("p").textContent).toBe(oneInbox);
-    answer([first]);
+    answer(librarySnapshot([first]));
     await initial;
     expect(root.find("li").map((row) => row.hidden)).toEqual([true, false]);
     expect(root.at("p", 2).textContent).toBe(twoConfirmed);
@@ -178,9 +180,12 @@ it.each(["clear", "empty submit"] as const)(
 
 it("reconciles newly confirmed Archive state when Clear supersedes a deferred search refresh", async () => {
   const { root, show } = setup();
-  list.mockResolvedValueOnce([first, second]);
+  list.mockResolvedValueOnce(librarySnapshot([first, second]));
   const refresh = await show();
-  const oldSnapshot = { summaries: [first, second], matches: [first.id] };
+  const oldSnapshot = {
+    ...librarySnapshot([first, second]),
+    matches: [first.id],
+  };
   search.mockResolvedValueOnce(oldSnapshot);
   await submit(root, "saved");
   let answer!: (value: typeof oldSnapshot) => void;
@@ -190,7 +195,7 @@ it("reconciles newly confirmed Archive state when Clear supersedes a deferred se
     }),
   );
   const pending = refresh();
-  list.mockResolvedValueOnce([archived, second]);
+  list.mockResolvedValueOnce(librarySnapshot([archived, second]));
   await root.at("button", 1).onclick();
   expect(root.find("li").map((row) => row.hidden)).toEqual([true, false]);
   expect(root.at("p").textContent).toBe(oneInbox);

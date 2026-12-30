@@ -1,6 +1,8 @@
 import {
   displayTitle,
-  listResourceSummaries,
+  listResourceSnapshot,
+  type ArticleSnapshot,
+  type ArticleSummary,
   readResources,
 } from "./resources";
 import {
@@ -16,7 +18,7 @@ import { bindArticlePrint } from "./article-print";
 import { articleArchive } from "./article-archive";
 import type { LibraryView } from "./article-transport";
 
-type Summary = Awaited<ReturnType<typeof listResourceSummaries>>[number];
+type Summary = ArticleSummary;
 type Article = {
   summary: Summary;
   openLifecycle?: HTMLElement;
@@ -290,12 +292,13 @@ export async function showArticles(
   const { displayed, elements, append, update } = library;
   const archive =
     selection.archive &&
-    articleArchive(db, selection.archive, (id) =>
-      displayTitle(displayed.get(id)?.summary.title ?? null),
-    );
-  const reconcile = (summaries: Summary[], hideNew: boolean) => {
+    articleArchive(db, selection.archive, {
+      title: (id) => displayTitle(displayed.get(id)?.summary.title ?? null),
+      folders: library.folders,
+    });
+  const reconcile = (snapshot: ArticleSnapshot, hideNew: boolean) => {
     const previous = displayed.size;
-    for (const [index, summary] of summaries.entries()) {
+    for (const [index, summary] of snapshot.summaries.entries()) {
       const existing = displayed.get(summary.id);
       if (existing) {
         existing.update(summary);
@@ -311,6 +314,7 @@ export async function showArticles(
       entry.row.hidden = hideNew;
       append(entry);
     }
+    library.updateFolders(snapshot.folders);
     update(previous);
     void archive?.refresh();
   };
@@ -320,7 +324,7 @@ export async function showArticles(
       library,
       controls,
       reconcile,
-      readList: () => listResourceSummaries(db, binding),
+      readList: () => listResourceSnapshot(db, binding),
     },
     (query, signal) =>
       searchInWorker({ database: db.name, binding, query }, panel, signal),

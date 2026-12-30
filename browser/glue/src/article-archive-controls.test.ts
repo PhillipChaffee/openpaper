@@ -35,6 +35,7 @@ const article: ArticleSummary = {
   url: null,
   lifecycle: "Inbox",
   generation: 1,
+  folder: null,
 };
 const pending: PendingArchive = {
   item,
@@ -66,9 +67,10 @@ function setup() {
     refresh: vi.fn(() => Promise.resolve()),
     download: vi.fn(() => Promise.resolve(true)),
   };
-  const archive = articleArchive(db, view, (id) =>
-    id === item ? title : "Other",
-  );
+  const archive = articleArchive(db, view, {
+    title: (id) => (id === item ? title : "Other"),
+    folders: () => [],
+  });
   const open = async (summary = { ...article }) => {
     const before = vi.fn<(button: Control, status: Control) => void>();
     await archive.open({ summary }, { before } as unknown as HTMLElement);

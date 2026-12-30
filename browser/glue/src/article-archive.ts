@@ -131,13 +131,18 @@ function archiveButton(
 /** Coordinate one pending operation across the article list and the open article.
  * @param db - Authoritative reader store.
  * @param view - Live account controls owned by this selected replica.
- * @param title - Lookup restricted to the current verified library.
+ * @param names - Lookups restricted to the current verified library.
+ * @param names.title - Display title of a confirmed article.
+ * @param names.folders - Available folders in confirmed creation order.
  * @returns A list notice, article toolbar and refresh function.
  */
 export function articleArchive(
   db: IDBDatabase,
   view: LibraryView,
-  title: (id: string) => string,
+  names: {
+    title: (id: string) => string;
+    folders: () => readonly { id: string; title: string }[];
+  },
 ) {
   const notice = document.createElement("p");
   notice.className = "article-archive-notice";
@@ -159,7 +164,7 @@ export function articleArchive(
       notice.hidden = !pending;
       notice.textContent = pending
         ? "A move is pending for “" +
-          title(pending.item) +
+          names.title(pending.item) +
           "”. Open it in Inbox or Archive to retry."
         : "";
       render?.({ pending, message, busy, unavailable: false });

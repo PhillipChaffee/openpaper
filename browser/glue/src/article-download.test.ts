@@ -191,7 +191,7 @@ it("searches the downloaded checkpoint only after its typed Add", async () => {
   const { f, request } = setup();
   const db = await openStore("download-search", () => {});
   try {
-    const empty = { matches: [], summaries: [] };
+    const empty = { matches: [], summaries: [], folders: [] };
     expect(await searchResources(db, binding, "article")).toEqual(empty);
     f.mockResolvedValueOnce(Response.json(identity))
       .mockResolvedValueOnce(response(0, [prefix, put], "pending"))
@@ -204,6 +204,7 @@ it("searches the downloaded checkpoint only after its typed Add", async () => {
     expect(await downloadArticles(db, request)).toBe(true);
     const saved = {
       matches: [item],
+      folders: [],
       summaries: [
         {
           id: item,
@@ -211,6 +212,7 @@ it("searches the downloaded checkpoint only after its typed Add", async () => {
           url: null,
           lifecycle: "Inbox",
           generation: 1,
+          folder: null,
         },
       ],
     };

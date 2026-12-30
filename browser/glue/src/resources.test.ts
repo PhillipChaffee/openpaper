@@ -49,6 +49,7 @@ const openReplica = (name: string) => openStore(name, () => {});
 
 const bodyText = "Clay kiln\n雪 😀 e\u0301";
 const item = record.effect.item;
+const placement = { lifecycle: "Inbox", generation: 1, folder: null };
 const put = {
   position: 1,
   action: "put",
@@ -146,7 +147,7 @@ it("keeps V2 bodies pending across reopen and preserves the V1 checkpoint", asyn
     });
     expect((await readResources(db, binding)).text).toBeUndefined();
     expect(await listResourceSummaries(db, binding)).toEqual([
-      { id: item, title: null, url: null, lifecycle: "Inbox", generation: 1 },
+      { id: item, title: null, url: null, ...placement },
     ]);
     expect(await checkpoint(db)).toEqual(old);
   } finally {
@@ -182,9 +183,8 @@ it("rejects stale V2 pages and isolates all components of a replica", async () =
       })),
     ]) {
       expect((await readResources(db, foreign, item)).generation).toBe(0);
-      await expect(
-        applyResourcePage(db, { ...complete, binding: foreign }),
-      ).rejects.toBeDefined();
+      const request = { ...complete, binding: foreign };
+      await expect(applyResourcePage(db, request)).rejects.toBeDefined();
     }
     expect(await readResources(db, binding, item)).toEqual(pending);
   } finally {
@@ -286,7 +286,7 @@ it("builds bounded polls from one checkpoint and rejects a delayed response", as
     db.close();
     db = await openReplica(name);
     expect(await listResourceSummaries(db, binding)).toEqual([
-      { id: item, title, url, lifecycle: "Inbox", generation: 1 },
+      { id: item, title, url, ...placement },
     ]);
     const stale = await prepareResourcePoll(db, binding);
     const frame = resourceFrame(2, "ready", []);

@@ -152,17 +152,32 @@ export async function prepareResourcePoll(db: IDBDatabase, selection: Binding) {
  * List confirmed item metadata in feed order without returning article text.
  * @param db - Authoritative browser store.
  * @param binding - Independently selected replica.
- * @returns Item IDs with nullable titles and observed URLs for display.
+ * @returns Confirmed article metadata in feed order.
  */
 export async function listResourceSummaries(
   db: IDBDatabase,
   binding: Binding,
 ): Promise<ArticleSummary[]> {
+  return (await listResourceSnapshot(db, binding)).summaries;
+}
+
+/** Read article metadata and folder identities from one verified checkpoint.
+ * @param db - Authoritative browser store.
+ * @param binding - Independently selected replica.
+ * @returns Confirmed articles and all folder IDs in their respective creation order.
+ */
+export async function listResourceSnapshot(
+  db: IDBDatabase,
+  binding: Binding,
+): Promise<ArticleSnapshot> {
   const { saved, state, cursor } = await checkpoint(db, binding);
-  if (cursor === null) return [];
+  if (cursor === null) return { summaries: [], folders: [] };
   const view = restore_resources(saved, cursor, state);
   try {
-    return takeSummaries(view.summaries());
+    return {
+      summaries: takeSummaries(view.summaries()),
+      folders: view.folders,
+    };
   } finally {
     view.free();
   }
@@ -174,6 +189,12 @@ export type ArticleSummary = {
   url: string | null;
   lifecycle: "Inbox" | "Archived";
   generation: number;
+  folder: string | null;
+};
+
+export type ArticleSnapshot = {
+  summaries: ArticleSummary[];
+  folders: string[];
 };
 
 /**
@@ -202,7 +223,7 @@ export function displayTitle(title: string | null) {
 function takeSummaries(rows: ResourceSummary[]): ArticleSummary[] {
   try {
     return rows.map(
-      ({ id, title, url, lifecycle, generation }): ArticleSummary => {
+      ({ id, title, url, lifecycle, generation, folder }): ArticleSummary => {
         if (lifecycle !== "Inbox" && lifecycle !== "Archived")
           throw Error("Unrecognized article lifecycle");
         return {
@@ -211,6 +232,7 @@ function takeSummaries(rows: ResourceSummary[]): ArticleSummary[] {
           url: url ?? null,
           lifecycle,
           generation,
+          folder: folder ?? null,
         };
       },
     );
@@ -224,7 +246,7 @@ function takeSummaries(rows: ResourceSummary[]): ArticleSummary[] {
  * @param db - Authoritative browser store.
  * @param binding - Independently selected replica.
  * @param query - Literal words and double-quoted phrases.
- * @returns Matching IDs and summaries from the same checkpoint, or undefined for an invalid query.
+ * @returns Matching IDs, summaries and all folder IDs from the same checkpoint, or undefined for an invalid query.
  */
 export async function searchResources(
   db: IDBDatabase,
@@ -238,6 +260,7 @@ export async function searchResources(
     return {
       matches: result.matches,
       summaries: takeSummaries(result.summaries),
+      folders: result.folders,
     };
   } finally {
     result.free();

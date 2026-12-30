@@ -10,7 +10,7 @@ const worker = self as unknown as DedicatedWorkerGlobalScope;
 /**
  * Restore and scan the checkpoint in the worker's own database connection.
  * @param request - Selected database and replica, with one submitted query.
- * @returns Plain metadata and matching identities, or a generic failure.
+ * @returns Plain metadata, folders and matching identities, or a generic failure.
  */
 async function search(request: SearchRequest): Promise<SearchReply> {
   try {
