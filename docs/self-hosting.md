@@ -502,6 +502,19 @@ This search works offline. It never sends the query to your server or
 changes the article. Closing the panel clears the query and highlight.
 The browser can still remember your reading position.
 
+## Read at a steady pace
+
+Open **Paced reading** beside **Find in article**. The panel shows the word at
+your current reading place. Choose **Play** to move through the article one
+word at a time, or use **Previous word** and **Next word** to move manually.
+Choose **Pause** to keep your place, or **Restart** to return to the beginning.
+
+Choose a rate from 100 to 600 words per minute. The browser remembers the
+rate locally when storage is available. Playback also works offline and when
+local storage is blocked. Closing the panel, leaving the article, switching
+away from the tab or printing pauses playback. Reopen the panel and choose
+**Play** whenever you want to continue. Press **Escape** to close the panel.
+
 ## Archive or restore an article
 
 Open a downloaded article in a signed-in reader while online. Choose

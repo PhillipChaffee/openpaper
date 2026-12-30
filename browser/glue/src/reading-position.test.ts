@@ -1,11 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
-import {
-  bindReadingPosition,
-  type ReadingNavigation,
-} from "./reading-position";
-import { observers } from "./reading-position-fixture";
-
-const sizeKey = "openpaper:browser:large-type:1";
+import type { ReadingNavigation } from "./reading-position";
+import { Plaintext, sizeKey, viewport } from "./reading-position-fixture";
+import { setup as pacedViewport } from "./paced-reading-fixture";
 
 const pressed = "aria-pressed";
 
@@ -13,115 +9,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
-
-class Plaintext {
-  data = "😀e\u0301\n".repeat(30);
-  length = this.data.length;
-}
-
-class ScrollPane extends EventTarget {
-  large = false;
-  classList = {
-    toggle: vi.fn((_name: string, value: boolean) => {
-      this.large = value;
-    }),
-  };
-  scrollTop = 0;
-  scrollHeight = 120;
-  clientWidth = 100;
-  clientHeight = 20;
-  clientTop = 0;
-  getBoundingClientRect = () => ({ top: 0 });
-  isConnected = true;
-  constructor(public firstChild: Plaintext | null) {
-    super();
-  }
-}
-type Style = NonNullable<Parameters<typeof bindReadingPosition>[2]["style"]>;
-
-/** Compute line geometry in terms of the original Unicode scalars.
- * @param body - Synthetic scrolling viewport.
- * @param node - Text with surrogate pairs and combining marks.
- * @returns Range probes in browser UTF-16 units.
- */
-function mockRange(body: ScrollPane, node: Plaintext) {
-  let start = 0;
-  const range = {
-    setStart: (_node: Plaintext, offset: number) => {
-      start = offset;
-    },
-    setEnd: vi.fn(),
-    getBoundingClientRect: () => {
-      const scalar = Array.from(node.data.slice(0, start)).length;
-      const glyph = body.large ? 20 : 10;
-      const line = Math.floor(scalar / (body.clientWidth / glyph));
-      const top = line * glyph - body.scrollTop;
-      return { top, bottom: top + glyph };
-    },
-  };
-  return range;
-}
-
-/**
- * Model wrapped glyph geometry and observable preference storage without a browser.
- * @param value - Initially stored scalar offset.
- * @param size - Initially stored display setting.
- * @returns Scroll viewport and lifecycle probes.
- */
-function viewport(value: string | null, size: string | null = null) {
-  const node = new Plaintext();
-  const button = {
-    setAttribute: vi.fn(),
-    onclick: null as (() => void) | null,
-  };
-  const body = new ScrollPane(node);
-  const indicator = { textContent: "" };
-  const estimate = { textContent: "" };
-  const range = mockRange(body, node);
-  const onProgress = vi.fn();
-  const media = { matches: false };
-  const window = Object.assign(new EventTarget(), { matchMedia: () => media });
-  const read = vi.fn((key: string) => (key === sizeKey ? size : value));
-  const write = vi.fn();
-  vi.stubGlobal("window", window);
-  vi.stubGlobal("Text", Plaintext);
-  vi.stubGlobal("document", { createRange: () => range, body });
-  vi.stubGlobal("localStorage", { getItem: read, setItem: write });
-  const { disconnect, callbacks } = observers();
-  const bind = (
-    key?: string,
-    style?: Style,
-    navigate?: (source: ReadingNavigation) => () => void,
-  ) =>
-    bindReadingPosition(body as unknown as HTMLElement, key, {
-      button: button as unknown as HTMLButtonElement,
-      indicator: indicator as HTMLElement,
-      estimate: estimate as HTMLElement,
-      onProgress,
-      words: Uint32Array.of(3, 7, 11, 15, 19, 23, 27, 31, 35, 39),
-      ...(style ? { style } : {}),
-      ...(navigate ? { navigate } : {}),
-    });
-  const scroll = (top: number) => {
-    body.scrollTop = top;
-    body.dispatchEvent(new Event("scroll"));
-  };
-  return {
-    body,
-    onProgress,
-    button,
-    indicator,
-    estimate,
-    read,
-    write,
-    range,
-    disconnect,
-    window,
-    callbacks,
-    bind,
-    scroll,
-  };
-}
 
 it("reports current scroll progress without persisting any extra preference", () => {
   vi.useFakeTimers();
@@ -312,9 +199,9 @@ it("seeks by scalar offset, preserves exact ranges and retires navigation on exi
     nav = source;
     return unbind;
   });
-  expect(nav.text).toBe(view.body.firstChild?.data);
+  expect([nav.text, nav.current()]).toEqual([view.body.firstChild?.data, 20]);
   nav.seek(41);
-  expect(view.body.scrollTop).toBe(40);
+  expect([nav.current(), view.body.scrollTop]).toEqual([41, 40]);
   expect(view.write).toHaveBeenCalledWith("key", "41");
   expect(nav.span(1, 3)).toBe(view.range);
   expect(view.range.setEnd).toHaveBeenLastCalledWith(view.body.firstChild, 4);
@@ -325,4 +212,47 @@ it("seeks by scalar offset, preserves exact ranges and retires navigation on exi
   view.body.isConnected = false;
   nav.seek(2);
   expect(view.write).toHaveBeenCalledOnce();
+});
+
+it("checkpoints the last displayed paced word when its revision is detached", () => {
+  const pace = pacedViewport("600");
+  const view = viewport("7", null, "First <literal> مرحبا Last");
+  Object.assign(pace.doc, { createRange: () => view.range, body: view.body });
+  vi.stubGlobal("document", pace.doc);
+  let nav!: ReadingNavigation;
+  const stop = view.bind("original-revision", undefined, (source) => {
+    nav = source;
+    return pace.pace.bind({
+      ...pace.options,
+      current: nav.current,
+      seek: nav.seek,
+    });
+  });
+  const staleToggle = view.button.onclick;
+  pace.expand(true);
+  expect(pace.word.textContent).toBe("<literal>");
+  pace.play.onclick?.();
+  vi.advanceTimersByTime(100);
+  expect(pace.word.textContent).toBe("مرحبا");
+  expect(view.write).not.toHaveBeenCalled();
+  view.body.isConnected = pace.panel.isConnected = false;
+  nav.seek(22);
+  expect(view.write).not.toHaveBeenCalled();
+  view.callbacks.at(-1)?.();
+  expect(view.write).toHaveBeenCalledExactlyOnceWith("original-revision", "16");
+  expect(pace.players[0]?.free).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+  view.body.isConnected = pace.panel.isConnected = true;
+  view.body.scrollTop = 35;
+  nav.seek(22);
+  expect(nav.current()).toBe(16);
+  staleToggle?.();
+  expect(view.body.large).toBe(false);
+  view.body.clientWidth = 50;
+  view.callbacks.at(-2)?.();
+  stop();
+  vi.runAllTimers();
+  expect(view.body.scrollTop).toBe(35);
+  expect(view.write).toHaveBeenCalledOnce();
+  expect(view.disconnect).toHaveBeenCalledTimes(3);
 });

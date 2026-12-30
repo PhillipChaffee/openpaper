@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { checkArticleEpub, openExport } from "./article-epub.mjs";
 import { checkFind, checkFindClosed } from "./article-find.mjs";
+import { checkPaced, checkPacedDirection, longWord, switchPacedReplica } from "./paced-reading.mjs";
 import { checkArticlePrint, watchArticlePrint } from "./article-print.mjs";
 import { checkArticlePalette, checkContrast, checkPalette } from "./appearance.mjs";
 import { createHash } from "node:crypto";
@@ -73,6 +74,8 @@ async function readingPosition(page, body, sizeControl, expect, tabKey) {
   await expect(page.getByRole("button", { name: "Save EPUB" })).toBeFocused();
   await page.keyboard.press(tabKey);
   await expect(page.locator(".article-find summary")).toBeFocused();
+  await page.keyboard.press(tabKey);
+  await expect(page.locator(".article-pace summary")).toBeFocused();
   await page.keyboard.press(tabKey);
   await expect(page.getByRole("button", { name: "Move to Trash", exact: true })).toBeFocused();
   await body.focus();
@@ -229,7 +232,7 @@ async function currentTime(body, estimate, expect) {
       }
     }
     const spans = [...text.matchAll(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu)];
-    if (![1687, 1691].includes(spans.length))
+    if (![1687, 1692].includes(spans.length))
       throw Error("Unexpected reading-time fixture word count");
     const words = spans.filter((word) => word.index + word[0].length > offsets[low]).length;
     const duration = words > 0 && words < 200 ? "under 1 min" : `${Math.ceil(words / 200)} min`;
@@ -413,6 +416,7 @@ async function checkArticleDirection({ articles, expect, page }) {
   await page.emulateMedia({ media: "print" });
   await expect(body).toHaveCSS("unicode-bidi", "plaintext");
   await page.emulateMedia({ media: null });
+  await checkPacedDirection(page, body, expect);
   await articles.getByRole("button", { name: /Back to articles/u }).click();
   await expect(row).toBeFocused();
 }
@@ -443,7 +447,7 @@ export async function checkArticleDownload({
   const text =
     "Downloaded article 雪 😀\nLiteral <b>text</b>\n" +
     repeatedLine.repeat(140);
-  const secondText = text + "\nUnique greenhouse CAFÉ lantern.";
+  const secondText = text + `\n${longWord}\nUnique greenhouse CAFÉ lantern.`;
   const stream = "synthetic-feed";
   const pageFrame = (start, cursor, events, high_water = 5) => ({
     version: 2,
@@ -840,6 +844,7 @@ export async function checkArticleDownload({
   await expect(sizeControl).toHaveAttribute("aria-pressed", "true");
   await expect.poll(() => visibleAnchor(body, resetAnchor)).toBe(true);
   await checkFind(page, body, secondText, expect);
+  await checkPaced({ page, body, text: secondText, expect, item: secondItem, articles, reopen: secondRow, context, chromium });
   await articles.getByRole("button", { name: /Back to articles/u }).click();
   await checkFindClosed(page, expect);
   await expect(secondRow).toBeFocused();
@@ -989,7 +994,9 @@ export async function checkArticleDownload({
   await pauseResponse();
   await download.click();
   await expect.poll(() => polls.length).toBe(6);
-  await picker.selectOption(older);
+  await secondRow.click();
+  await expect(body).toHaveText(secondText);
+  const paced = await switchPacedReplica({ page, expect, picker, active: activeLocal, older, item: secondItem, text: secondText });
   await expect(download).toBeDisabled();
   await expect(articles).toContainText("No offline articles");
   await submitSearch("greenhouse");
@@ -1002,6 +1009,16 @@ export async function checkArticleDownload({
   assert.deepEqual(await checkpoint(activeLocal), originalCheckpoint);
   assert.deepEqual(await checkpoint(older), olderCheckpoint);
   await picker.selectOption(activeLocal);
+  await secondRow.click();
+  await expect(body).toHaveText(secondText);
+  const resumedPace = articles.locator(".article-pace");
+  await resumedPace.locator("summary").click();
+  await expect(resumedPace.locator(".article-pace-word")).toHaveText(paced.displayed);
+  await expect(resumedPace.getByRole("button", { name: "Play" })).toBeVisible();
+  await page.waitForTimeout(650);
+  await expect(resumedPace.locator(".article-pace-word")).toHaveText(paced.displayed);
+  assert.deepEqual(await paced.positions(), paced.expected);
+  await articles.getByRole("button", { name: /Back to articles/u }).click();
   await row.click();
   await expect(articles.locator(".article-text")).toHaveText(text);
   await pauseResponse();
@@ -1179,6 +1196,7 @@ export async function checkArticleDownload({
   await checkArticleEpub(page, articles, { id: emptyItem, title: "Empty article", url: null, text: "" }, expect);
   await expect(indicator).toHaveText("Reading progress: No text");
   await expect(estimate).toHaveText("Estimated time from here: No words to estimate");
+  await expect(articles.locator(".article-pace")).toHaveCount(0);
   await context.setOffline(false);
   await articles.getByRole("button", { name: /Back to articles/u }).click();
   const directionItem = "item:550e8400-e29b-41d4-a716-000000000118";

@@ -136,13 +136,13 @@ function placeTools(
   active: () => boolean,
 ) {
   const controls = readingControls();
-  const { size, share, indicator, estimate, body, style, find } = controls;
+  const { size, share, indicator, estimate, body, style, tools } = controls;
   if (!article.preferences) {
     panel.append(
       size,
       share,
       style.panel,
-      find.panel,
+      tools.panel,
       indicator,
       estimate,
       body,
@@ -150,7 +150,7 @@ function placeTools(
     return controls;
   }
   const favorite = favoriteButton(article.preferences, active);
-  style.panel.name = find.panel.name;
+  style.panel.name = tools.panel.name;
   article.openFavorite = favorite;
   panel.append(
     style.panel,
@@ -159,7 +159,7 @@ function placeTools(
     body,
     size,
     share,
-    find.panel,
+    tools.panel,
     estimate,
   );
   return controls;
@@ -195,7 +195,7 @@ export async function openArticle(
   const active = () =>
     status.isConnected && article.preferences === state && !!article.active?.();
   const controls = placeTools(panel, article, active);
-  const { size, share, indicator, estimate, body, style, find } = controls;
+  const { size, share, indicator, estimate, body, style, tools } = controls;
   heading.focus();
   const result = await article.read().catch(() => undefined);
   if (!status.isConnected) return;
@@ -221,7 +221,7 @@ export async function openArticle(
       if (active()) state?.record(percent);
     },
     style,
-    navigate: find.bind,
+    navigate: tools.bind,
   });
   if (document.activeElement === heading)
     panel.scrollIntoView({ block: "start" });
