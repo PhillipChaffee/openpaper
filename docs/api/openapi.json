@@ -558,6 +558,82 @@
           }
         ]
       },
+      "ReadingPosition": {
+        "additionalProperties": false,
+        "properties": {
+          "digest": {
+            "description": "SHA-256 of the exact plaintext UTF-8 bytes without normalization.",
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "generation": {
+            "maximum": 4294967295,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "item": {
+            "$ref": "#/x-wire-definitions/ItemId"
+          },
+          "offset": {
+            "description": "Zero-based Unicode scalar index strictly below the article's scalar count.",
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "revision": {
+            "maximum": 4294967295,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "item",
+          "generation",
+          "digest",
+          "revision",
+          "offset"
+        ],
+        "type": "object"
+      },
+      "ReadingPositionLookup": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "digest": {
+                "description": "SHA-256 of the exact plaintext UTF-8 bytes without normalization.",
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "generation": {
+                "maximum": 4294967295,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "item": {
+                "$ref": "#/x-wire-definitions/ItemId"
+              },
+              "offset": {
+                "type": "null"
+              },
+              "revision": {
+                "const": 0
+              }
+            },
+            "required": [
+              "item",
+              "generation",
+              "digest",
+              "revision",
+              "offset"
+            ],
+            "type": "object"
+          },
+          {
+            "$ref": "#/components/schemas/ReadingPosition"
+          }
+        ]
+      },
       "ResourcePageV2": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
@@ -829,6 +905,51 @@
                     },
                     "owner": {
                       "type": "string"
+                    },
+                    "reading_positions": {
+                      "description": "Present when the owner has saved reading positions; includes previous epochs and exact article keys in epoch, item, generation, digest order.",
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "digest": {
+                            "description": "SHA-256 of the exact plaintext UTF-8 bytes without normalization.",
+                            "pattern": "^[0-9a-f]{64}$",
+                            "type": "string"
+                          },
+                          "epoch": {
+                            "$ref": "#/x-wire-definitions/IncarnationId"
+                          },
+                          "generation": {
+                            "maximum": 4294967295,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "item": {
+                            "$ref": "#/x-wire-definitions/ItemId"
+                          },
+                          "offset": {
+                            "description": "Zero-based Unicode scalar index strictly below the article's scalar count.",
+                            "maximum": 4294967295,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "revision": {
+                            "maximum": 4294967295,
+                            "minimum": 1,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "item",
+                          "generation",
+                          "digest",
+                          "revision",
+                          "offset",
+                          "epoch"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
                     }
                   },
                   "required": [
@@ -951,6 +1072,51 @@
                     },
                     "owner": {
                       "type": "string"
+                    },
+                    "reading_positions": {
+                      "description": "Present when the owner has saved reading positions; includes previous epochs and exact article keys in epoch, item, generation, digest order.",
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "digest": {
+                            "description": "SHA-256 of the exact plaintext UTF-8 bytes without normalization.",
+                            "pattern": "^[0-9a-f]{64}$",
+                            "type": "string"
+                          },
+                          "epoch": {
+                            "$ref": "#/x-wire-definitions/IncarnationId"
+                          },
+                          "generation": {
+                            "maximum": 4294967295,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "item": {
+                            "$ref": "#/x-wire-definitions/ItemId"
+                          },
+                          "offset": {
+                            "description": "Zero-based Unicode scalar index strictly below the article's scalar count.",
+                            "maximum": 4294967295,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "revision": {
+                            "maximum": 4294967295,
+                            "minimum": 1,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "item",
+                          "generation",
+                          "digest",
+                          "revision",
+                          "offset",
+                          "epoch"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
                     },
                     "receipt": {
                       "type": "string"
@@ -1237,7 +1403,7 @@
     },
     "/v1/capabilities": {
       "get": {
-        "description": "The optional favorites_v1 feature enables the conditional favorite assignment and latest-state feed under /v2/favorites/.",
+        "description": "The optional favorites_v1 feature enables the conditional favorite assignment and latest-state feed under /v2/favorites/. The optional reading_positions_v1 feature enables exact article position lookup and conditional assignment under /v2/reading-position/.",
         "parameters": [
           {
             "$ref": "#/components/parameters/protocol"
@@ -3392,6 +3558,365 @@
           }
         },
         "summary": "Submit original authored bytes with observed resource generations",
+        "x-required-scope": "write"
+      }
+    },
+    "/v2/reading-position/get": {
+      "post": {
+        "description": "Requires the current account, library, epoch, article generation and exact nonempty plaintext digest. An absent position is represented by revision zero and a null offset. A saved position at offset zero is distinct from absence.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          },
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "destination": {
+                    "$ref": "#/x-wire-definitions/ConnectedDestination"
+                  },
+                  "digest": {
+                    "description": "SHA-256 of the exact plaintext UTF-8 bytes without normalization.",
+                    "pattern": "^[0-9a-f]{64}$",
+                    "type": "string"
+                  },
+                  "epoch": {
+                    "$ref": "#/x-wire-definitions/IncarnationId"
+                  },
+                  "generation": {
+                    "maximum": 4294967295,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "item": {
+                    "$ref": "#/x-wire-definitions/ItemId"
+                  }
+                },
+                "required": [
+                  "destination",
+                  "epoch",
+                  "item",
+                  "generation",
+                  "digest"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "description": "At most 32 KiB of JSON with unique object keys.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "destination": {
+                      "$ref": "#/x-wire-definitions/ConnectedDestination"
+                    },
+                    "entry": {
+                      "$ref": "#/components/schemas/ReadingPositionLookup"
+                    },
+                    "epoch": {
+                      "$ref": "#/x-wire-definitions/IncarnationId"
+                    }
+                  },
+                  "required": [
+                    "destination",
+                    "epoch",
+                    "entry"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "description": "Malformed request, unexpected or duplicate fields, invalid identifiers or scalar offset out of range."
+          },
+          "401": {
+            "description": "Missing or invalid credential."
+          },
+          "403": {
+            "description": "Insufficient scope, invalid CSRF token or destination outside the selected service account and library."
+          },
+          "404": {
+            "description": "No live article with the requested item identifier."
+          },
+          "409": {
+            "description": "Epoch or generation mismatch, no nonempty plaintext, or future or exhausted revision."
+          },
+          "413": {
+            "$ref": "#/components/responses/Quota"
+          },
+          "422": {
+            "description": "Digest does not match the current exact plaintext."
+          },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Read a private position for exact live article text",
+        "x-required-scope": "read"
+      }
+    },
+    "/v2/reading-position/set": {
+      "post": {
+        "description": "Requires the same verified text as the lookup. Expected revision zero creates revision one for an absent position. Changing an existing offset at the current revision increments it once, while a repeated offset or stale expected revision returns the authoritative state unchanged. Revisions are independent per exact article key.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          },
+          {
+            "$ref": "#/components/parameters/csrf"
+          },
+          {
+            "$ref": "#/components/parameters/replica"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "destination": {
+                    "$ref": "#/x-wire-definitions/ConnectedDestination"
+                  },
+                  "digest": {
+                    "description": "SHA-256 of the exact plaintext UTF-8 bytes without normalization.",
+                    "pattern": "^[0-9a-f]{64}$",
+                    "type": "string"
+                  },
+                  "epoch": {
+                    "$ref": "#/x-wire-definitions/IncarnationId"
+                  },
+                  "expected_revision": {
+                    "maximum": 4294967295,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "generation": {
+                    "maximum": 4294967295,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "item": {
+                    "$ref": "#/x-wire-definitions/ItemId"
+                  },
+                  "offset": {
+                    "description": "Zero-based Unicode scalar index strictly below the article's scalar count.",
+                    "maximum": 4294967295,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "destination",
+                  "epoch",
+                  "item",
+                  "generation",
+                  "digest",
+                  "expected_revision",
+                  "offset"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "description": "At most 32 KiB of JSON with unique object keys.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "destination": {
+                      "$ref": "#/x-wire-definitions/ConnectedDestination"
+                    },
+                    "entry": {
+                      "$ref": "#/components/schemas/ReadingPosition"
+                    },
+                    "epoch": {
+                      "$ref": "#/x-wire-definitions/IncarnationId"
+                    }
+                  },
+                  "required": [
+                    "destination",
+                    "epoch",
+                    "entry"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "description": "Malformed request, unexpected or duplicate fields, invalid identifiers or scalar offset out of range."
+          },
+          "401": {
+            "description": "Missing or invalid credential."
+          },
+          "403": {
+            "description": "Insufficient scope, invalid CSRF token or destination outside the selected service account and library."
+          },
+          "404": {
+            "description": "No live article with the requested item identifier."
+          },
+          "409": {
+            "description": "Epoch or generation mismatch, no nonempty plaintext, or future or exhausted revision."
+          },
+          "413": {
+            "$ref": "#/components/responses/Quota"
+          },
+          "422": {
+            "description": "Digest does not match the current exact plaintext."
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "device_lease_expired": {
+                    "value": {
+                      "error": "device_lease_expired",
+                      "pending": "preserve_original_bytes",
+                      "previous_cursor": null,
+                      "recover": "/v2/reseed/page",
+                      "restart_cursor": null,
+                      "status": 426
+                    }
+                  },
+                  "incarnation_mismatch": {
+                    "value": {
+                      "error": "incarnation_mismatch",
+                      "pending": "preserve_original_bytes",
+                      "previous_cursor": null,
+                      "recover": "/v2/changes",
+                      "restart_cursor": null,
+                      "status": 426
+                    }
+                  },
+                  "unsupported_version": {
+                    "value": {
+                      "error": "unsupported_version",
+                      "protocol": [
+                        1,
+                        1
+                      ],
+                      "schema": [
+                        1,
+                        1
+                      ],
+                      "status": 426
+                    }
+                  }
+                },
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/UnsupportedVersion"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "const": "device_lease_expired"
+                        },
+                        "pending": {
+                          "const": "preserve_original_bytes"
+                        },
+                        "previous_cursor": {
+                          "const": null
+                        },
+                        "recover": {
+                          "const": "/v2/reseed/page"
+                        },
+                        "restart_cursor": {
+                          "const": null
+                        },
+                        "status": {
+                          "const": 426
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "error",
+                        "recover",
+                        "restart_cursor",
+                        "previous_cursor",
+                        "pending"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "const": "incarnation_mismatch"
+                        },
+                        "pending": {
+                          "const": "preserve_original_bytes"
+                        },
+                        "previous_cursor": {
+                          "const": null
+                        },
+                        "recover": {
+                          "const": "/v2/changes"
+                        },
+                        "restart_cursor": {
+                          "const": null
+                        },
+                        "status": {
+                          "const": 426
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "error",
+                        "recover",
+                        "restart_cursor",
+                        "previous_cursor",
+                        "pending"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "For unsupported_version, negotiate the inclusive protocol and schema ranges. For replica recovery, preserve the original pending bytes and restart at the returned recover path with a null cursor."
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Conditionally assign a private reading position",
         "x-required-scope": "write"
       }
     },

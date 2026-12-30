@@ -1,8 +1,12 @@
 //! Versioned routing.
+#[path = "article_scope.rs"]
+mod article_scope;
 #[path = "favorites.rs"]
 mod favorites;
 #[path = "folder_names.rs"]
 mod folder_names;
+#[path = "reading_positions.rs"]
+mod reading_positions;
 use crate::{Failure, Reply, Request, Result, auth, ok, uploads};
 use rusqlite::{Connection, OptionalExtension as _, params};
 use serde_json::{Value, json};
@@ -36,6 +40,12 @@ impl Prepared {
                     bytes,
                     req.path == "/v2/mutations",
                 )?)))
+            }
+            ("POST", "/v2/reading-position/get" | "/v2/reading-position/set") => {
+                if let Some(raw) = bytes {
+                    reading_positions::verify_transport(&req.body, raw)?;
+                }
+                Ok(Self::Ready)
             }
             ("PUT", path) if path.starts_with("/v1/blobs/") => {
                 auth::authenticate(db, req, now)?.require("write")?;
@@ -96,6 +106,10 @@ pub(crate) fn route(
         ("POST", "/v2/folders/names") => folder_names::lookup(db, &p, &req.body),
         ("POST", "/v2/favorites/set") => favorites::set(db, &p, &req.body, now, incarnation),
         ("POST", "/v2/favorites/changes") => favorites::changes(db, &p, &req.body),
+        ("POST", "/v2/reading-position/get") => reading_positions::get(db, &p, &req.body),
+        ("POST", "/v2/reading-position/set") => {
+            reading_positions::set(db, &p, &req.body, now, incarnation)
+        }
         ("POST", "/v1/captures") => req.publish_capture(db, &p, now, incarnation),
         ("POST", "/v1/changes") => crate::protocol::pull(db, &p, &req.body, now),
         ("GET", "/v1/session") => {
@@ -287,7 +301,7 @@ fn capabilities(db: &Connection, owner: &str) -> Result<Reply> {
         [owner],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
-    let value = json!({"version":"v1","server":server,"epoch":epoch,"library":library,"protocol":[1,1],"schema":[1,1],"features":["staged_blobs","ordered_mutations","paged_changes","resource_changes_v2","generation_mutations_v2","plaintext_capture_v1","favorites_v1",format!("capture_request_bytes={}",crate::http::CAPTURE_BYTES),format!("resource_mutation_request_bytes={}",4*openpaper_core::wire::WireMessage::MAX_BYTES),format!("mutation_frame_bytes={}",openpaper_core::wire::WireMessage::MAX_BYTES),format!("blob_payload_bytes={}",uploads::MAX_BYTES),format!("blob_request_bytes={}",crate::http::MAX_BODY),format!("metadata_request_bytes={}",crate::http::METADATA_BYTES)],"max_bytes":openpaper_core::wire::WireMessage::MAX_BYTES,"retention_floor":0});
+    let value = json!({"version":"v1","server":server,"epoch":epoch,"library":library,"protocol":[1,1],"schema":[1,1],"features":["staged_blobs","ordered_mutations","paged_changes","resource_changes_v2","generation_mutations_v2","plaintext_capture_v1","favorites_v1","reading_positions_v1",format!("capture_request_bytes={}",crate::http::CAPTURE_BYTES),format!("resource_mutation_request_bytes={}",4*openpaper_core::wire::WireMessage::MAX_BYTES),format!("mutation_frame_bytes={}",openpaper_core::wire::WireMessage::MAX_BYTES),format!("blob_payload_bytes={}",uploads::MAX_BYTES),format!("blob_request_bytes={}",crate::http::MAX_BODY),format!("metadata_request_bytes={}",crate::http::METADATA_BYTES)],"max_bytes":openpaper_core::wire::WireMessage::MAX_BYTES,"retention_floor":0});
     let caps: openpaper_core::wire::CapabilitiesV1 =
         serde_json::from_value(value).map_err(|_| Failure(500))?;
     Ok(ok(json!(caps)))
@@ -337,6 +351,10 @@ fn export(db: &Connection, req: &Request<'_>, p: &auth::Principal, now: i64) -> 
     let favorites = favorites::export(db, &p.owner)?;
     if !favorites.is_empty() {
         result["favorites"] = Value::Array(favorites);
+    }
+    let positions = reading_positions::export(db, &p.owner)?;
+    if !positions.is_empty() {
+        result["reading_positions"] = Value::Array(positions);
     }
     if req.method == "POST" {
         let receipt = auth::random()?;

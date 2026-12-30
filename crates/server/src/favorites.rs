@@ -1,56 +1,16 @@
 //! Owner-private, conditional article favorites with a bounded latest-state feed.
+use super::article_scope::{Scope, number};
 use crate::{Failure, Reply, Result, auth::Principal, feed, lease, ok, protocol};
-use openpaper_core::{
-    ids::{IncarnationId, ItemId},
-    wire::ConnectedDestination,
-};
+use openpaper_core::ids::ItemId;
 use rusqlite::{Connection, OptionalExtension as _, params};
 use serde_json::{Value, json};
 
-struct Scope<'a> {
-    owner: &'a str,
-    epoch: String,
-    destination: &'a Value,
-}
-
-impl<'a> Scope<'a> {
-    fn read(db: &Connection, p: &'a Principal, body: &'a Value, fields: &[&str]) -> Result<Self> {
-        let object = body.as_object().ok_or(Failure(400))?;
-        if object.len() != fields.len() || fields.iter().any(|field| !object.contains_key(*field)) {
-            return Err(Failure(400));
-        }
-        let _: ConnectedDestination =
-            serde_json::from_value(body["destination"].clone()).map_err(|_| Failure(400))?;
-        let epoch = body["epoch"].as_str().ok_or(Failure(400))?;
-        epoch.parse::<IncarnationId>().map_err(|_| Failure(400))?;
-        let (server, current, library) = protocol::identity(db, p)?;
-        if body["destination"] != json!({"server":server,"account":p.owner,"library":library}) {
-            return Err(Failure(403));
-        }
-        if epoch != current {
-            return Err(Failure(409));
-        }
-        Ok(Self {
-            owner: &p.owner,
-            epoch: current,
-            destination: &body["destination"],
-        })
-    }
-
-    fn latest(&self, db: &Connection) -> Result<u32> {
-        Ok(db.query_row(
-            "SELECT coalesce(max(revision),0) FROM favorites WHERE owner=?1 AND epoch=?2",
-            params![self.owner, self.epoch],
-            |row| row.get(0),
-        )?)
-    }
-}
-
-fn number(body: &Value, field: &str) -> Result<u32> {
-    body[field]
-        .as_u64()
-        .and_then(|n| u32::try_from(n).ok())
-        .ok_or(Failure(400))
+fn latest(db: &Connection, scope: &Scope<'_>) -> Result<u32> {
+    Ok(db.query_row(
+        "SELECT coalesce(max(revision),0) FROM favorites WHERE owner=?1 AND epoch=?2",
+        params![scope.owner, scope.epoch],
+        |row| row.get(0),
+    )?)
 }
 
 fn entry(item: &str, generation: u32, revision: u32, favorite: bool) -> Value {
@@ -81,14 +41,8 @@ impl<'a> Assignment<'a> {
     }
 
     fn apply(&self, db: &Connection, scope: &Scope<'_>) -> Result<Value> {
-        let Some((generation, true)) =
-            feed::head(db, scope.owner, &scope.epoch, "items", self.item)?
-        else {
-            return Err(Failure(404));
-        };
-        if generation != self.generation {
-            return Err(Failure(409));
-        }
+        let generation = self.generation;
+        scope.require_live_item(db, self.item, generation)?;
         let prior: Option<(u32, bool)> = db.query_row(
             "SELECT revision,favorite FROM favorites WHERE owner=?1 AND epoch=?2 AND item=?3 AND generation=?4",
             params![scope.owner,scope.epoch,self.item,generation], |row| Ok((row.get(0)?,row.get(1)?)),
@@ -106,7 +60,7 @@ impl<'a> Assignment<'a> {
     }
 
     fn store(&self, db: &Connection, scope: &Scope<'_>) -> Result<u32> {
-        let revision = scope.latest(db)?.checked_add(1).ok_or(Failure(409))?;
+        let revision = latest(db, scope)?.checked_add(1).ok_or(Failure(409))?;
         db.execute(
             "INSERT INTO favorites VALUES (?1,?2,?3,?4,?5,?6) ON CONFLICT(owner,epoch,item,generation)
              DO UPDATE SET revision=excluded.revision,favorite=excluded.favorite",
@@ -158,7 +112,7 @@ pub(super) fn changes(db: &Connection, p: &Principal, body: &Value) -> Result<Re
     p.require("read")?;
     let scope = Scope::read(db, p, body, &["destination", "epoch", "after"])?;
     let after = number(body, "after")?;
-    if after > scope.latest(db)? {
+    if after > latest(db, &scope)? {
         return Err(Failure(409));
     }
     let mut stmt = db.prepare(

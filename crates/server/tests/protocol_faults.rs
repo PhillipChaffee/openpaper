@@ -729,3 +729,6 @@ mod folder_names;
 
 #[path = "protocol_faults/trash.rs"]
 mod trash;
+
+#[path = "protocol_faults/reading_positions.rs"]
+mod reading_positions;
