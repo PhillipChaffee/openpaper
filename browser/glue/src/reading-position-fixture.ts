@@ -1,6 +1,7 @@
 import { vi } from "vitest";
 import {
   bindReadingPosition,
+  type PositionConnector,
   type ReadingNavigation,
 } from "./reading-position";
 import type { readingStyle } from "./reading-style";
@@ -50,7 +51,16 @@ class ScrollPane extends EventTarget {
       this.large = value;
     }),
   };
-  scrollTop = 0;
+  private top = 0;
+  clampScroll = false;
+  get scrollTop() {
+    return this.top;
+  }
+  set scrollTop(value: number) {
+    this.top = this.clampScroll
+      ? Math.max(0, Math.min(value, this.scrollHeight - this.clientHeight))
+      : value;
+  }
   scrollHeight = 120;
   clientWidth = 100;
   clientHeight = 20;
@@ -108,7 +118,7 @@ export function viewport(
   const estimate = { textContent: "" };
   const range = mockRange(body, node);
   const onProgress = vi.fn();
-  const media = { matches: false };
+  const media = Object.assign(new EventTarget(), { matches: false });
   const window = Object.assign(new EventTarget(), { matchMedia: () => media });
   const read = vi.fn((key: string) => (key === sizeKey ? size : value));
   const write = vi.fn();
@@ -117,6 +127,7 @@ export function viewport(
   vi.stubGlobal("document", { createRange: () => range, body });
   vi.stubGlobal("localStorage", { getItem: read, setItem: write });
   const { disconnect, callbacks } = observers();
+  const subscription: { connect?: PositionConnector } = {};
   const bind = (
     key?: string,
     style?: Style,
@@ -130,11 +141,8 @@ export function viewport(
       words: wordEnds,
       ...(style ? { style } : {}),
       ...(navigate ? { navigate } : {}),
+      ...subscription,
     });
-  const scroll = (top: number) => {
-    body.scrollTop = top;
-    body.dispatchEvent(new Event("scroll"));
-  };
   return {
     body,
     onProgress,
@@ -148,6 +156,10 @@ export function viewport(
     window,
     callbacks,
     bind,
-    scroll,
+    subscription,
+    scroll(top: number) {
+      body.scrollTop = top;
+      body.dispatchEvent(new Event("scroll"));
+    },
   };
 }
