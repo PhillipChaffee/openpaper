@@ -4,6 +4,9 @@ use openpaper_browser::article_highlights;
 use openpaper_core::ids::BlobId;
 use serde_json::{Value, json};
 
+#[path = "highlights/export.rs"]
+mod export;
+
 #[path = "highlights/validation.rs"]
 mod validation;
 

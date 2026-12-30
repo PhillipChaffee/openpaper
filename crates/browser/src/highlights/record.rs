@@ -51,8 +51,8 @@ pub(super) struct Record<'a> {
     pub(super) revision: u32,
     start: u32,
     end: u32,
-    quote: &'a str,
-    note: String,
+    pub(super) quote: &'a str,
+    pub(super) note: String,
 }
 
 impl<'a> Record<'a> {

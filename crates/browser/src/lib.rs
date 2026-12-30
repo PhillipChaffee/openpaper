@@ -72,4 +72,4 @@ mod favorite_capabilities;
 pub use favorite_capabilities::supports_favorites;
 
 mod highlights;
-pub use highlights::article_highlights;
+pub use highlights::{article_highlight_export, article_highlights};
