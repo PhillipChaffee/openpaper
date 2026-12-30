@@ -6,6 +6,7 @@ export async function verifyPopupAppearance(page) {
     .getByRole("banner")
     .getByRole("heading", { name: "Openpaper" });
   assert.equal(await wordmark.isVisible(), true);
+  await verifyEmptyAnnouncements(page);
   const history = page.getByText("Saved receipts", { exact: true });
   await history.click();
   for (const [colorScheme, paper, accent] of [
@@ -62,4 +63,46 @@ export async function verifyPopupAppearance(page) {
     reducedMotion: null,
     colorScheme: null,
   });
+}
+
+// Inspect the initial markup before the controller publishes its first status.
+async function verifyEmptyAnnouncements(page) {
+  const initial = await page.context().newPage();
+  try {
+    await initial.route("**/popup.js", (route) => route.abort());
+    await initial.setViewportSize({ width: 320, height: 600 });
+    await initial.goto(page.url());
+    await initial.locator("#reader-actions").evaluate((panel) => {
+      panel.hidden = false;
+      panel.querySelector("#reader-target").textContent =
+        "Linked reader: " + "a".repeat(180);
+      panel.querySelector("#reader-send").hidden = false;
+    });
+    assert.equal(await initial.getByRole("status").count(), 2);
+    for (const selector of ["#reader-message", "output"]) {
+      const region = initial.locator(selector);
+      assert.deepEqual(
+        await region.evaluate((element) => ({
+          rendered: element.getClientRects().length > 0,
+          height: element.getBoundingClientRect().height,
+          margin: getComputedStyle(element).marginBlock,
+        })),
+        { rendered: true, height: 0, margin: "0px" },
+      );
+    }
+    assert.equal(
+      await initial
+        .getByRole("button", { name: "Send page text to reader" })
+        .isVisible(),
+      true,
+    );
+    assert.equal(
+      await initial.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+      true,
+    );
+  } finally {
+    await initial.close();
+  }
 }

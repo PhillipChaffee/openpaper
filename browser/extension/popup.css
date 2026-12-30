@@ -73,7 +73,7 @@ output,
 }
 p:empty,
 output:empty {
-  display: none;
+  margin: 0;
 }
 label,
 output {
