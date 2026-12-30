@@ -86,20 +86,24 @@ it.each([false, true])(
   },
 );
 
-it("withholds a verified offer if the server rejects the session during another assignment", async () => {
-  const { ui, open, token } = await openWithStaleSave();
-  ui.service.post
-    .mockResolvedValueOnce(reply(active, 1, 0))
-    .mockResolvedValueOnce(new Response(null, { status: 401 }));
-  const { prompt } = open();
-  await vi.waitFor(() => {
-    expect(ui.status.value).toMatch(/sign in again/iu);
-  });
-  expect(prompt.hidden).toBe(true);
-  expect(await ui.store.pending(token, 4)).toEqual([assignment]);
-  ui.stop();
-  ui.db.close();
-});
+it.each([401, 403])(
+  "withholds a verified offer if the session is rejected with HTTP %i during another assignment",
+  async (status) => {
+    const { ui, open, token } = await openWithStaleSave();
+    ui.service.post
+      .mockResolvedValueOnce(reply(active, 1, 0))
+      .mockResolvedValueOnce(new Response(detail, { status }));
+    const { prompt } = open();
+    await vi.waitFor(() => {
+      expect(ui.status.value).toMatch(/sign in again/iu);
+    });
+    expect(prompt.hidden).toBe(true);
+    expect(ui.status.value).not.toContain(detail);
+    expect(await ui.store.pending(token, 4)).toEqual([assignment]);
+    ui.stop();
+    ui.db.close();
+  },
+);
 
 it("does not offer cached authority after a failed lookup even with another assignment pending", async () => {
   const { ui, open, token } = await openWithStaleSave();

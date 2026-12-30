@@ -211,15 +211,17 @@ it("rejects stale enrollment or selection at final cookie verification", async (
 });
 
 it.each([
-  ["capabilities", 404],
-  ["capabilities", 503],
-  ["get", 401],
-  ["get", 500],
-  ["set", 403],
-  ["set", 409],
+  ["capabilities", 404, "unsupported"],
+  ["capabilities", 503, "rejected"],
+  ["get", 401, "session"],
+  ["get", 403, "session"],
+  ["get", 500, "rejected"],
+  ["set", 401, "session"],
+  ["set", 403, "session"],
+  ["set", 409, "rejected"],
 ] as const)(
   "disposes a rejected %s response body immediately on HTTP %s",
-  async (route, status) => {
+  async (route, status, expected) => {
     const service = mockPositionService();
     const body = blockedBody(status);
     const negotiate = () =>
@@ -239,9 +241,7 @@ it.each([
         (error: unknown) =>
           error instanceof SessionRejected ? "session" : "rejected",
       ),
-    ).toBe(
-      status === 404 ? "unsupported" : status === 401 ? "session" : "rejected",
-    );
+    ).toBe(expected);
     expect(body.cancel).toHaveBeenCalledOnce();
     expect(service.posts()).toHaveLength(route === "capabilities" ? 0 : 1);
   },
