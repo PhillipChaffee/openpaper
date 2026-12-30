@@ -17,7 +17,26 @@ export type ArticleSession = {
   check: () => void;
   signal?: AbortSignal;
 };
-type Endpoint = "/v2/mutations" | "/v2/changes";
+type Endpoint = "/v1/mutations" | "/v2/mutations" | "/v2/changes";
+
+export type LibraryView = {
+  identity: SessionIdentity;
+  binding: Binding;
+  active: () => boolean;
+  refresh: () => Promise<void>;
+  download: () => Promise<boolean>;
+  recheck: () => Promise<void>;
+};
+
+/** Check the selected account before each storage or network step.
+ * @param view - Selected library and current grant fence.
+ * @returns A guard for the transport and local queue.
+ */
+export function guardFor(view: LibraryView) {
+  return () => {
+    if (!view.active()) throw Error("Library selection changed.");
+  };
+}
 
 /**
  * Read a response incrementally so even a missing or incorrect Content-Length

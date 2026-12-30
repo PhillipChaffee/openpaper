@@ -13,7 +13,8 @@ import type { Binding } from "./confirmed";
 import { bindReadingPosition, positionKey } from "./reading-position";
 import { bindArticleEpub, bindArticleExport } from "./article-export";
 import { bindArticlePrint } from "./article-print";
-import { articleArchive, type ArchiveView } from "./article-archive";
+import { articleArchive } from "./article-archive";
+import type { LibraryView } from "./article-transport";
 
 type Summary = Awaited<ReturnType<typeof listResourceSummaries>>[number];
 type Article = {
@@ -278,7 +279,7 @@ async function loadArticle(db: IDBDatabase, binding: Binding, id: string) {
 export async function showArticles(
   host: HTMLElement,
   db: IDBDatabase,
-  selection: { binding: Binding; archive?: ArchiveView | undefined },
+  selection: { binding: Binding; archive?: LibraryView | undefined },
 ) {
   const { binding } = selection;
   const panel = document.createElement("div");

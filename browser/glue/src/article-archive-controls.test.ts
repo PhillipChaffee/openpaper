@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { articleArchive, type ArchiveView } from "./article-archive";
+import { articleArchive } from "./article-archive";
+import type { LibraryView } from "./article-transport";
 import { deliverArchive } from "./archive-delivery";
 import {
   PendingLibraryEdit,
@@ -58,8 +59,8 @@ afterEach(() => vi.unstubAllGlobals());
  */
 function setup() {
   const view = {
-    binding: {} as ArchiveView["binding"],
-    identity: {} as ArchiveView["identity"],
+    binding: {} as LibraryView["binding"],
+    identity: {} as LibraryView["identity"],
     active: vi.fn(() => true),
     recheck: vi.fn(() => Promise.resolve()),
     refresh: vi.fn(() => Promise.resolve()),

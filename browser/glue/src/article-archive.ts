@@ -4,18 +4,9 @@ import {
   readPendingArchive,
   type PendingArchive,
 } from "./archive-outbox";
-import type { Binding } from "./confirmed";
 import type { ArticleSummary } from "./resources";
-import { SessionRejected, type SessionIdentity } from "./session";
-
-export type ArchiveView = {
-  identity: SessionIdentity;
-  binding: Binding;
-  active: () => boolean;
-  refresh: () => Promise<void>;
-  download: () => Promise<boolean>;
-  recheck: () => Promise<void>;
-};
+import { SessionRejected } from "./session";
+import { guardFor, type LibraryView } from "./article-transport";
 type ArchiveState = {
   pending?: PendingArchive | undefined;
   busy: boolean;
@@ -29,16 +20,6 @@ const unconfirmed =
   "Could not confirm the change. Check your connection and download again.";
 const inProgress = "Saving the article change…";
 
-/** Check the selected account immediately before each storage or network step.
- * @param view - Selected library and current grant fence.
- * @returns A guard for the transport and local queue.
- */
-function guardFor(view: ArchiveView) {
-  return () => {
-    if (!view.active()) throw Error("Library selection changed.");
-  };
-}
-
 /** Update the retained reader only from verified resource data.
  * @param db - Browser store.
  * @param view - Selected account and the original view's callbacks.
@@ -47,7 +28,7 @@ function guardFor(view: ArchiveView) {
  */
 async function submit(
   db: IDBDatabase,
-  view: ArchiveView,
+  view: LibraryView,
   action: ArchiveAction,
 ) {
   const { identity, binding, active } = view;
@@ -61,7 +42,7 @@ async function submit(
   } catch (error) {
     if (error instanceof SessionRejected && active()) await view.recheck();
     if (error instanceof PendingLibraryEdit)
-      return "Another library edit is pending. Finish that edit before moving this article.";
+      return "Another library edit is pending. Check Library settings for a folder waiting to sync.";
     return unconfirmed;
   } finally {
     if (active()) await view.refresh();
@@ -155,7 +136,7 @@ function archiveButton(
  */
 export function articleArchive(
   db: IDBDatabase,
-  view: ArchiveView,
+  view: LibraryView,
   title: (id: string) => string,
 ) {
   const notice = document.createElement("p");
