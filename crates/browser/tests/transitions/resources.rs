@@ -883,3 +883,6 @@ mod folder_names;
 
 #[path = "resources_trash.rs"]
 mod trash;
+
+#[path = "favorites.rs"]
+mod favorites;

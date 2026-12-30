@@ -9,6 +9,26 @@ fn error_text(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
 
+// After JSON decoding, count object members in the original valid input.
+// Value collapses duplicate keys; exact cardinality rejects those as well as
+// extra fields when all required keys and their values have been verified.
+fn members(bytes: &[u8]) -> usize {
+    let (mut quoted, mut escaped, mut count) = (false, false, 0);
+    for byte in bytes {
+        if escaped {
+            escaped = false;
+        } else {
+            match *byte {
+                b'\\' if quoted => escaped = true,
+                b'"' => quoted = !quoted,
+                b':' if !quoted => count += 1,
+                _ => {}
+            }
+        }
+    }
+    count
+}
+
 const CAPTURE_BODY_LIMIT: usize = 256 * 1024;
 
 #[cfg(all(test, target_arch = "wasm32"))]
@@ -42,3 +62,6 @@ pub use folder_names::{folder_names_request, verify_folder_names_reply};
 
 mod folder_recovery;
 pub use folder_recovery::{VerifiedFolder, verify_folder_retry};
+
+mod favorites;
+pub use favorites::{favorites_request, verify_favorites_reply};
