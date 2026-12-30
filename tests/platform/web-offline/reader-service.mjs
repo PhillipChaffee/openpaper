@@ -3,13 +3,13 @@
 // npm --prefix browser/glue run build:offline
 // CHROMIUM_PATH=/path/to/chromium node tests/platform/web-offline/reader-service.mjs
 // Add --hosted for direct Rust hosting and signup, or --multi for signup on a multi-user server.
-// Add --archive for archive acknowledgement loss, retry and cross-device restore.
+// Add --archive or --trash for lifecycle acknowledgement loss, retry and cross-device restore.
 // Add --folders to recover two ordered folder creations and then archive and restore.
 // Add --capture to publish twice from a separate device and check replay.
 // Add --form to lose the first reply and retry in the signed-in reader.
 // Add --extension to repeat with two installed extension toolbar actions.
 // Add --automatic to reconnect a subscribed second reader after a toolbar save.
-import { checkArchiveRoundTrip } from "./archive-delivery.mjs";
+import { checkArchiveRoundTrip, checkTrashRoundTrip } from "./archive-delivery.mjs";
 import { checkFolderDelivery } from "./folder-delivery.mjs";
 import { deliverSnapshot } from "./capture-delivery.mjs";
 import { registerInReader } from "./registration.mjs";
@@ -45,12 +45,14 @@ const root = fileURLToPath(new URL("../../../", import.meta.url));
 const bundle = join(root, "target/offline-reader");
 const loopback = "127.0.0.1";
 const archive = process.argv.includes("--archive");
-const archiveLoss = archive ? loseFirstReply("/v2/mutations") : null;
+const trash = process.argv.includes("--trash");
+const archiveLoss = archive || trash ? loseFirstReply("/v2/mutations") : null;
+if (archive && trash) throw new Error("Run --archive and --trash separately.");
 const folderLoss = process.argv.includes("--folders")
   ? loseFirstReply("/v1/mutations")
   : null;
 if (folderLoss && archiveLoss)
-  throw new Error("Run --folders and --archive separately.");
+  throw new Error("Run --folders separately from --archive and --trash.");
 const automatic = process.argv.includes("--automatic");
 const rejected = automatic ? rejectAndStall() : null;
 const extension = automatic || process.argv.includes("--extension");
@@ -408,8 +410,13 @@ try {
       destination: pages[0].destination,
       epoch: pages[0].epoch,
     });
-  if (archiveLoss)
+  if (archive)
     await checkArchiveRoundTrip(page, { origin, credentials, device, article, loss: archiveLoss });
+  if (trash)
+    await checkTrashRoundTrip(page, {
+      origin, credentials, device, article, loss: archiveLoss, owner,
+      destination: pages[0].destination,
+    });
   if (automatic)
     await readAfterCheck({ page, origin, download, articles, article });
   const onlineFeedCount = feeds.length;
