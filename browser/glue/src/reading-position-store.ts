@@ -10,9 +10,9 @@ import {
   checkedOffset,
   checkedReceipt,
   checkedRef,
-  decodeEnrollment,
   disabled,
   indexKey,
+  isToken,
   packEnrollment,
   reopen,
   rowKey,
@@ -23,8 +23,12 @@ import {
   type Row,
 } from "./reading-position-store-records";
 import { commitRows, readCheckpoint } from "./storage";
+import {
+  enrollmentKey,
+  readEnrollment,
+  revokePositionEnrollment,
+} from "./reading-position-retirement";
 
-const enrollmentKey = "enrollment";
 const contender = "Storage generation changed";
 const corrupt = "Invalid stored reading position checkpoint";
 const stale = "Reading position enrollment changed";
@@ -59,30 +63,6 @@ async function retry<T>(action: () => Promise<T>): Promise<T> {
     }
   }
   return action();
-}
-
-/** Read durable metadata without accessing unrelated stored text or position rows.
- * @param scope - Independent database namespace.
- * @param guard - Optional view fence checked around the read.
- * @returns Checked enrollment at its observed storage generation.
- */
-async function readEnrollment(scope: Scope, guard?: Guard) {
-  guard?.();
-  const { generation, values } = await readCheckpoint(scope.db, scope.keys, [
-    enrollmentKey,
-  ]);
-  guard?.();
-  const missing = values[0] === undefined;
-  if (
-    !Number.isSafeInteger(generation) ||
-    generation < 0 ||
-    (generation === 0) !== missing
-  )
-    throw Error(corrupt);
-  return {
-    generation,
-    enrollment: missing ? disabled() : decodeEnrollment(values[0]),
-  };
 }
 
 /** Reject work from a revoked or foreign enrollment before reading its rows.
@@ -154,22 +134,38 @@ async function publish(
 
 /** Create an empty enrollment or return the active consent observed at the checkpoint.
  * @param scope - Pinned storage namespace.
- * @param guard - Synchronous availability and ownership fence.
+ * @param request - Explicit opt-in and current selection fence.
+ * @param request.guard - Synchronous availability and ownership fence.
+ * @param request.proposed - Fresh single-use UUID generated for this opt-in, never a previous token.
+ * @param request.selected - Reports the actual durable token before the caller's adoption readback.
  * @returns Explicit enrollment identity.
  */
-async function enable(scope: Scope, guard: Guard) {
+async function enable(
+  scope: Scope,
+  request: {
+    guard: Guard;
+    proposed?: string | undefined;
+    selected?: ((token: string) => void) | undefined;
+  },
+) {
+  const { guard, proposed, selected } = request;
+  const token = proposed === undefined ? crypto.randomUUID() : proposed;
+  if (!isToken(token)) throw Error("Invalid reading position enrollment");
   let attempted = false;
   return retry(async () => {
     const { generation, enrollment } = await readEnrollment(scope, guard);
-    if (enrollment.token !== null) return enrollment.token;
+    if (enrollment.token !== null) {
+      selected?.(enrollment.token);
+      return enrollment.token;
+    }
     if (attempted) throw Error(stale);
     attempted = true;
-    const token = crypto.randomUUID();
     await publish(scope, generation, {
       enrollment: { ...disabled(), token },
       rows: [],
       guard,
     });
+    selected?.(token);
     return token;
   });
 }
@@ -307,7 +303,12 @@ function readMethods(scope: Scope) {
  */
 function writeMethods(scope: Scope) {
   return {
-    enable: async (guard: Guard) => enable(scope, guard),
+    enable: async (
+      guard: Guard,
+      proposed?: string,
+      selected?: (token: string) => void,
+    ) => enable(scope, { guard, proposed, selected }),
+    revoke: (token: string) => revokePositionEnrollment(scope, token),
     disable: async (token: string, guard: Guard) =>
       disable(scope, token, guard),
     move: async (

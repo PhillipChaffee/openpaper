@@ -70,13 +70,21 @@ function integer(raw: unknown): number {
   return raw;
 }
 
+/** Check the complete canonical UUIDv4 encoding used for enrollment and movement.
+ * @param raw - Untrusted token supplied by a caller or loaded from storage.
+ * @returns Whether the token is a valid lowercase UUIDv4.
+ */
+export function isToken(raw: unknown): raw is string {
+  return typeof raw === "string" && uuid.test(raw);
+}
+
 /** Enforce canonical UUIDv4 enrollment and movement marker encodings.
  * @param raw - Stored or explicitly journaled token.
  * @returns Verified token, or null for absence.
  */
 function optionalToken(raw: unknown): string | null {
   if (raw === null) return null;
-  if (typeof raw !== "string" || !uuid.test(raw)) throw Error(corrupt);
+  if (!isToken(raw)) throw Error(corrupt);
   return raw;
 }
 
