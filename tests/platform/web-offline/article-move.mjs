@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { expect } from "../../../browser/glue/node_modules/playwright/test.mjs";
 
 function reader(page, article) {
@@ -30,6 +31,39 @@ async function checkFilters(controls, folders, placement) {
       value === "all" || value === placement ? 1 : 0,
     );
   }
+}
+
+async function checkSelectedName(select, folder, name) {
+  await expect(select).toHaveValue(folder);
+  await expect(select.locator("option:checked")).toContainText(name);
+}
+
+async function nameFolder(page, proof, controls, folder, postOnClick) {
+  const name = "読書 📚 " + randomUUID();
+  await controls.filter.selectOption(folder);
+  const input = page.locator("#article-folder-name");
+  const save = page.getByRole("button", {
+    name: "Save folder name",
+    exact: true,
+  });
+  await input.fill(name);
+  const { reply, bytes } = await postOnClick(
+    page,
+    save,
+    proof.origin + "/v2/folders/name",
+  );
+  const expected = {
+    destination: proof.destination,
+    epoch: proof.epoch,
+    folder,
+    name,
+  };
+  assert.equal(reply.status(), 200);
+  assert.deepEqual(JSON.parse(bytes), expected);
+  assert.deepEqual(await reply.json(), expected);
+  await checkSelectedName(controls.filter, folder, name);
+  await expect(save).toBeHidden();
+  return name;
 }
 
 async function move(page, proof, device, sequence, target, postOnClick) {
@@ -91,8 +125,9 @@ export async function checkArticleMoves(page, proof, folders, postOnClick) {
   await move(page, proof, proof.device, 5, folder, postOnClick);
   await first.back.click();
   await checkFilters(first, folders, folder);
+  const name = await nameFolder(page, proof, first, folder, postOnClick);
   await first.row.click();
-  await expect(first.target).toHaveValue(folder);
+  await checkSelectedName(first.target, folder, name);
 
   const other = await page.context().browser().newContext();
   try {
@@ -111,9 +146,10 @@ export async function checkArticleMoves(page, proof, folders, postOnClick) {
       "Available articles downloaded.",
     );
     await checkFilters(controls, folders, folder);
+    await checkSelectedName(controls.filter, folder, name);
     await controls.row.click();
     await checkOpen(controls, proof.article);
-    await expect(controls.target).toHaveValue(folder);
+    await checkSelectedName(controls.target, folder, name);
     // The worker does not claim its install client. Reopen online before disconnecting.
     await expect
       .poll(() =>
@@ -139,7 +175,16 @@ export async function checkArticleMoves(page, proof, folders, postOnClick) {
       "Offline saved account " + proof.destination.account,
     );
     await expect(download).toBeDisabled();
+    await controls.filter.selectOption(folders[0]);
+    await expect(second.locator("#article-folder-name")).toBeHidden();
+    await expect(
+      second.getByRole("button", {
+        name: "Save folder name",
+        exact: true,
+      }),
+    ).toBeHidden();
     await checkFilters(controls, folders, folder);
+    await checkSelectedName(controls.filter, folder, name);
     await controls.row.click();
     await checkOpen(controls, proof.article);
     await expect(controls.send).toBeHidden();
