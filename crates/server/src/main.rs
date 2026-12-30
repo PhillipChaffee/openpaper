@@ -1,7 +1,7 @@
 //! Loopback service entry point.
-use openpaper_server::{http::serve, initialize};
+use openpaper_server::{http::serve_with_reader, initialize, web_reader::ReaderAssets};
 use rusqlite::Connection;
-use std::{env, error::Error, net::Ipv4Addr};
+use std::{env, error::Error, net::Ipv4Addr, path::Path};
 use tokio::net::TcpListener;
 #[tokio::main(worker_threads = 2)]
 async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
@@ -22,12 +22,16 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
         Ok("single") | Err(env::VarError::NotPresent) => true,
         _ => return Err("invalid OPENPAPER_MODE".into()),
     };
+    let reader = env::var_os("OPENPAPER_WEB_ROOT")
+        .map(|root| ReaderAssets::load(Path::new(&root)))
+        .transpose()?;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
-    serve(
+    serve_with_reader(
         db,
         listener,
         single,
         redirect.into(),
+        reader,
         std::future::pending(),
     )
     .await?;
