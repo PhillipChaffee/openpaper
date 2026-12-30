@@ -18,11 +18,13 @@ const conflict = 409;
 const favoriteSet = "/v2/favorites/set";
 
 export class FavoriteRejection extends Error {
-  constructor(
-    readonly status: number,
-    readonly bytes: Uint8Array,
-  ) {
+  readonly status: number;
+  readonly bytes: Uint8Array;
+
+  constructor(status: number, bytes: Uint8Array) {
     super("Favorite assignment rejected.");
+    this.status = status;
+    this.bytes = bytes;
   }
 }
 
