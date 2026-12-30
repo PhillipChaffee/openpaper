@@ -1,0 +1,244 @@
+import { verify_favorites_reply } from "../../../target/browser-store/openpaper_browser";
+import { confirmedScope, type Binding } from "./confirmed";
+import {
+  batchLimit,
+  disabled,
+  prepare,
+  publish,
+  readEnrollment,
+  readSnapshot,
+  requireToken,
+  retry,
+  rowKey,
+  type Action,
+  type FavoriteAssignment,
+  type FavoriteEntry,
+  type FavoriteRef,
+  type Guard,
+  type Page,
+  type Scope,
+  type Snapshot,
+} from "./favorite-store-records";
+
+export type {
+  FavoriteAssignment,
+  FavoriteEntry,
+  FavoriteRef,
+} from "./favorite-store-records";
+type Edit = { ref: FavoriteRef; action: Action };
+const pickRef = ({ item, generation }: FavoriteRef) => ({ item, generation });
+
+/** Check the pinned page against the service wire contract before touching storage.
+ * @param binding - Replica selected when creating the store.
+ * @param page - Independently verified service page to apply.
+ * @returns Normalized bounded page from the core.
+ */
+function checkedPage(binding: Binding, page: Page): Page {
+  return JSON.parse(
+    verify_favorites_reply(
+      JSON.stringify(binding),
+      JSON.stringify({ after: page.after }),
+      new TextEncoder().encode(
+        JSON.stringify({
+          ...page,
+          destination: binding.remote,
+          epoch: binding.epoch,
+        }),
+      ),
+    ),
+  ) as Page;
+}
+
+/** Read the pinned enrollment and requested rows for a guarded CAS operation.
+ * @param scope - Stable database and replica namespace.
+ * @param request - Enrollment, affected identities and live-view guard.
+ * @param request.token - Explicit opt-in generation for the proposed operation.
+ * @param request.keys - Scoped row names to verify.
+ * @param request.guard - Synchronous retirement fence.
+ * @returns Current checked storage snapshot.
+ */
+async function guardedSnapshot(
+  scope: Scope,
+  request: { token: string; keys: readonly string[]; guard: Guard },
+) {
+  request.guard();
+  const snapshot = await readSnapshot(scope, (enrollment) => {
+    requireToken(enrollment, request.token);
+    return request.keys;
+  });
+  request.guard();
+  return snapshot;
+}
+
+/** Store explicit stars against a new enrollment or return the already active one.
+ * @param scope - Stable database and replica namespace.
+ * @param starred - Confirmed local true choices captured before the first read.
+ * @param guard - Synchronous live-view fence.
+ * @returns Opt-in generation token.
+ */
+async function enroll(
+  scope: Scope,
+  starred: readonly FavoriteRef[],
+  guard: Guard,
+) {
+  let attempted = false;
+  return retry(async () => {
+    guard();
+    const { generation, enrollment } = await readEnrollment(scope);
+    guard();
+    if (enrollment.token !== null) return enrollment.token;
+    if (attempted) throw Error("Favorites enrollment changed during opt-in");
+    attempted = true;
+    const token = crypto.randomUUID();
+    const snapshot: Snapshot = {
+      generation,
+      enrollment: { ...disabled(), token },
+      rows: new Map(),
+      assignments: [],
+    };
+    const unique = new Map(starred.map((ref) => [rowKey(ref), ref]));
+    const edits = [...unique.values()].map((ref): Edit => ({
+      ref,
+      action: { kind: "choose", favorite: true },
+    }));
+    const change = prepare(snapshot, edits);
+    await publish(scope, snapshot, { ...change, guard });
+    return token;
+  });
+}
+
+/** Apply a row transition or received page under the current enrollment and guard.
+ * @param scope - Pinned replica namespace and database.
+ * @param request - Selected enrollment and prepared actions.
+ * @param request.token - Opt-in generation captured for this operation.
+ * @param request.edits - Affected identities and transitions; all must succeed.
+ * @param request.guard - Retirement fence checked on reads and writes.
+ * @param request.page - Optional checked page whose cursor must match the snapshot.
+ */
+async function apply(
+  scope: Scope,
+  request: { token: string; edits: readonly Edit[]; guard: Guard; page?: Page },
+) {
+  const { token, edits, guard, page } = request;
+  const keys = edits.map(({ ref }) => rowKey(ref));
+  await retry(async () => {
+    const snapshot = await guardedSnapshot(scope, { token, keys, guard });
+    if (page && page.after !== snapshot.enrollment.after)
+      throw Error("Stale Favorites page");
+    if (edits.length === 0) return;
+    const change = prepare(snapshot, edits, page?.entries.at(-1)?.revision);
+    await publish(scope, snapshot, { ...change, guard });
+  });
+}
+
+/** Open the replica's independent, locally durable Favorites preference store.
+ * @param db - Authoritative IndexedDB connection.
+ * @param binding - Confirmed replica identity captured by the caller.
+ * @returns Offline view, opt-in, queue, acknowledgement and feed operations.
+ */
+export function favoriteStore(db: IDBDatabase, binding: Binding) {
+  const pinned = structuredClone(binding);
+  const scope = { db, keys: ["favorites-v1", ...confirmedScope(pinned)] };
+  return { ...readMethods(scope), ...writeMethods(scope, pinned) };
+}
+
+/** Bind read operations to a single immutable replica namespace.
+ * @param scope - Independent Favorites row namespace.
+ * @returns View and bounded assignment reads.
+ */
+function readMethods(scope: Scope) {
+  return {
+    view: async (refs: readonly FavoriteRef[]) => {
+      const keys = refs.map(rowKey);
+      const { enrollment, rows } = await retry(() =>
+        readSnapshot(scope, () => keys),
+      );
+      return {
+        token: enrollment.token,
+        after: enrollment.after,
+        waiting: enrollment.pending.length,
+        values: keys.map((key) => rows.get(key)?.value ?? null),
+      };
+    },
+    pending: async (token: string, limit: number) => {
+      const bounded = batchLimit(limit);
+      const { assignments } = await retry(() =>
+        readSnapshot(scope, (enrollment) => {
+          requireToken(enrollment, token);
+          return enrollment.pending.slice(0, bounded);
+        }),
+      );
+      return assignments;
+    },
+  };
+}
+
+/** Bind mutation operations to one immutable replica namespace.
+ * @param scope - Independent Favorites row namespace.
+ * @param binding - Selected feed identity used to check received pages.
+ * @returns Operations whose asynchronous retries cannot switch enrollment or replica.
+ */
+function writeMethods(scope: Scope, binding: Binding) {
+  return {
+    enable: async (starred: readonly FavoriteRef[], guard: Guard) =>
+      enroll(scope, structuredClone(starred), guard),
+    disable: async (token: string, guard: Guard) => retire(scope, token, guard),
+    choose: async (
+      ...[token, ref, favorite, guard]: [
+        token: string,
+        ref: FavoriteRef,
+        favorite: boolean,
+        guard: Guard,
+      ]
+    ) =>
+      apply(scope, {
+        token,
+        edits: [
+          { ref: structuredClone(ref), action: { kind: "choose", favorite } },
+        ],
+        guard,
+      }),
+    confirm: async (
+      ...[token, assignment, entry, guard]: [
+        token: string,
+        assignment: FavoriteAssignment,
+        entry: FavoriteEntry,
+        guard: Guard,
+      ]
+    ) =>
+      apply(scope, {
+        token,
+        edits: [
+          {
+            ref: pickRef(assignment),
+            action: {
+              kind: "ack",
+              assignment: structuredClone(assignment),
+              entry: structuredClone(entry),
+            },
+          },
+        ],
+        guard,
+      }),
+    receive: async (token: string, page: Page, guard: Guard) => {
+      const checked = checkedPage(binding, structuredClone(page));
+      const edits = checked.entries.map((entry): Edit => ({
+        ref: pickRef(entry),
+        action: { kind: "observe", entry },
+      }));
+      await apply(scope, { token, edits, page: checked, guard });
+    },
+  };
+}
+
+/** Revoke the enrollment and its pending work with the same CAS fence as writes.
+ * @param scope - Independent replica namespace.
+ * @param token - Previously active generation that is being revoked.
+ * @param guard - Retirement fence for the initiating view.
+ */
+async function retire(scope: Scope, token: string, guard: Guard) {
+  await retry(async () => {
+    const snapshot = await guardedSnapshot(scope, { token, keys: [], guard });
+    await publish(scope, snapshot, { rows: [], enrollment: disabled(), guard });
+  });
+}
