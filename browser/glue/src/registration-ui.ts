@@ -1,5 +1,5 @@
 import { networkStep } from "./network-step";
-import { registerAccount } from "./session";
+import { registerAccount, RegistrationClosed, UsernameTaken } from "./session";
 
 type Login = {
   form: HTMLFormElement;
@@ -116,7 +116,7 @@ type AttemptActions = {
   current: () => boolean;
   available: () => boolean;
   begin: () => void;
-  back: (message: string) => void;
+  back: (message: string, allowNewName?: boolean) => void;
   status: HTMLOutputElement;
 };
 
@@ -155,8 +155,18 @@ async function submitRegistration(
     panel.recovery.hidden = false;
     actions.status.value = "Account created. Save your recovery code.";
     panel.acknowledge.focus();
-  } catch {
-    if (actions.current()) actions.back(uncertain);
+  } catch (error) {
+    if (!actions.current()) return;
+    if (error instanceof UsernameTaken) {
+      actions.back(
+        "That username is taken. Choose Create account to try another name or sign in.",
+        true,
+      );
+    } else if (error instanceof RegistrationClosed) {
+      actions.back(
+        "Registration is closed on this server. Sign in with an existing account.",
+      );
+    } else actions.back(uncertain);
   }
 }
 
@@ -275,7 +285,8 @@ export function mountRegistration(login: Login) {
         available = false;
         updateStart();
       },
-      back: (message) => {
+      back: (message, allowNewName) => {
+        if (allowNewName && panel === own) available = true;
         back(own, message);
       },
       status: login.status,

@@ -46,6 +46,7 @@ cargo build --locked -p openpaper-server
 node tests/platform/web-offline/reader-service.mjs
 node tests/platform/web-offline/reader-service.mjs --capture
 node tests/platform/web-offline/reader-service.mjs --hosted
+node tests/platform/web-offline/reader-service.mjs --multi
 node tests/platform/web-offline/reader-service.mjs --form
 export OPENPAPER_CHROMIUM="$CHROMIUM_PATH"
 npm --prefix browser/glue run test:extension-capture
@@ -69,8 +70,13 @@ in Chromium on a local test page.
 The `--hosted` case starts the Rust binary with `OPENPAPER_WEB_ROOT`
 pointing to the packaged reader. It checks the root GET and HEAD responses,
 confirms the inventory stays private and opens the app directly on the API
-port. Chromium verifies the installable manifest, signs in, downloads one
-article from two identical submissions and reopens it and the icons offline.
+port. Chromium creates the first account at a width of 320 pixels, checks
+that the recovery code is cleared on acknowledgement and verifies that
+single-user registration closes. The `--multi` case drops a successful
+registration response, verifies that signing in works without resubmission
+and checks that a taken name allows another choice. Both runs verify the
+installable manifest, sign in, download one article from two identical
+submissions and reopen the article and icons offline.
 
 Use the full pinned Chromium build for the [installed extension
 tests](../../tests/platform/extension-capture/README.md). The `--extension`

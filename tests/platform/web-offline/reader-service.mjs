@@ -2,12 +2,13 @@
 // cargo build --locked -p openpaper-server
 // npm --prefix browser/glue run build:offline
 // CHROMIUM_PATH=/path/to/chromium node tests/platform/web-offline/reader-service.mjs
-// Add --hosted to load the entire package from the Rust service without a proxy.
+// Add --hosted for direct Rust hosting and signup, or --multi for signup on a multi-user server.
 // Add --capture to publish twice from a separate device and check replay.
 // Add --form to lose the first reply and retry in the signed-in reader.
 // Add --extension to repeat with two installed extension toolbar actions.
 // Add --automatic to reconnect a subscribed second reader after a toolbar save.
 import { deliverSnapshot } from "./capture-delivery.mjs";
+import { registerInReader } from "./registration.mjs";
 import {
   checkHostedReader,
   checkInstallability,
@@ -44,7 +45,8 @@ const rejected = automatic ? rejectAndStall() : null;
 const extension = automatic || process.argv.includes("--extension");
 const loss =
   extension || process.argv.includes("--form") ? loseFirstReply() : null;
-const hosted = process.argv.includes("--hosted");
+const multiple = process.argv.includes("--multi");
+const hosted = multiple || process.argv.includes("--hosted");
 if (hosted && loss)
   throw new Error(
     "--hosted uses the Rust service directly and cannot inject fault responses.",
@@ -130,7 +132,7 @@ try {
   service = spawn(join(root, "target/debug/openpaper-server"), [], {
     env: {
       OPENPAPER_DATABASE: join(directory, "service.sqlite"),
-      OPENPAPER_MODE: "single",
+      OPENPAPER_MODE: multiple ? "multi" : "single",
       OPENPAPER_PORT: String(apiPort),
       ...(hosted ? { OPENPAPER_WEB_ROOT: bundle } : {}),
     },
@@ -202,11 +204,16 @@ try {
     username: "reader-service-test",
     password: randomUUID(),
   };
-  const registration = await page.request.post(origin + "/v1/register", {
-    data: credentials,
-  });
-  assert.equal(registration.status(), 200, "Register synthetic account");
-  const { owner, library } = await registration.json();
+  async function registerByApi() {
+    const registration = await page.request.post(origin + "/v1/register", {
+      data: credentials,
+    });
+    assert.equal(registration.status(), 200, "Register synthetic account");
+    return registration.json();
+  }
+  const { owner, library } = hosted
+    ? await registerInReader(page, origin, credentials, multiple)
+    : await registerByApi();
   await page.getByLabel("Username").fill(credentials.username);
   await page.getByLabel("Password").fill(credentials.password);
   const [login] = await Promise.all([

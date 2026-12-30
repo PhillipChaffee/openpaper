@@ -39,7 +39,8 @@ The builds replace the contents of these generated directories.
   with one Rust process and a local SQLite database. The API can also
   [run on its own](docs/self-hosting.md#start-the-local-api).
 - [Register the first account](docs/self-hosting.md#register-your-account)
-  locally. Sign in to [save an article](docs/self-hosting.md#save-an-article).
+  in the reader with **Create account**. Keep the one-time recovery code
+  offline. Sign in to [save an article](docs/self-hosting.md#save-an-article).
   On another device, sign in to the same library and choose
   [Download articles](docs/self-hosting.md#download-articles) or enable
   automatic downloads to pick up new articles while the reader is visible.

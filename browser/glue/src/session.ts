@@ -12,11 +12,19 @@ type Grant = { csrf: string; device: string };
 const unauthorized = 401;
 const unconfigured = 404;
 const registered = 200;
+const forbidden = 403;
+const conflict = 409;
 export const cacheKey = "openpaper.saved-session";
 export const sessionKey = "openpaper.web-session";
 
 /** Indicates the server explicitly rejected or replaced the selected session. */
 export class SessionRejected extends Error {}
+
+/** Registration did not create an account because the name already belongs to one. */
+export class UsernameTaken extends Error {}
+
+/** The server has disabled new registrations. */
+export class RegistrationClosed extends Error {}
 
 /**
  * Contact the same-origin Openpaper session endpoint. Refuse redirects carrying form data.
@@ -172,6 +180,8 @@ export async function registerAccount(
     body: JSON.stringify({ username, password }),
     signal,
   });
+  if (response.status === conflict) throw new UsernameTaken();
+  if (response.status === forbidden) throw new RegistrationClosed();
   if (response.status !== registered)
     throw Error("Registration was not confirmed.");
   const result = (await response.json()) as { recovery_code?: unknown } | null;

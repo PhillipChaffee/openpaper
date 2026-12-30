@@ -78,6 +78,7 @@ jobs:
           node tests/platform/web-offline/reader-service.mjs
           node tests/platform/web-offline/reader-service.mjs --capture
           node tests/platform/web-offline/reader-service.mjs --hosted
+          node tests/platform/web-offline/reader-service.mjs --multi
           node tests/platform/web-offline/reader-service.mjs --form
       - name: Packaged extension capture proof (Chromium)
         run: |
