@@ -36,7 +36,7 @@ pub struct ResourceSummary {
     pub title: Option<String>,
     /// Observed URL as supplied within its text limit, without navigation or normalization.
     pub url: Option<String>,
-    /// Confirmed lifecycle in the wire vocabulary: "Inbox" or "Archived".
+    /// Confirmed lifecycle in the wire vocabulary: "Inbox", "Archived" or "Trashed".
     pub lifecycle: String,
     /// Current confirmed folder identity, absent for an item at the library root.
     #[wasm_bindgen(readonly)]

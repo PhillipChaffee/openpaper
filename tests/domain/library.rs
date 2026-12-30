@@ -447,9 +447,18 @@ fn downloaded_lifecycle_reserves_the_shared_sequence_without_editing_items() -> 
             last_sequence: 0,
         })?;
         let initial = state.revision();
+        let trash = state.clone().reserve_downloaded_lifecycle(
+            target,
+            Lifecycle::Trashed,
+            id.clone(),
+            None,
+        )?;
         assert_eq!(
-            state.reserve_downloaded_lifecycle(target, Lifecycle::Trashed, id.clone(), None),
-            Err(ContractError::InvalidState)
+            trash.mutation().ok_or("missing trash receipt")?.command,
+            Command::SetLifecycle {
+                items: vec![target],
+                lifecycle: Lifecycle::Trashed
+            }
         );
         let receipt =
             state.reserve_downloaded_lifecycle(target, Lifecycle::Archived, id.clone(), None)?;

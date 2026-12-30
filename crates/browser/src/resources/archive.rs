@@ -37,6 +37,7 @@ impl Intent {
             target: match target {
                 "Inbox" => DownloadedTarget::Inbox,
                 "Archived" => DownloadedTarget::Archived,
+                "Trashed" => DownloadedTarget::Trashed,
                 "Root" => DownloadedTarget::Folder(None),
                 _ => DownloadedTarget::Folder(Some(target.parse().map_err(error_text)?)),
             },
@@ -106,18 +107,27 @@ impl Intent {
         {
             return Err("Destination folder is not confirmed".into());
         }
-        confirmed
+        let article = confirmed
             .summaries
             .into_iter()
             .find(|summary| summary.id == key)
-            .map(|summary| summary.generation)
-            .ok_or_else(|| "Article is not confirmed".into())
+            .ok_or("Article is not confirmed")?;
+        if article.lifecycle == "Trashed"
+            && matches!(
+                self.target,
+                DownloadedTarget::Archived | DownloadedTarget::Folder(_)
+            )
+        {
+            return Err("Restore the trashed article before filing it".into());
+        }
+        Ok(article.generation)
     }
 }
 
 /// Verify a saved plaintext checkpoint and prepare the exact POST /v2/mutations body.
 ///
-/// Use "Inbox" or "Archived" for lifecycle and "Root" or a confirmed folder ID for placement.
+/// Use "Inbox", "Archived" or "Trashed" for lifecycle. New edits to a trashed article
+/// may keep it in Trash or restore it to Inbox. Otherwise "Root" or a confirmed folder ID sets placement.
 /// The caller must durably reserve the next shared
 /// device sequence and store these bytes in its ordered outbox before sending them.
 /// Preparation neither mutates the binding nor predicts the service's terminal result.

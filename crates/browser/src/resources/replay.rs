@@ -86,7 +86,7 @@ fn apply_outcome(
             let value = match lifecycle {
                 Lifecycle::Inbox => "Inbox",
                 Lifecycle::Archived => "Archived",
-                Lifecycle::Trashed => return Err("Unsupported lifecycle".into()),
+                Lifecycle::Trashed => "Trashed",
             };
             edit_targets(items, indices, &mut result.summaries, |summary| {
                 let changed = summary.lifecycle != value;
