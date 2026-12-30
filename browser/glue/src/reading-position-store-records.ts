@@ -25,11 +25,39 @@ export type Projection = {
   pending: PositionAssignment | null;
   conflict: boolean;
 };
-export type Row = { projection: Projection; receipt: string | null };
+export type Row = {
+  projection: Projection;
+  receipt: string | null;
+  acknowledged?: number;
+  recoveryFence?: string;
+};
+export type Movement = { receipt: string; offset: number; revision: number };
 export type Enrollment = {
   token: string | null;
   pending: Map<string, PositionRef>;
 };
+export type Scope = { db: IDBDatabase; keys: readonly string[] };
+export type Snapshot = {
+  generation: number;
+  enrollment: Enrollment;
+  rows: (Row | null)[];
+};
+export type Edit = {
+  token: string;
+  ref: PositionRef;
+  action: Action;
+  guard: () => void;
+  receipt?: string;
+};
+
+/** Reject work from a revoked or foreign enrollment before reading its rows.
+ * @param enrollment - Verified durable enrollment.
+ * @param token - Consent captured independently by the initiating caller.
+ */
+export function requireToken(enrollment: Enrollment, token: string) {
+  if (typeof token !== "string" || enrollment.token !== token)
+    throw Error("Reading position enrollment changed");
+}
 
 /** Require a plain record with precisely the named own data fields.
  * @param raw - Untrusted caller or structured-clone value.
@@ -163,6 +191,31 @@ export function checkedOffset(raw: unknown) {
   return integer(raw);
 }
 
+/** Validate a journal movement and its exact observed revision with the core.
+ * @param ref - Independently checked plaintext selection.
+ * @param raw - Marker fields, still untrusted when loaded from preferences.
+ * @returns Detached movement and single-use receipt.
+ */
+export function checkedMovement(ref: PositionRef, raw: unknown): Movement {
+  const fields = record(raw, ["receipt", "offset", "revision"]);
+  const receipt = checkedReceipt(fields["receipt"]);
+  const offset = checkedOffset(fields["offset"]);
+  const revision = integer(fields["revision"]);
+  transition(ref, "null", { kind: "move", offset });
+  const { item, generation, digest } = ref;
+  transition(ref, "null", {
+    kind: "observe",
+    entry: {
+      item,
+      generation,
+      digest,
+      revision,
+      offset: revision === 0 ? null : offset,
+    },
+  });
+  return { receipt, offset, revision };
+}
+
 /** Address one position authority by the exact wire document identity.
  * @param ref - Validated document reference.
  * @returns Durable row name, independent of caller-supplied length.
@@ -177,6 +230,37 @@ export function rowKey(ref: PositionRef) {
  */
 export function indexKey(ref: PositionRef) {
   return rowKey(ref) + "/" + String(ref.length);
+}
+
+/** Read a bounded queue in first enqueue order with an optional exact preference.
+ * @param enrollment - Checked durable queue.
+ * @param limit - Validated positive batch size.
+ * @param preferred - Optional independently selected current document.
+ * @returns References for the rows to verify against the same generation.
+ */
+export function selectPending(
+  enrollment: Enrollment,
+  limit: number,
+  preferred?: PositionRef,
+) {
+  const indexed = preferred && enrollment.pending.get(rowKey(preferred));
+  const refs: PositionRef[] = [];
+  if (preferred && indexed && indexKey(indexed) === indexKey(preferred))
+    refs.push(indexed);
+  for (const ref of enrollment.pending.values()) {
+    if (refs.length === limit) break;
+    if (ref !== refs[0]) refs.push(ref);
+  }
+  return refs;
+}
+
+/** Return only the values needed to present an explicit position transition.
+ * @param projection - Result from the validated reducer.
+ * @returns Authoritative coordinate, projected coordinate and conflict flag.
+ */
+export function position(projection: Projection) {
+  const { revision, offset, value, conflict } = projection;
+  return { revision, offset, value, conflict };
 }
 
 /** Empty metadata contains neither enrollment authority nor pending work.
@@ -290,7 +374,12 @@ function storedRow(
   token: string | null,
 ): Row | null {
   if (raw === undefined) return null;
-  const fields = record(raw, ["token", "state", "receipt"]);
+  const keys = ["token", "state", "receipt"];
+  if (raw !== null && typeof raw === "object") {
+    for (const key of ["acknowledged", "recoveryFence"])
+      if (Object.hasOwn(raw, key)) keys.push(key);
+  }
+  const fields = record(raw, keys);
   const storedToken = optionalToken(fields["token"]);
   if (storedToken === null) throw Error(corrupt);
   if (storedToken !== token) return null;
@@ -299,5 +388,16 @@ function storedRow(
   const receipt = optionalToken(fields["receipt"]);
   const projection = transition(ref, state, { kind: "read" });
   if (projection.state !== state) throw Error(corrupt);
-  return { projection, receipt };
+  const row = {
+    projection,
+    receipt,
+    ...(Object.hasOwn(fields, "recoveryFence")
+      ? { recoveryFence: checkedReceipt(fields["recoveryFence"]) }
+      : {}),
+  };
+  if (!Object.hasOwn(fields, "acknowledged")) return row;
+  const acknowledged = integer(fields["acknowledged"]);
+  if (acknowledged === 0 || acknowledged !== projection.revision)
+    throw Error(corrupt);
+  return { ...row, acknowledged };
 }

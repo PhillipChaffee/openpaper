@@ -16,7 +16,7 @@ type Scope = { db: IDBDatabase; keys: readonly string[] };
  * @param raw - Enrollment record read at that revision, if present.
  * @returns Verified metadata with a detached pending index.
  */
-function checkedEnrollment(generation: number, raw: unknown) {
+export function checkedEnrollment(generation: number, raw: unknown) {
   const missing = raw === undefined;
   if (
     !Number.isSafeInteger(generation) ||
