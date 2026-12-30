@@ -40,18 +40,13 @@ async fn database<T: Send + 'static>(
         .map_err(|_| Failure(500))
 }
 fn body_limit(path: &str) -> usize {
-    if path.starts_with("/v1/blobs/") {
-        MAX_BODY
-    } else if matches!(path, "/v2/folders/name" | "/v2/folders/names") {
-        32 * 1024
-    } else if path == "/v1/captures" {
-        CAPTURE_BYTES
-    } else if path == "/v2/mutations" {
-        4 * openpaper_core::wire::WireMessage::MAX_BYTES
-    } else if path == "/v1/mutations" {
-        openpaper_core::wire::WireMessage::MAX_BYTES
-    } else {
-        METADATA_BYTES
+    match path {
+        "/v2/folders/name" | "/v2/folders/names" => 32 * 1024,
+        "/v1/captures" => CAPTURE_BYTES,
+        "/v2/mutations" => 4 * openpaper_core::wire::WireMessage::MAX_BYTES,
+        "/v1/mutations" => openpaper_core::wire::WireMessage::MAX_BYTES,
+        _ if path.starts_with("/v1/blobs/") => MAX_BODY,
+        _ => METADATA_BYTES,
     }
 }
 async fn dispatch(
