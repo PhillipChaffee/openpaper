@@ -9,8 +9,10 @@
 // Add --form to lose the first reply and retry in the signed-in reader.
 // Add --extension to repeat with two installed extension toolbar actions.
 // Add --automatic to reconnect a subscribed second reader after a toolbar save.
+// Add --favorites to synchronize voluntary stars across isolated readers.
 import { checkArchiveRoundTrip, checkTrashRoundTrip } from "./archive-delivery.mjs";
 import { checkFolderDelivery } from "./folder-delivery.mjs";
+import { checkFavoritesDelivery, holdFavoriteReply } from "./favorites-delivery.mjs";
 import { deliverSnapshot } from "./capture-delivery.mjs";
 import { registerInReader } from "./registration.mjs";
 import { checkFolioLayout } from "./folio.mjs";
@@ -57,13 +59,15 @@ const folderLoss = process.argv.includes("--folders")
 if (folderLoss && archiveLoss)
   throw new Error("Run --folders separately from --archive and --trash.");
 const automatic = process.argv.includes("--automatic");
+const favorites = process.argv.includes("--favorites");
+const favoriteReply = favorites ? holdFavoriteReply() : null;
 const rejected = automatic ? rejectAndStall() : null;
 const extension = automatic || process.argv.includes("--extension");
 const loss =
   extension || process.argv.includes("--form") ? loseFirstReply() : null;
 const multiple = process.argv.includes("--multi");
 const hosted = multiple || process.argv.includes("--hosted");
-if (hosted && (loss || archiveLoss || folderLoss))
+if (hosted && (loss || archiveLoss || folderLoss || favoriteReply))
   throw new Error(
     "--hosted uses the Rust service directly and cannot inject fault responses.",
   );
@@ -93,6 +97,7 @@ async function close(server) {
 function servePackage(apiPort) {
   return createServer(async (req, res) => {
     if (/^\/v[12]\//u.test(req.url)) {
+      favoriteReply?.observe(req, res);
       if (rejected?.intercept(req, res)) return true;
       // Preserve the real service's cookies, CSRF headers, status, and body.
       const upstream = request(
@@ -107,7 +112,8 @@ function servePackage(apiPort) {
           if (
             loss?.intercept(req, res, reply) ||
             (interceptLifecycle && archiveLoss?.intercept(req, res, reply)) ||
-            folderLoss?.intercept(req, res, reply)
+            folderLoss?.intercept(req, res, reply) ||
+            favoriteReply?.intercept(req, res, reply)
           ) return;
           res.writeHead(reply.statusCode, reply.headers);
           reply.pipe(res);
@@ -208,7 +214,7 @@ try {
     .toBe("activated");
   // The worker intentionally does not claim its installation client.
   const page = await context.newPage();
-  if (automatic) await page.clock.install();
+  if (automatic || favorites) await page.clock.install();
   page.setDefaultTimeout(10_000);
   page.setDefaultNavigationTimeout(15_000);
   await page.goto(origin);
@@ -416,6 +422,8 @@ try {
     }
   }
   await openArticle();
+  if (favorites)
+    await checkFavoritesDelivery(page, { origin, credentials, device, article, favoriteReply });
   if (folderLoss)
     await checkFolderDelivery(page, {
       origin, credentials, device, csrf, article, loss: folderLoss,
