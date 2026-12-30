@@ -1,0 +1,156 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { text, store, add } from "./article-highlight-store-fixture";
+import { setup, Plaintext } from "./article-highlights-fixture";
+
+const actionLabel = "Highlight selection";
+const emptyLabel = "No highlights yet.";
+const savedLabel = "Highlight saved on this device.";
+
+/** Clear the native range as happens during button activation in some engines.
+ * @param fixture - Previously selected source and its native selection probe.
+ */
+function collapse(fixture: ReturnType<typeof setup>) {
+  fixture.selection.rangeCount = 0;
+  fixture.selection.isCollapsed = true;
+  fixture.document.dispatchEvent(new Event("selectionchange"));
+}
+
+/** Wait for the checked image before interacting with a native selection.
+ * @returns Mounted reader whose local store is ready to accept additions.
+ */
+async function ready() {
+  const f = setup();
+  await vi.waitFor(() => {
+    expect(f.host.get(emptyLabel)).toBeDefined();
+  });
+  return f;
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+it("preserves a pointer activation when the native range collapses before click", async () => {
+  const f = await ready();
+  const button = f.host.get(actionLabel);
+  const pointer = new Event("pointerdown", { cancelable: true });
+  button.dispatchEvent(pointer);
+  expect(pointer.defaultPrevented).toBe(true);
+  collapse(f);
+  expect(button.hidden).toBe(false);
+  button.click();
+  await vi.waitFor(() => {
+    expect(f.host.get(savedLabel)).toBeDefined();
+  });
+  expect(await store.read()).toEqual([
+    expect.objectContaining({ start: 2, end: 8 }),
+  ]);
+  f.stop();
+});
+
+it("retains a tabbed keyboard selection and returns focus to the article after saving", async () => {
+  const f = await ready();
+  const button = f.host.get(actionLabel);
+  f.body.dispatchEvent(
+    Object.assign(new Event("keydown"), { key: "Tab", shiftKey: false }),
+  );
+  collapse(f);
+  expect(button.hidden).toBe(false);
+  f.document.activeElement = button;
+  button.dispatchEvent(new Event("focus"));
+  button.click();
+  await vi.waitFor(() => {
+    expect(f.host.get(savedLabel)).toBeDefined();
+  });
+  expect(f.body.focus).toHaveBeenCalledWith({ preventScroll: true });
+  expect(f.navigation.seek).not.toHaveBeenCalled();
+  f.stop();
+});
+
+it("rejects a changed activation, then accepts the exact second repeated selection", async () => {
+  const f = await ready();
+  const button = f.host.get(actionLabel);
+  button.dispatchEvent(new Event("pointerdown", { cancelable: true }));
+  f.range.startOffset = 13;
+  f.range.endOffset = 19;
+  f.document.dispatchEvent(new Event("selectionchange"));
+  button.click();
+  expect(await store.read()).toEqual([]);
+  button.dispatchEvent(new Event("pointerdown", { cancelable: true }));
+  button.click();
+  await vi.waitFor(() => {
+    expect(f.host.get(savedLabel)).toBeDefined();
+  });
+  expect(await store.read()).toEqual([
+    expect.objectContaining({ start: 12, end: 18 }),
+  ]);
+  f.stop();
+});
+
+it("retires changed plaintext rather than retaining highlights from the old node", async () => {
+  const f = await ready();
+  const button = f.host.get(actionLabel);
+  button.dispatchEvent(new Event("pointerdown"));
+  f.range.endContainer = new Plaintext(text);
+  f.document.dispatchEvent(new Event("selectionchange"));
+  expect(button.hidden).toBe(true);
+  button.click();
+  expect(await store.read()).toEqual([]);
+  f.body.firstChild = new Plaintext(text);
+  f.notify();
+  expect(f.disconnect).toHaveBeenCalledOnce();
+  expect(f.host.get("article-highlights").hidden).toBe(true);
+  f.stop();
+  expect(f.disconnect).toHaveBeenCalledOnce();
+});
+
+it("dismisses cancelled and unfocused actions, and recomputes placement inside the viewport", async () => {
+  const f = await ready();
+  const button = f.host.get(actionLabel);
+  const panel = f.host.get("article-highlight-context");
+  f.range.getBoundingClientRect = () => ({ top: 420, bottom: 490 });
+  window.dispatchEvent(new Event("resize"));
+  expect(panel.style.setProperty).toHaveBeenLastCalledWith(
+    "--highlight-context-top",
+    "368px",
+  );
+  f.range.getBoundingClientRect = () => ({ top: 101, bottom: 498 });
+  window.dispatchEvent(new Event("scroll"));
+  expect(panel.style.setProperty).toHaveBeenLastCalledWith(
+    "--highlight-context-top",
+    "448px",
+  );
+  f.body.getBoundingClientRect = () => ({ top: 800, bottom: 900 });
+  window.dispatchEvent(new Event("resize"));
+  expect(button.hidden).toBe(true);
+  f.body.getBoundingClientRect = () => ({ top: 100, bottom: 500 });
+  button.dispatchEvent(new Event("pointerdown"));
+  button.dispatchEvent(new Event("pointercancel"));
+  button.dispatchEvent(new Event("blur"));
+  f.document.dispatchEvent(new Event("pointerup"));
+  f.document.dispatchEvent(new Event("pointerdown"));
+  f.document.dispatchEvent(new Event("focusin"));
+  f.body.dispatchEvent(
+    Object.assign(new Event("keydown"), { key: "Tab", shiftKey: true }),
+  );
+  collapse(f);
+  expect(button.hidden).toBe(true);
+  expect(await store.read()).toEqual([]);
+  f.stop();
+});
+
+it("offers actionable duplicate feedback without saving another annotation", async () => {
+  await store.change(add);
+  const f = setup();
+  await vi.waitFor(() => {
+    expect(f.host.get("Edit note")).toBeDefined();
+  });
+  f.host.get(actionLabel).click();
+  await vi.waitFor(() => {
+    expect(
+      f.host.get("Already highlighted. Open Highlights and notes to edit it."),
+    ).toBeDefined();
+  });
+  expect(await store.read()).toHaveLength(1);
+  f.stop();
+});

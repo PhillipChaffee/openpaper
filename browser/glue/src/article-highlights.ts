@@ -132,7 +132,7 @@ export function articleHighlights(
   });
   const refresh = async (initial = false) => {
     const rows = await state.read(initial);
-    if (rows && active()) view.update(rows);
+    if (rows && active()) view.refresh(rows);
   };
   const stopSelection = highlightSelectionAction(body, {
     text: navigation.text,
@@ -143,13 +143,23 @@ export function articleHighlights(
       }),
   });
   void refresh(true);
-  return () => {
+  const stop = () => {
     if (stopped) return;
     stopped = true;
+    observer.disconnect();
     stopSelection();
     state.stop();
     view.stop();
   };
+  const observer = new MutationObserver(() => {
+    if (!active()) stop();
+  });
+  observer.observe(body, {
+    childList: true,
+    characterData: true,
+    subtree: true,
+  });
+  return stop;
 }
 
 type StateOptions = {

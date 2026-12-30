@@ -1,7 +1,12 @@
 import { label } from "./reading-controls";
 import type { Highlight, HighlightAction } from "./article-highlight-store";
 
-type Draft = { kind: "note" | "remove"; id: string; value: string };
+type Draft = {
+  kind: "note" | "remove";
+  id: string;
+  revision: number;
+  value: string;
+};
 type Actions = {
   jump: (row: Highlight) => void;
   change: (action: HighlightAction) => Promise<Highlight[] | undefined>;
@@ -9,6 +14,8 @@ type Actions = {
   active: () => boolean;
 };
 const cancelLabel = "Cancel";
+const revisionConflict =
+  "This highlight changed in another opening. Refresh highlights and review the latest note before continuing.";
 
 /** Create an ordinary local action with no form submission.
  * @param name - Accessible and visible action label.
@@ -97,40 +104,50 @@ function noteEditor(
     draft.value = input.value;
   });
   title.append(input);
+  const revision = draft.revision;
+  const matches = row?.revision === revision;
   const save = button("Save note", () => {
-    if (row)
+    if (row && matches)
       actions.submit({
         op: "edit",
         id: row.id,
-        revision: row.revision,
+        revision,
         note: input.value,
       });
   });
-  save.disabled = !row;
+  save.disabled = !matches;
+  if (row && !matches) editor.append(label("p", revisionConflict));
   editor.append(title, save, button(cancelLabel, actions.cancel));
   return { editor, target: input };
 }
 
 /** Ask for a second explicit action before removing a saved excerpt and note.
- * @param row - Checked highlight revision that the deletion must match.
+ * @param draft - Original revision explicitly chosen for removal.
+ * @param row - Latest checked highlight, if it still exists.
  * @param actions - Deliberate confirmation and cancel handlers.
  * @returns Confirmation group and native confirmation focus target.
  */
-function removalEditor(row: Highlight | undefined, actions: EditorActions) {
+function removalEditor(
+  draft: Draft,
+  row: Highlight | undefined,
+  actions: EditorActions,
+) {
   const editor = label("div", "");
   editor.className = "article-highlight-editor";
+  const revision = draft.revision;
+  const matches = row?.revision === revision;
   const confirm = button("Confirm removal", () => {
-    if (row)
-      actions.submit({ op: "remove", id: row.id, revision: row.revision });
+    if (row && matches) actions.submit({ op: "remove", id: row.id, revision });
   });
-  confirm.disabled = !row;
+  confirm.disabled = !matches;
+  if (row && !matches) editor.append(label("p", revisionConflict));
   const cancel = button(cancelLabel, actions.cancel);
   editor.append(
     label("p", "Remove this highlight and its note?"),
     confirm,
     cancel,
   );
-  return { editor, target: row ? confirm : cancel };
+  return { editor, target: matches ? confirm : cancel };
 }
 
 /** Manage one list and one explicit edit for the lifetime of an opening.
@@ -147,6 +164,7 @@ export function articleHighlightsList(host: HTMLElement, actions: Actions) {
     panel: controls.panel,
     status: controls.status,
     update: view.update,
+    refresh: view.refresh,
     stop: view.stop,
   };
 }
@@ -204,23 +222,28 @@ class HighlightList {
 
   private open(row: Highlight, kind: Draft["kind"]) {
     if (this.draft || !this.actions.active()) return;
-    this.draft = { id: row.id, value: row.note, kind };
+    this.draft = { id: row.id, revision: row.revision, value: row.note, kind };
     this.render();
     this.draftTarget?.focus({ preventScroll: true });
   }
 
   private editor(row: Highlight | undefined) {
-    if (!this.draft) throw Error("No highlight editor");
+    const draft = this.draft;
+    if (!draft) throw Error("No highlight editor");
+    const revision = draft.revision;
     const handlers = {
       submit: (action: HighlightAction) => {
-        void this.submit(action);
+        if (this.draft === draft && revision === draft.revision)
+          void this.submit(action);
       },
-      cancel: this.cancel,
+      cancel: () => {
+        if (this.draft === draft) this.cancel();
+      },
     };
     const view =
-      this.draft.kind === "note"
-        ? noteEditor(this.draft, row, handlers)
-        : removalEditor(row, handlers);
+      draft.kind === "note"
+        ? noteEditor(draft, row, handlers)
+        : removalEditor(draft, row, handlers);
     this.draftTarget = view.target;
     return view.editor;
   }
@@ -268,6 +291,13 @@ class HighlightList {
       ? `${String(latest.length)} ${latest.length === 1 ? "highlight" : "highlights"}`
       : "No highlights yet.";
     this.render();
+  };
+
+  refresh = (latest: Highlight[]) => {
+    const draft = this.draft;
+    const current = draft && latest.find((row) => row.id === draft.id);
+    if (draft && current) draft.revision = current.revision;
+    this.update(latest);
   };
 
   stop = () => {
