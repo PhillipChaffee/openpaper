@@ -3,6 +3,8 @@
 pub mod favorites;
 #[path = "openapi/folder_names.rs"]
 pub mod folder_names;
+#[path = "openapi/reading_positions.rs"]
+pub mod reading_positions;
 #[path = "openapi/reseed.rs"]
 pub mod reseed;
 use openpaper_core::wire::{ChangeBatchV1, MutationEnvelopeV1, MutationOutcomeV1};
@@ -118,6 +120,7 @@ fn document() -> io::Result<Value> {
     reseed::install(&mut spec);
     folder_names::install(&mut spec);
     favorites::install(&mut spec);
+    reading_positions::install(&mut spec);
     // Move schemars definitions to the document root to retain their reference targets.
     for (name, schema) in [
         (
@@ -170,6 +173,19 @@ fn main() -> io::Result<()> {
     serde_json::to_writer_pretty(&mut out, &spec)?;
     writeln!(out)
 }
+fn scoped(required: &[&str], properties: &Value) -> Value {
+    let mut schema = json!({"type":"object","additionalProperties":false,"required":["destination","epoch"],"properties":{
+        "destination":{"$ref":"#/x-wire-definitions/ConnectedDestination"},
+        "epoch":{"$ref":"#/x-wire-definitions/IncarnationId"}}});
+    for key in required {
+        if let Some(fields) = schema["required"].as_array_mut() {
+            fields.push(json!(key));
+        }
+        schema["properties"][key] = properties[key].clone();
+    }
+    schema
+}
+
 fn body(fields: &str) -> Value {
     let mut schema = json!({"type":"object"});
     for field in fields.split_whitespace() {

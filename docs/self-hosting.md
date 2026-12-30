@@ -464,8 +464,10 @@ Inbox articles. Open an article and toggle its star to find it again in
 **Favorites**. Choose **Unread** for articles with no recorded
 reading progress or **In progress** for unfinished articles with progress.
 Stars start local to this browser’s selected account and library. You can
-[sync Favorites](#sync-favorites) across devices. Reading progress and
-appearance stay local. An installed reader can have separate browser storage.
+[sync Favorites](#sync-favorites) across devices. Reading list percentages,
+your local bookmark, reading pace, colors and font preferences stay in this
+browser. You can also share your exact place in an article if you turn on
+reading position sync. An installed reader can have separate browser storage.
 
 Choose **Search library** on the compact layout or press `/` while browsing
 the library to focus search. Enter your query and press Enter. Choose
@@ -492,6 +494,29 @@ outdated one arrives. After refreshing, choose the star again if desired.
 Uncheck **Sync favorites** to keep visible stars and stop future sync here.
 Unsent changes may be discarded. Requests already sent may finish. Stars
 saved on the server or other devices remain there.
+
+## Sync reading positions
+
+In each browser or installed reader, sign in to the same library. Open
+**Settings** and check **Sync reading positions**. The option starts unchecked
+and applies independently of Favorites and automatic downloads. Your existing
+bookmark stays local when you enable it. Move within an article after enabling
+sync to share your new reading place with the library.
+
+Open the same article on another device with sync enabled. The reader checks
+for a shared place on opening the article, after a manual or automatic download,
+and on reconnect while the article is open. While you read, sending changes
+can take up to 15 seconds. If the reader offers a different shared place,
+choose **Resume from other device** to go there or **Stay here** to dismiss
+the offer for this opening. Neither choice sends an update. The shared place
+may be earlier or later in the text.
+
+You can keep reading offline. Reconnect to send movements made while sync
+was enabled. Reload if the reader opened offline and sign in again if
+prompted. Older services without reading position support keep your place
+local. Uncheck **Sync reading positions** to stop syncing on this device.
+Your local bookmark and any reading position already saved on the server
+remain in place.
 
 ## Adjust reading style
 

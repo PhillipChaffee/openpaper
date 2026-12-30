@@ -2,7 +2,12 @@
 use super::{Error, send};
 use serde_json::{Value, json};
 
-fn post(port: u16, headers: &str, path: &str, body: &str) -> Result<(u16, Value), Box<dyn Error>> {
+pub(super) fn post(
+    port: u16,
+    headers: &str,
+    path: &str,
+    body: &str,
+) -> Result<(u16, Value), Box<dyn Error>> {
     let raw = send(port, "POST", path, headers, body)?;
     let status = raw
         .split_whitespace()
@@ -15,7 +20,7 @@ fn post(port: u16, headers: &str, path: &str, body: &str) -> Result<(u16, Value)
     ))
 }
 
-fn another_session(port: u16, account: &str) -> Result<String, Box<dyn Error>> {
+pub(super) fn another_session(port: u16, account: &str) -> Result<String, Box<dyn Error>> {
     let content = "Content-Type: application/json\r\n";
     let reply = send(port, "POST", "/v1/login", content, account)?;
     let cookie = reply

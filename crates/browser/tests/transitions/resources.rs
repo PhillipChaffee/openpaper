@@ -34,6 +34,7 @@ fn split_capture_survives_restore_and_waits_for_add() -> Result {
     let first = prepare_resources(&scope, "", &[], &serde_json::to_vec(&page)?)?;
     assert_eq!((first.position, first.typed_position), (1, 0));
     assert_eq!(first.text(&item)?, None);
+    assert_eq!(first.article_generation(&item)?, None);
     assert_eq!(first.portable_article(&item)?, None);
     let reopened = restore_resources(&scope, "next", &first.state)?;
     assert_eq!(reopened.text(&item)?, None);
@@ -59,6 +60,9 @@ fn split_capture_survives_restore_and_waits_for_add() -> Result {
     assert_eq!(saved.text(&item)?.as_deref(), Some(TEXT));
     let restored = restore_resources(&scope, &saved.cursor, &saved.state)?;
     assert_eq!(restored.text(&item)?.as_deref(), Some(TEXT));
+    assert_eq!(restored.article_generation(&item)?, Some(1));
+    assert_eq!(restored.article_generation(&format!("item:{OTHER}"))?, None);
+    assert!(restored.article_generation("bad").is_err());
     assert_eq!(restored.text(&format!("item:{OTHER}"))?, None);
     assert!(restored.text("bad").is_err());
     assert!(restored.portable_article("bad").is_err());

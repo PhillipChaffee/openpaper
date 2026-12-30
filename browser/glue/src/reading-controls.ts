@@ -64,6 +64,7 @@ function readingTools() {
     const stopPace = pace.bind({
       current: navigation.current,
       seek: navigation.seek,
+      advance: navigation.advance,
       open: (anchor) => new PacedArticle(navigation.text, anchor),
     });
     return () => {

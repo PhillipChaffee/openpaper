@@ -1,6 +1,7 @@
 import { vi } from "vitest";
 import {
   bindReadingPosition,
+  type PositionConnector,
   type ReadingNavigation,
 } from "./reading-position";
 import type { readingStyle } from "./reading-style";
@@ -45,12 +46,29 @@ export class Plaintext {
 
 class ScrollPane extends EventTarget {
   large = false;
+  glyphSize = normalGlyph;
   classList = {
     toggle: vi.fn((_name: string, value: boolean) => {
       this.large = value;
     }),
   };
-  scrollTop = 0;
+  private top = 0;
+  clampScroll = false;
+  scrollExtentAdjustment = 0;
+  get scrollTop() {
+    return this.top;
+  }
+  set scrollTop(value: number) {
+    this.top = this.clampScroll
+      ? Math.max(
+          0,
+          Math.min(
+            value,
+            this.scrollHeight - this.clientHeight + this.scrollExtentAdjustment,
+          ),
+        )
+      : value;
+  }
   scrollHeight = 120;
   clientWidth = 100;
   clientHeight = 20;
@@ -77,13 +95,27 @@ function mockRange(body: ScrollPane, node: Plaintext) {
     setEnd: vi.fn(),
     getBoundingClientRect: () => {
       const scalar = Array.from(node.data.slice(0, start)).length;
-      const glyph = body.large ? largeGlyph : normalGlyph;
+      const glyph = body.large ? largeGlyph : body.glyphSize;
       const line = Math.floor(scalar / (body.clientWidth / glyph));
       const top = line * glyph - body.scrollTop;
       return { top, bottom: top + glyph };
     },
   };
   return range;
+}
+
+/** Observe only scalar movements and the retirement of the bound reader.
+ * @returns The connector and its captured callbacks and operations.
+ */
+export function movementSubscriber() {
+  const move = vi.fn<(offset: number) => void>();
+  const stop = vi.fn();
+  let controls!: Parameters<PositionConnector>[0];
+  const connect = vi.fn<PositionConnector>((source) => {
+    controls = source;
+    return { move, stop };
+  });
+  return { connect, move, stop, controls: () => controls };
 }
 
 /**
@@ -108,7 +140,7 @@ export function viewport(
   const estimate = { textContent: "" };
   const range = mockRange(body, node);
   const onProgress = vi.fn();
-  const media = { matches: false };
+  const media = Object.assign(new EventTarget(), { matches: false });
   const window = Object.assign(new EventTarget(), { matchMedia: () => media });
   const read = vi.fn((key: string) => (key === sizeKey ? size : value));
   const write = vi.fn();
@@ -117,6 +149,7 @@ export function viewport(
   vi.stubGlobal("document", { createRange: () => range, body });
   vi.stubGlobal("localStorage", { getItem: read, setItem: write });
   const { disconnect, callbacks } = observers();
+  const subscription: { connect?: PositionConnector } = {};
   const bind = (
     key?: string,
     style?: Style,
@@ -130,11 +163,8 @@ export function viewport(
       words: wordEnds,
       ...(style ? { style } : {}),
       ...(navigate ? { navigate } : {}),
+      ...subscription,
     });
-  const scroll = (top: number) => {
-    body.scrollTop = top;
-    body.dispatchEvent(new Event("scroll"));
-  };
   return {
     body,
     onProgress,
@@ -148,6 +178,10 @@ export function viewport(
     window,
     callbacks,
     bind,
-    scroll,
+    subscription,
+    scroll(top: number) {
+      body.scrollTop = top;
+      body.dispatchEvent(new Event("scroll"));
+    },
   };
 }

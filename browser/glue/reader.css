@@ -231,7 +231,8 @@ output {
   width: 100%;
 }
 .library-picker .automatic-downloads,
-.library-picker .sync-favorites {
+.library-picker .sync-favorites,
+.library-picker .sync-reading-positions {
   display: flex;
   flex-basis: 100%;
   align-items: center;
@@ -241,17 +242,27 @@ output {
   line-height: 1.4;
 }
 #automatic-downloads,
-#sync-favorites {
+#sync-favorites,
+#sync-reading-positions {
   width: 1.2rem;
   min-height: 1.2rem;
   margin: 0;
   flex: none;
   accent-color: var(--reader-accent);
 }
-#favorites-description {
+#favorites-description,
+#reading-positions-description {
   flex-basis: 100%;
   margin: 0;
   font-size: 0.875rem;
+}
+.article-position-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .library-picker output {
   flex-basis: 100%;

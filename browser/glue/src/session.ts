@@ -52,7 +52,13 @@ export async function currentSession(signal?: AbortSignal) {
   if (response.status === unauthorized) return null;
   if (response.status === unconfigured) return undefined;
   if (!response.ok) throw Error("Could not verify the server session.");
-  return verifiedIdentity(await response.json());
+  const value: unknown = await response.json().catch((error: unknown) => {
+    signal?.throwIfAborted();
+    if (error instanceof SyntaxError)
+      throw Error("Could not verify the server session.");
+    throw error;
+  });
+  return verifiedIdentity(value);
 }
 
 /** Keep only the five public identity fields checked by the Rust replica decoder.
@@ -201,9 +207,13 @@ export async function registerAccount(
  * @returns The device's anti-CSRF token when locally available.
  */
 export function csrfFor(identity: SessionIdentity) {
-  const grant = JSON.parse(
-    localStorage.getItem(sessionKey) ?? "null",
-  ) as Grant | null;
+  const raw = localStorage.getItem(sessionKey) ?? "null";
+  let grant: Grant | null;
+  try {
+    grant = JSON.parse(raw) as Grant | null;
+  } catch {
+    throw Error("Invalid browser session grant.");
+  }
   return grant?.device === identity.device ? grant.csrf : undefined;
 }
 
