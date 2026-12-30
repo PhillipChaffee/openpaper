@@ -1,5 +1,5 @@
-//! Read-only V2 plaintext captures. Replay the bounded prefix on restore so
-//! only the original checked events can supply visible text and pending bodies.
+//! Read-only V2 plaintext captures and confirmed library organization. Replay the
+//! bounded prefix on restore so only checked events supply visible reader state.
 mod archive;
 mod replay;
 pub use archive::{
@@ -38,6 +38,9 @@ pub struct ResourceSummary {
     pub url: Option<String>,
     /// Confirmed lifecycle in the wire vocabulary: "Inbox" or "Archived".
     pub lifecycle: String,
+    /// Current confirmed folder identity, absent for an item at the library root.
+    #[wasm_bindgen(readonly)]
+    pub folder: Option<String>,
     /// Lifetime of this item from the verified immutable plaintext Put.
     pub generation: u32,
 }
@@ -98,6 +101,9 @@ pub struct ResourceSearch {
     pub matches: Vec<String>,
     /// All confirmed metadata from the same checkpoint as the matches.
     pub summaries: Vec<ResourceSummary>,
+    /// Confirmed folder identities in creation order, including empty folders.
+    #[wasm_bindgen(readonly)]
+    pub folders: Vec<String>,
 }
 
 /// Browser checkpoint for the V2 feed. Persist the opaque image and cursor together.
@@ -116,6 +122,9 @@ pub struct PreparedResources {
     pub high_water: u32,
     /// Confirmed item identities in feed order.
     pub items: Vec<String>,
+    /// Confirmed folder identities in creation order, including empty folders.
+    #[wasm_bindgen(readonly)]
+    pub folders: Vec<String>,
     text: HashMap<ItemId, String>,
     summaries: Vec<ResourceSummary>,
 }
@@ -234,6 +243,7 @@ pub fn search_resources(
         return Ok(Some(ResourceSearch {
             matches: Vec::new(),
             summaries: Vec::new(),
+            folders: Vec::new(),
         }));
     }
     let page = decode(&scope, cursor, image)?;
@@ -249,6 +259,7 @@ pub fn search_resources(
     Ok(Some(ResourceSearch {
         matches: hits,
         summaries: view.summaries,
+        folders: view.folders,
     }))
 }
 
@@ -280,7 +291,8 @@ pub fn resource_poll(binding_json: &str, cursor: &str, image: &[u8]) -> Result<V
 ///
 /// Accept at most 256 events and 1 MiB per page, retaining at most 256 Put/Add
 /// pairs, an optional initial primary library Put, and a 4 MiB image. A pending
-/// item Put requires a following event in this snapshot.
+/// item Put requires a following event in this snapshot. Article and organization
+/// changes share the 4096-event history bound.
 ///
 /// # Errors
 /// Rejects unsupported events, changed scope, cursor, stream or boundary, and gaps
@@ -354,6 +366,7 @@ fn project(scope: ReplicaBinding, page: ResourcePageV2) -> Result<PreparedResour
         changes,
         summaries,
         text,
+        folders,
     } = replay::articles(article_events, position == page.high_water)?;
     let items = summaries.iter().map(|summary| summary.id.clone()).collect();
     let batch = ChangeBatchV1::try_new(ChangeBatch {
@@ -376,6 +389,7 @@ fn project(scope: ReplicaBinding, page: ResourcePageV2) -> Result<PreparedResour
         typed_position: confirmed.position(),
         high_water: page.high_water,
         items,
+        folders,
         summaries,
         text,
     })
@@ -412,6 +426,7 @@ fn plaintext(change: &ResourceChange) -> Result<(ItemId, &str, ResourceSummary),
         ResourceSummary {
             id: id.clone(),
             lifecycle: "Inbox".into(),
+            folder: None,
             generation: 1,
             title: metadata::<1024>(&body["title"]),
             url: metadata::<8192>(&body["url"]),
