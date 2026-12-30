@@ -439,6 +439,71 @@ fn word_counts_follow_confirmed_plaintext_in_list_and_search() -> Result {
     Ok(())
 }
 
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn excerpts_follow_confirmed_body_in_list_and_search() -> Result {
+    use openpaper_browser::search_resources;
+    use unicode_segmentation::UnicodeSegmentation;
+    let (binding, mut page, _) = fixture()?;
+    let cases = [
+        ("", None),
+        (" \t\r\n\u{2003}", None),
+        (
+            "Title\r\n  שלום   e\u{301}  \n👩‍🚀 ",
+            Some("שלום e\u{301} 👩‍🚀"),
+        ),
+        ("Title and more", Some("Title and more")),
+        ("Title", Some("Title")),
+        ("   Title\n", None),
+        (
+            "\u{feff}Title\u{2028}\u{2003}second line",
+            Some("second line"),
+        ),
+        ("  <b>literal</b> \t words", Some("<b>literal</b> words")),
+    ];
+    for (body, expected) in cases {
+        page["events"][0]["body"]["title"] = json!("Title");
+        page["events"][0]["body"]["text"] = json!(body);
+        let scope = binding.to_string();
+        let saved = prepare_resources(&scope, "", &[], &serde_json::to_vec(&page)?)?;
+        assert_eq!(saved.summaries()[0].excerpt.as_deref(), expected);
+        let restored = restore_resources(&scope, &saved.cursor, &saved.state)?;
+        let searched =
+            search_resources(&scope, &saved.cursor, &saved.state, "Title")?.ok_or("query")?;
+        assert_eq!(restored.summaries()[0].excerpt.as_deref(), expected);
+        assert_eq!(searched.summaries[0].excerpt.as_deref(), expected);
+        assert_eq!(restored.text(&saved.items[0])?.as_deref(), Some(body));
+    }
+    let cases = [
+        ("x".repeat(160), "x".repeat(160)),
+        (format!("{}\n  ", "x".repeat(160)), "x".repeat(160)),
+        ("x".repeat(161), format!("{}…", "x".repeat(159))),
+        (
+            "e\u{301}".repeat(161),
+            format!("{}…", "e\u{301}".repeat(159)),
+        ),
+        ("🇵🇪".repeat(160), format!("{}…", "🇵🇪".repeat(95))),
+        ("🇵🇪".repeat(96), "🇵🇪".repeat(96)),
+        ("👩‍🚀".repeat(160), format!("{}…", "👩‍🚀".repeat(69))),
+        (format!("a{}z", "\u{301}".repeat(500)), "…".into()),
+        (
+            format!("{}{}", "word ".repeat(30), "a".repeat(200_000)),
+            format!("{}…", "word ".repeat(30).trim_end()),
+        ),
+    ];
+    for (body, expected) in cases {
+        page["events"][0]["body"]["text"] = json!(body);
+        let scope = binding.to_string();
+        let saved = prepare_resources(&scope, "", &[], &serde_json::to_vec(&page)?)?;
+        let listed = saved.summaries();
+        let excerpt = listed[0].excerpt.as_deref().ok_or("excerpt")?;
+        assert_eq!(excerpt, expected);
+        assert!(excerpt.len() <= 768);
+        assert!(excerpt.graphemes(true).count() <= 160);
+    }
+    Ok(())
+}
+
 fn legacy_image(binding: &Value, page: &Value) -> Result<Vec<u8>> {
     use openpaper_core::{resource_feed::ResourcePageV2, wire::ReplicaBinding};
     use sha2::{Digest as _, Sha256};

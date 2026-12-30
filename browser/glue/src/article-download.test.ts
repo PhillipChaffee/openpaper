@@ -214,6 +214,7 @@ it("searches the downloaded checkpoint only after its typed Add", async () => {
           generation: 1,
           folder: null,
           wordCount: 3,
+          excerpt: text,
         },
       ],
     };
