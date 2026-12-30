@@ -62,7 +62,15 @@ it("sends only scope and query, then releases the worker and observer", async ()
   expect(worker.postMessage).toHaveBeenCalledWith(request);
   const result = {
     matches: ["item"],
-    summaries: [{ id: "item", title: null, url: null }],
+    summaries: [
+      {
+        id: "item",
+        title: null,
+        url: null,
+        lifecycle: "Archived" as const,
+        generation: 1,
+      },
+    ],
   };
   worker.onmessage({ data: { ok: true, result } });
   await expect(pending).resolves.toEqual(result);

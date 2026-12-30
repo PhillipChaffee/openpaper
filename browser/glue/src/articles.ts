@@ -3,7 +3,11 @@ import {
   listResourceSummaries,
   readResources,
 } from "./resources";
-import { articleLibraryRows } from "./article-library";
+import {
+  articleLibraryRows,
+  articleSearch,
+  type LibraryRow,
+} from "./article-library";
 import { searchInWorker } from "./article-search-client";
 import type { Binding } from "./confirmed";
 import { bindReadingPosition, positionKey } from "./reading-position";
@@ -13,6 +17,7 @@ import { bindArticlePrint } from "./article-print";
 type Summary = Awaited<ReturnType<typeof listResourceSummaries>>[number];
 type Article = {
   summary: Summary;
+  openLifecycle?: HTMLElement;
   restoreFocus: () => void;
   read: () => Promise<
     | {
@@ -74,6 +79,35 @@ function articleBody() {
   return body;
 }
 
+/** Display a verified Archive state without changing the article title or body.
+ * @param summary - Metadata for the currently selected item.
+ * @returns Lifecycle label, hidden for an Inbox article.
+ */
+function lifecycleMarker(summary: Summary) {
+  const marker = label("small", "Archived");
+  marker.className = "article-lifecycle";
+  marker.hidden = summary.lifecycle !== "Archived";
+  return marker;
+}
+
+/** Prepare controls that remain hidden until the selected article's body is ready.
+ * @returns Reader actions, reading indicators and the text viewport.
+ */
+function readingControls() {
+  const size = articleControl("Large type", "article-size");
+  const save = articleControl("Save article JSON", "article-save");
+  const print = articleControl("Print article", "article-print");
+  const epub = articleControl("Save EPUB", "article-save");
+  const indicator = label("p", "");
+  indicator.className = "article-progress";
+  indicator.hidden = true;
+  const estimate = label("p", "");
+  estimate.className = "article-estimate";
+  estimate.hidden = true;
+  const body = articleBody();
+  return { size, save, print, epub, indicator, estimate, body };
+}
+
 /**
  * Read the selected body while retaining its original list and focus target.
  * @param panel - Container owned by this selection only.
@@ -89,29 +123,34 @@ async function openArticle(
   back.type = "button";
   const heading = label("h2", displayTitle(article.summary.title), "auto");
   heading.tabIndex = -1;
+  const lifecycle = lifecycleMarker(article.summary);
+  lifecycle.setAttribute("role", "status");
+  article.openLifecycle = lifecycle;
   const status = label("div", "Opening article…");
   status.setAttribute("role", "status");
-  const size = articleControl("Large type", "article-size");
-  const save = articleControl("Save article JSON", "article-save");
-  const print = articleControl("Print article", "article-print");
-  const epub = articleControl("Save EPUB", "article-save");
-  const indicator = label("p", "");
-  indicator.className = "article-progress";
-  indicator.hidden = true;
-  const estimate = label("p", "");
-  estimate.className = "article-estimate";
-  estimate.hidden = true;
-  const body = articleBody();
+  const { size, save, print, epub, indicator, estimate, body } =
+    readingControls();
   let close = () => {};
   back.onclick = () => {
     close();
+    delete article.openLifecycle;
     panel.replaceChildren(list);
     article.restoreFocus();
   };
   panel.replaceChildren(back, heading);
   if (article.summary.url)
     panel.append(label("small", article.summary.url, "ltr"));
-  panel.append(status, size, save, print, epub, indicator, estimate, body);
+  panel.append(
+    lifecycle,
+    status,
+    size,
+    save,
+    print,
+    epub,
+    indicator,
+    estimate,
+    body,
+  );
   heading.focus();
   const result = await article.read().catch(() => undefined);
   if (!status.isConnected) return;
@@ -145,7 +184,7 @@ async function openArticle(
  * @param article.index - Zero-based feed order.
  * @param article.read - Deferred read for this exact item ID.
  * @param article.fallback - Search field to focus if this row gets hidden.
- * @returns Row for one confirmed item.
+ * @returns Stable row and current metadata for one confirmed item.
  */
 function articleRow(
   panel: HTMLElement,
@@ -154,7 +193,7 @@ function articleRow(
     index: number;
     fallback: HTMLInputElement;
   },
-) {
+): LibraryRow {
   const { summary, index, read, fallback } = article;
   const row = document.createElement("li");
   const button = document.createElement("button");
@@ -164,18 +203,31 @@ function articleRow(
     label("strong", displayTitle(summary.title), "auto"),
   );
   if (summary.url) button.append(label("small", summary.url, "ltr"));
+  const marker = lifecycleMarker(summary);
+  button.append(marker);
+  const current: Article = {
+    summary,
+    read,
+    restoreFocus: () => {
+      (row.hidden ? fallback : button).focus();
+    },
+  };
   button.onclick = () => {
     if (row.hidden || !row.isConnected) return;
-    return openArticle(panel, list, {
-      summary,
-      read,
-      restoreFocus: () => {
-        (row.hidden ? fallback : button).focus();
-      },
-    });
+    return openArticle(panel, list, current);
   };
   row.append(button);
-  return row;
+  return {
+    row,
+    get summary() {
+      return current.summary;
+    },
+    update: (next) => {
+      current.summary = next;
+      marker.hidden = next.lifecycle !== "Archived";
+      if (current.openLifecycle) current.openLifecycle.hidden = marker.hidden;
+    },
+  };
 }
 
 /**
@@ -199,111 +251,18 @@ function searchControls() {
   return { form, input, clear, notice };
 }
 
-/**
- * Hide nonmatching rows while preserving a meaningful visible keyboard target.
- * @param displayed - Result rows keyed by confirmed identity.
- * @param input - Search control belonging to the same list.
- * @param matches - Matching IDs; omitted to restore all rows.
+/** Read the selected immutable body using the same verified replica scope.
+ * @param db - Local reader database.
+ * @param binding - Selected replica.
+ * @param id - Confirmed article identity.
+ * @returns Confirmed body and its reading state, if available offline.
  */
-function filterRows(
-  displayed: Map<string, HTMLElement>,
-  input: HTMLInputElement,
-  matches?: Set<string>,
-) {
-  for (const [id, row] of displayed) {
-    const hide = !!matches && !matches.has(id);
-    if (
-      hide &&
-      !row.hidden &&
-      row.isConnected &&
-      input.isConnected &&
-      row.contains(document.activeElement)
-    )
-      input.focus();
-    row.hidden = hide;
-  }
-}
-
-/**
- * Own the submitted search and its results for the life of a selected panel.
- * @param view - Scoped reader and its row reconciliation callback.
- * @param view.panel - Panel disconnected when the selection changes.
- * @param view.displayed - Rows keyed by confirmed item identity.
- * @param view.controls - Search controls owned by this view.
- * @param view.reconcile - Append confirmed rows from the exact search snapshot.
- * @param find - Read matching IDs and summaries from one selected checkpoint.
- * @returns Search state and a callback to refresh the submitted query.
- */
-function articleSearch(
-  view: {
-    panel: HTMLElement;
-    displayed: Map<string, HTMLElement>;
-    controls: ReturnType<typeof searchControls>;
-    reconcile: (summaries: Summary[], hideNew: boolean) => void;
-  },
-  find: (
-    query: string,
-    signal: AbortSignal,
-  ) => ReturnType<typeof searchInWorker>,
-) {
-  const { panel, displayed, reconcile, controls } = view;
-  const { form, input, clear, notice } = controls;
-  let query = "";
-  let searchGeneration = 0;
-  let pending: AbortController | undefined;
-  const filter = (matches?: Set<string>) => {
-    filterRows(displayed, input, matches);
-  };
-  const search = async () => {
-    const generation = ++searchGeneration;
-    pending?.abort();
-    const current = () => panel.isConnected && generation === searchGeneration;
-    if (!query) {
-      filter();
-      notice.textContent = "";
-      return;
-    }
-    notice.textContent = "Searching offline articles…";
-    pending = new AbortController();
-    try {
-      const result = await find(query, pending.signal);
-      if (!current()) return;
-      if (result) reconcile(result.summaries, true);
-      const matches = result?.matches;
-      filter(new Set(matches));
-      notice.textContent = searchNotice(matches);
-    } catch {
-      if (current()) {
-        filter(new Set());
-        notice.textContent = "Offline search is unavailable.";
-      }
-    }
-  };
-  form.onsubmit = (event) => {
-    event.preventDefault();
-    const next = input.value.trim();
-    if (next !== query && next) filter(new Set());
-    query = next;
-    return search();
-  };
-  clear.onclick = () => {
-    input.value = query = "";
-    input.focus();
-    return search();
-  };
-  return { search, active: () => !!query };
-}
-
-/**
- * Describe the outcome of a completed local search.
- * @param matches - Matching confirmed IDs, omitted for invalid query syntax.
- * @returns Text for the reader's live status region.
- */
-function searchNotice(matches?: string[]) {
-  if (matches === undefined)
-    return "Invalid search. Enter words or double-quoted phrases.";
-  if (!matches.length) return "No matching offline articles.";
-  return `${String(matches.length)} matching ${matches.length === 1 ? "article" : "articles"}.`;
+async function loadArticle(db: IDBDatabase, binding: Binding, id: string) {
+  const result = await readResources(db, binding, id);
+  if (result.text === undefined) return undefined;
+  const { text, portable, wordEnds } = result;
+  const key = await positionKey(binding, id, text);
+  return { text, key, portable, wordEnds: wordEnds ?? new Uint32Array() };
 }
 
 /**
@@ -312,7 +271,7 @@ function searchNotice(matches?: string[]) {
  * @param host - Library region cleared on account changes.
  * @param db - Local reader database.
  * @param binding - Independently selected saved account and library.
- * @returns A callback that appends newly verified immutable article identities in place.
+ * @returns A callback that reconciles newly verified article identities and lifecycle changes in place.
  */
 export async function showArticles(
   host: HTMLElement,
@@ -323,35 +282,29 @@ export async function showArticles(
   const list = document.createElement("div");
   const heading = label("h2", "Offline articles");
   const controls = searchControls();
-  const { displayed, status, elements, append, update } = articleLibraryRows();
+  const library = articleLibraryRows(controls.input);
+  const { displayed, status, elements, append, update } = library;
   const reconcile = (summaries: Summary[], hideNew: boolean) => {
     const previous = displayed.size;
     for (const [index, summary] of summaries.entries()) {
-      if (displayed.has(summary.id)) continue;
-      const row = articleRow(panel, list, {
+      const existing = displayed.get(summary.id);
+      if (existing) {
+        existing.update(summary);
+        continue;
+      }
+      const entry = articleRow(panel, list, {
         summary,
         index,
         fallback: controls.input,
-        read: async () => {
-          const result = await readResources(db, binding, summary.id);
-          if (result.text === undefined) return undefined;
-          const { text, portable, wordEnds } = result;
-          const key = await positionKey(binding, summary.id, text);
-          return {
-            text,
-            key,
-            portable,
-            wordEnds: wordEnds ?? new Uint32Array(),
-          };
-        },
+        read: () => loadArticle(db, binding, summary.id),
       });
-      row.hidden = hideNew;
-      append(summary, row);
+      entry.row.hidden = hideNew;
+      append(entry);
     }
     update(previous);
   };
   const filter = articleSearch(
-    { panel, displayed, controls, reconcile },
+    { panel, library, controls, reconcile },
     (query, signal) =>
       searchInWorker({ database: db.name, binding, query }, panel, signal),
   );
@@ -360,12 +313,15 @@ export async function showArticles(
   host.replaceChildren(panel);
   const refresh = async () => {
     if (filter.active()) return filter.search();
+    const current = filter.beginRead();
     try {
       const summaries = await listResourceSummaries(db, binding);
-      if (panel.isConnected) reconcile(summaries, filter.active());
+      if (current()) {
+        reconcile(summaries, false);
+        filter.render();
+      }
     } catch {
-      if (panel.isConnected)
-        status.textContent = "Offline articles are unavailable.";
+      if (current()) status.textContent = "Offline articles are unavailable.";
     }
   };
   await refresh();

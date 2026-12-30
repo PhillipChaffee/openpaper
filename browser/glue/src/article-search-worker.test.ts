@@ -45,7 +45,15 @@ it("opens the worker's own scoped store and returns only the matching metadata",
   const scope = await setup();
   const result = {
     matches: ["id"],
-    summaries: [{ id: "id", title: "Title", url: null }],
+    summaries: [
+      {
+        id: "id",
+        title: "Title",
+        url: null,
+        lifecycle: "Archived",
+        generation: 1,
+      },
+    ],
   };
   search.mockResolvedValueOnce(result);
   await scope.onmessage({ data: request });

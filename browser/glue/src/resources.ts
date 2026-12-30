@@ -155,7 +155,7 @@ export async function prepareResourcePoll(db: IDBDatabase, selection: Binding) {
 export async function listResourceSummaries(
   db: IDBDatabase,
   binding: Binding,
-): Promise<{ id: string; title: string | null; url: string | null }[]> {
+): Promise<ArticleSummary[]> {
   const { saved, state, cursor } = await checkpoint(db, binding);
   if (cursor === null) return [];
   const view = restore_resources(saved, cursor, state);
@@ -165,6 +165,14 @@ export async function listResourceSummaries(
     view.free();
   }
 }
+
+export type ArticleSummary = {
+  id: string;
+  title: string | null;
+  url: string | null;
+  lifecycle: "Inbox" | "Archived";
+  generation: number;
+};
 
 /**
  * Order confirmed rows by normalized title, preserving their feed ordinal on ties.
@@ -189,13 +197,21 @@ export function displayTitle(title: string | null) {
  * @param rows - The owned Wasm summaries.
  * @returns Plain display data, preserving feed order.
  */
-function takeSummaries(rows: ResourceSummary[]) {
+function takeSummaries(rows: ResourceSummary[]): ArticleSummary[] {
   try {
-    return rows.map(({ id, title, url }) => ({
-      id,
-      title: title ?? null,
-      url: url ?? null,
-    }));
+    return rows.map(
+      ({ id, title, url, lifecycle, generation }): ArticleSummary => {
+        if (lifecycle !== "Inbox" && lifecycle !== "Archived")
+          throw Error("Unrecognized article lifecycle");
+        return {
+          id,
+          title: title ?? null,
+          url: url ?? null,
+          lifecycle,
+          generation,
+        };
+      },
+    );
   } finally {
     for (const row of rows) row.free();
   }

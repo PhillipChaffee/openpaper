@@ -29,7 +29,7 @@ it("orders existing rows, counts the library, and places new search summaries in
   titleOrder.mockReturnValueOnce(Uint32Array.of(0, 1, 2));
   select.onchange();
   expect(root.find("li")).toEqual(original);
-  const added = { id: "added", title: "Alpha", url: null };
+  const added = { ...untitled, id: "added", title: "Alpha" };
   titleOrder.mockReturnValue(Uint32Array.of(3, 0, 1, 2));
   const form = root.at("form");
   root.at("input").value = "alpha";

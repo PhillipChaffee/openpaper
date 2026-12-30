@@ -26,9 +26,15 @@ const db = {} as IDBDatabase;
 const binding = { local: "selected" } as Binding;
 const title = "雪 😀 e\u0301";
 const savedBody = "Saved body";
-const first = { id: "first", title, url: "https://example.invalid/雪" };
-const second = { id: "second", title, url: null };
-const untitled = { id: "third", title: null, url: null };
+const inbox = { lifecycle: "Inbox" as const, generation: 1 };
+const first = {
+  id: "first",
+  title,
+  url: "https://example.invalid/雪",
+  ...inbox,
+};
+const second = { id: "second", title, url: null, ...inbox };
+const untitled = { id: "third", title: null, url: null, ...inbox };
 
 class Control {
   children: Control[] = [];
