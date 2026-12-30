@@ -1,21 +1,26 @@
 //! Read-only V2 plaintext captures. Replay the bounded prefix on restore so
 //! only the original checked events can supply visible text and pending bodies.
+mod replay;
+
 use crate::{CAPTURE_BODY_LIMIT, error_text};
 use openpaper_core::{
-    ids::{ItemId, LibraryId, PayloadHash},
-    library::{ConfirmedProjection, LibraryCommand},
+    ids::{ItemId, LibraryId},
+    library::ConfirmedProjection,
     policy::{BoundedText, SchemaVersion},
     resource_feed::{ResourceChange, ResourcePageV2},
     wire::{ChangeBatch, ChangeBatchV1, ReplicaBinding, WireMessage},
 };
 use openpaper_search::{Field, Query, matches_plaintext};
 use sha2::{Digest as _, Sha256};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use unicode_normalization::UnicodeNormalization;
 use wasm_bindgen::prelude::*;
 
 const IMAGE_LIMIT: usize = 4 * WireMessage::MAX_BYTES;
 const PAGE_LIMIT: usize = 256;
+const ARTICLE_LIMIT: usize = 256;
+// Matches the typed change-batch bound; edits do not consume article slots.
+const HISTORY_LIMIT: usize = 4096;
 
 /// Display metadata of a confirmed plaintext item, without its article body.
 #[wasm_bindgen(getter_with_clone)]
@@ -27,6 +32,10 @@ pub struct ResourceSummary {
     pub title: Option<String>,
     /// Observed URL as supplied within its text limit, without navigation or normalization.
     pub url: Option<String>,
+    /// Confirmed lifecycle in the wire vocabulary: "Inbox" or "Archived".
+    pub lifecycle: String,
+    /// Lifetime of this item from the verified immutable plaintext Put.
+    pub generation: u32,
 }
 
 fn trim_title(title: &str) -> &str {
@@ -317,13 +326,12 @@ fn project(scope: ReplicaBinding, page: ResourcePageV2) -> Result<PreparedResour
         || page.start != 0
         || !token(&page.stream)
         || !token(&page.cursor)
-        || article_events.len() > 2 * PAGE_LIMIT
+        || article_events.len() > HISTORY_LIMIT
     {
         return Err("Invalid resource scope or prefix".into());
     }
     let position = u32::try_from(page.events.len()).map_err(error_text)?;
     if position > page.high_water
-        || (position == page.high_water && article_events.len() % 2 != 0)
         || page
             .events
             .iter()
@@ -338,37 +346,12 @@ fn project(scope: ReplicaBinding, page: ResourcePageV2) -> Result<PreparedResour
     }
     let mut state = Sha256::digest(&data).to_vec();
     state.extend_from_slice(&data);
-    let mut changes = Vec::new();
-    let mut text = HashMap::new();
-    let mut summaries = Vec::new();
-    let mut items = Vec::new();
-    let mut seen = HashSet::new();
-    let mut operations = HashSet::new();
-    for pair in article_events.chunks(2) {
-        let (item, body, summary) = plaintext(&pair[0].change)?;
-        if !seen.insert(item) {
-            return Err("Duplicate item".into());
-        }
-        let Some(add) = pair.get(1) else {
-            break;
-        };
-        let ResourceChange::Typed { record } = &add.change else {
-            return Err("Expected typed Add".into());
-        };
-        let command = LibraryCommand::Add { item };
-        if record.position.get() as usize != changes.len() + 1
-            || record.effect.as_ref() != Some(&command)
-            || record.outcome.payload_hash
-                != PayloadHash::of(&serde_json::to_vec(&command).map_err(error_text)?)
-            || !operations.insert(record.outcome.operation)
-        {
-            return Err("Unmatched typed Add".into());
-        }
-        changes.push(record.clone());
-        items.push(summary.id.clone());
-        summaries.push(summary);
-        text.insert(item, body.to_owned());
-    }
+    let replay::Articles {
+        changes,
+        summaries,
+        text,
+    } = replay::articles(article_events, position == page.high_water)?;
+    let items = summaries.iter().map(|summary| summary.id.clone()).collect();
     let batch = ChangeBatchV1::try_new(ChangeBatch {
         version: SchemaVersion::V1,
         library: scope.remote.library,
@@ -424,6 +407,8 @@ fn plaintext(change: &ResourceChange) -> Result<(ItemId, &str, ResourceSummary),
         body["text"].as_str().ok_or("Missing text")?,
         ResourceSummary {
             id: id.clone(),
+            lifecycle: "Inbox".into(),
+            generation: 1,
             title: metadata::<1024>(&body["title"]),
             url: metadata::<8192>(&body["url"]),
         },

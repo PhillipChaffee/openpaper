@@ -706,3 +706,6 @@ fn library_prefix_retains_the_original_item_pair_limit() -> Result {
     );
     Ok(())
 }
+
+#[path = "resources_lifecycle.rs"]
+mod lifecycle;
