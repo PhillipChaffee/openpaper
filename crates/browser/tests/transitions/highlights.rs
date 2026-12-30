@@ -91,7 +91,7 @@ fn exact_scalars_sort_and_survive_reload() -> Result {
     assert!(!saved.contains("untouched"));
     assert!(!saved.contains("repeat"));
     assert_eq!(step(text, saved, &json!({"op":"show"}))?, overlap);
-    assert!(step(text, saved, &add(FIRST, 1, 2, "duplicate id")).is_err());
+    assert!(step(text, saved, &add(FIRST, 2, 3, "duplicate id")).is_err());
     assert!(
         step(
             text,
