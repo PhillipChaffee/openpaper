@@ -19,6 +19,51 @@ import {
   receipt,
 } from "./popup-test-fixture";
 
+it("keeps active save options available and presents destination and receipts separately", async () => {
+  const view = fixture();
+  const address = view["input[type=url]"];
+  const options = view["#save-options"];
+  address.value = "";
+  await import("./popup");
+  expect(view.output.textContent).toBe("Ready to save.");
+  expect(view["#library-id"].textContent).toBe(
+    "Browser library ID: " + library,
+  );
+  expect(options.open).toBe(false);
+  address.value = snapshot.url;
+  address.oninput();
+  expect(options.open).toBe(true);
+  options.open = false;
+  options.ontoggle();
+  expect(options.open).toBe(true);
+  address.value = "";
+  address.oninput();
+  view.picker.files = [new File(["body"], "chosen.txt")];
+  view.picker.onchange();
+  expect(view["#capture-attachment"].textContent).toBe(
+    "Attachment: chosen.txt",
+  );
+  options.open = false;
+  options.ontoggle();
+  expect(options.open).toBe(true);
+  view.picker.files = [];
+  view.picker.onchange();
+  view.target.value = " " + desktop + " ";
+  view.target.oninput();
+  expect(view["#capture-destination"].textContent).toBe(
+    "Save to desktop library " + desktop,
+  );
+  options.open = false;
+  options.ontoggle();
+  expect(options.open).toBe(true);
+  view.target.value = "";
+  view.target.oninput();
+  options.open = false;
+  options.ontoggle();
+  expect(options.open).toBe(false);
+  expect(view["#options-active"].textContent).toBe("");
+});
+
 it("recovers first-use failures and renders durable receipts and pending quota remediation", async () => {
   const view = fixture();
   openLibrary.mockRejectedValueOnce(new Error("Opening failed"));
@@ -45,7 +90,10 @@ it("recovers first-use failures and renders durable receipts and pending quota r
       entries: [{ textContent: "item:" + id + " · " + library }],
     }),
   );
-  expect(view.output.textContent).toContain("Destination " + library);
+  expect(view["#library-id"].textContent).toBe(
+    "Browser library ID: " + library,
+  );
+  expect(view.output.textContent).toContain("Queued for retry:");
   expect(view.output.textContent).toContain(
     "capture:unknown, capture:replayed",
   );
@@ -61,6 +109,10 @@ it("preserves an attachment through staging quota failure and consumes it only a
   const file = new File(["body"], "attachment.txt");
   view.picker.files = [file];
   view.picker.value = file.name;
+  view.picker.onchange();
+  expect(view["#capture-attachment"].textContent).toBe(
+    "Attachment: attachment.txt",
+  );
   stagePage.mockRejectedValueOnce(
     new DOMException("Full", "QuotaExceededError"),
   );
@@ -142,6 +194,10 @@ it("requests desktop permission within the click gesture and re-requests a revok
   const view = fixture();
   await import("./popup");
   view.target.value = " " + desktop + " ";
+  view.target.oninput();
+  expect(view["#capture-destination"].textContent).toBe(
+    "Save to desktop library " + desktop,
+  );
   request.mockResolvedValueOnce(false);
   const denied = view.page.onclick();
   expect(request).toHaveBeenCalledWith(permission);

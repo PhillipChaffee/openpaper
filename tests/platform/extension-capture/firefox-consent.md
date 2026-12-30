@@ -59,11 +59,12 @@ origins on loopback.
    and select `target/extension/firefox/manifest.json`.
 2. In `about:addons`, open Openpaper's Permissions and data panel. Verify that
    the optional browsing activity and website content permissions are off.
-3. Open the extension, enter a synthetic loopback article URL with a query in
-   the Page URL field, leave Desktop library ID blank, and choose Save URL.
-   Confirm the extension reports one saved receipt without a consent request.
-   Close and reopen the popup in the same profile and confirm the receipt
-   remains. The two data permissions should still be off.
+3. Open the extension and expand Other save options. Enter a synthetic
+   loopback article URL with a query in the Page URL field, leave Desktop
+   library ID blank, and choose Save URL. Confirm the extension reports a save
+   without a consent request and one item appears under Saved receipts. Close
+   and reopen the popup in the same profile and confirm the receipt remains.
+   The two data permissions should still be off.
 4. Sign in to the local reader as the synthetic user and choose Allow extension
    saves in this tab. On that reader tab, open the extension, choose Link this
    reader, review the displayed loopback destination and confirm the link.

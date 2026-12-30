@@ -21,6 +21,12 @@ const output = document.querySelector("output") as HTMLOutputElement;
 const buttons =
   document.querySelectorAll<HTMLButtonElement>("#page, form button");
 const retry = document.querySelector("#retry") as HTMLButtonElement;
+const picker = document.querySelector("#attachment") as HTMLInputElement & {
+  files: FileList;
+};
+const desktopInput = document.querySelector("#desktop") as HTMLInputElement;
+const urlInput = document.querySelector("input[type=url]") as HTMLInputElement;
+const options = document.querySelector("#save-options") as HTMLDetailsElement;
 let staged: string | undefined;
 let desktopDestination: string | undefined;
 let needsNativeGrant = false;
@@ -137,16 +143,18 @@ async function show(db: IDBDatabase, library: string, requested?: string) {
   );
   renderReceipts(receipts);
   const receipt = receipts.find((value) => value.capture === requested);
+  (document.querySelector("#library-id") as HTMLElement).textContent =
+    "Browser library ID: " + library;
   output.textContent = receipt
-    ? (!desktopDestination
-        ? "Saved in extension library "
-        : "Saved in desktop library ") +
-      receipt.destination.Local +
-      " · " +
-      receipt.item
-    : "Destination " + library;
+    ? desktopDestination
+      ? "Saved in desktop library " + receipt.destination.Local + "."
+      : "Saved in extension library."
+    : "Ready to save.";
   if (failures.pending.length)
-    output.textContent += " · Queued for retry: " + failures.pending.join(", ");
+    output.textContent =
+      (receipt ? output.textContent + " · " : "") +
+      "Queued for retry: " +
+      failures.pending.join(", ");
   if (failures.full)
     output.textContent +=
       " · Browser storage is full. Free device storage, then reopen Openpaper to retry the queued capture.";
@@ -219,6 +227,27 @@ function offerRetry(error: unknown) {
   retry.hidden = false;
 }
 
+/** Keep selected desktop and attachment information beside the everyday save action. */
+function showSaveOptions() {
+  const desktop = desktopInput.value.trim();
+  const destination = document.querySelector(
+    "#capture-destination",
+  ) as HTMLElement;
+  const attachment = document.querySelector(
+    "#capture-attachment",
+  ) as HTMLElement;
+  destination.textContent = desktop
+    ? "Save to desktop library " + desktop
+    : "Save to your extension library on this device.";
+  attachment.textContent = picker.files[0]
+    ? "Attachment: " + picker.files[0].name
+    : "";
+  const active = !!(desktop || picker.files[0] || urlInput.value);
+  (document.querySelector("#options-active") as HTMLElement).textContent =
+    active ? "Clear the fields to collapse these options." : "";
+  if (active) options.open = true;
+}
+
 /** Freeze the chosen source and attachment before replaying the staged capture.
  * @param collect - Deferred URL or active-page read, following any permission request.
  */
@@ -226,13 +255,8 @@ async function save(collect: () => Page | Promise<Page>) {
   if (staged || !retry.hidden) return;
   enableSave(false);
   try {
-    const picker = document.querySelector("#attachment") as HTMLInputElement & {
-      files: FileList;
-    };
     const file = picker.files[0];
-    const desktop = (
-      document.querySelector("#desktop") as HTMLInputElement
-    ).value.trim();
+    const desktop = desktopInput.value.trim();
     desktopDestination = desktop;
     if (desktop && !(await requestCaptureConsent(api, "desktop")))
       throw new Error(
@@ -245,6 +269,7 @@ async function save(collect: () => Page | Promise<Page>) {
         ...(file ? { file } : {}),
       });
       if (picker.files[0] === file) picker.value = "";
+      showSaveOptions();
       output.textContent = "Queued in extension storage";
       await show(db, library, staged);
       staged = undefined;
@@ -298,14 +323,18 @@ try {
   const reader = document.querySelector<HTMLElement>("#reader-actions");
   if (reader && exposedApi?.scripting)
     void mountReaderPopup(reader, collectPage);
+  desktopInput.oninput = showSaveOptions;
+  picker.onchange = showSaveOptions;
+  urlInput.oninput = showSaveOptions;
+  options.ontoggle = showSaveOptions;
+  showSaveOptions();
   retry.onclick = () => recover(true);
   (document.querySelector("#page") as HTMLButtonElement).onclick = () =>
     save(collectPage);
   (document.querySelector("form") as HTMLFormElement).onsubmit = (event) => {
     event.preventDefault();
     void save(() => ({
-      url: (document.querySelector("input[type=url]") as HTMLInputElement)
-        .value,
+      url: urlInput.value,
     }));
   };
   await recover();
