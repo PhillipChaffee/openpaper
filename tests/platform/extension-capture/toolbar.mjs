@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { launchExtension, extensionWorker } from "./extension-browser.mjs";
 import { openToolbarPopup } from "./toolbar-popup.mjs";
+import { verifyToolbarLayout } from "./toolbar-layout.mjs";
+import { verifyToolbarMeasurement } from "./toolbar-layout-fixture.mjs";
 import { withinBrowserTimeout } from "./browser-timeout.mjs";
 import { readStoredCaptures } from "./stored-state.mjs";
 
@@ -49,12 +51,7 @@ try {
 
   const popup = await openToolbarPopup(context, page, extensionId);
   try {
-    await popup.waitFor(
-      () => document.querySelector("#page")?.disabled === false,
-    );
-    const width = await popup.evaluate(
-      () => document.body.getBoundingClientRect().width,
-    );
+    const { bodyWidth: width } = await verifyToolbarLayout(popup);
     assert.ok(width >= 320 && width <= 400, `Toolbar popup width: ${width}px`);
     assert.equal(await popup.evaluate(() => chrome.runtime.id), extensionId);
     assert.equal(
@@ -120,6 +117,7 @@ try {
   } finally {
     await popup.detach();
   }
+  await verifyToolbarMeasurement(context);
   console.log(
     "Chromium",
     context.browser().version(),
