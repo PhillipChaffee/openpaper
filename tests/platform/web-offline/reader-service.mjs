@@ -8,6 +8,11 @@
 // Add --automatic to reconnect a subscribed second reader after a toolbar save.
 import { deliverSnapshot } from "./capture-delivery.mjs";
 import {
+  checkInstallability,
+  checkInventory,
+  checkOfflineIcons,
+} from "./installability.mjs";
+import {
   subscribeAndDisconnect,
   reconnect,
   readAfterCheck,
@@ -44,6 +49,8 @@ const types = {
   ".js": "text/javascript",
   ".wasm": "application/wasm",
   ".txt": "text/plain",
+  ".png": "image/png",
+  ".webmanifest": "application/manifest+json",
 };
 
 async function listen(server) {
@@ -110,6 +117,7 @@ function servePackage(apiPort) {
 const reservation = createServer();
 let service, proxy, context;
 try {
+  if (automatic) await checkInventory(bundle);
   const apiPort = await listen(reservation);
   await close(reservation);
   service = spawn(join(root, "target/debug/openpaper-server"), [], {
@@ -179,6 +187,7 @@ try {
     )
     .toBe(true);
   await expect(page.locator("#session-status")).toHaveText("Signed out.");
+  if (automatic) await checkInstallability(context, page, origin);
 
   const credentials = {
     username: "reader-service-test",
@@ -339,6 +348,7 @@ try {
   await openArticle();
   await expect(download).toBeDisabled();
   await expect(refresh).toBeDisabled();
+  if (automatic) await checkOfflineIcons(page, origin);
   await expect(page.locator("#article-capture")).toBeHidden();
   assert.equal(feeds.length, onlineFeedCount);
   await context.setOffline(false);

@@ -5,14 +5,24 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+      content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; manifest-src 'self'; connect-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
     />
     <title>Openpaper</title>
+    <meta name="theme-color" content="#233431" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" href="./openpaper-192.png" sizes="192x192" />
+    <link
+      rel="apple-touch-icon"
+      href="./apple-touch-icon.png"
+      sizes="180x180"
+    />
     <link rel="stylesheet" href="./reader.css" />
   </head>
   <body>
     <header class="masthead">
-      <p>Openpaper</p>
+      <p>
+        <img src="./openpaper-192.png" alt="" width="36" height="36" />Openpaper
+      </p>
       <label class="appearance-control"
         >Appearance
         <select id="appearance" disabled>

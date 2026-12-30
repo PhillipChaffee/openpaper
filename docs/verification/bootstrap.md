@@ -79,6 +79,21 @@ scheduled update and persisted opt-out. A separate fault rejects a feed
 request and stalls the follow-up session response. The reader must return
 to sign-in without displaying the previous account.
 
+The automatic case also verifies every public file against
+`reader-assets.json`, checks that Chromium parses the manifest without
+installability errors and decodes all four reader icons offline.
+It stops short of installing an app on the host operating system.
+
+After editing [the vector artwork](../../browser/glue/icons/openpaper.svg),
+use the pinned Chromium executable in `CHROMIUM_PATH` to regenerate the
+reader and extension icons. Review the PNGs and rebuild both packages.
+
+```sh
+node tests/platform/web-offline/render-icons.mjs
+npm --prefix browser/glue run build:offline
+npm --prefix browser/glue run build:extension
+```
+
 ## Verify the Full Lint revision
 
 Both reusable Rust workflows and the local gate launcher use the full-lint merge

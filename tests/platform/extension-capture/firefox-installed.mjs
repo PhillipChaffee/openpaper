@@ -9,6 +9,10 @@ import { join } from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { URL, fileURLToPath } from "node:url";
+import {
+  browserTimeout as timeout,
+  withinBrowserTimeout as bounded,
+} from "./browser-timeout.mjs";
 
 const executable =
   process.env.OPENPAPER_FIREFOX ??
@@ -18,29 +22,11 @@ const extension = fileURLToPath(
 );
 const profile = await mkdtemp(join(tmpdir(), "openpaper-firefox-installed-"));
 const addonId = "capture@openpaper.local";
-const timeout = 15000;
 // The test never forwards requests outside the browser's local process and profile.
 const proxy = createServer((_request, response) =>
   response.writeHead(403).end(),
 );
 proxy.on("connect", (_request, socket) => socket.destroy());
-
-async function bounded(operation, description) {
-  let timer;
-  try {
-    return await Promise.race([
-      operation,
-      new Promise((_, reject) => {
-        timer = setTimeout(
-          () => reject(new Error("Timed out waiting for " + description)),
-          timeout,
-        );
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
 
 async function connection(browser) {
   const endpoint = await bounded(
