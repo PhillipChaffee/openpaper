@@ -73,6 +73,7 @@ function view(page, article, requests) {
       await expect(
         articles.getByRole("heading", { name: article.title, exact: true }),
       ).toBeVisible();
+      await expect(this.body).toBeVisible();
       assert.ok(
         (await this.body.textContent()) === article.text,
         "The plaintext was not changed",

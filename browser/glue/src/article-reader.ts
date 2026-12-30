@@ -1,6 +1,6 @@
 import { displayTitle, type ArticleSummary } from "./resources";
 import { bindReadingPosition } from "./reading-position";
-import { positionPrompt, type PositionReader } from "./reading-position-prompt";
+import { prepareOpening, type ArticleSource } from "./article-opening";
 import { label, readingControls } from "./reading-controls";
 import { bindArticleEpub, bindArticleExport } from "./article-export";
 import { bindArticlePrint } from "./article-print";
@@ -14,15 +14,13 @@ import type {
 } from "./article-highlight-store";
 
 type Summary = ArticleSummary;
-export type Article = {
-  summary: Summary;
+export type Article = ArticleSource & {
   preferences?: FolioPreferences | undefined;
   active?: (() => boolean) | undefined;
   leave?: () => void;
   openFavorite?: HTMLButtonElement;
   openLifecycle?: HTMLElement;
   archive: ReturnType<typeof articleArchive> | undefined;
-  positions?: PositionReader | undefined;
   highlights?:
     | {
         current: () => boolean;
@@ -34,17 +32,6 @@ export type Article = {
       }
     | undefined;
   restoreFocus: () => void;
-  read: () => Promise<
-    | {
-        text: string;
-        key: string | undefined;
-        digest: string | undefined;
-        generation: number | undefined;
-        portable: string | undefined;
-        wordEnds: Uint32Array;
-      }
-    | undefined
-  >;
 };
 
 const unavailable = "This article is unavailable offline.";
@@ -175,47 +162,13 @@ function placeTools(
     style.panel,
     favorite,
     indicator,
+    estimate,
     body,
     size,
     share,
     tools.panel,
-    estimate,
   );
   return controls;
-}
-
-/** Bind a subscriber only if the body and the currently opened row agree.
- * @param panel - Retained article panel containing the progress readouts.
- * @param article - Selected row, which may have changed during the body read.
- * @param opening - Summary pinned before the read and its verified result.
- * @param opening.summary - Item metadata as it appeared when opened.
- * @param opening.result - Verified immutable body from one checkpoint.
- * @returns Optional connector for the exact immutable content generation.
- */
-function positionConnection(
-  panel: HTMLElement,
-  article: Article,
-  opening: {
-    summary: Summary;
-    result: NonNullable<Awaited<ReturnType<Article["read"]>>>;
-  },
-) {
-  const { id: item, generation } = opening.summary;
-  const { digest } = opening.result;
-  if (
-    !article.positions ||
-    !digest ||
-    opening.result.generation !== generation ||
-    article.summary.generation !== generation
-  )
-    return {};
-  return {
-    connect: positionPrompt(
-      panel,
-      { item, generation, digest },
-      article.positions,
-    ),
-  };
 }
 
 /** Bind the existing reading tools and the exact, device-local highlights independently.
@@ -300,7 +253,10 @@ export async function openArticle(
   const controls = placeTools(panel, article, active);
   const { size, share, indicator, estimate, body, style } = controls;
   heading.focus();
-  const result = await article.read().catch(() => undefined);
+  const { result, connection } = await prepareOpening(panel, article, {
+    summary,
+    before: body,
+  });
   if (!status.isConnected) return;
   if (!result) {
     status.textContent = unavailable;
@@ -313,7 +269,7 @@ export async function openArticle(
   bindArticleExport(controls.save, status, result.portable);
   bindArticlePrint(controls.print, status);
   bindArticleEpub(controls.epub, status, result.portable);
-  void article.archive?.open(article, indicator, state ? estimate : indicator);
+  void article.archive?.open(article, indicator, state && controls.tools.panel);
   close = bindReadingPosition(body, result.key, {
     button: size,
     indicator,
@@ -325,7 +281,7 @@ export async function openArticle(
     },
     style,
     navigate: navigationTools(panel, article, { summary, result, controls }),
-    ...positionConnection(panel, article, { summary, result }),
+    ...connection,
   });
   if (document.activeElement === heading)
     panel.scrollIntoView({ block: "start" });

@@ -32,9 +32,10 @@ function opening() {
     navigation = source;
     return vi.fn();
   });
-  const [prompt] = host.children;
+  const [prompt, announcement] = host.children;
   const [resume, stay] = host.find("button");
-  if (!prompt || !resume || !stay) throw Error("Missing resume controls");
+  if (!prompt || !resume || !stay || !announcement)
+    throw Error("Missing resume controls");
   return {
     view,
     connect,
@@ -43,6 +44,7 @@ function opening() {
     remote,
     close,
     prompt,
+    announcement,
     resume,
     stay,
     navigation,
@@ -55,13 +57,25 @@ afterEach(() => {
 });
 
 it("offers an exact scalar as an inline choice without changing focus or sending an echo", () => {
-  const { view, remote, connect, move, prompt, resume, stay, close } =
-    opening();
+  const {
+    view,
+    remote,
+    connect,
+    move,
+    prompt,
+    announcement,
+    resume,
+    stay,
+    close,
+  } = opening();
   expect(connect).toHaveBeenCalledExactlyOnceWith(
     { ...identity, length: 120 },
     expect.anything(),
   );
   expect(prompt.hidden).toBe(true);
+  expect(announcement.attributes.get("role")).toBe("status");
+  expect(announcement.attributes.get("aria-live")).toBe("polite");
+  expect(announcement.textContent).toBe("");
   expect(resume.textContent).toBe("Resume from other device");
   expect(stay.textContent).toBe("Stay here");
   remote.offer(null);
@@ -69,11 +83,13 @@ it("offers an exact scalar as an inline choice without changing focus or sending
   expect(prompt.hidden).toBe(true);
   remote.offer(41);
   expect(prompt.hidden).toBe(false);
+  expect(announcement.textContent).toMatch(/another device/iu);
   expect(remote.current()).toBe(20);
   expect(resume.focus).not.toHaveBeenCalled();
   expect(view.write).not.toHaveBeenCalled();
   resume.onclick?.();
   expect(prompt.hidden).toBe(true);
+  expect(announcement.textContent).toBe("");
   expect(view.range.setEnd).toHaveBeenCalledWith(view.body.firstChild, 53);
   expect(view.write).toHaveBeenCalledExactlyOnceWith(key, "41");
   expect(remote.current()).toBe(41);

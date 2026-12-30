@@ -13,6 +13,7 @@ const maxCapabilityBytes = 32_768;
 export const maxFolderLookupBytes = 32_768;
 const success = 200;
 const unauthorized = 401;
+const forbidden = 403;
 const notFound = 404;
 const conflict = 409;
 const favoriteSet = "/v2/favorites/set";
@@ -167,6 +168,7 @@ async function loadFrame(
     body: new Uint8Array(body),
     signal: step.signal,
   });
+  const position = step.path.startsWith("/v2/reading-position/");
   const rejection =
     step.path === favoriteSet &&
     (response.status === notFound || response.status === conflict) &&
@@ -174,15 +176,15 @@ async function loadFrame(
   try {
     step.signal.throwIfAborted();
     step.guard();
-    if (response.status === unauthorized)
+    if (
+      response.status === unauthorized ||
+      (position && response.status === forbidden)
+    )
       throw new SessionRejected("The server rejected this session.");
     if (response.status !== success && !rejection)
       throw Error(`Article service unavailable (${String(response.status)}).`);
   } catch (error) {
-    if (
-      step.path.startsWith("/v2/favorites/") ||
-      step.path.startsWith("/v2/reading-position/")
-    )
+    if (position || step.path.startsWith("/v2/favorites/"))
       void response.body?.cancel().catch(() => {});
     throw error;
   }

@@ -53,6 +53,7 @@ export type ReadingNavigation = {
   current: () => number;
   span: (start: number, end: number) => Range;
   seek: (start: number) => void;
+  advance?: (start: number) => void;
 };
 
 /** Observe persisted, intentional scalar movements in the active reader.
@@ -64,7 +65,11 @@ export type PositionConnector = (source: {
   length: number;
   current: () => number;
   resume: (offset: number) => boolean;
-}) => { move: (offset: number) => void; stop: () => void };
+}) => {
+  move: (offset: number) => void;
+  stop: () => void;
+  immediate?: () => boolean;
+};
 
 export type BindingPhase = "active" | "retiring" | "retired";
 
@@ -185,6 +190,7 @@ export class PositionTracking {
         current: this.flush,
         resume: this.resume,
       });
+    if (this.subscription) this.navigation.advance = this.advance;
   }
 
   stop() {
@@ -267,7 +273,8 @@ export class PositionTracking {
     this.anchor = this.visible();
     this.captureLayout();
     updateDisplay(this.body, this.display, this.anchor);
-    this.writer.schedule();
+    if (this.subscription?.immediate?.()) this.writer.persist();
+    else this.writer.schedule();
   }
 
   restore = () => {
@@ -328,6 +335,14 @@ export class PositionTracking {
     this.resized();
   };
 
+  // Capture the word under the current consent. Playback aligns the viewport on pause.
+  private advance = (start: number) => {
+    if (!this.active() || !this.valid(start)) return;
+    this.movementDuringLayout = false;
+    this.anchor = start;
+    this.writer.persist();
+  };
+
   private seek = (start: number) => {
     if (!canSeek(this.body, this.display.phase()) || !this.valid(start)) return;
     this.movementDuringLayout = false;
@@ -339,10 +354,12 @@ export class PositionTracking {
   resume = (start: number) => {
     if (!this.available() || !this.valid(start)) return false;
     // A local movement already visible to the reader takes precedence over a late reply.
+    const previous = this.anchor;
     this.checkpoint();
     const movedDuringLayout = this.movementDuringLayout;
     this.movementDuringLayout = false;
-    if (this.writer.persist() || movedDuringLayout) return false;
+    if (this.writer.persist() || movedDuringLayout || previous !== this.anchor)
+      return false;
     this.anchor = start;
     this.writer.persist(false);
     this.restore();

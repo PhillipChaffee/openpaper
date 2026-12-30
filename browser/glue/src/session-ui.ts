@@ -1,6 +1,10 @@
 import { mountAccountPicker } from "./account-picker";
 import { stopAutomaticDownloads } from "./automatic-downloads";
 import { stopFavorites } from "./favorite-controls";
+import {
+  readingPositionControls,
+  retireReadingPositions,
+} from "./reading-position-controls";
 import { networkStep } from "./network-step";
 import { mountRegistration } from "./registration-ui";
 import {
@@ -79,6 +83,7 @@ function clearLibrary(view: HTMLElement) {
   const checkbox = view.querySelector<HTMLInputElement>("#sync-favorites");
   const status = view.querySelector<HTMLOutputElement>("#favorites-status");
   if (checkbox && status) stopFavorites(checkbox, status);
+  retireReadingPositions(view);
   view.replaceChildren();
 }
 
@@ -130,6 +135,7 @@ function libraryControls(fragment: DocumentFragment) {
       checkbox && favoriteStatus
         ? { checkbox, status: favoriteStatus }
         : undefined,
+    positions: readingPositionControls(fragment),
   };
 }
 
