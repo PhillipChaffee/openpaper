@@ -1,4 +1,5 @@
-import { Favorites, type Controls, type Selection } from "./favorite-reader";
+import { Favorites } from "./favorite-reader";
+import type { Controls, Selection } from "./favorite-local";
 
 const subscriptions = new WeakMap<HTMLInputElement, () => void>();
 

@@ -7,6 +7,7 @@ export type Choice = {
   failed: boolean;
   saved?: LocalIntent | undefined;
   recovered?: boolean;
+  replaces?: boolean;
 };
 type QueueView = {
   current: () => boolean;
@@ -17,9 +18,17 @@ type QueueView = {
   pending: () => void;
   committed: (recovered: boolean) => void;
   failed: () => void;
+  superseded: () => void;
 };
 type Store = ReturnType<typeof favoriteStore>;
 type Intents = ReturnType<typeof favoriteIntents>;
+type PersistRequest = {
+  view: QueueView;
+  ref: FavoriteRef;
+  choice: Choice;
+  token: string | null;
+  intent: number;
+};
 
 /** Serialize explicit local writes while allowing newer clicks to survive older completion.
  * @param store - Authoritative durable Favorites state for this replica.
@@ -46,13 +55,13 @@ export function favoriteChoiceQueue(
   };
   return {
     enqueue,
-    recover(token: string, rows: FavoriteRow[], values: (boolean | null)[]) {
+    recover(token: string, rows: FavoriteRow[], receipts: (string | null)[]) {
       for (const [index, row] of rows.entries()) {
         const ref = refOf(row.summary);
         if (view.optimistic.has(rowKey(ref))) continue;
         const saved = intents.read(token, ref);
         if (!saved) continue;
-        if (saved.value === values[index]) intents.clear(token, ref, saved);
+        if (saved.id === receipts[index]) intents.clear(token, ref, saved);
         else
           enqueue(ref, {
             value: saved.value,
@@ -79,13 +88,7 @@ export function favoriteChoiceQueue(
 async function persistChoice(
   store: Store,
   intents: Intents,
-  request: {
-    view: QueueView;
-    ref: FavoriteRef;
-    choice: Choice;
-    token: string | null;
-    intent: number;
-  },
+  request: PersistRequest,
 ) {
   const { view, ref, choice, token, intent } = request;
   if (
@@ -103,28 +106,70 @@ async function persistChoice(
     forget();
     return;
   }
+  await persistEnrolledChoice(store, intents, {
+    ...request,
+    enrolled,
+    key,
+    forget,
+  });
+}
+
+type EnrolledRequest = PersistRequest & {
+  enrolled: string;
+  key: string;
+  forget: () => void;
+};
+
+/** Fence the durable write against both the live enrollment and any replacement marker.
+ * @param store - Authoritative durable Favorites state.
+ * @param intents - Scoped recoverable markers.
+ * @param request - Captured explicit choice and its live selection callbacks.
+ */
+async function persistEnrolledChoice(
+  store: Store,
+  intents: Intents,
+  request: EnrolledRequest,
+) {
+  const { view, ref, choice, token, intent, enrolled, key, forget } = request;
   const saved =
     choice.saved ??
     (token ? undefined : intents.save(enrolled, ref, choice.value));
-  if (saved && !intents.matches(enrolled, ref, saved)) {
+  const matches = () =>
+    !saved ||
+    intents.matches(enrolled, ref, {
+      intent: saved,
+      allowAbsent: choice.replaces,
+    });
+  const superseded = () => matches() === false;
+  if (superseded()) {
     forget();
+    view.superseded();
     return;
   }
+  const active = () =>
+    view.current() && view.token() === enrolled && intent === view.intent();
   const check = () => {
-    if (
-      !view.current() ||
-      view.token() !== enrolled ||
-      intent !== view.intent()
-    )
-      throw Error("Favorites enrollment changed.");
+    if (!active() || !matches()) throw Error("Favorites enrollment changed.");
   };
   try {
-    await store.choose(enrolled, ref, choice.value, check);
+    await store.choose(
+      enrolled,
+      ref,
+      choice.value,
+      check,
+      saved?.id,
+      !choice.replaces,
+    );
     if (saved) intents.clear(enrolled, ref, saved);
-    check();
+    if (!active()) return;
     forget();
     view.committed(!!choice.recovered);
   } catch {
+    if (superseded()) {
+      forget();
+      view.superseded();
+      return;
+    }
     if (view.current() && view.optimistic.get(key) === choice) {
       choice.failed = true;
       view.failed();

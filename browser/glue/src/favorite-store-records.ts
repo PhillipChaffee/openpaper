@@ -23,6 +23,7 @@ type Projection = {
   state: string;
   value: boolean;
   pending: FavoriteAssignment | null;
+  intent?: string | undefined;
 };
 export type Action =
   | { kind: "read" }
@@ -255,12 +256,16 @@ function storedProjection(key: string, raw: unknown, token: string | null) {
   if (!isToken(fields["token"]) || !Object.hasOwn(fields, "token"))
     throw Error(corrupt);
   if (fields["token"] !== token) return null;
-  exactKeys(fields, ["token", "state"]);
+  const intent = Object.hasOwn(fields, "intent") ? fields["intent"] : undefined;
+  if (Object.hasOwn(fields, "intent")) {
+    exactKeys(fields, ["token", "state", "intent"]);
+    if (!isToken(intent)) throw Error(corrupt);
+  } else exactKeys(fields, ["token", "state"]);
   const state = fields["state"];
   if (typeof state !== "string") throw Error(corrupt);
   const projection = transition(rowRef(key), state, { kind: "read" });
   if (projection.state !== state) throw Error(corrupt);
-  return projection;
+  return { ...projection, ...(typeof intent === "string" ? { intent } : {}) };
 }
 
 /** Read only requested identities at the generation of the checked enrollment.
@@ -330,22 +335,36 @@ export async function publish(
  */
 export function prepare(
   snapshot: Snapshot,
-  edits: readonly { ref: FavoriteRef; action: Action }[],
+  edits: readonly {
+    ref: FavoriteRef;
+    action: Action;
+    intent?: string | undefined;
+    replay?: boolean | undefined;
+  }[],
   after = snapshot.enrollment.after,
 ) {
   const { enrollment } = snapshot;
   const pending = new Set(enrollment.pending);
   const rows: Write[] = [];
-  for (const { ref, action } of edits) {
+  for (const { ref, action, intent, replay } of edits) {
     const key = rowKey(ref);
-    const result = transition(
-      ref,
-      snapshot.rows.get(key)?.state ?? "null",
-      action,
-    );
+    const previous = snapshot.rows.get(key);
+    if (intent !== undefined) {
+      if (!isToken(intent) || action.kind !== "choose") throw Error(corrupt);
+      if (previous?.intent === intent && replay !== false) continue;
+    }
+    const result = transition(ref, previous?.state ?? "null", action);
     if (result.pending === null) pending.delete(key);
     else pending.add(key);
-    rows.push([key, { token: enrollment.token, state: result.state }]);
+    const receipt = intent ?? previous?.intent;
+    rows.push([
+      key,
+      {
+        token: enrollment.token,
+        state: result.state,
+        ...(receipt ? { intent: receipt } : {}),
+      },
+    ]);
   }
   return {
     rows,

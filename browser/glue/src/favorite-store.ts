@@ -25,7 +25,12 @@ export type {
   FavoriteEntry,
   FavoriteRef,
 } from "./favorite-store-records";
-type Edit = { ref: FavoriteRef; action: Action };
+type Edit = {
+  ref: FavoriteRef;
+  action: Action;
+  intent?: string | undefined;
+  replay?: boolean | undefined;
+};
 const pickRef = ({ item, generation }: FavoriteRef) => ({ item, generation });
 
 /** Check the pinned page against the service wire contract before touching storage.
@@ -127,6 +132,7 @@ async function apply(
       throw Error("Stale Favorites page");
     if (edits.length === 0) return;
     const change = prepare(snapshot, edits, page?.entries.at(-1)?.revision);
+    if (!change.rows.length && !page) return;
     await publish(scope, snapshot, { ...change, guard });
   });
 }
@@ -147,19 +153,25 @@ export function favoriteStore(db: IDBDatabase, binding: Binding) {
  * @returns View and bounded assignment reads.
  */
 function readMethods(scope: Scope) {
+  const viewWithIntents = async (refs: readonly FavoriteRef[]) => {
+    const keys = refs.map(rowKey);
+    const { enrollment, rows } = await retry(() =>
+      readSnapshot(scope, () => keys),
+    );
+    return {
+      token: enrollment.token,
+      after: enrollment.after,
+      waiting: enrollment.pending.length,
+      values: keys.map((key) => rows.get(key)?.value ?? null),
+      receipts: keys.map((key) => rows.get(key)?.intent ?? null),
+    };
+  };
   return {
     view: async (refs: readonly FavoriteRef[]) => {
-      const keys = refs.map(rowKey);
-      const { enrollment, rows } = await retry(() =>
-        readSnapshot(scope, () => keys),
-      );
-      return {
-        token: enrollment.token,
-        after: enrollment.after,
-        waiting: enrollment.pending.length,
-        values: keys.map((key) => rows.get(key)?.value ?? null),
-      };
+      const { token, after, waiting, values } = await viewWithIntents(refs);
+      return { token, after, waiting, values };
     },
+    viewWithIntents,
     pending: async (token: string, limit: number) => {
       const bounded = batchLimit(limit);
       const { assignments } = await retry(() =>
@@ -184,17 +196,24 @@ function writeMethods(scope: Scope, binding: Binding) {
       enroll(scope, structuredClone(starred), guard),
     disable: async (token: string, guard: Guard) => retire(scope, token, guard),
     choose: async (
-      ...[token, ref, favorite, guard]: [
+      ...[token, ref, favorite, guard, intent, replay]: [
         token: string,
         ref: FavoriteRef,
         favorite: boolean,
         guard: Guard,
+        intent?: string,
+        replay?: boolean,
       ]
     ) =>
       apply(scope, {
         token,
         edits: [
-          { ref: structuredClone(ref), action: { kind: "choose", favorite } },
+          {
+            ref: structuredClone(ref),
+            action: { kind: "choose", favorite },
+            intent,
+            replay,
+          },
         ],
         guard,
       }),

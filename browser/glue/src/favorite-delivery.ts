@@ -2,6 +2,18 @@ import type { ArticleSession } from "./article-transport";
 import { runFavoriteSync } from "./favorite-sync";
 import { SessionRejected } from "./session";
 
+const localOnly = "Favorites stay on this device.";
+export const favoriteStatus = {
+  localOnly,
+  turnedOff: `${localOnly} Previously accepted server copies remain.`,
+  unavailable: "Favorites sync is unavailable. Try again in Library settings.",
+  localFailure: "Favorite kept on this device. Could not save the sync choice.",
+  disableFailure:
+    "Favorites sync stopped here. Could not save the change for other tabs.",
+  pending: "Favorites pending. Reconnect or download articles to continue.",
+  cachedPending: "Favorites pending. Reload online to sync this device.",
+};
+
 type View = {
   verified: boolean;
   current: () => boolean;

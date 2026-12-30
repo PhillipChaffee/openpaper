@@ -1,6 +1,5 @@
-import type { Binding } from "./confirmed";
 import { favoriteStore, type FavoriteRef } from "./favorite-store";
-import { favoriteDelivery } from "./favorite-delivery";
+import { favoriteDelivery, favoriteStatus } from "./favorite-delivery";
 import { favoriteEvents } from "./favorite-events";
 import { favoriteIntents } from "./favorite-intents";
 import { favoriteChoiceQueue, type Choice } from "./favorite-choice-queue";
@@ -9,31 +8,10 @@ import {
   rowKey,
   starredFavorites,
   type FavoriteRow,
+  type Controls,
+  type Selection,
 } from "./favorite-local";
-import { csrfFor, type SessionIdentity } from "./session";
-
-export type Controls = {
-  checkbox: HTMLInputElement;
-  status: HTMLOutputElement;
-};
-export type Selection = {
-  binding: Binding;
-  identity: SessionIdentity;
-  current: () => boolean;
-  verified: boolean;
-};
-
-const localOnly = "Favorites stay on this device.";
-const turnedOff = `${localOnly} Previously accepted server copies remain.`;
-const unavailable =
-  "Favorites sync is unavailable. Try again in Library settings.";
-const localFailure =
-  "Favorite kept on this device. Could not save the sync choice.";
-const disableFailure =
-  "Favorites sync stopped here. Could not save the change for other tabs.";
-const pending =
-  "Favorites pending. Reconnect or download articles to continue.";
-const cachedPending = "Favorites pending. Reload online to sync this device.";
+import { csrfFor } from "./session";
 
 export class Favorites {
   private readonly lifetime = new AbortController();
@@ -68,29 +46,10 @@ export class Favorites {
     this.selection = selection;
     this.store = favoriteStore(db, selection.binding);
     this.intents = favoriteIntents(selection.binding);
-    this.choices = favoriteChoiceQueue(this.store, this.intents, {
-      current: () => this.current(),
-      token: () => this.token,
-      intent: () => this.intent,
-      consent: () =>
-        this.controls.checkbox.disabled ? this.initialRead : this.consent,
-      optimistic: this.optimistic,
-      pending: () => {
-        if (this.controls.checkbox.checked) {
-          ++this.revision;
-          this.status(this.pendingMessage());
-        }
-      },
-      committed: (recovered) => {
-        ++this.revision;
-        this.events.notify();
-        if (!recovered) this.sync();
-      },
-      failed: () => {
-        this.status(localFailure);
-        void this.read();
-      },
-    });
+    const refresh = () => {
+      void this.read();
+    };
+    this.choices = this.createChoices(refresh);
     this.delivery = favoriteDelivery(db, selection, {
       verified: selection.verified,
       current: () => this.current(),
@@ -115,11 +74,39 @@ export class Favorites {
       },
       enrollmentChanged: () => {
         this.delivery.abort();
-        void this.read();
+        refresh();
       },
-      changed: () => {
-        void this.read();
+      changed: refresh,
+    });
+  }
+
+  private createChoices(
+    refresh: () => void,
+  ): ReturnType<typeof favoriteChoiceQueue> {
+    return favoriteChoiceQueue(this.store, this.intents, {
+      current: () => this.current(),
+      token: () => this.token,
+      intent: () => this.intent,
+      consent: () =>
+        this.controls.checkbox.disabled ? this.initialRead : this.consent,
+      optimistic: this.optimistic,
+      pending: () => {
+        if (this.controls.checkbox.checked) {
+          ++this.revision;
+          this.status(this.pendingMessage());
+        }
       },
+      committed: (recovered) => {
+        ++this.revision;
+        this.events.notify();
+        if (recovered) refresh();
+        else this.sync();
+      },
+      failed: () => {
+        this.status(favoriteStatus.localFailure);
+        refresh();
+      },
+      superseded: refresh,
     });
   }
 
@@ -146,7 +133,7 @@ export class Favorites {
     this.controls.status.value = [...this.optimistic.values()].some(
       ({ failed }) => failed,
     )
-      ? localFailure
+      ? favoriteStatus.localFailure
       : message;
   }
 
@@ -200,7 +187,7 @@ export class Favorites {
     const revision = ++this.revision;
     const rows = this.rows;
     try {
-      const view = await this.store.view(
+      const view = await this.store.viewWithIntents(
         rows.map(({ summary }) => refOf(summary)),
       );
       if (
@@ -213,12 +200,16 @@ export class Favorites {
       const previous = this.token;
       this.adopt(view.token);
       this.controls.checkbox.disabled = false;
-      const firstPresentation = this.hydrate(view.token, view.values);
+      const firstPresentation = this.hydrate(view.token, view.receipts);
       this.paint(view.values);
       this.initialReady();
       if (initial || previous !== view.token) {
         this.status(
-          view.token ? this.pendingMessage() : previous ? turnedOff : localOnly,
+          view.token
+            ? this.pendingMessage()
+            : previous
+              ? favoriteStatus.turnedOff
+              : favoriteStatus.localOnly,
         );
       }
       if (firstPresentation)
@@ -227,15 +218,15 @@ export class Favorites {
         });
     } catch {
       if (!this.current() || revision !== this.revision) return;
-      this.status(unavailable);
+      this.status(favoriteStatus.unavailable);
       this.initialReady();
     }
   }
 
-  private hydrate(token: string | null, values: (boolean | null)[]) {
+  private hydrate(token: string | null, receipts: (string | null)[]) {
     if (!this.presented || !this.initialPassPending) return false;
     this.initialPassPending = false;
-    if (token) this.choices.recover(token, this.rows, values);
+    if (token) this.choices.recover(token, this.rows, receipts);
     return true;
   }
 
@@ -250,7 +241,7 @@ export class Favorites {
     this.token = null;
     this.optimistic.clear();
     this.paint();
-    this.status(wanted ? "Enabling favorites sync…" : turnedOff);
+    this.status(wanted ? "Enabling favorites sync…" : favoriteStatus.turnedOff);
     this.consent = this.consent.then(async () => {
       try {
         await this.transition(wanted, intent);
@@ -258,7 +249,9 @@ export class Favorites {
         if (this.current() && intent === this.intent) {
           this.controls.checkbox.checked = false;
           this.disabledHere = !wanted;
-          this.status(wanted ? unavailable : disableFailure);
+          this.status(
+            wanted ? favoriteStatus.unavailable : favoriteStatus.disableFailure,
+          );
         }
       } finally {
         --this.transitions;
@@ -303,11 +296,20 @@ export class Favorites {
     const saved = this.token
       ? this.intents.save(this.token, ref, value)
       : undefined;
-    this.choices.enqueue(ref, { value, failed: false, saved });
+    const replaces =
+      !saved && this.token ? this.intents.read(this.token, ref) : undefined;
+    this.choices.enqueue(ref, {
+      value,
+      failed: false,
+      saved: saved ?? replaces,
+      replaces: !!replaces,
+    });
   }
 
   private pendingMessage() {
-    return this.selection.verified ? pending : cachedPending;
+    return this.selection.verified
+      ? favoriteStatus.pending
+      : favoriteStatus.cachedPending;
   }
 
   sync() {

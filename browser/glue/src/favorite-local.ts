@@ -2,6 +2,18 @@ import type { Binding } from "./confirmed";
 import type { FavoriteRef } from "./favorite-store";
 import { folioPreferences, type FolioPreferences } from "./folio-preferences";
 import { listResourceSummaries, type ArticleSummary } from "./resources";
+import type { SessionIdentity } from "./session";
+
+export type Controls = {
+  checkbox: HTMLInputElement;
+  status: HTMLOutputElement;
+};
+export type Selection = {
+  binding: Binding;
+  identity: SessionIdentity;
+  current: () => boolean;
+  verified: boolean;
+};
 
 export type FavoriteRow = {
   summary: ArticleSummary;
