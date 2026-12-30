@@ -63,6 +63,7 @@ export function readRow(
  * @param change - Atomic write set and input generation.
  * @param change.expected - Generation read before proposing this edit.
  * @param change.rows - Verified records to publish together.
+ * @param change.remove - Scoped keys to delete in the same commit.
  * @param change.claim - Identity that must be unique across destination namespaces.
  * @param change.witness - Optional independently read scope that supplied evidence for the write.
  * @param change.witness.scope - Namespace of the evidence.
@@ -76,6 +77,7 @@ export function commitRows(
   change: {
     expected: number;
     rows: ReadonlyArray<readonly [string, unknown]>;
+    remove?: readonly string[];
     claim?: string;
     witness?: { scope: readonly string[]; generation: number };
     guard?: () => void;
@@ -107,6 +109,7 @@ export function commitRows(
         }
         const store = tx.objectStore("rows");
         if (change.claim) store.add(true, ["claim", change.claim]);
+        for (const id of change.remove ?? []) store.delete([...scope, id]);
         for (const [id, value] of rows) store.put(value, [...scope, id]);
         revisions.put(expected + 1, key);
       } catch (error) {

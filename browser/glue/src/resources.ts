@@ -43,6 +43,8 @@ async function checkpoint(db: IDBDatabase, binding: Binding) {
   return { scope, saved, generation, state, cursor };
 }
 
+export { checkpoint as resourceCheckpoint };
+
 type ResourceRequest = {
   binding: Binding;
   expectedGeneration: number;
