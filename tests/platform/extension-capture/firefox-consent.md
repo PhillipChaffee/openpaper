@@ -78,24 +78,27 @@ origins on loopback.
    library ID blank, and choose Save URL. Confirm the extension reports a save
    without a consent request and one item appears under Saved receipts. Close
    and reopen the popup in the same profile and confirm the receipt remains.
-   The two data permissions should still be off. Repeat with Save visible
-   page text and confirm its receipt remains after reopening the popup.
+   The two data permissions should still be off. Open a synthetic loopback
+   article tab, open Openpaper from the toolbar and choose Save visible page
+   text. Confirm its receipt remains after reopening the popup.
 4. Sign in to the local reader as the synthetic user, open Settings and
-   choose Allow extension saves in this tab. On that reader tab, open the extension, choose Link this
-   reader, review the displayed loopback destination and confirm the link.
+   choose Allow extension saves in this tab. On that reader tab, open the
+   extension, choose Link this reader, review the displayed loopback destination
+   and confirm the link.
 5. Open a second loopback tab with a synthetic visible article. From the
    toolbar, choose Send page text to reader and decline the Firefox consent
    request. Confirm neither a pending draft nor a new reader article appears.
-6. Choose Send again and accept the two data permissions. Confirm the reader
-   receives the synthetic article once, with hidden text, source URL query
-   and fragment omitted.
+6. Choose Send page text to reader again and accept the two data permissions.
+   Confirm the reader receives the synthetic article once, with hidden text,
+   source URL query and fragment omitted.
 7. Stop receiving extension saves in the reader and send a second synthetic
    article. Wait for the extension to report an unconfirmed save and expose
    Retry send. In `about:addons`, revoke the website content permission.
 8. Reopen and relink the same local reader account if necessary. Choose Retry
    send on a different active tab and decline the permission request. Confirm
-   the pending article is retained and the reader still has no copy. Retry again, grant consent, and
-   confirm there is exactly one copy of the second article.
+   the pending article is retained and the reader still has no copy. Retry
+   again, grant consent, and confirm there is exactly one copy of the second
+   article.
 9. Remove the temporary add-on and discard the test profile and local fixtures.
 
 Firefox removes temporary add-ons on browser restart. Neither the automated
