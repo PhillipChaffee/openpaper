@@ -5,6 +5,9 @@ use serde_json::{Value, json};
 use std::collections::HashSet;
 use wasm_bindgen::prelude::*;
 
+mod state;
+pub use state::favorite_transition;
+
 const INVALID: &str = "Invalid Favorites selection or reply";
 const SMALL_LIMIT: usize = 4096;
 const PAGE_LIMIT: usize = 32768;
