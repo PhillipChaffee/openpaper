@@ -508,7 +508,12 @@
     overflow-wrap: anywhere;
   }
   #offline-articles .folio-reader .highlight-download p:empty {
-    display: none;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    pointer-events: none;
   }
 }
 @media screen and (max-width: 760px) {

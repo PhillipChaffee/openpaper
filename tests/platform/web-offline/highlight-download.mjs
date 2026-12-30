@@ -27,6 +27,21 @@ export async function checkNoteDownloads(view, article, passage, offset, note) {
     exact: true,
   });
   await expect(select).toBeVisible();
+  const status = view.panel.locator(".highlight-download").getByRole("status");
+  await expect(status).toHaveCount(1);
+  await expect(status).toBeEmpty();
+  await view.page.evaluate(() => {
+    const create = URL.createObjectURL;
+    URL.createObjectURL = () => {
+      URL.createObjectURL = create;
+      throw Error("Synthetic local download failure");
+    };
+  });
+  await view.panel
+    .getByRole("button", { name: "Export notes", exact: true })
+    .click();
+  await expect(status).toHaveText("Unable to export notes. Please try again.");
+  await expect(status).toBeVisible();
   assert.deepEqual(await select.locator("option").allTextContents(), [
     "Plain text",
     "Markdown",
@@ -34,6 +49,7 @@ export async function checkNoteDownloads(view, article, passage, offset, note) {
     "JSON",
   ]);
   const text = await download(view, "text", "txt");
+  await expect(status).toBeEmpty();
   assert.equal(
     text,
     `${article.title}\n\nExcerpt\n${passage}\n\nNote\n${note}\n`,
