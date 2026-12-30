@@ -1,4 +1,7 @@
-import { article_highlights } from "../../../target/browser-store/openpaper_browser";
+import {
+  article_highlight_export,
+  article_highlights,
+} from "../../../target/browser-store/openpaper_browser";
 import { confirmedScope, type Binding } from "./confirmed";
 import { commitRows, readCheckpoint } from "./storage";
 
@@ -11,6 +14,7 @@ export type Highlight = {
   quote: string;
   note: string;
 };
+export type NoteFormat = "text" | "markdown" | "html" | "json";
 export type HighlightAction =
   | { op: "add"; id: string; start: number; end: number; note: string }
   | { op: "edit"; id: string; revision: number; note: string }
@@ -116,6 +120,22 @@ async function publish(scope: Scope, generation: number, image: string) {
   return true;
 }
 
+/** Derive the storage namespace from the validated and pinned protocol identity.
+ * @param bindingJson - Complete replica snapshot previously validated by Wasm.
+ * @param referenceJson - Verified reference snapshot for the immutable body.
+ * @returns Keys that isolate one article across revisions and replica scopes.
+ */
+function namespace(bindingJson: string, referenceJson: string) {
+  const pinned = JSON.parse(referenceJson) as HighlightRef;
+  return [
+    "article-highlights-v1",
+    ...confirmedScope(JSON.parse(bindingJson) as Binding),
+    pinned.item,
+    String(pinned.generation),
+    pinned.digest,
+  ];
+}
+
 /** Open the local highlights for one verified plaintext and replica.
  * @param args - Database, complete replica, verified article reference and text, and a live-view fence.
  * @returns Checked reads and guarded, revision-bound atomic mutations.
@@ -138,23 +158,26 @@ export function articleHighlightStore(
       article_highlights(bindingJson, referenceJson, text, image, action),
     ) as Projection;
   transition("", show);
-  const pinned = JSON.parse(referenceJson) as HighlightRef;
-  const scope = {
-    db,
-    keys: [
-      "article-highlights-v1",
-      ...confirmedScope(JSON.parse(bindingJson) as Binding),
-      pinned.item,
-      String(pinned.generation),
-      pinned.digest,
-    ],
-    guard,
-  };
+  const scope = { db, keys: namespace(bindingJson, referenceJson), guard };
   return {
     read: async () => {
       const saved = await load(scope);
       guard();
       return transition(saved.image, show).highlights;
+    },
+    exportNotes: async (title: string, format: NoteFormat): Promise<string> => {
+      checkText(title);
+      checkText(format);
+      const saved = await load(scope);
+      guard();
+      return article_highlight_export(
+        bindingJson,
+        referenceJson,
+        text,
+        saved.image,
+        title,
+        format,
+      );
     },
     change: async (action: HighlightAction) => {
       const encoded = encode(action);
