@@ -126,6 +126,13 @@ export async function checkArticleMoves(page, proof, folders, postOnClick) {
   await first.back.click();
   await checkFilters(first, folders, folder);
   const name = await nameFolder(page, proof, first, folder, postOnClick);
+  await first.filter.selectOption("all");
+  await first.panel.getByRole("button", { name: "Folders", exact: true }).click();
+  await expect(first.filter).toBeFocused();
+  await expect(first.filter).toBeInViewport();
+  await expect(first.row).toHaveCount(0);
+  await first.filter.selectOption({ label: name + " · Folder 2" });
+  await checkSelectedName(first.filter, folder, name);
   await first.row.click();
   await checkSelectedName(first.target, folder, name);
 

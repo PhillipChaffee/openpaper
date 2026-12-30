@@ -1,104 +1,17 @@
 import { expect, it, vi } from "vitest";
 import {
-  Control,
   first,
   list,
   librarySnapshot,
   position,
   read,
   second,
-  setup,
-  untitled,
 } from "./articles-fixture";
-import type { Binding } from "./confirmed";
+import { installed, type Element } from "./folio-fixture";
 
 const archiveShelf = "Archive";
+const back = "← Back to articles";
 const pressed = "aria-pressed";
-
-const binding: Binding = {
-  local: "local",
-  remote: { account: "account", server: "server", library: "library" },
-  device: "device",
-  epoch: "epoch",
-  incarnation: "incarnation",
-  last_sequence: 0,
-};
-
-class Element extends Control {
-  id = "";
-  className = "";
-  classList = { add: vi.fn(), remove: vi.fn(), toggle: vi.fn() };
-  getClientRects = () => [0];
-  closest = vi.fn();
-  click = () => this.onclick();
-  dispatchEvent = () => {
-    this.onchange();
-  };
-  onkeydown = vi.fn();
-}
-
-/** Mount the installed-reader entry point with deterministic browser storage and events.
- * @returns Retained controls and probes for this confirmed library.
- */
-function installed() {
-  const root = new Element("root");
-  root.id = "offline-articles";
-  const { show } = setup(root, binding);
-  const doc = {
-    createElement: (tag: string) => new Element(tag),
-    getElementById: () => true,
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
-  };
-  vi.stubGlobal("document", doc);
-  const scrollTo = vi.fn();
-  const events = new EventTarget();
-  vi.stubGlobal(
-    "window",
-    Object.assign(events, { scrollX: 0, scrollY: 137, scrollTo }),
-  );
-  const removals: (() => void)[] = [];
-  vi.stubGlobal(
-    "MutationObserver",
-    class {
-      constructor(callback: () => void) {
-        removals.push(callback);
-      }
-      observe = vi.fn();
-      disconnect = vi.fn();
-    },
-  );
-  const values = new Map<string, string>();
-  vi.stubGlobal("localStorage", {
-    getItem: (key: string) => values.get(key) ?? null,
-    setItem: (key: string, value: string) => values.set(key, value),
-  });
-  const articles = [
-    { ...untitled, lifecycle: "Trashed" as const },
-    { ...second, lifecycle: "Archived" as const },
-    first,
-  ];
-  list.mockResolvedValue(librarySnapshot(articles, ["f"]));
-  const button = (name: string) => {
-    const item = root.find("button").find((node) => node.textContent === name);
-    if (!item) throw Error("Missing " + name);
-    return item;
-  };
-  const visibility = () => root.find("li").map((row) => !row.hidden);
-  return {
-    root,
-    show,
-    button,
-    events,
-    values,
-    visibility,
-    scrollTo,
-    doc,
-    removed: () => {
-      for (const callback of removals) callback();
-    },
-  };
-}
 
 it("starts with the most recently saved article and retains the recorded order option", async () => {
   const { root, show } = installed();
@@ -137,9 +50,13 @@ it("uses confirmed shelf membership, device reading progress and stable row focu
     onProgress: (value: number) => void;
   };
   options.onProgress(26);
-  await button("← Back to articles").onclick();
+  await button(back).onclick();
   expect(row.focus).toHaveBeenCalledWith({ preventScroll: true });
   expect(scrollTo).toHaveBeenCalledWith(0, 137);
+  expect(row.setAttribute).toHaveBeenCalledWith(
+    "aria-label",
+    expect.stringContaining("Favorite on this device"),
+  );
   expect(root.at("progress").value).toBe(26);
   options.onProgress(100);
   await button("Unread").onclick();
@@ -155,7 +72,8 @@ it("uses confirmed shelf membership, device reading progress and stable row focu
   expect(visibility()).toEqual([false, false, true]);
   expect(button("Trash").setAttribute).toHaveBeenCalledWith(pressed, "true");
   await button("Folders").onclick();
-  expect(visibility()).toEqual([true, true, false]);
+  expect(root.at("select", 2).focus).toHaveBeenCalledOnce();
+  expect(visibility()).toEqual([false, false, false]);
 });
 
 it("protects a later item generation and rejects detached favorite and progress events", async () => {
@@ -195,7 +113,11 @@ it("keeps excerpts literal and non-web sources out of the hostname label", async
   await show();
   const row = root.at("li").at("button");
   const preview = row.find("span").find((item) => item.textContent === excerpt);
-  expect(preview?.setAttribute).toHaveBeenCalledWith("aria-hidden", "true");
+  expect(preview).toBeDefined();
+  expect(row.setAttribute).toHaveBeenCalledWith(
+    "aria-describedby",
+    (preview as Element).id,
+  );
   expect(row.find("small").map((node) => node.textContent)).toContain(
     "mailto:editor@example.invalid",
   );
@@ -270,7 +192,7 @@ it("repaints the open toggle and Favorites shelf on another tab’s storage chan
     pressed,
     "false",
   );
-  await button("← Back to articles").onclick();
+  await button(back).onclick();
   await button("Favorites").onclick();
   expect(visibility()).toEqual([false, false, false]);
   change("true");
@@ -310,5 +232,68 @@ it("announces both Favorites and Unread when their intersection is empty", async
   expect(visibility()).toEqual([false, false, false]);
   expect(root.at("p").textContent).toBe(
     "0 articles in Inbox and Archive, Favorites, Unread.",
+  );
+});
+
+it("returns from Settings to the selected shelf even without folders", async () => {
+  const { button, show, visibility, root, scrollTo } = installed();
+  list.mockResolvedValue(librarySnapshot([first]));
+  await show();
+  const replaceState = vi.fn();
+  vi.stubGlobal("history", { state: null, replaceState });
+  vi.stubGlobal("location", {
+    hash: "#library-settings",
+    pathname: "/reader",
+    search: "?offline",
+  });
+  await button("Folders").onclick();
+  expect(replaceState).toHaveBeenCalledWith(null, "", "/reader?offline");
+  expect(scrollTo).toHaveBeenCalledWith(0, 0);
+  expect(visibility()).toEqual([false]);
+  expect(root.at("p", 1).textContent).toBe("No folders yet.");
+  await button("Reading list").onclick();
+  expect(visibility()).toEqual([true]);
+  expect(root.at("p", 1).textContent).toBe("");
+});
+
+it("opens the first folder from root and retains a chosen folder on return", async () => {
+  const { button, show, visibility, root } = installed();
+  list.mockResolvedValue(
+    librarySnapshot(
+      [
+        { ...first, folder: "f" },
+        { ...second, folder: "g" },
+      ],
+      ["f", "g"],
+    ),
+  );
+  await show();
+  const picker = root.at("select", 2);
+  picker.value = "root";
+  await button("Folders").onclick();
+  expect(picker.value).toBe("f");
+  expect(visibility()).toEqual([false, true]);
+  picker.value = "g";
+  picker.onchange();
+  await button("Folders").onclick();
+  expect(picker.value).toBe("g");
+  expect(visibility()).toEqual([true, false]);
+});
+
+it("updates the story name when a starred story is archived", async () => {
+  const { root, show, button } = installed();
+  const refresh = await show();
+  const row = root.at("li").at("button");
+  read.mockResolvedValue({ text: "Verified" });
+  await row.onclick();
+  await button("Favorite").onclick();
+  await button(back).onclick();
+  list.mockResolvedValue(
+    librarySnapshot([{ ...first, lifecycle: "Archived" }]),
+  );
+  await refresh();
+  expect(row.setAttribute).toHaveBeenLastCalledWith(
+    "aria-label",
+    expect.stringMatching(/Archived.*Favorite on this device/u),
   );
 });

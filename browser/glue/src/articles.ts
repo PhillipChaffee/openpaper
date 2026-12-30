@@ -55,14 +55,16 @@ function rowElements(
     if (folio) url.className = "folio-url";
     button.append(url);
   }
-  const paint = folio ? folioRow(button, summary) : undefined;
+  const marker = lifecycleMarker(summary);
+  const paint = folio
+    ? folioRow(button, summary, { index, title, marker })
+    : undefined;
   if (folio) {
     ordinal.className = "folio-ordinal";
     title.className = "folio-title";
     row.className = "folio-row";
     button.className = "folio-open";
   }
-  const marker = lifecycleMarker(summary);
   button.append(marker);
   return { row, button, paint, marker };
 }
@@ -153,13 +155,16 @@ function mutableRow(
       return true;
     },
     update: (next) => {
-      if (folio && current.summary.generation !== next.generation) {
+      const replaced = current.summary.generation !== next.generation;
+      const moved = current.summary.lifecycle !== next.lifecycle;
+      if (folio && replaced) {
         current.leave?.();
         current.preferences = folioPreferences(folio.binding, next);
-        paint?.(current.preferences);
       }
       current.summary = next;
       paintLifecycle(marker, next.lifecycle);
+      if ((replaced || moved) && current.preferences)
+        paint?.(current.preferences);
       if (current.openLifecycle)
         paintLifecycle(current.openLifecycle, next.lifecycle);
     },
@@ -353,7 +358,7 @@ export async function showArticles(
     },
   });
   if (folio) observePreferences(panel, library.displayed, render);
-  folio?.bind(render);
+  folio?.bind(render, library);
   const refresh = async () => {
     await search();
     void folders.refresh();

@@ -18,6 +18,9 @@ export async function checkFolioLayout(page, expect, width) {
   await expect(lead.locator(".folio-source")).toContainText("example.invalid");
   await expect(lead.locator(".folio-excerpt")).toContainText("Synthetic article");
   await expect(lead.locator(".folio-excerpt b")).toHaveCount(0);
+  const opener = lead.getByRole("button");
+  await expect(opener).toHaveAccessibleDescription(/Synthetic article/u);
+  await expect(opener).not.toHaveAccessibleName(/Synthetic article/u);
   const title = await lead.locator("strong").boundingBox();
   assert.ok(title.y < (mobile ? 190 : 270), "The first story starts near the toolbar");
   if (mobile) {
@@ -55,4 +58,12 @@ export async function checkFolioLayout(page, expect, width) {
   await filters.getByRole("button", { name: "Unread" }).click();
   await expect(lead).toBeInViewport();
   await first.click();
+  await page.getByRole("link", { name: "Library settings" }).click();
+  await expect(page.locator("#library-settings")).toBeFocused();
+  await nav.locator('[data-shelf="inbox"]').click();
+  await expect(lead.locator("strong")).toBeInViewport({ ratio: 1 });
+  await nav.getByRole("button", { name: "Folders" }).click();
+  await expect(library.locator("li:visible")).toHaveCount(0);
+  await expect(library.getByText("No folders yet.")).toBeInViewport();
+  await nav.locator('[data-shelf="inbox"]').click();
 }

@@ -87,6 +87,47 @@ function resultScope(
     .join(", ");
 }
 
+type Picker = {
+  folder: HTMLSelectElement;
+  folders: () => readonly { id: string }[];
+};
+
+/** Leave the settings fragment and reveal the selected shelf.
+ * @param picker - Folder selector when navigating to Folders.
+ */
+function revealShelf(picker?: Picker) {
+  if (location.hash === "#library-settings")
+    history.replaceState(
+      history.state,
+      "",
+      location.pathname + location.search,
+    );
+  window.scrollTo(0, 0);
+  const first = picker?.folders()[0];
+  if (!picker || !first) return;
+  const { folder } = picker;
+  if (folder.value === "all" || folder.value === "root") {
+    folder.value = first.id;
+    folder.dispatchEvent(new Event("change"));
+  }
+  folder.focus();
+}
+
+/** Match the device-local reading filter.
+ * @param filter - Selected reading status.
+ * @param state - Latest progress for this story.
+ * @returns Whether the story matches the reading status.
+ */
+function matchesProgress(
+  filter: keyof typeof filters,
+  state?: FolioPreferences,
+) {
+  if (filter === "unread") return state?.progress === undefined;
+  if (filter === "progress")
+    return state?.progress !== undefined && state.progress < completedPercent;
+  return true;
+}
+
 /** Build the shelves and progress filters for one confirmed installed reader.
  * @returns Controls, their current predicates and a callback for repainting the list.
  */
@@ -97,12 +138,14 @@ export function folioControls() {
   let mode = "inbox";
   let filter: keyof typeof filters = "all";
   let change = () => {};
+  let picker: Picker;
   const selectShelf = (next: keyof typeof shelves) => {
     shelf = next;
     mode = next === "folders" || next === "favorites" ? "all" : next;
     filter = "all";
     repaint();
     change();
+    revealShelf(next === "folders" ? picker : undefined);
   };
   const navigation = choices(shelves, "data-shelf", selectShelf);
   const tabs = choices(filters, "data-filter", (next) => {
@@ -135,17 +178,14 @@ export function folioControls() {
       shelf = lifecycleShelves.get(value);
       repaint();
     },
-    bind(update: () => void) {
+    browsingFolders: () => shelf === "folders",
+    bind(update: () => void, library: Picker) {
+      picker = library;
       change = update;
     },
     includes(state?: FolioPreferences) {
       if (shelf === "favorites" && !state?.favorite) return false;
-      if (filter === "unread") return state?.progress === undefined;
-      if (filter === "progress")
-        return (
-          state?.progress !== undefined && state.progress < completedPercent
-        );
-      return true;
+      return matchesProgress(filter, state);
     },
   };
 }

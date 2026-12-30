@@ -167,6 +167,7 @@ function lifecycleControl(
   const legacyScope = legacyLifecycle(lifecycle, input);
   const filter = (matches?: Set<string>) => {
     const mode = folio?.mode ?? lifecycle.select.value;
+    const noFolders = folio?.browsingFolders() && !folder.folders().length;
     const entries = [...displayed.values()];
     const trashed = entries.filter(
       ({ summary }) => summary.lifecycle === "Trashed",
@@ -178,9 +179,15 @@ function lifecycleControl(
     const text = `${String(total)} confirmed ${total === 1 ? "article" : "articles"}${inTrash ? " in Trash" : ""}.`;
     if (count.textContent !== text) count.textContent = text;
     return {
+      noFolders,
       count: filterRows(
         displayed.values(),
-        { mode, folio, matches, inFolder: folder.includes },
+        {
+          mode,
+          folio,
+          matches,
+          inFolder: noFolders ? () => false : folder.includes,
+        },
         folio && !input.getClientRects().length ? folio.group : input,
       ),
       scope:
@@ -222,6 +229,40 @@ function rowOrdering(
   return { reorder, markLead };
 }
 
+/** Keep read failures visible across repaints until a confirmed snapshot arrives.
+ * @returns Library status region and its read and filter transitions.
+ */
+function libraryStatus() {
+  const status = document.createElement("p");
+  status.textContent = "Loading articles…";
+  status.setAttribute("role", "status");
+  let empty: string | undefined;
+  return {
+    status,
+    unavailable: () => {
+      empty = undefined;
+      status.textContent = "Offline articles are unavailable.";
+    },
+    loaded: (size: number) => {
+      empty = size ? "" : "No offline articles in this library.";
+    },
+    showEmpty: (noFolders: boolean | undefined) => {
+      if (empty !== undefined)
+        status.textContent = noFolders ? "No folders yet." : empty;
+    },
+  };
+}
+
+/** Explain how ordinals relate to sorting.
+ * @returns Recorded order hint for the compact reader.
+ */
+function orderNote() {
+  const note = document.createElement("small");
+  note.className = "article-order-note";
+  note.textContent = "Row numbers show recorded order.";
+  return note;
+}
+
 /**
  * Own confirmed rows, ordering, lifecycle filtering and the total library count.
  * @param input - Search field to focus when a selected lifecycle hides a control.
@@ -232,17 +273,13 @@ export function articleLibraryRows(
   input: HTMLInputElement,
   folio?: ReturnType<typeof folioControls>,
 ) {
-  const status = document.createElement("p");
-  status.textContent = "Loading articles…";
-  status.setAttribute("role", "status");
+  const { status, unavailable, loaded, showEmpty } = libraryStatus();
   const rows = document.createElement("ol");
   if (folio) rows.className = "folio-stories";
   const displayed = new Map<string, LibraryRow>();
   const order = orderControl(!!folio);
-  const folder = folderFilter(input);
-  const note = document.createElement("small");
-  note.className = "article-order-note";
-  note.textContent = "Row numbers show recorded order.";
+  const folder = folderFilter(input, folio?.browsingFolders);
+  const note = orderNote();
   const lifecycle = lifecycleControl(displayed, input, { folder, folio });
   const { count } = lifecycle;
   if (folio) {
@@ -257,13 +294,11 @@ export function articleLibraryRows(
   const update = (previous: number) => {
     count.hidden = false;
     if (previous !== displayed.size) reorder();
-    status.textContent = displayed.size
-      ? ""
-      : "No offline articles in this library.";
+    loaded(displayed.size);
   };
   return {
     displayed,
-    status,
+    unavailable,
     elements: [
       status,
       order.caption,
@@ -277,6 +312,7 @@ export function articleLibraryRows(
     update,
     filter: (matches?: Set<string>) => {
       const result = lifecycle.filter(matches);
+      showEmpty(result.noFolders);
       markLead();
       return result;
     },

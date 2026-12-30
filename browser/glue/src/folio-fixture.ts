@@ -1,0 +1,97 @@
+import { vi } from "vitest";
+import {
+  Control,
+  first,
+  list,
+  librarySnapshot,
+  second,
+  setup,
+  untitled,
+} from "./articles-fixture";
+import type { Binding } from "./confirmed";
+
+const binding: Binding = {
+  local: "local",
+  remote: { account: "account", server: "server", library: "library" },
+  device: "device",
+  epoch: "epoch",
+  incarnation: "incarnation",
+  last_sequence: 0,
+};
+
+export class Element extends Control {
+  id = "";
+  className = "";
+  classList = { add: vi.fn(), remove: vi.fn(), toggle: vi.fn() };
+  getClientRects = () => [0];
+  closest = vi.fn();
+  click = () => this.onclick();
+  dispatchEvent = () => {
+    this.onchange();
+  };
+  onkeydown = vi.fn();
+}
+
+/** Mount the installed-reader entry point with deterministic browser storage and events.
+ * @returns Retained controls and probes for this confirmed library.
+ */
+export function installed() {
+  const root = new Element("root");
+  root.id = "offline-articles";
+  const { show } = setup(root, binding);
+  const doc = {
+    createElement: (tag: string) => new Element(tag),
+    getElementById: () => true,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  };
+  vi.stubGlobal("document", doc);
+  vi.stubGlobal("location", { hash: "" });
+  const scrollTo = vi.fn();
+  const events = new EventTarget();
+  vi.stubGlobal(
+    "window",
+    Object.assign(events, { scrollX: 0, scrollY: 137, scrollTo }),
+  );
+  const removals: (() => void)[] = [];
+  vi.stubGlobal(
+    "MutationObserver",
+    class {
+      constructor(callback: () => void) {
+        removals.push(callback);
+      }
+      observe = vi.fn();
+      disconnect = vi.fn();
+    },
+  );
+  const values = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+  });
+  const articles = [
+    { ...untitled, lifecycle: "Trashed" as const },
+    { ...second, lifecycle: "Archived" as const },
+    first,
+  ];
+  list.mockResolvedValue(librarySnapshot(articles, ["f"]));
+  const button = (name: string) => {
+    const item = root.find("button").find((node) => node.textContent === name);
+    if (!item) throw Error("Missing " + name);
+    return item;
+  };
+  const visibility = () => root.find("li").map((row) => !row.hidden);
+  return {
+    root,
+    show,
+    button,
+    events,
+    values,
+    visibility,
+    scrollTo,
+    doc,
+    removed: () => {
+      for (const callback of removals) callback();
+    },
+  };
+}

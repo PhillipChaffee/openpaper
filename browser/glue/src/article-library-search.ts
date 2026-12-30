@@ -61,8 +61,7 @@ async function readUnfiltered(
     view.reconcile(snapshot, false);
     render();
   } catch {
-    if (current())
-      view.library.status.textContent = "Offline articles are unavailable.";
+    if (current()) view.library.unavailable();
   }
 }
 
