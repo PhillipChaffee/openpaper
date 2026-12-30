@@ -31,6 +31,8 @@ export async function verifyPopup(page, url, previous) {
   const history = page.locator("#receipts li");
   await page.waitForFunction(() => !document.querySelector("#page").disabled);
   await verifyPopupAppearance(page);
+  await page.getByText("Other save options", { exact: true }).click();
+  await page.getByText("Saved receipts", { exact: true }).click();
   assert.equal(await save.isEnabled(), true);
   assert.match(await page.locator("output").textContent(), /Queued for retry/);
   assert.match(await history.first().textContent(), new RegExp(previous.item));
@@ -39,6 +41,25 @@ export async function verifyPopup(page, url, previous) {
     mimeType: "text/plain",
     buffer: Buffer.from("authorized attachment"),
   });
+  assert.equal(
+    await page.locator("#capture-attachment").textContent(),
+    "Attachment: explicit.txt",
+  );
+  const desktop = page.locator("#desktop");
+  await desktop.fill("library:test-desktop");
+  assert.equal(
+    await page.locator("#capture-destination").textContent(),
+    "Save to desktop library library:test-desktop",
+  );
+  await desktop.clear();
+  assert.equal(
+    await page.locator("#capture-destination").textContent(),
+    "Save to your extension library on this device.",
+  );
+  await page.getByText("Other save options", { exact: true }).click();
+  await page.waitForFunction(
+    () => document.querySelector("#save-options").open,
+  );
   await address.fill("https://user:pass@example.org/");
   await save.click();
   await page.waitForFunction(() =>
@@ -47,6 +68,10 @@ export async function verifyPopup(page, url, previous) {
       .textContent.includes("without credentials"),
   );
   assert.equal(await attachment.evaluate((input) => input.files.length), 1);
+  assert.equal(
+    await page.locator("#capture-attachment").textContent(),
+    "Attachment: explicit.txt",
+  );
   for (const [i, path] of ["first", "second"].entries()) {
     await address.fill("https://example.org/" + path);
     await save.click();
@@ -55,6 +80,7 @@ export async function verifyPopup(page, url, previous) {
       i + 2,
     );
     assert.equal(await attachment.evaluate((input) => input.files.length), 0);
+    assert.equal(await page.locator("#capture-attachment").textContent(), "");
     assert.match(
       await page.locator("output").textContent(),
       /Saved in extension library/,
@@ -62,11 +88,10 @@ export async function verifyPopup(page, url, previous) {
   }
   await page.reload();
   await page.waitForFunction(() => !document.querySelector("#page").disabled);
+  await page.getByText("Saved receipts", { exact: true }).click();
+  await page.getByText("Other save options", { exact: true }).click();
   assert.equal(await history.count(), 3);
-  assert.match(
-    await page.locator("output").textContent(),
-    /^Destination .*Queued for retry/,
-  );
+  assert.match(await page.locator("output").textContent(), /^Queued for retry/);
   const lengths = await page.evaluate(async () => {
     const { openLibrary, replay } = await import("./client.js");
     const { readRow } = await import("./storage.js");

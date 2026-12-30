@@ -4,14 +4,15 @@ Openpaper is a read-later app in development. The browser reader can save
 plain-text articles to a self-hosted library, download them on another device,
 search them offline, remember your place and export articles as EPUB or JSON.
 
-To save a page to your self-hosted library, [link a signed-in reader
-tab](docs/self-hosting.md#send-a-page-from-the-extension) and send visible
-text from the extension toolbar. This path has been tested in Chromium.
-Leave the linked tab open while sending.
-
-The separate **Browser or desktop** controls save visible text or a URL
-with an optional attachment. Those saves stay in the extension by default.
+In the Chrome or Firefox extension toolbar, choose **Save visible page text**
+to save to the extension library on this device. Open **Other save options**
+to save a URL or attach a file, and **Saved receipts** to check completed saves.
 You can also choose a [registered Linux desktop library](packaging/native-host/README.md).
+
+To read a page on another device, [link a signed-in reader
+tab](docs/self-hosting.md#send-a-page-from-the-extension) and choose **Send page
+text to reader**. Leave the linked tab open while sending. On your phone or
+computer, sign in to the same library and download the articles in **Settings**.
 
 ## Build the reader and extensions
 
@@ -42,8 +43,8 @@ The builds replace the contents of these generated directories.
   in the reader with **Create account**. Keep the one-time recovery code
   offline. Sign in to [save an article](docs/self-hosting.md#save-an-article).
   On another device, sign in to the same library and choose
-  [Download articles](docs/self-hosting.md#download-articles) or enable
-  automatic downloads to pick up new articles while the reader is visible.
+  [Download articles](docs/self-hosting.md#download-articles) in **Settings**
+  or enable automatic downloads to pick up new articles while the reader is visible.
 - [Archive or restore articles](docs/self-hosting.md#archive-or-restore-an-article)
   and [move them into folders](docs/self-hosting.md#organize-articles-in-folders).
   [Name folders](docs/self-hosting.md#name-a-folder) on the server, then

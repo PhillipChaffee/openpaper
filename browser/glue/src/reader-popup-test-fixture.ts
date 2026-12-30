@@ -44,7 +44,7 @@ export function readerPopupFixture(
     disconnect = button(),
     remove = button();
   const target = { textContent: "" },
-    message = { textContent: "" };
+    message = { textContent: "", scrollIntoView: () => {} };
   const stop = { open: false, hidden: true };
   const controls = new Map<string, unknown>([
     ["#reader-send", send],
