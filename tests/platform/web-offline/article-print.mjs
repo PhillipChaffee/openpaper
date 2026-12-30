@@ -63,6 +63,7 @@ export async function checkArticlePrint({ page, chromium, articles, body, text, 
         elements: node.childElementCount,
       };
     });
+    await page.evaluate(() => window.dispatchEvent(new Event("resize")));
     assert.equal(layout.text, text);
     assert.equal(layout.elements, 0);
     assert.equal(layout.layout, "visible");

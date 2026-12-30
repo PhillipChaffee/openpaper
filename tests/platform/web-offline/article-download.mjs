@@ -656,6 +656,11 @@ export async function checkArticleDownload({
   await expect(articles.locator(".article-text")).toHaveText(secondText);
   await articles.getByRole("button", { name: /Back to articles/u }).click();
   await expect(secondRow).toBeFocused();
+  await expect(results).toHaveCount(1);
+  await search.selectText();
+  await search.press("Backspace");
+  await expect(search).toHaveValue("");
+  await expect(results).toHaveCount(2);
   await submitSearch('"article handbook"');
   await expect(results).toHaveCount(2);
   await expect(articles).toContainText("2 confirmed articles.");
@@ -800,12 +805,24 @@ export async function checkArticleDownload({
   await expect(indicator).toHaveText(beforeExport);
   await expect(estimate).toHaveText(beforeEstimate);
   await currentProgress(body, indicator, expect);
+  const verifyInProgress = async () => {
+    await articles.getByRole("button", { name: /Back to articles/u }).click();
+    const filters = articles.locator(".folio-filters");
+    await filters.getByRole("button", { name: "In progress" }).click();
+    await expect(secondRow).toBeVisible();
+    await filters.getByRole("button", { name: "All saves" }).click();
+    await secondRow.click();
+    await expect(body).toHaveText(secondText);
+  };
+  await verifyInProgress();
+  await openExport(articles);
   await checkArticlePrint({ page, chromium, articles, body, text: secondText, item: secondItem, visibleAnchor, expect });
   await expect(indicator).toHaveText(beforeExport);
   await expect(estimate).toHaveText(beforeEstimate);
   await currentProgress(body, indicator, expect);
   await currentTime(body, estimate, expect);
   await expect(sizeControl).toHaveAttribute("aria-pressed", "true");
+  await verifyInProgress();
   const resetAnchor = await page.evaluate(({ prefix, item }) => {
     const key = Object.keys(localStorage).find((name) => name.startsWith(prefix) && name.includes(item));
     return key ? Number(localStorage.getItem(key)) : 0;

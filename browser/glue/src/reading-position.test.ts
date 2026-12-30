@@ -79,7 +79,8 @@ function viewport(value: string | null, size: string | null = null) {
   const estimate = { textContent: "" };
   const range = mockRange(body, node);
   const onProgress = vi.fn();
-  const window = new EventTarget();
+  const media = { matches: false };
+  const window = Object.assign(new EventTarget(), { matchMedia: () => media });
   const read = vi.fn((key: string) => (key === sizeKey ? size : value));
   const write = vi.fn();
   vi.stubGlobal("window", window);
@@ -154,12 +155,16 @@ it("reports fully visible short articles and explicitly identifies empty article
   expect(view.indicator.textContent).toBe("Reading progress: No text");
 });
 
-it("records progress only once the article has a measurable viewport", () => {
+it("records progress only once the article has a measurable screen viewport", () => {
   const view = viewport(null);
   view.body.scrollHeight = view.body.clientHeight = 0;
   view.bind();
   expect(view.onProgress).not.toHaveBeenCalled();
-  view.body.scrollHeight = 120;
+  view.window.matchMedia().matches = true;
+  view.body.scrollHeight = view.body.clientHeight = 120;
+  view.callbacks[0]?.();
+  expect(view.onProgress).not.toHaveBeenCalled();
+  view.window.matchMedia().matches = false;
   view.body.clientHeight = 20;
   view.callbacks[0]?.();
   expect(view.onProgress).toHaveBeenCalledExactlyOnceWith(0);
