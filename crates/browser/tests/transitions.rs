@@ -390,3 +390,6 @@ fn title_presence_and_order_share_unicode_whitespace_and_bom() {
         [3, 4, 0, 1, 2, 5]
     );
 }
+
+#[path = "transitions/folder_recovery.rs"]
+mod folder_recovery;

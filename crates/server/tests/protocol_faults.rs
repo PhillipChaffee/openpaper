@@ -695,3 +695,6 @@ mod plaintext;
 
 #[path = "protocol_faults/resource_integrity.rs"]
 mod resource_integrity;
+
+#[path = "protocol_faults/folder_recovery.rs"]
+mod folder_recovery;

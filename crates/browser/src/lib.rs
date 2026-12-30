@@ -33,3 +33,6 @@ pub use epub::article_epub;
 
 mod reading_time;
 pub use reading_time::article_word_ends;
+
+mod folder_recovery;
+pub use folder_recovery::{VerifiedFolder, verify_folder_retry};
