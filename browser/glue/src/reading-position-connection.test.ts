@@ -20,7 +20,8 @@ it("restores an exact Unicode scalar without echoing delayed scroll events", () 
   view.subscription.connect = peer.connect;
   const stop = view.bind(key);
   expect(peer.connect).toHaveBeenCalledOnce();
-  expect(Object.keys(peer.controls())).toEqual(["current", "resume"]);
+  expect(peer.controls().length).toBe(120);
+  expect(Object.keys(peer.controls())).toEqual(["length", "current", "resume"]);
   const { current, resume } = peer.controls();
   expect(current()).toBe(20);
   expect(peer.move).not.toHaveBeenCalled();

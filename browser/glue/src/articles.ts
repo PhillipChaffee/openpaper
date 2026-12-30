@@ -8,7 +8,8 @@ import { articleLibraryRows, type LibraryRow } from "./article-library";
 import { articleSearch } from "./article-library-search";
 import { searchInWorker } from "./article-search-client";
 import type { Binding } from "./confirmed";
-import { positionKey } from "./reading-position";
+import { positionIdentity } from "./reading-position";
+import type { PositionReader } from "./reading-position-prompt";
 import { label } from "./reading-controls";
 import { openArticle, lifecycleMarker, type Article } from "./article-reader";
 import { observePreferences } from "./folio-storage-events";
@@ -89,6 +90,7 @@ function articleRow(
   const { row, button, paint } = elements;
   const current: Article = {
     archive: article.archive,
+    positions: article.positions,
     active: folio?.active,
     preferences: folio && rowPreferences(folio, summary),
     summary,
@@ -150,8 +152,15 @@ async function loadArticle(db: IDBDatabase, binding: Binding, id: string) {
   const result = await readResources(db, binding, id);
   if (result.text === undefined) return undefined;
   const { text, portable, wordEnds } = result;
-  const key = await positionKey(binding, id, text);
-  return { text, key, portable, wordEnds: wordEnds ?? new Uint32Array() };
+  const identity = await positionIdentity(binding, id, text);
+  return {
+    text,
+    key: identity?.key,
+    digest: identity?.digest,
+    generation: result.articleGeneration,
+    portable,
+    wordEnds: wordEnds ?? new Uint32Array(),
+  };
 }
 
 /** Retain an open row while applying a complete verified library snapshot.
@@ -165,6 +174,7 @@ async function loadArticle(db: IDBDatabase, binding: Binding, id: string) {
  * @param source.binding - Selected local replica.
  * @param source.folio - Optional local display preferences and shelf context.
  * @param source.archive - Optional verified editing session.
+ * @param source.positions - Optional reading position subscriber.
  * @returns Reconciler for successive downloads and searches.
  */
 function reconcileRows(
@@ -178,6 +188,7 @@ function reconcileRows(
     db: IDBDatabase;
     binding: Binding;
     archive: Article["archive"];
+    positions?: PositionReader | undefined;
     folio?: FolioView | undefined;
   },
 ) {
@@ -194,6 +205,7 @@ function reconcileRows(
       }
       const entry = articleRow(panel, list, {
         archive,
+        positions: source.positions,
         summary,
         index,
         fallback: controls.input,
@@ -212,6 +224,7 @@ type Selection = {
   binding: Binding;
   archive?: LibraryView | undefined;
   favorites?: FavoriteControls | undefined;
+  positions?: PositionReader | undefined;
 };
 /** Install the selected library controls before reading its checkpoint.
  * @param host - Root cleared on account changes.
@@ -264,6 +277,7 @@ function librarySurface(
  * @param selection - Independently selected saved account and library.
  * @param selection.binding - Replica scope for confirmed resources.
  * @param selection.archive - Mutations require a verified live login.
+ * @param selection.positions - Optional reading position connection for this replica.
  * @returns A callback that reconciles newly verified article identities and lifecycle changes in place.
  */
 export async function showArticles(
@@ -278,6 +292,7 @@ export async function showArticles(
     db,
     binding,
     archive,
+    positions: selection.positions,
     folio: folio && {
       binding,
       render: () => {

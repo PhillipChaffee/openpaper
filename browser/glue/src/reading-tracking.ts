@@ -61,6 +61,7 @@ export type ReadingNavigation = {
  * Stop follows the final checkpoint, including any paced-reader cleanup.
  */
 export type PositionConnector = (source: {
+  length: number;
   current: () => number;
   resume: (offset: number) => boolean;
 }) => { move: (offset: number) => void; stop: () => void };
@@ -180,6 +181,7 @@ export class PositionTracking {
     this.restore();
     if (this.canConnect())
       this.subscription = display.connect?.({
+        length: this.geometry.length,
         current: this.flush,
         resume: this.resume,
       });

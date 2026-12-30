@@ -3,18 +3,22 @@ import { showArticles } from "./articles";
 import type { Binding } from "./confirmed";
 import type { ArticleSnapshot, ArticleSummary } from "./resources";
 import type { FavoriteControls } from "./favorite-controls";
+import type { PositionReader } from "./reading-position-prompt";
 const { list, read, search, titleOrder } = vi.hoisted(() => ({
   list: vi.fn(),
   read: vi.fn(),
   search: vi.fn(),
   titleOrder: vi.fn(),
 }));
-const { position, close } = vi.hoisted(() => ({
-  position: vi.fn(),
+const { position, close, identity } = vi.hoisted(() => ({
+  position: vi.fn<typeof import("./reading-position").bindReadingPosition>(),
+  identity: vi.fn((): Promise<{ key: string; digest: string } | undefined> =>
+    Promise.resolve({ key: "position-key", digest: "test-digest" }),
+  ),
   close: vi.fn(),
 }));
 vi.mock("./reading-position", () => ({
-  positionKey: vi.fn(() => Promise.resolve("position-key")),
+  positionIdentity: identity,
   bindReadingPosition: position,
 }));
 vi.mock("./resources", () => ({
@@ -104,10 +108,11 @@ const setup = (
     createElement: (tag: string) => new Control(tag),
   });
   vi.stubGlobal("HTMLElement", Control);
-  const show = () =>
+  const show = (positions?: PositionReader) =>
     showArticles(root as unknown as HTMLElement, db, {
       binding: replica,
       favorites,
+      positions,
     });
   return { root, show };
 };
@@ -122,6 +127,7 @@ export {
   Control,
   db,
   first,
+  identity,
   list,
   librarySnapshot,
   position,
