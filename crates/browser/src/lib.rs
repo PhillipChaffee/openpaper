@@ -32,7 +32,7 @@ mod epub;
 pub use epub::article_epub;
 
 mod reading_time;
-pub use reading_time::article_word_ends;
+pub use reading_time::{PacedArticle, article_word_ends};
 
 mod folder_names;
 pub use folder_names::{folder_names_request, verify_folder_names_reply};
