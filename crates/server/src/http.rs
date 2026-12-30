@@ -42,6 +42,8 @@ async fn database<T: Send + 'static>(
 fn body_limit(path: &str) -> usize {
     if path.starts_with("/v1/blobs/") {
         MAX_BODY
+    } else if matches!(path, "/v2/folders/name" | "/v2/folders/names") {
+        32 * 1024
     } else if path == "/v1/captures" {
         CAPTURE_BYTES
     } else if path == "/v2/mutations" {

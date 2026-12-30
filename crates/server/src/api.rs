@@ -1,4 +1,6 @@
 //! Versioned routing.
+#[path = "folder_names.rs"]
+mod folder_names;
 use crate::{Failure, Reply, Request, Result, auth, ok, uploads};
 use rusqlite::{Connection, OptionalExtension as _, params};
 use serde_json::{Value, json};
@@ -88,6 +90,8 @@ pub(crate) fn route(
         ("POST", "/v2/reseed/page") => crate::reseed::page(db, &p, &req.body, now),
         ("POST", "/v2/reseed/ack") => crate::reseed::ack(db, &p, &req.body, now),
         ("POST", "/v2/changes") => crate::feed::pull(db, &p, &req.body, now),
+        ("POST", "/v2/folders/name") => folder_names::assign(db, &p, &req.body, now, incarnation),
+        ("POST", "/v2/folders/names") => folder_names::lookup(db, &p, &req.body),
         ("POST", "/v1/captures") => req.publish_capture(db, &p, now, incarnation),
         ("POST", "/v1/changes") => crate::protocol::pull(db, &p, &req.body, now),
         ("GET", "/v1/session") => {
@@ -322,6 +326,10 @@ fn export(db: &Connection, req: &Request<'_>, p: &auth::Principal, now: i64) -> 
         );
     }
     let mut result = json!({"owner":p.owner,"objects":objects,"changes":history});
+    let names = folder_names::export(db, &p.owner)?;
+    if !names.is_empty() {
+        result["folder_names"] = Value::Array(names);
+    }
     if req.method == "POST" {
         let receipt = auth::random()?;
         db.execute("INSERT OR REPLACE INTO export_receipts SELECT owner,?2,revision,?3,?4 FROM export_versions WHERE owner=?1",params![p.owner,p.device,auth::hash(&receipt),now+600])?;
