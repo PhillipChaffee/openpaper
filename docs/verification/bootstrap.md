@@ -34,7 +34,7 @@ driver matching the installed browser.
 ## Verify the Full Lint revision
 
 Both reusable Rust workflows and the local gate launcher use the full-lint merge
-commit `5cb959929f23fb3eaab486c5a80c5ddce35349f5`.
+commit `c384d79d8b4d74039be52c93be7015c08f57d8c5`.
 
 Run `./gates version` to fetch the pinned checkout into the local cache and
 print the revision. Run `./gates sync --check` to verify the managed files.
@@ -45,9 +45,9 @@ checkout directly. Verify its revision, tree and clean working state.
 ```sh
 export FULL_LINT_DIR=/path/to/full-lint
 test "$(git -C "$FULL_LINT_DIR" rev-parse HEAD)" = \
-  5cb959929f23fb3eaab486c5a80c5ddce35349f5
+  c384d79d8b4d74039be52c93be7015c08f57d8c5
 test "$(git -C "$FULL_LINT_DIR" rev-parse 'HEAD^{tree}')" = \
-  c8de206338a7ee75c254b939f1d4037485a53fa7
+  a431ab8f340c59452b010629cb42df5c2258598a
 test -z "$(git -C "$FULL_LINT_DIR" status --porcelain)"
 ```
 
