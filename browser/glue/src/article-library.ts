@@ -229,6 +229,30 @@ function rowOrdering(
   return { reorder, markLead };
 }
 
+/** Keep read failures visible across repaints until a confirmed snapshot arrives.
+ * @returns Library status region and its read and filter transitions.
+ */
+function libraryStatus() {
+  const status = document.createElement("p");
+  status.textContent = "Loading articles…";
+  status.setAttribute("role", "status");
+  let empty: string | undefined;
+  return {
+    status,
+    unavailable: () => {
+      empty = undefined;
+      status.textContent = "Offline articles are unavailable.";
+    },
+    loaded: (size: number) => {
+      empty = size ? "" : "No offline articles in this library.";
+    },
+    showEmpty: (noFolders: boolean | undefined) => {
+      if (empty !== undefined)
+        status.textContent = noFolders ? "No folders yet." : empty;
+    },
+  };
+}
+
 /** Explain how ordinals relate to sorting.
  * @returns Recorded order hint for the compact reader.
  */
@@ -249,14 +273,12 @@ export function articleLibraryRows(
   input: HTMLInputElement,
   folio?: ReturnType<typeof folioControls>,
 ) {
-  const status = document.createElement("p");
-  status.textContent = "Loading articles…";
-  status.setAttribute("role", "status");
+  const { status, unavailable, loaded, showEmpty } = libraryStatus();
   const rows = document.createElement("ol");
   if (folio) rows.className = "folio-stories";
   const displayed = new Map<string, LibraryRow>();
   const order = orderControl(!!folio);
-  const folder = folderFilter(input);
+  const folder = folderFilter(input, folio?.browsingFolders);
   const note = orderNote();
   const lifecycle = lifecycleControl(displayed, input, { folder, folio });
   const { count } = lifecycle;
@@ -269,15 +291,14 @@ export function articleLibraryRows(
     rows.append(entry.row);
     displayed.set(entry.summary.id, entry);
   };
-  let empty = "";
   const update = (previous: number) => {
     count.hidden = false;
     if (previous !== displayed.size) reorder();
-    empty = displayed.size ? "" : "No offline articles in this library.";
+    loaded(displayed.size);
   };
   return {
     displayed,
-    status,
+    unavailable,
     elements: [
       status,
       order.caption,
@@ -291,8 +312,7 @@ export function articleLibraryRows(
     update,
     filter: (matches?: Set<string>) => {
       const result = lifecycle.filter(matches);
-      if (!count.hidden)
-        status.textContent = result.noFolders ? "No folders yet." : empty;
+      showEmpty(result.noFolders);
       markLead();
       return result;
     },
