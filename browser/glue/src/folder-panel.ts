@@ -45,7 +45,7 @@ function valid(binding: Binding, assignment: Assignment) {
 
 type Lookup = {
   binding: Binding;
-  session: ArticleSession | undefined;
+  session: (ArticleSession & Pick<LibraryView, "recheck">) | undefined;
   active: () => boolean;
   publish: (
     labels: ReadonlyMap<string, string>,
@@ -74,8 +74,9 @@ function nameLookup(db: IDBDatabase, lookup: Lookup) {
       if (!current()) return;
       const saved = await readFolderNames(db, binding, ids);
       if (current()) publish(saved, ids);
-    } catch {
-      // A missing optional endpoint leaves the verified offline library intact.
+    } catch (error) {
+      if (error instanceof SessionRejected && current())
+        await session?.recheck();
     }
   };
 }
@@ -85,8 +86,13 @@ function nameLookup(db: IDBDatabase, lookup: Lookup) {
  * @param view - Currently selected online reader.
  * @returns A session frozen to that reader's identity.
  */
-function online(binding: Binding, view: LibraryView): ArticleSession {
-  return { binding, identity: view.identity, check: guardFor(view) };
+function online(binding: Binding, view: LibraryView) {
+  return {
+    binding,
+    identity: view.identity,
+    check: guardFor(view),
+    recheck: view.recheck,
+  };
 }
 
 /** Keep optional folder metadata independent of article download and search.

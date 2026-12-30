@@ -206,8 +206,24 @@ export async function checkArticleMoves(page, proof, folders, postOnClick) {
     await first.filter.selectOption("root");
     await first.row.click();
     await checkOpen(first, proof.article);
+    await second.route(proof.origin + "/v2/folders/names", async (route) => {
+      await other.clearCookies();
+      await route.fulfill({ status: 401 });
+    });
+    const [rejected] = await Promise.all([
+      second.waitForResponse(
+        (reply) =>
+          reply.url() === proof.origin + "/v2/folders/names" &&
+          reply.status() === 401,
+      ),
+      download.click(),
+    ]);
+    assert.equal(rejected.status(), 401);
+    await expect(second.locator("#session-status")).toHaveText("Signed out.");
+    await expect(controls.panel).toHaveCount(0);
+    await checkOpen(first, proof.article);
     console.log(
-      "A second reader verified folder membership offline, then moved the article back to the root.",
+      "A second reader verified the folder name offline, moved the article back to the root and cleared its library after session expiry.",
     );
   } finally {
     await other.close();

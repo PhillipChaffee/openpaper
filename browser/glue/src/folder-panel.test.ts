@@ -239,3 +239,26 @@ it("suppresses superseded reads and a late response after switching accounts", a
   expect(filter.scope()).toBe("Folder 1");
   expect(root.at("output").textContent).toBe("");
 });
+
+it("rechecks only an active session when lookup rejects its grant", async () => {
+  const { panel, archive } = mount();
+  refresh.mockRejectedValueOnce(new SessionRejected());
+  await panel.refresh();
+  expect(archive.recheck).toHaveBeenCalledOnce();
+  refresh.mockRejectedValueOnce(failure);
+  await panel.refresh();
+  expect(archive.recheck).toHaveBeenCalledOnce();
+  const pending = held<undefined>();
+  const started = held<undefined>();
+  refresh.mockImplementationOnce(async () => {
+    started.resolve(undefined);
+    await pending.promise;
+    throw new SessionRejected();
+  });
+  const request = panel.refresh();
+  await started.promise;
+  archive.active.mockReturnValue(false);
+  pending.resolve(undefined);
+  await request;
+  expect(archive.recheck).toHaveBeenCalledOnce();
+});

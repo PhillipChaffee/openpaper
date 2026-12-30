@@ -88,7 +88,9 @@ checks all four folder filters and the name on both selectors, reloads
 from its own service worker offline and verifies the name and full
 article. Offline readers cannot assign names. The second reader reconnects and
 moves the article to **No folder**. The first reader must show the new
-location after downloading without closing the article.
+location after downloading without closing the article. Finally, an
+expired session during a folder name lookup must remove the second
+profile's library and leave the first profile's open article alone.
 
 The `--hosted` case starts the Rust binary with `OPENPAPER_WEB_ROOT`
 pointing to the packaged reader. It checks the root GET and HEAD responses,
