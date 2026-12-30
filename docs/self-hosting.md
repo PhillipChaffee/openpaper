@@ -474,6 +474,25 @@ choose **Retry folder move**. Use **All folders** if the article has
 already moved. The reader resends the original destination and operation
 even if a later download changed the article's location.
 
+## Name a folder
+
+In **Library settings**, choose **Create folder**, then **Send pending
+folder**. After the download, choose the new numbered folder from the
+article list. Enter a **Folder name** and press **Save folder name**.
+Names are private to the account. The number stays beside the name so
+you can still tell two folders with the same name apart.
+
+You can set the name once. Use up to 128 UTF-8 bytes with no leading or
+trailing whitespace or control characters. If the connection drops, choose
+**Download articles** to check for the name before trying the same name
+again. If two devices choose different names, the server keeps the first
+one it accepted.
+
+The reader checks names when the library opens and after a download. You
+can read cached names offline. If you use an older service without the
+folder name endpoints, you can still filter by numbered folders and move
+articles.
+
 ## Send a queued folder
 
 If an older folder edit blocks an article move, open **Library settings**

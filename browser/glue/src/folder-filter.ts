@@ -10,6 +10,7 @@ type Folder = Readonly<{ id: string; title: string }>;
 export function option(value: string, title: string) {
   const node = document.createElement("option");
   node.value = value;
+  node.dir = "auto";
   node.textContent = title;
   return node;
 }
@@ -30,17 +31,24 @@ export function folderFilter(input: HTMLInputElement) {
   caption.append(select);
   let names: readonly Folder[] = [];
 
-  const update = (ids: readonly string[]) => {
+  const update = (
+    ids: readonly string[],
+    labels?: ReadonlyMap<string, string>,
+  ) => {
+    const next = ids.map((id, index) => {
+      const fallback = `Folder ${String(index + 1)}`;
+      const title = labels?.get(id);
+      return { id, title: title ? title + " · " + fallback : fallback };
+    });
     if (
-      ids.length === names.length &&
-      ids.every((id, index) => names[index]?.id === id)
+      next.length === names.length &&
+      next.every(
+        ({ id, title }, i) => names[i]?.id === id && names[i].title === title,
+      )
     )
       return;
     const selected = select.value;
-    names = ids.map((id, index) => ({
-      id,
-      title: `Folder ${String(index + 1)}`,
-    }));
+    names = next;
     select.replaceChildren(
       option(all, "All folders"),
       option(root, "No folder"),

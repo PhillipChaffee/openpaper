@@ -16,6 +16,7 @@ import { bindReadingPosition, positionKey } from "./reading-position";
 import { bindArticleEpub, bindArticleExport } from "./article-export";
 import { bindArticlePrint } from "./article-print";
 import { articleArchive } from "./article-archive";
+import { folderPanel } from "./folder-panel";
 import type { LibraryView } from "./article-transport";
 
 type Summary = ArticleSummary;
@@ -268,6 +269,53 @@ async function loadArticle(db: IDBDatabase, binding: Binding, id: string) {
   return { text, key, portable, wordEnds: wordEnds ?? new Uint32Array() };
 }
 
+/** Retain an open row while applying a complete verified library snapshot.
+ * @param surface - Selected panel and search field.
+ * @param surface.panel - Root retained while an article is open.
+ * @param surface.list - Library list retained during reading.
+ * @param surface.controls - Persistent search form.
+ * @param surface.library - Reconciled row identities and sort controls.
+ * @param source - Replica's offline body source and actions.
+ * @param source.db - Authoritative reader database.
+ * @param source.binding - Selected local replica.
+ * @param source.archive - Optional verified editing session.
+ * @returns Reconciler for successive downloads and searches.
+ */
+function reconcileRows(
+  surface: {
+    panel: HTMLElement;
+    list: HTMLElement;
+    controls: ReturnType<typeof searchControls>;
+    library: ReturnType<typeof articleLibraryRows>;
+  },
+  source: { db: IDBDatabase; binding: Binding; archive: Article["archive"] },
+) {
+  const { panel, list, controls, library } = surface;
+  const { displayed, append, update } = library;
+  const { db, binding, archive } = source;
+  return (snapshot: ArticleSnapshot, hideNew: boolean) => {
+    const previous = displayed.size;
+    for (const [index, summary] of snapshot.summaries.entries()) {
+      const existing = displayed.get(summary.id);
+      if (existing) {
+        existing.update(summary);
+        continue;
+      }
+      const entry = articleRow(panel, list, {
+        archive,
+        summary,
+        index,
+        fallback: controls.input,
+        read: () => loadArticle(db, binding, summary.id),
+      });
+      entry.row.hidden = hideNew;
+      append(entry);
+    }
+    update(previous);
+    void archive?.refresh();
+  };
+}
+
 /**
  * Render the selected replica in its own subtree so discarded reads cannot
  * change the next account or restore a signed-out view.
@@ -289,51 +337,48 @@ export async function showArticles(
   const heading = label("h2", "Offline articles");
   const controls = searchControls();
   const library = articleLibraryRows(controls.input);
-  const { displayed, elements, append, update } = library;
+  const { displayed, elements } = library;
   const archive =
     selection.archive &&
     articleArchive(db, selection.archive, {
       title: (id) => displayTitle(displayed.get(id)?.summary.title ?? null),
       folders: library.folders,
     });
-  const reconcile = (snapshot: ArticleSnapshot, hideNew: boolean) => {
-    const previous = displayed.size;
-    for (const [index, summary] of snapshot.summaries.entries()) {
-      const existing = displayed.get(summary.id);
-      if (existing) {
-        existing.update(summary);
-        continue;
-      }
-      const entry = articleRow(panel, list, {
-        archive,
-        summary,
-        index,
-        fallback: controls.input,
-        read: () => loadArticle(db, binding, summary.id),
-      });
-      entry.row.hidden = hideNew;
-      append(entry);
-    }
-    library.updateFolders(snapshot.folders);
-    update(previous);
-    void archive?.refresh();
-  };
-  const refresh = articleSearch(
-    {
-      panel,
-      library,
-      controls,
-      reconcile,
-      readList: () => listResourceSnapshot(db, binding),
-    },
-    (query, signal) =>
-      searchInWorker({ database: db.name, binding, query }, panel, signal),
-  );
   list.append(heading);
   if (archive) list.append(archive.notice);
   list.append(controls.form, controls.notice, ...elements);
   panel.append(list);
   host.replaceChildren(panel);
+  const rows = reconcileRows(
+    { panel, list, controls, library },
+    { db, binding, archive },
+  );
+  const { search, render } = articleSearch(
+    {
+      panel,
+      library,
+      controls,
+      reconcile: (snapshot, hideNew) => {
+        rows(snapshot, hideNew);
+        folders.update(snapshot.folders);
+      },
+      readList: () => listResourceSnapshot(db, binding),
+    },
+    (query, signal) =>
+      searchInWorker({ database: db.name, binding, query }, panel, signal),
+  );
+  const folders = folderPanel(db, selection, {
+    panel,
+    library,
+    repaint: () => {
+      render();
+      void archive?.refresh();
+    },
+  });
+  const refresh = async () => {
+    await search();
+    void folders.refresh();
+  };
   await refresh();
   return refresh;
 }

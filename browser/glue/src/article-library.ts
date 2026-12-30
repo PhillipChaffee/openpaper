@@ -208,6 +208,7 @@ export function articleLibraryRows(input: HTMLInputElement) {
     filter: lifecycle.filter,
     lifecycle: lifecycle.select,
     folder: folder.select,
+    folderAnchor: folder.caption,
     folders: folder.folders,
     updateFolders: folder.update,
   };
@@ -280,7 +281,7 @@ async function readUnfiltered(
 /** Own search and lifecycle selection for a single verified library view.
  * @param view - Scoped reader, list controls and snapshot reconciliation callback.
  * @param find - Read matching IDs and summaries from a selected checkpoint.
- * @returns Read callback shared by search, clear and download-triggered refresh.
+ * @returns Read callback and a way to repaint counts without another search.
  */
 export function articleSearch(view: SearchView, find: Find) {
   const { panel, library, controls, reconcile } = view;
@@ -337,6 +338,5 @@ export function articleSearch(view: SearchView, find: Find) {
     return search();
   };
   library.lifecycle.onchange = render;
-  library.folder.onchange = render;
-  return search;
+  return { search, render };
 }

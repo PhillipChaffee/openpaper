@@ -93,6 +93,26 @@
   #session-library #offline-articles .article-order {
     margin-top: 0.75rem;
   }
+  #session-library #offline-articles .folder-name-form {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.875rem;
+    align-items: end;
+    margin-block: 0.75rem;
+  }
+  #session-library .folder-name-form label {
+    min-width: 0;
+    flex: 1 1 14rem;
+  }
+  #session-library .folder-name-form input {
+    display: block;
+    width: 100%;
+    margin-top: 0.25rem;
+  }
+  #session-library .folder-name-form small {
+    flex-basis: 100%;
+    color: var(--reader-muted);
+  }
   #session-library #offline-articles p:empty {
     margin: 0;
   }

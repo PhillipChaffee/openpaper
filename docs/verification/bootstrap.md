@@ -82,9 +82,11 @@ reverse order. It loses the first receipt, reopens the page and checks the
 retry bytes and device order. A stale button in a second tab cannot send
 the next change. The feed must contain each creation once. Archiving and
 restoring the article must then use the next two device sequences.
-The first reader moves the article into the second folder. A separate
-profile checks all four folder filters, reloads from its own service worker
-offline and verifies the full article. That reader then reconnects and
+The first reader moves the article into the second folder, assigns a
+Unicode name and verifies the assignment receipt. A separate profile
+checks all four folder filters and the name on both selectors, reloads
+from its own service worker offline and verifies the name and full
+article. Offline readers cannot assign names. The second reader reconnects and
 moves the article to **No folder**. The first reader must show the new
 location after downloading without closing the article.
 
