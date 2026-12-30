@@ -20,15 +20,10 @@ const v1 = new TextDecoder()
   .split("\n")
   .find((line) => line.includes('"Changes"'));
 if (!v1) throw new Error("Missing change fixture");
-const {
-  payload: {
-    Changes: {
-      changes: [record],
-    },
-  },
-} = JSON.parse(v1) as {
+const { payload } = JSON.parse(v1) as {
   payload: { Changes: { changes: [{ effect: { item: string } }] } };
 };
+const [record] = payload.Changes.changes;
 const incarnationPrefix = "incarnation:";
 const id = "550e8400-e29b-41d4-a716-446655440000";
 const binding = {
@@ -48,6 +43,7 @@ const checkpoint = (db: IDBDatabase) =>
 const openReplica = (name: string) => openStore(name, () => {});
 
 const bodyText = "Clay kiln\n雪 😀 e\u0301";
+const excerpt = "Clay kiln 雪 😀 e\u0301";
 const item = record.effect.item;
 const placement = { lifecycle: "Inbox", generation: 1, folder: null };
 const put = {
@@ -147,7 +143,7 @@ it("keeps V2 bodies pending across reopen and preserves the V1 checkpoint", asyn
     });
     expect((await readResources(db, binding)).text).toBeUndefined();
     expect(await listResourceSummaries(db, binding)).toEqual([
-      { id: item, title: null, url: null, ...placement, wordCount: 4 },
+      { id: item, title: null, url: null, ...placement, wordCount: 4, excerpt },
     ]);
     expect(await checkpoint(db)).toEqual(old);
   } finally {
@@ -286,7 +282,7 @@ it("builds bounded polls from one checkpoint and rejects a delayed response", as
     db.close();
     db = await openReplica(name);
     expect(await listResourceSummaries(db, binding)).toEqual([
-      { id: item, title, url, ...placement, wordCount: 4 },
+      { id: item, title, url, ...placement, wordCount: 4, excerpt },
     ]);
     const stale = await prepareResourcePoll(db, binding);
     const frame = resourceFrame(2, "ready", []);
