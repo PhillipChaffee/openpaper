@@ -276,3 +276,93 @@ fn pages_are_bounded_unique_and_strictly_ordered() -> Result {
     }
     Ok(())
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn exact_byte_limits_accept_valid_json_and_reject_one_extra_byte() -> Result {
+    let (binding, _, _) = fixture()?;
+    let scope = binding.to_string();
+    let binding_limit = format!("{scope:<4096}");
+    let binding_over = format!("{binding_limit} ");
+    assert_eq!(binding_limit.len(), 4096);
+    assert_eq!(binding_over.len(), 4097);
+    assert_eq!(serde_json::from_str::<Value>(&binding_over)?, binding);
+    for (selection, body, limit) in [
+        (
+            json!({"after":0}),
+            json!({"after":0,"entries":[],"more":false}),
+            32768,
+        ),
+        (
+            json!({"item":ITEM,"generation":1,"expected_revision":0,"favorite":true}),
+            json!({"entry":entry(ITEM,1,1,true)}),
+            4096,
+        ),
+    ] {
+        let selected = selection.to_string();
+        let selection_limit = format!("{selected:<4096}");
+        let selection_over = format!("{selection_limit} ");
+        assert_eq!(selection_limit.len(), 4096);
+        assert_eq!(selection_over.len(), 4097);
+        assert_eq!(serde_json::from_str::<Value>(&selection_over)?, selection);
+        let request = favorites_request(&scope, &selected)?;
+        assert_eq!(favorites_request(&binding_limit, &selected)?, request);
+        assert!(favorites_request(&binding_over, &selected).is_err());
+        assert_eq!(favorites_request(&scope, &selection_limit)?, request);
+        assert!(favorites_request(&scope, &selection_over).is_err());
+
+        let reply = scoped(&binding, body.clone());
+        let raw = reply.to_string();
+        let reply_limit = format!("{raw:<limit$}");
+        let reply_over = format!("{reply_limit} ");
+        assert_eq!(reply_limit.len(), limit);
+        assert_eq!(reply_over.len(), limit + 1);
+        assert_eq!(serde_json::from_str::<Value>(&reply_over)?, reply);
+        let checked = verify_favorites_reply(&scope, &selected, raw.as_bytes())?;
+        assert_eq!(
+            verify_favorites_reply(&binding_limit, &selected, raw.as_bytes())?,
+            checked
+        );
+        assert!(verify_favorites_reply(&binding_over, &selected, raw.as_bytes()).is_err());
+        assert_eq!(
+            verify_favorites_reply(&scope, &selection_limit, raw.as_bytes())?,
+            checked
+        );
+        assert!(verify_favorites_reply(&scope, &selection_over, raw.as_bytes()).is_err());
+        assert_eq!(
+            verify_favorites_reply(&scope, &selected, reply_limit.as_bytes())?,
+            checked
+        );
+        assert!(verify_favorites_reply(&scope, &selected, reply_over.as_bytes()).is_err());
+    }
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn assignments_reject_foreign_scope_and_both_endpoints_reject_other_reply_shapes() -> Result {
+    let (binding, _, _) = fixture()?;
+    let scope = binding.to_string();
+    let assignment =
+        json!({"item":ITEM,"generation":1,"expected_revision":0,"favorite":true}).to_string();
+    let changes = r#"{"after":0}"#;
+    let assigned = scoped(&binding, json!({"entry":entry(ITEM,1,1,true)}));
+    let page = scoped(
+        &binding,
+        json!({"after":0,"entries":[entry(ITEM,1,1,true)],"more":false}),
+    );
+    for field in ["account", "server", "library"] {
+        let mut wrong = assigned.clone();
+        wrong["destination"][field] =
+            json!(format!("{field}:550e8400-e29b-41d4-a716-446655440001"));
+        assert_ne!(wrong["destination"][field], assigned["destination"][field]);
+        assert!(verify_favorites_reply(&scope, &assignment, &serde_json::to_vec(&wrong)?).is_err());
+    }
+    let mut wrong = assigned.clone();
+    wrong["epoch"] = json!("incarnation:550e8400-e29b-41d4-a716-446655440001");
+    assert_ne!(wrong["epoch"], assigned["epoch"]);
+    assert!(verify_favorites_reply(&scope, &assignment, &serde_json::to_vec(&wrong)?).is_err());
+    assert!(verify_favorites_reply(&scope, &assignment, &serde_json::to_vec(&page)?).is_err());
+    assert!(verify_favorites_reply(&scope, changes, &serde_json::to_vec(&assigned)?).is_err());
+    Ok(())
+}
