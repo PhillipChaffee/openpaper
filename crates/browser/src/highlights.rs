@@ -2,6 +2,7 @@
 use crate::CAPTURE_BODY_LIMIT;
 use wasm_bindgen::prelude::*;
 
+mod export;
 mod input;
 mod record;
 mod state;
@@ -46,12 +47,50 @@ pub fn article_highlights(
     image_json: &str,
     action_json: &str,
 ) -> Result<String, String> {
-    if text.len() > CAPTURE_BODY_LIMIT {
-        return Err(INVALID.into());
-    }
-    let scope = input::scope(binding_json, reference_json, text)?;
-    let text = Text::new(text);
-    let mut state = State::restore(&scope, &text, image_json)?;
+    let (scope, text, mut state) = restore(binding_json, reference_json, text, image_json)?;
     state.apply(Action::parse(&text, action_json)?)?;
-    Ok(state.project(&scope))
+    Ok(state.project(&scope.saved))
+}
+
+/// Export annotations from the exact verified plaintext without altering the image.
+///
+/// Accepts the article identifiers, binding and image used by [`article_highlights`].
+/// Formats are `text`, `markdown`, `html` and version 1 `json`. The title follows
+/// the capture limit of 1024 Unicode scalar values and the shared untitled fallback.
+/// The output includes selected excerpts and notes in source order, and JSON retains
+/// their identities, revisions, and scalar coordinates for a lossless representation.
+///
+/// # Errors
+/// Rejects unknown formats, empty selections, invalid input or mismatched scope.
+#[wasm_bindgen]
+pub fn article_highlight_export(
+    binding_json: &str,
+    reference_json: &str,
+    text: &str,
+    image_json: &str,
+    title: &str,
+    format: &str,
+) -> Result<String, String> {
+    let (scope, _, state) = restore(binding_json, reference_json, text, image_json)?;
+    Ok(export::render(
+        &scope.article,
+        state.records(),
+        title,
+        format,
+    )?)
+}
+
+fn restore<'a>(
+    binding_json: &str,
+    reference_json: &str,
+    body: &'a str,
+    image_json: &str,
+) -> Checked<(input::Scope, Text<'a>, State<'a>)> {
+    if body.len() > CAPTURE_BODY_LIMIT {
+        return Err(INVALID);
+    }
+    let scope = input::scope(binding_json, reference_json, body)?;
+    let text = Text::new(body);
+    let state = State::restore(&scope.saved, &text, image_json)?;
+    Ok((scope, text, state))
 }

@@ -121,6 +121,10 @@ impl<'a> State<'a> {
         self.validate_size()
     }
 
+    pub(super) fn records(&self) -> &[Record<'a>] {
+        &self.records
+    }
+
     pub(super) fn project(&self, scope: &Value) -> String {
         let records: Vec<_> = self.records.iter().map(Record::saved).collect();
         let saved = json!({"version":1,"scope":scope,"records":records}).to_string();

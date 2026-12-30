@@ -49,7 +49,12 @@ fn binding(raw: &str) -> Checked<ReplicaBinding> {
     serde_json::from_value(value).map_err(|_| INVALID)
 }
 
-pub(super) fn scope(binding_raw: &str, reference_raw: &str, text: &str) -> Checked<Value> {
+pub(super) struct Scope {
+    pub(super) saved: Value,
+    pub(super) article: Value,
+}
+
+pub(super) fn scope(binding_raw: &str, reference_raw: &str, text: &str) -> Checked<Scope> {
     let binding = binding(binding_raw)?;
     let reference = decode(reference_raw, SCOPE_LIMIT)?;
     exact(&reference, reference_raw, 3)?;
@@ -66,7 +71,7 @@ pub(super) fn scope(binding_raw: &str, reference_raw: &str, text: &str) -> Check
     if digest != BlobId::of(text.as_bytes()) {
         return Err(INVALID);
     }
-    Ok(json!([
+    let saved = json!([
         binding.local,
         binding.remote.server,
         binding.remote.account,
@@ -77,5 +82,9 @@ pub(super) fn scope(binding_raw: &str, reference_raw: &str, text: &str) -> Check
         item,
         positive(&reference["generation"])?,
         digest
-    ]))
+    ]);
+    Ok(Scope {
+        saved,
+        article: reference,
+    })
 }
