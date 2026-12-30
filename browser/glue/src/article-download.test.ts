@@ -213,6 +213,7 @@ it("searches the downloaded checkpoint only after its typed Add", async () => {
           lifecycle: "Inbox",
           generation: 1,
           folder: null,
+          wordCount: 3,
         },
       ],
     };

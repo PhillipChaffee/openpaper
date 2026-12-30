@@ -18,6 +18,7 @@ use openpaper_search::{Field, Query, matches_plaintext};
 use sha2::{Digest as _, Sha256};
 use std::collections::HashMap;
 use unicode_normalization::UnicodeNormalization;
+use unicode_segmentation::UnicodeSegmentation;
 use wasm_bindgen::prelude::*;
 
 const IMAGE_LIMIT: usize = 4 * WireMessage::MAX_BYTES;
@@ -43,6 +44,35 @@ pub struct ResourceSummary {
     pub folder: Option<String>,
     /// Lifetime of this item from the verified immutable plaintext Put.
     pub generation: u32,
+    /// Number of Unicode words in the exact confirmed article plaintext.
+    #[wasm_bindgen(readonly)]
+    pub word_count: u32,
+}
+
+// Keep replay metadata independent of the on-demand reading estimate.
+#[derive(Debug)]
+struct ConfirmedSummary {
+    id: ItemId,
+    title: Option<String>,
+    url: Option<String>,
+    lifecycle: String,
+    folder: Option<String>,
+    generation: u32,
+}
+
+impl ConfirmedSummary {
+    fn with_word_count(&self, body: &str) -> ResourceSummary {
+        ResourceSummary {
+            id: self.id.to_string(),
+            title: self.title.clone(),
+            url: self.url.clone(),
+            lifecycle: self.lifecycle.clone(),
+            folder: self.folder.clone(),
+            generation: self.generation,
+            // The capture byte bound also bounds the number of nonempty words.
+            word_count: body.unicode_word_indices().map(|_| 1).sum(),
+        }
+    }
 }
 
 fn trim_title(title: &str) -> &str {
@@ -126,15 +156,19 @@ pub struct PreparedResources {
     #[wasm_bindgen(readonly)]
     pub folders: Vec<String>,
     text: HashMap<ItemId, String>,
-    summaries: Vec<ResourceSummary>,
+    summaries: Vec<ConfirmedSummary>,
 }
 
 #[wasm_bindgen]
 impl PreparedResources {
-    /// List confirmed metadata in feed order, preserving identical titles.
+    /// List confirmed metadata with plaintext word counts in feed order, preserving identical titles.
     #[must_use]
     pub fn summaries(&self) -> Vec<ResourceSummary> {
-        self.summaries.clone()
+        // Replay inserts confirmed metadata and text together.
+        self.summaries
+            .iter()
+            .map(|summary| summary.with_word_count(&self.text[&summary.id]))
+            .collect()
     }
 
     /// Serialize a single confirmed article as portable UTF-8 JSON, version 1.
@@ -144,7 +178,8 @@ impl PreparedResources {
     /// # Errors
     /// Rejects a malformed item identifier or a missing confirmed summary.
     pub fn portable_article(&self, item: &str) -> Result<Option<String>, String> {
-        let Some(text) = self.text.get(&item.parse::<ItemId>().map_err(error_text)?) else {
+        let item = item.parse::<ItemId>().map_err(error_text)?;
+        let Some(text) = self.text.get(&item) else {
             return Ok(None);
         };
         let summary = self
@@ -249,16 +284,17 @@ pub fn search_resources(
     let page = decode(&scope, cursor, image)?;
     let view = project(scope, page)?;
     let mut hits = Vec::new();
+    let mut summaries = Vec::with_capacity(view.summaries.len());
     for summary in &view.summaries {
-        let item = summary.id.parse::<ItemId>().map_err(error_text)?;
-        let body = view.text.get(&item).ok_or("Missing confirmed text")?;
+        let body = view.text.get(&summary.id).ok_or("Missing confirmed text")?;
         if matches_plaintext(summary.title.as_deref().unwrap_or_default(), body, &query) {
-            hits.push(summary.id.clone());
+            hits.push(summary.id.to_string());
         }
+        summaries.push(summary.with_word_count(body));
     }
     Ok(Some(ResourceSearch {
         matches: hits,
-        summaries: view.summaries,
+        summaries,
         folders: view.folders,
     }))
 }
@@ -368,7 +404,10 @@ fn project(scope: ReplicaBinding, page: ResourcePageV2) -> Result<PreparedResour
         text,
         folders,
     } = replay::articles(article_events, position == page.high_water)?;
-    let items = summaries.iter().map(|summary| summary.id.clone()).collect();
+    let items = summaries
+        .iter()
+        .map(|summary| summary.id.to_string())
+        .collect();
     let batch = ChangeBatchV1::try_new(ChangeBatch {
         version: SchemaVersion::V1,
         library: scope.remote.library,
@@ -407,7 +446,7 @@ fn metadata<const MAX: usize>(value: &serde_json::Value) -> Option<String> {
         .map(String::from)
 }
 
-fn plaintext(change: &ResourceChange) -> Result<(ItemId, &str, ResourceSummary), String> {
+fn plaintext(change: &ResourceChange) -> Result<(&str, ConfirmedSummary), String> {
     let ResourceChange::Put {
         kind,
         id,
@@ -421,10 +460,9 @@ fn plaintext(change: &ResourceChange) -> Result<(ItemId, &str, ResourceSummary),
         return Err("Invalid capture resource".into());
     }
     Ok((
-        id.parse().map_err(error_text)?,
         body["text"].as_str().ok_or("Missing text")?,
-        ResourceSummary {
-            id: id.clone(),
+        ConfirmedSummary {
+            id: id.parse().map_err(error_text)?,
             lifecycle: "Inbox".into(),
             folder: None,
             generation: 1,

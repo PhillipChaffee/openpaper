@@ -36,6 +36,7 @@ const article: ArticleSummary = {
   lifecycle: "Inbox",
   generation: 1,
   folder: null,
+  wordCount: 0,
 };
 const pending: PendingArchive = {
   item,

@@ -100,7 +100,6 @@ impl Intent {
         if page.events.iter().any(|event| matches!(&event.change,ResourceChange::Typed{record} if record.outcome.operation==self.operation)) {
             return Err("Operation already present in the confirmed feed".into());
         }
-        let key = self.item.to_string();
         let confirmed = project(scope, page)?;
         if let DownloadedTarget::Folder(Some(folder)) = self.target
             && !confirmed.folders.contains(&folder.to_string())
@@ -110,7 +109,7 @@ impl Intent {
         let article = confirmed
             .summaries
             .into_iter()
-            .find(|summary| summary.id == key)
+            .find(|summary| summary.id == self.item)
             .ok_or("Article is not confirmed")?;
         if article.lifecycle == "Trashed"
             && matches!(

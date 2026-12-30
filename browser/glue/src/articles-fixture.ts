@@ -33,9 +33,16 @@ const first = {
   title,
   url: "https://example.invalid/雪",
   ...inbox,
+  wordCount: 2,
 };
-const second = { id: "second", title, url: null, ...inbox };
-const untitled = { id: "third", title: null, url: null, ...inbox };
+const second = { id: "second", title, url: null, ...inbox, wordCount: 3 };
+const untitled = {
+  id: "third",
+  title: null,
+  url: null,
+  ...inbox,
+  wordCount: 0,
+};
 
 const librarySnapshot = (
   summaries: ArticleSummary[],

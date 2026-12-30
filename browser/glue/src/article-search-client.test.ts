@@ -71,6 +71,7 @@ it("sends only scope and query, then releases the worker and observer", async ()
         lifecycle: "Archived" as const,
         generation: 1,
         folder: null,
+        wordCount: 1,
       },
     ],
   };
