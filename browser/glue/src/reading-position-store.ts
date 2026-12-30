@@ -6,10 +6,14 @@ import type {
 } from "./reading-position-transport";
 import {
   acceptsMovement,
-  acknowledgement,
+  checkedJournalEdit,
+  movementMetadata,
+  type JournalMovement,
+  type JournalRequest,
+} from "./reading-position-journal-records";
+import {
   checkedAssignment,
   checkedEntry,
-  checkedJournalEdit,
   checkedOffset,
   checkedReceipt,
   checkedRef,
@@ -18,14 +22,14 @@ import {
   packEnrollment,
   position,
   reopen,
+  requireToken,
   rowKey,
   selectPending,
   transition,
-  type Action,
+  type Edit,
   type Enrollment,
-  type JournalRequest,
-  type Movement,
-  type Row,
+  type Scope,
+  type Snapshot,
 } from "./reading-position-store-records";
 import { commitRows, readCheckpoint } from "./storage";
 import {
@@ -40,20 +44,7 @@ const stale = "Reading position enrollment changed";
 const attempts = 4;
 const batchSize = 8;
 type Guard = () => void;
-type Scope = { db: IDBDatabase; keys: readonly string[] };
-type Snapshot = {
-  generation: number;
-  enrollment: Enrollment;
-  rows: (Row | null)[];
-};
-type Edit = {
-  token: string;
-  ref: PositionRef;
-  action: Action;
-  guard: Guard;
-  receipt?: string | null;
-};
-type JournalEdit = Edit & { journal: Movement & { recovering: boolean } };
+type JournalEdit = Edit & { journal: JournalMovement };
 class Contention extends Error {}
 
 /** Retry only a lost generation comparison, including its enrollment checks.
@@ -69,15 +60,6 @@ async function retry<T>(action: () => Promise<T>): Promise<T> {
     }
   }
   return action();
-}
-
-/** Reject work from a revoked or foreign enrollment before reading its rows.
- * @param enrollment - Verified durable enrollment.
- * @param token - Consent captured independently by the initiating caller.
- */
-function requireToken(enrollment: Enrollment, token: string) {
-  if (typeof token !== "string" || enrollment.token !== token)
-    throw Error(stale);
 }
 
 /** Read only selected positions, together with their current enrollment.
@@ -204,6 +186,7 @@ async function apply(
   edit: Edit,
 ): Promise<ReturnType<typeof position>>;
 async function apply(scope: Scope, edit: Edit | JournalEdit) {
+  let firstReceipt: string | null | undefined;
   return retry(async () => {
     const { token, ref, action, guard, receipt } = edit;
     const journal = "journal" in edit ? edit.journal : undefined;
@@ -219,9 +202,11 @@ async function apply(scope: Scope, edit: Edit | JournalEdit) {
     const row = rows[0];
     if (
       journal &&
-      (enrollment.token !== token || !acceptsMovement(row, journal))
+      (enrollment.token !== token ||
+        !acceptsMovement(row, journal, firstReceipt))
     )
       return false;
+    firstReceipt = row?.receipt ?? null;
     if (!journal && receipt !== undefined && row?.receipt === receipt) {
       transition(ref, "null", action);
       return position(row.projection);
@@ -234,7 +219,7 @@ async function apply(scope: Scope, edit: Edit | JournalEdit) {
       token,
       state: projection.state,
       receipt: receipt ?? row?.receipt ?? null,
-      ...acknowledgement(row, projection, action),
+      ...movementMetadata(row, projection, { action, journal }),
     };
     await publish(scope, generation, {
       enrollment,
@@ -251,6 +236,17 @@ async function apply(scope: Scope, edit: Edit | JournalEdit) {
  */
 function readMethods(scope: Scope) {
   return {
+    journalFence: async (token: string, ref: PositionRef, guard: Guard) => {
+      const pinned = checkedRef(ref);
+      const { rows } = await retry(() =>
+        readSnapshot(
+          scope,
+          (enrollment) => (enrollment.token === token ? [pinned] : []),
+          guard,
+        ),
+      );
+      return rows[0]?.recoveryFence ?? null;
+    },
     view: async (ref?: PositionRef) => {
       const pinned = ref === undefined ? undefined : checkedRef(ref);
       const { enrollment, rows } = await retry(() =>

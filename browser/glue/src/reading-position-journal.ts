@@ -5,13 +5,13 @@ import {
   checkedReceipt,
   checkedRef,
   indexKey,
-  type Movement,
 } from "./reading-position-store-records";
 import type { PositionRef } from "./reading-position-transport";
 
 const prefix = "openpaper:reading-position-movement:1:";
 const markerLimit = 4096;
-const markerFields = 4;
+const legacyMarkerFields = 4;
+const markerFields = 5;
 type Store = ReturnType<typeof readingPositionStore>;
 type Selection = { token: string; ref: PositionRef; guard: () => void };
 type RecordRequest = Selection & { offset: number; revision: number };
@@ -70,26 +70,28 @@ function decode(selected: { key: string; ref: PositionRef }, raw: string) {
     const fields: unknown = JSON.parse(raw);
     if (
       !Array.isArray(fields) ||
-      fields.length !== markerFields ||
+      (fields.length !== markerFields &&
+        fields.length !== legacyMarkerFields) ||
       fields[0] !== selected.key
     )
       return undefined;
-    const [key, receipt, revision, offset] = fields as unknown[];
+    const [key, receipt, revision, offset, witness = null] =
+      fields as unknown[];
+    const recoveryFence = witness === null ? null : checkedReceipt(witness);
     const movement = checkedMovement(selected.ref, {
       receipt,
       revision,
       offset,
     });
-    if (
-      JSON.stringify([
-        key,
-        movement.receipt,
-        movement.revision,
-        movement.offset,
-      ]) !== raw
-    )
-      return undefined;
-    return movement;
+    const canonical = [
+      key,
+      movement.receipt,
+      movement.revision,
+      movement.offset,
+    ];
+    if (fields.length === markerFields) canonical.push(recoveryFence);
+    if (JSON.stringify(canonical) !== raw) return undefined;
+    return { ...movement, recoveryFence };
   } catch {
     return undefined;
   }
@@ -129,8 +131,27 @@ type Context = {
   scope: string[];
   store: Store;
   pending: Map<string, string>;
+  knownFences: Map<string, string>;
   enqueue: ReturnType<typeof serial>["enqueue"];
 };
+
+/** Learn the latest durable fence for future deliberate choices in this opening.
+ * @param context - Exact store and previously observed fences for this journal.
+ * @param selected - Pinned enrollment and text identity.
+ * @param guard - Live ownership checked around the database read.
+ */
+async function learnFence(
+  context: Pick<Context, "store" | "knownFences">,
+  selected: ReturnType<typeof select>,
+  guard: () => void,
+) {
+  const { key, ref, token } = selected;
+  const witness = await context.store.journalFence(token, ref, () => {
+    check(guard);
+  });
+  if (witness === null) context.knownFences.delete(key);
+  else context.knownFences.set(key, witness);
+}
 
 /** Recover an interrupted exact marker only while the reader and checkpoint still match.
  * @param context - Pinned store, serial scheduler and local replacements.
@@ -147,31 +168,32 @@ async function recover(context: Context, request: RecoverRequest) {
   }
   const { key, ref, token } = selected;
   const raw = read(key);
-  if (typeof raw !== "string") return false;
-  const movement: Movement | undefined = decode(selected, raw);
-  if (!movement) return false;
+  const movement = typeof raw === "string" ? decode(selected, raw) : undefined;
   const { guard, current } = request;
-  const fence = () => {
-    check(() => {
-      guard();
-      if (!Object.is(current(), movement.offset)) throw new Superseded();
-      guard();
-    });
-    if (
-      read(key) !== raw ||
-      (pending.has(key) && pending.get(key) !== movement.receipt)
-    )
-      throw new Superseded();
-  };
-  return enqueue(() =>
-    store.journalMove({
+  return enqueue(async () => {
+    await learnFence(context, selected, guard);
+    if (!movement) return false;
+    const fence = () => {
+      check(() => {
+        guard();
+        if (!Object.is(current(), movement.offset)) throw new Superseded();
+        guard();
+      });
+      if (
+        read(key) !== raw ||
+        (pending.has(key) && pending.get(key) !== movement.receipt)
+      )
+        throw new Superseded();
+    };
+    return store.journalMove({
       ...movement,
       ref,
       token,
       guard: fence,
       recovering: true,
-    }),
-  );
+      unbacked: false,
+    });
+  });
 }
 
 /** Protect the last deliberate position across an interruption before its database commit.
@@ -185,46 +207,45 @@ export function positionJournal(binding: Binding, store: Store) {
   const scope = confirmedScope(binding);
   const { enqueue, settled } = serial();
   const pending = new Map<string, string>();
+  const knownFences = new Map<string, string>();
   const record = async (request: RecordRequest) => {
     try {
       check(request.guard);
     } catch {
       return false;
     }
-    const { key, ref, token } = select(scope, request);
+    const selected = select(scope, request);
+    const { key, ref, token } = selected;
     const { offset, revision, guard } = request;
     const receipt = crypto.randomUUID();
     const movement = checkedMovement(ref, { receipt, revision, offset });
-    const raw = JSON.stringify([key, receipt, revision, offset]);
+    const recoveryFence = knownFences.get(key) ?? null;
+    const raw = JSON.stringify([key, receipt, revision, offset, recoveryFence]);
     const backed = stage(key, raw);
     const prior = backed ? raw : read(key);
-    // A failed replacement must retire any older readable backup in the same write.
-    const retirement =
-      !backed && prior !== null
-        ? {
-            retiredReceipt:
-              typeof prior === "string"
-                ? (decode({ key, ref }, prior)?.receipt ?? null)
-                : null,
-          }
-        : {};
     pending.set(key, receipt);
     const fence = () => {
       check(guard);
       if (pending.get(key) !== receipt) throw new Superseded();
       const saved = read(key);
-      if (prior !== undefined && saved !== undefined && saved !== prior)
-        throw new Superseded();
+      if (saved !== prior) throw new Superseded();
     };
     return enqueue(() =>
       store
         .journalMove({
           ...movement,
-          ...retirement,
+          recoveryFence,
+          unbacked: !backed,
           ref,
           token,
           guard: fence,
           recovering: false,
+        })
+        .then(async (accepted) => {
+          if (accepted && !backed) knownFences.set(key, receipt);
+          else if (!accepted)
+            await learnFence({ store, knownFences }, selected, guard);
+          return accepted;
         })
         .finally(() => {
           if (pending.get(key) === receipt) pending.delete(key);
@@ -234,7 +255,7 @@ export function positionJournal(binding: Binding, store: Store) {
   return {
     record,
     recover: (request: RecoverRequest) =>
-      recover({ scope, store, pending, enqueue }, request),
+      recover({ scope, store, pending, knownFences, enqueue }, request),
     settled,
   };
 }
