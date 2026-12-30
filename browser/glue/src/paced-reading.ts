@@ -51,12 +51,15 @@ function controls() {
   panel.className = "article-pace";
   panel.hidden = true;
   const summary = document.createElement("summary");
-  summary.textContent = "Speed reading";
+  summary.textContent = "Paced reading";
   const fields = document.createElement("section");
   fields.className = "article-pace-fields";
   const word = document.createElement("div");
   word.className = "article-pace-word";
   word.setAttribute("dir", "auto");
+  word.tabIndex = 0;
+  word.setAttribute("role", "region");
+  word.setAttribute("aria-label", "Current word");
   const progress = document.createElement("p");
   progress.className = "article-pace-progress";
   const actions = document.createElement("div");
@@ -79,7 +82,17 @@ function controls() {
   actions.append(play, previous, next, restart, pace);
   fields.append(word, progress, actions);
   panel.append(summary, fields);
-  return { panel, word, progress, play, previous, next, restart, rate };
+  return {
+    panel,
+    summary,
+    word,
+    progress,
+    play,
+    previous,
+    next,
+    restart,
+    rate,
+  };
 }
 
 type Controls = ReturnType<typeof controls>;
@@ -101,10 +114,13 @@ class Playback {
   private synced = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(
-    private readonly ui: Controls,
-    private readonly options: Options,
-  ) {}
+  private readonly ui: Controls;
+  private readonly options: Options;
+
+  constructor(ui: Controls, options: Options) {
+    this.ui = ui;
+    this.options = options;
+  }
 
   private show(player: Player) {
     const index = player.index();
@@ -222,6 +238,13 @@ function bind(ui: Controls, options: Options) {
   const playback = new Playback(ui, options);
   ui.panel.hidden = false;
   ui.panel.ontoggle = playback.toggle;
+  ui.panel.onkeydown = (event) => {
+    if (event.key !== "Escape" || !ui.panel.open || event.isComposing) return;
+    event.preventDefault();
+    ui.panel.open = false;
+    playback.close();
+    ui.summary.focus();
+  };
   ui.play.onclick = playback.play;
   ui.previous.onclick = playback.previous;
   ui.next.onclick = playback.next;
@@ -233,7 +256,7 @@ function bind(ui: Controls, options: Options) {
   playback.toggle();
   return () => {
     playback.close();
-    ui.panel.ontoggle = null;
+    ui.panel.ontoggle = ui.panel.onkeydown = null;
     ui.play.onclick = null;
     ui.previous.onclick = null;
     ui.next.onclick = null;

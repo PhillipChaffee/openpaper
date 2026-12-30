@@ -78,7 +78,7 @@ function setup(bounds = { top: 0, bottom: 100 }) {
       }) as Range,
   );
   expect(panel.hidden).toBe(true);
-  const stop = find.bind({ text, seek, span });
+  const stop = find.bind({ text, seek, span, current: () => 0 });
   const preventDefault = vi.fn();
   const submit = () => form.onsubmit?.({ preventDefault });
   const key = (key: string, isComposing = false) =>

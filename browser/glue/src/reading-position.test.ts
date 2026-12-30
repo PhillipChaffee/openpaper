@@ -312,9 +312,9 @@ it("seeks by scalar offset, preserves exact ranges and retires navigation on exi
     nav = source;
     return unbind;
   });
-  expect(nav.text).toBe(view.body.firstChild?.data);
+  expect([nav.text, nav.current()]).toEqual([view.body.firstChild?.data, 20]);
   nav.seek(41);
-  expect(view.body.scrollTop).toBe(40);
+  expect([nav.current(), view.body.scrollTop]).toEqual([41, 40]);
   expect(view.write).toHaveBeenCalledWith("key", "41");
   expect(nav.span(1, 3)).toBe(view.range);
   expect(view.range.setEnd).toHaveBeenLastCalledWith(view.body.firstChild, 4);

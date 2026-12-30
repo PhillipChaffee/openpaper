@@ -113,9 +113,15 @@ function textSize(body: HTMLElement, button: HTMLButtonElement) {
 
 export type ReadingNavigation = {
   text: string;
+  current: () => number;
   span: (start: number, end: number) => Range;
   seek: (start: number) => void;
 };
+
+type BindNavigation = (
+  navigation: ReadingNavigation,
+  words: Uint32Array,
+) => () => void;
 
 type Readouts = {
   indicator: HTMLElement;
@@ -224,12 +230,14 @@ function progress(
   const flush = () => {
     checkpoint();
     writer.persist();
+    return anchor;
   };
   const resized = () => {
     if (layoutChanged()) restore();
   };
   const navigation: ReadingNavigation = {
     text: node.data,
+    current: flush,
     span: geometry.span,
     seek(start) {
       if (!body.isConnected || start < 0 || start >= geometry.length) return;
@@ -261,7 +269,7 @@ export function bindReadingPosition(
   controls: Readouts & {
     button: HTMLButtonElement;
     style?: ReturnType<typeof readingStyle>;
-    navigate?: (navigation: ReadingNavigation) => () => void;
+    navigate?: BindNavigation;
   },
 ) {
   const { button, indicator, estimate, words } = controls;
@@ -292,7 +300,7 @@ export function bindReadingPosition(
   };
   if (!tracking) return stopControls;
   const { checkpoint, flush, resized } = tracking;
-  const stopNavigation = controls.navigate?.(tracking.navigation);
+  const stopNavigation = controls.navigate?.(tracking.navigation, words);
   const layout = new ResizeObserver(resized);
   const removal = new MutationObserver(() => {
     if (!body.isConnected) stop();

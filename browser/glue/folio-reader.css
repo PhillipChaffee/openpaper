@@ -210,6 +210,7 @@
       .article-size,
       .article-export,
       .article-find,
+      .article-pace,
       .article-trash,
       .article-placement
     ) {
@@ -218,7 +219,7 @@
   }
   #offline-articles
     .folio-reader
-    > :is(.article-export, .article-find)
+    > :is(.article-export, .article-find, .article-pace)
     summary {
     display: flex;
     align-items: center;
@@ -234,7 +235,8 @@
       .article-move,
       .article-trash,
       .article-size,
-      .article-find button
+      .article-find button,
+      .article-pace button
     ) {
     padding-inline: 12px;
     color: var(--reader-accent);
@@ -243,7 +245,9 @@
     background-color: var(--reader-accent);
     color: var(--article-active-text);
   }
-  #offline-articles .folio-reader > :is(.article-export, .article-find)[open] {
+  #offline-articles
+    .folio-reader
+    > :is(.article-export, .article-find, .article-pace)[open] {
     flex: 0 0 100%;
     margin-right: 0;
   }
@@ -252,6 +256,23 @@
   }
   #offline-articles .folio-reader:has(.article-find[open]) .article-text {
     max-height: clamp(10rem, 100dvh - 27rem, 55dvh);
+  }
+  #offline-articles .folio-reader .article-pace-fields {
+    background-color: var(--reader-rail);
+    border: 1px solid var(--reader-border);
+  }
+  #offline-articles .folio-reader .article-pace-word {
+    font-family: var(--font-serif);
+  }
+  #offline-articles .folio-reader .article-pace-progress {
+    color: var(--reader-muted);
+    font-family: var(--font-sans);
+  }
+  #offline-articles .folio-reader .article-pace-controls button:first-child {
+    color: var(--reader-action-text);
+    background: var(--reader-accent);
+    border-color: var(--reader-accent);
+    text-align: center;
   }
   #offline-articles .folio-reader .article-export[open] button {
     margin: 8px 8px 0 0;

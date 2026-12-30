@@ -130,7 +130,7 @@ it("opens lazily at the current canonical word and does not jump on a stationary
   const f = setup();
   expect(f.panel.hidden).toBe(true);
   expect(f.panel.className).toBe("article-pace");
-  expect(f.panel.find("summary")[0]?.textContent).toBe("Speed reading");
+  expect(f.panel.find("summary")[0]?.textContent).toBe("Paced reading");
   expect(f.panel.find("button").map((button) => button.type)).toEqual([
     "button",
     "button",

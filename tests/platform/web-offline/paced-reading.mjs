@@ -1,0 +1,206 @@
+import assert from "node:assert/strict";
+import { checkContrast } from "./appearance.mjs";
+
+export const longWord = "W".repeat(512);
+
+const rateKey = "openpaper:browser:reading-pace:1";
+
+// Find has just selected the third word from the end of the offline article.
+// Use the actual Rust cursor, a short full playback, then manual navigation.
+export async function checkPaced({ page, body, text, expect, item, articles, reopen, context, chromium }) {
+  const panel = page.locator(".article-pace");
+  const summary = panel.locator("summary");
+  const word = panel.locator(".article-pace-word");
+  const progress = panel.locator(".article-pace-progress");
+  const rate = panel.getByLabel("Words per minute");
+  const play = panel.getByRole("button", { name: /^(Play|Pause)$/u });
+  const next = panel.getByRole("button", { name: "Next word" });
+  const previous = panel.getByRole("button", { name: "Previous word" });
+  await summary.focus();
+  await page.keyboard.press("Enter");
+  await expect(panel).toHaveAttribute("open", "");
+  await expect(page.locator(".article-find")).not.toHaveAttribute("open");
+  await expect(word).toHaveText("greenhouse");
+  await expect(play).toHaveText("Play");
+  await expect(rate).toHaveValue("300");
+  const position = /^Word (\d+) of (\d+)$/u.exec(await progress.textContent());
+  assert.ok(position);
+  const size = Number(position[2]);
+  assert.equal(Number(position[1]), size - 2);
+  await next.click();
+  await expect(word).toHaveText("CAFÉ");
+  await previous.click();
+  await expect(word).toHaveText("greenhouse");
+  await rate.selectOption("600");
+  assert.equal(await page.evaluate((key) => localStorage.getItem(key), rateKey), "600");
+  await play.focus();
+  await page.keyboard.press("Space");
+  await expect(word).toHaveText("lantern.");
+  await expect(progress).toHaveText(`Word ${size} of ${size}`);
+  await expect(play).toHaveText("Play");
+  await expect(play).toBeFocused();
+  await expect(next).toHaveAttribute("aria-disabled", "true");
+  const lastOffset = Array.from(text.slice(0, text.indexOf("lantern"))).length;
+  const saved = () => page.evaluate((id) => {
+    const key = Object.keys(localStorage).find((name) => name.startsWith("openpaper:browser:position:1:") && name.includes(id));
+    return key ? Number(localStorage.getItem(key)) : null;
+  }, item);
+  await expect.poll(saved).toBe(lastOffset);
+  await expect.poll(() => body.evaluate((node) =>
+    Math.abs(node.scrollHeight - node.clientHeight - node.scrollTop),
+  )).toBeLessThanOrEqual(1);
+  await summary.click();
+  await expect(word).toHaveText("");
+  await summary.click();
+  await expect(word).toHaveText("lantern.");
+  await expect(play).toHaveText("Play");
+  await expect(rate).toHaveValue("600");
+  await panel.getByRole("button", { name: "Restart" }).click();
+  await expect(word).toHaveText("Downloaded");
+  await expect(previous).toHaveAttribute("aria-disabled", "true");
+  await expect.poll(() => body.evaluate((node) => node.scrollTop)).toBe(0);
+  await expect.poll(saved).toBe(0);
+  await play.click();
+  await expect(play).toHaveText("Pause");
+  await expect(progress).not.toHaveText(`Word 1 of ${size}`);
+  await rate.selectOption("100");
+  await expect(play).toHaveText("Pause");
+  await play.click();
+  await expect(play).toHaveText("Play");
+  const held = await progress.textContent();
+  const original = page.viewportSize();
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 640 });
+    await checkBounds(page, panel, width);
+  }
+  await expect(progress).toHaveText(held);
+  await page.setViewportSize(original);
+  await play.click();
+  await expect(play).toHaveText("Pause");
+  await page.evaluate(() => window.dispatchEvent(new Event("beforeprint")));
+  await expect(play).toHaveText("Play");
+  const printAnchor = await saved();
+  const printWord = await word.textContent();
+  await page.emulateMedia({ media: "print" });
+  await expect(panel).toBeHidden();
+  assert.ok((await page.locator("body").innerText()).trim().endsWith(text.trim()));
+  await page.emulateMedia({ media: "screen" });
+  await expect(word).toHaveText(printWord);
+  await expect(play).toHaveText("Play");
+  await expect.poll(saved).toBe(printAnchor);
+
+  const find = page.locator(".article-find");
+  await play.click();
+  await expect(play).toHaveText("Pause");
+  await find.locator("summary").click();
+  await expect(panel).not.toHaveAttribute("open");
+  await expect(panel.locator(".article-pace-controls button").first()).toHaveText("Play");
+  await expect(word).toHaveText("");
+  const query = find.getByLabel("Word or phrase");
+  await query.fill(longWord);
+  await query.press("Enter");
+  await expect(find.locator("output")).toHaveText("Match 1 of 1");
+  await summary.click();
+  await expect(word).toHaveText(longWord);
+  await expect(find).not.toHaveAttribute("open");
+  await expect(play).toHaveText("Play");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+  await checkBounds(page, panel, 320);
+  assert.ok(await word.evaluate((node) => node.scrollWidth <= node.clientWidth));
+  await word.focus();
+  await page.keyboard.press("Escape");
+  await expect(summary).toBeFocused();
+  await expect(panel).not.toHaveAttribute("open");
+  await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.setViewportSize({ width: 390, height: 640 });
+  if (chromium) await touchOpen(context, page, summary);
+  else await summary.click();
+  await expect(panel).toHaveAttribute("open", "");
+  await expect(word).toHaveText(longWord);
+  await expect(play).toHaveText("Play");
+  const appearance = page.getByLabel("Appearance");
+  for (const theme of ["light", "dark"]) {
+    await appearance.selectOption(theme);
+    await checkContrast(page, [
+      [".article-pace-word", ".article-pace-fields"],
+      [".article-pace-progress", ".article-pace-fields"],
+      [".article-pace-controls button:first-child", ".article-pace-controls button:first-child"],
+    ]);
+  }
+  await page.setViewportSize(original);
+  await panel.getByRole("button", { name: "Restart" }).click();
+  await rate.selectOption("100");
+  await play.click();
+  await expect(play).toHaveText("Pause");
+  await expect(progress).not.toHaveText(`Word 1 of ${size}`);
+  await articles.getByRole("button", { name: /Back to articles/u }).click();
+  await expect(panel).toHaveCount(0);
+  await expect(reopen).toBeFocused();
+  const leftAt = await saved();
+  assert.ok(leftAt > 0);
+  await reopen.click();
+  await expect(body).toHaveText(text);
+  await expect(summary).toBeVisible();
+  await expect(panel).not.toHaveAttribute("open");
+  await summary.click();
+  await expect(play).toHaveText("Play");
+  await expect(rate).toHaveValue("100");
+  await expect(word).not.toHaveText("");
+  const resumedWord = await word.textContent();
+  assert.ok(resumedWord && resumedWord !== "Downloaded");
+  await expect.poll(saved).toBe(leftAt);
+  // One full selected interval without an explicit Play detects stale playback.
+  await page.waitForTimeout(650);
+  await expect(word).toHaveText(resumedWord);
+  await expect.poll(saved).toBe(leftAt);
+  await summary.click();
+  await expect(word).toHaveText("");
+  assert.equal(await body.textContent(), text);
+  assert.equal(await body.evaluate((node) => node.childNodes.length), 1);
+}
+
+async function checkBounds(page, panel, width) {
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  for (const control of await panel.locator("summary, button, select").all()) {
+    const box = await control.boundingBox();
+    assert.ok(box && box.x >= 0 && box.x + box.width <= width && box.height >= 44);
+  }
+}
+
+// Exercise a real touch activation in Chromium's narrow viewport.
+async function touchOpen(context, page, summary) {
+  await summary.scrollIntoViewIfNeeded();
+  const box = await summary.boundingBox();
+  assert.ok(box);
+  const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  const session = await context.newCDPSession(page);
+  try {
+    await session.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+    await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+    await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  } finally {
+    await session.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+    await session.detach();
+  }
+}
+
+export async function checkPacedDirection(page, body, expect) {
+  const panel = page.locator(".article-pace");
+  const word = panel.locator(".article-pace-word");
+  const original = await body.textContent();
+  await panel.locator("summary").click();
+  await expect(word).toHaveText("مرحبا");
+  await expect(word).toHaveCSS("direction", "rtl");
+  const next = panel.getByRole("button", { name: "Next word" });
+  await next.click();
+  await expect(word).toHaveText("بالعالم");
+  await next.click();
+  await next.click();
+  await expect(word).toHaveText("English");
+  await expect(word).toHaveCSS("direction", "ltr");
+  assert.equal(await body.textContent(), original);
+  await panel.locator("summary").click();
+}

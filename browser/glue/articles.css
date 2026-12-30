@@ -181,12 +181,13 @@
   margin-top: 0.25rem;
 }
 
-#offline-articles :is(.article-typography, .article-export, .article-find) {
+#offline-articles
+  :is(.article-typography, .article-export, .article-find, .article-pace) {
   margin-block-end: 0.5rem;
   margin-inline-end: 0.5rem;
 }
 #offline-articles
-  :is(.article-typography, .article-export, .article-find):not(
+  :is(.article-typography, .article-export, .article-find, .article-pace):not(
     [open],
     [hidden]
   ) {
@@ -194,7 +195,7 @@
   vertical-align: middle;
 }
 #offline-articles
-  :is(.article-typography, .article-export, .article-find)
+  :is(.article-typography, .article-export, .article-find, .article-pace)
   summary {
   cursor: pointer;
   min-height: 2.75rem;
@@ -203,6 +204,59 @@
   font:
     600 1rem/1.4 system-ui,
     sans-serif;
+}
+#offline-articles .article-pace-fields {
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  border-radius: 0.5rem;
+  padding: clamp(0.5rem, 2vw, 1.25rem);
+}
+#offline-articles .article-pace-word {
+  align-content: center;
+  min-width: 0;
+  min-block-size: 2.8em;
+  max-height: 40vh;
+  max-height: 40dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  text-align: center;
+  font:
+    600 clamp(1.625rem, 4vw, 2.75rem)/1.3 Georgia,
+    serif;
+}
+#offline-articles .article-pace-progress {
+  text-align: center;
+  margin: 0.25rem 0 0.75rem;
+  font:
+    0.9375rem/1.5 system-ui,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+#offline-articles .article-pace-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  justify-content: center;
+}
+#offline-articles .article-pace-controls label {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+#offline-articles .article-pace-controls select {
+  min-height: 2.75rem;
+  font: inherit;
+  color: inherit;
+}
+#offline-articles .article-pace-controls button:first-child {
+  min-width: 5rem;
+  border: 1px solid currentColor;
+  border-radius: 0.25rem;
+}
+#offline-articles .article-pace-controls [aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.65;
 }
 #offline-articles .article-find form {
   display: flex;

@@ -1,5 +1,8 @@
 import { readingStyle } from "./reading-style";
 import { articleFind } from "./article-find";
+import { pacedReading } from "./paced-reading";
+import { PacedArticle } from "../../../target/browser-store/openpaper_browser";
+import type { ReadingNavigation } from "./reading-position";
 
 /**
  * Create a reading control using only literal text from the saved item.
@@ -47,6 +50,30 @@ function articleBody() {
   return body;
 }
 
+/** Attach local reading modes to the verified article and its scalar anchor.
+ * @returns The initial Find disclosure and navigation binder.
+ */
+function readingTools() {
+  const find = articleFind();
+  const bind = (navigation: ReadingNavigation, words: Uint32Array) => {
+    const stopFind = find.bind(navigation);
+    if (!words.length) return stopFind;
+    const pace = pacedReading();
+    pace.panel.name = find.panel.name;
+    find.panel.after(pace.panel);
+    const stopPace = pace.bind({
+      current: navigation.current,
+      seek: navigation.seek,
+      open: (anchor) => new PacedArticle(navigation.text, anchor),
+    });
+    return () => {
+      stopPace();
+      stopFind();
+    };
+  };
+  return { panel: find.panel, bind };
+}
+
 /** Prepare controls that remain hidden until the selected article's body is ready.
  * @returns Reader actions, reading indicators and the text viewport.
  */
@@ -76,6 +103,6 @@ export function readingControls() {
     estimate,
     body,
     style: readingStyle(body),
-    find: articleFind(),
+    tools: readingTools(),
   };
 }
