@@ -10,9 +10,15 @@
 // Add --extension to repeat with two installed extension toolbar actions.
 // Add --automatic to reconnect a subscribed second reader after a toolbar save.
 // Add --favorites to synchronize voluntary stars across isolated readers.
+// Add --positions to synchronize deliberately shared reading positions.
 import { checkArchiveRoundTrip, checkTrashRoundTrip } from "./archive-delivery.mjs";
 import { checkFolderDelivery } from "./folder-delivery.mjs";
 import { checkFavoritesDelivery, holdFavoriteReply } from "./favorites-delivery.mjs";
+import {
+  checkPositionDelivery,
+  observePositions,
+  positionFixture,
+} from "./reading-position-delivery.mjs";
 import { deliverSnapshot } from "./capture-delivery.mjs";
 import { registerInReader } from "./registration.mjs";
 import { checkFolioLayout, checkShelfOrder } from "./folio.mjs";
@@ -60,6 +66,7 @@ if (folderLoss && archiveLoss)
   throw new Error("Run --folders separately from --archive and --trash.");
 const automatic = process.argv.includes("--automatic");
 const favorites = process.argv.includes("--favorites");
+const positions = process.argv.includes("--positions");
 const favoriteReply = favorites ? holdFavoriteReply() : null;
 const rejected = automatic ? rejectAndStall() : null;
 const extension = automatic || process.argv.includes("--extension");
@@ -214,7 +221,8 @@ try {
     .toBe("activated");
   // The worker intentionally does not claim its installation client.
   const page = await context.newPage();
-  if (automatic || favorites) await page.clock.install();
+  if (automatic || favorites || positions) await page.clock.install();
+  const positionRequests = positions ? observePositions(page, origin) : null;
   page.setDefaultTimeout(10_000);
   page.setDefaultNavigationTimeout(15_000);
   await page.goto(origin);
@@ -274,6 +282,7 @@ try {
     url: "https://example.invalid/reader-service",
     text: "Synthetic article 雪 😀\n\nLiteral <b>markup</b> & accents cafe\u0301.\n",
   };
+  if (positions) source.text += positionFixture;
   const capture = hosted || process.argv.includes("--capture");
   let id;
   if (extension) {
@@ -424,6 +433,17 @@ try {
     }
   }
   await openArticle();
+  if (positions)
+    await checkPositionDelivery(page, {
+      origin,
+      credentials,
+      device,
+      article,
+      requests: positionRequests,
+      destination: pages[0].destination,
+      epoch: pages[0].epoch,
+      generation: published.generation,
+    });
   if (favorites)
     await checkFavoritesDelivery(page, { origin, credentials, device, article, favoriteReply });
   if (folderLoss)
