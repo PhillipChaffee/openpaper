@@ -13,6 +13,7 @@ import { checkArchiveRoundTrip, checkTrashRoundTrip } from "./archive-delivery.m
 import { checkFolderDelivery } from "./folder-delivery.mjs";
 import { deliverSnapshot } from "./capture-delivery.mjs";
 import { registerInReader } from "./registration.mjs";
+import { checkFolioLayout } from "./folio.mjs";
 import {
   checkHostedReader,
   checkInstallability,
@@ -353,6 +354,7 @@ try {
     for (const width of [320, 390, 1280]) {
       await page.setViewportSize({ width, height: width === 320 ? 640 : 844 });
       await page.evaluate(() => window.scrollTo(0, 0));
+      await checkFolioLayout(page, expect, width);
       await expect(articles.locator("li").first()).toBeInViewport({
         ratio: 0.5,
       });
