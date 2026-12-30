@@ -1,6 +1,7 @@
 import { mountAccountPicker } from "./account-picker";
 import { stopAutomaticDownloads } from "./automatic-downloads";
 import { networkStep } from "./network-step";
+import { mountRegistration } from "./registration-ui";
 import {
   cacheKey,
   csrfFor,
@@ -222,6 +223,7 @@ function subscribe(refresh: () => Promise<void>) {
  * @param session - Revision and identity owned by the current session controls.
  * @param session.current - Predicate that rejects superseded session reads.
  * @param session.setActive - Store the current identity before enabling logout.
+ * @param session.setRegistration - Expose account creation only for a verified signed-out service.
  * @param session.recheck - Reconcile a session rejected by the article transport.
  */
 async function reconcileSession(
@@ -230,6 +232,7 @@ async function reconcileSession(
   session: {
     current: () => boolean;
     setActive: (identity: SessionIdentity | null) => void;
+    setRegistration: (available: boolean) => void;
     recheck: () => Promise<void>;
   },
 ) {
@@ -261,6 +264,7 @@ async function reconcileSession(
     localStorage.setItem(cacheKey, JSON.stringify(active));
   }
   setStatus({ form, logout, status }, identity, offline);
+  session.setRegistration(!offline && identity === null);
   if (active)
     await showLibrary(db, view, {
       identity: active,
@@ -279,17 +283,20 @@ async function reconcileSession(
 export async function mountSession(db: IDBDatabase) {
   const controls = sessionControls();
   const { form, name, secret, submit, logout, status, view } = controls;
+  const registration = mountRegistration(controls);
   let active: SessionIdentity | null = null;
   let revision = 0;
   const refresh = async (): Promise<void> => {
     const now = ++revision;
     active = null;
+    registration?.setAvailable(false);
     const current = () => now === revision;
     await reconcileSession(db, controls, {
       current,
       setActive: (identity) => {
         active = identity;
       },
+      setRegistration: (available) => registration?.setAvailable(available),
       recheck: async () => {
         localStorage.setItem(cacheKey, "null");
         await refresh();
@@ -298,7 +305,9 @@ export async function mountSession(db: IDBDatabase) {
   };
   form.onsubmit = async (event) => {
     event.preventDefault();
+    if (form.hidden || submit.disabled) return;
     submit.disabled = true;
+    registration?.updateStart();
     clearLibrary(view);
     const password = secret.value;
     secret.value = "";
@@ -306,9 +315,11 @@ export async function mountSession(db: IDBDatabase) {
       await signIn(name.value, password);
       await refresh();
     } catch (error) {
+      if (registration) await refresh();
       status.value = String(error);
     } finally {
       submit.disabled = false;
+      registration?.updateStart();
     }
   };
   logout.onclick = async () => {

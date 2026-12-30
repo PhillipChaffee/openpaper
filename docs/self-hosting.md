@@ -21,9 +21,9 @@ mkdir -p -m 700 "$data" &&
   cargo run --locked -p openpaper-server
 ```
 
-Open `http://127.0.0.1:8742/` on this computer. In another terminal,
-[register your first account](#register-your-account) before exposing
-the service through a proxy. Return to the reader and sign in. The reader
+Open `http://127.0.0.1:8742/` on this computer. Choose **Create account**
+to [register locally](#register-your-account) before exposing
+the service through a proxy. Return to sign-in when ready. The reader
 and the API now share one address. For access from a phone or another
 computer, forward an HTTPS origin to the loopback listener as described
 in [service identity and ownership](decisions/service-auth.md).
@@ -72,8 +72,26 @@ curl --noproxy '*' -sS -o /dev/null -w '%{http_code}\n' \
 
 ## Register your account
 
-Complete registration over loopback before adding a TLS front end. The
-packaged browser reader has a sign-in form. Initial registration uses the API.
+Complete registration over loopback before adding a TLS front end.
+
+1. Open your local reader while it can reach the service. Choose **Create
+   account** beside **Sign in**.
+2. Enter a username, a password and the same password again. The username
+   can take 1 to 128 UTF-8 bytes and the password 12 to 1,024 UTF-8 bytes.
+   Select **Create account** to submit.
+3. Save the one-time recovery code offline before leaving the page.
+   Acknowledge that you saved it. Sign in with your username and password.
+
+If a name is taken, choose **Create account** again to try a different
+one. If registration is closed, use an existing account. A lost response
+may mean the server already created the account. Try signing in before
+submitting another request. The reader never resends the form on its own.
+The service cannot show the same recovery code again.
+
+### Register through the API
+
+If you run the standalone API, you can register from a terminal instead.
+Skip this step if you already created your account in the reader.
 In the second terminal, set `data` to the same directory you chose above.
 The script prompts for a username and a password of at least 12 bytes. It saves
 registration's one-time recovery response in a new private file and prints
