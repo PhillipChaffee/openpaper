@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { openStore, commitRows } from "./storage";
 import { showArticles } from "./articles";
 import { mountAccountPicker } from "./account-picker";
+import type { Controls } from "./account-picker";
 import { downloadAction } from "./download-action";
 import { downloadArticles } from "./article-download";
 import { SessionRejected } from "./session";
@@ -78,9 +79,13 @@ const identity = { ...remote, device: replica.device, epoch: replica.epoch };
 /**
  * Exercise the public account controls with a current-device grant and an isolated reader.
  * @param db - Fixture library database.
+ * @param favorites - Optional scoped sync consent for the installed reader.
  * @returns Download controls and the in-place repaint callback.
  */
-async function downloadControls(db: IDBDatabase) {
+async function downloadControls(
+  db: IDBDatabase,
+  favorites?: Controls["favorites"],
+) {
   const view = makeControls();
   const repaint = vi.fn(async () => {});
   const recheck = vi.fn(async () => {});
@@ -97,6 +102,7 @@ async function downloadControls(db: IDBDatabase) {
       download: view.download as unknown as HTMLButtonElement,
       downloadStatus: view.downloadStatus,
       downloadNotice: view.downloadNotice,
+      favorites,
     },
     { local: library, destination: remote, identity, recheck },
   );
@@ -278,6 +284,37 @@ it("discards a late download when the account changes or its grant disappears", 
     csrf = "";
     await picker.onchange();
     expect(download.disabled).toBe(true);
+  } finally {
+    db.close();
+  }
+});
+
+it("retires consent when the selected replica changes", async () => {
+  const db = await openStore("picker-favorites-switch", () => {});
+  vi.stubGlobal("window", new EventTarget());
+  vi.stubGlobal("localStorage", {
+    getItem: () => JSON.stringify({ device: identity.device, csrf: "grant" }),
+  });
+  const checkbox = {
+    checked: false,
+    disabled: true,
+    isConnected: true,
+    onchange: null,
+  } as unknown as HTMLInputElement;
+  const status = { value: "" } as HTMLOutputElement;
+  try {
+    const { picker } = await downloadControls(db, { checkbox, status });
+    await vi.waitFor(() => {
+      expect(checkbox.disabled).toBe(false);
+    });
+    expect(checkbox.checked).toBe(false);
+    expect(
+      vi.mocked(showArticles).mock.calls.at(-1)?.[2].favorites?.current(),
+    ).toBe(true);
+    picker.value = empty;
+    await picker.onchange();
+    expect(checkbox.disabled).toBe(true);
+    expect(status.value).toBe("");
   } finally {
     db.close();
   }

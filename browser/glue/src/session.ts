@@ -48,6 +48,7 @@ function call(path: string, options: RequestInit = {}) {
  */
 export async function currentSession(signal?: AbortSignal) {
   const response = await call("session", signal ? { signal } : undefined);
+  if (!response.ok) void response.body?.cancel().catch(() => {});
   if (response.status === unauthorized) return null;
   if (response.status === unconfigured) return undefined;
   if (!response.ok) throw Error("Could not verify the server session.");

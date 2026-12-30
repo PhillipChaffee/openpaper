@@ -81,6 +81,7 @@ function library(page, article) {
       await expect(
         articles.getByRole("heading", { name: article.title, exact: true }),
       ).toBeVisible();
+      await expect(articles.locator(".article-text")).toBeVisible();
       assert.equal(
         await articles.locator(".article-text").textContent(),
         article.text,

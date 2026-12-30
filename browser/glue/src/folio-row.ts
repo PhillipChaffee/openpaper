@@ -75,7 +75,7 @@ export function folioRow(
         row.title.textContent,
         summary.url,
         !row.marker.hidden && row.marker.textContent,
-        state.favorite && "Favorite on this device",
+        state.favorite && state.favoriteName,
         duration.textContent,
       ]
         .filter(Boolean)
@@ -96,15 +96,27 @@ export function favoriteButton(state: FolioPreferences, active: () => boolean) {
   const button = label("button", "Favorite");
   button.type = "button";
   button.className = "folio-favorite";
-  button.setAttribute(ariaLabel, "Favorite on this device");
   const paint = () => {
-    button.setAttribute("aria-pressed", String(state.favorite));
+    paintFavoriteButton(button, state);
   };
   paint();
   button.onclick = () => {
-    if (!button.isConnected || !active()) return;
+    if (button.disabled || !button.isConnected || !active()) return;
     state.toggle();
     paint();
   };
   return button;
+}
+
+/** Update an existing reader toggle after a device choice or synced decision.
+ * @param button - Stable open reader control.
+ * @param state - Current confirmed generation's preferences.
+ */
+export function paintFavoriteButton(
+  button: HTMLButtonElement,
+  state: FolioPreferences,
+) {
+  button.setAttribute(ariaLabel, state.favoriteName);
+  button.setAttribute("aria-pressed", String(state.favorite));
+  button.disabled = !state.favoriteReady;
 }
