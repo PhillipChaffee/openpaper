@@ -18,9 +18,10 @@ it("defers a late resume that overlaps a scroll and changed viewport geometry", 
   view.body.scrollTop = 30;
   view.body.clientWidth = 50;
   expect(resume(11)).toBe(false);
-  expect(current()).toBe(20);
-  expect(peer.move).not.toHaveBeenCalled();
-  expect(view.write).not.toHaveBeenCalled();
+  expect(view.body.scrollTop).toBe(30);
+  expect(current()).toBe(15);
+  expect(peer.move).toHaveBeenCalledExactlyOnceWith(15);
+  expect(view.write).toHaveBeenCalledExactlyOnceWith(key, "15");
   expect(resume(11)).toBe(true);
   expect(current()).toBe(11);
   close();
@@ -36,11 +37,78 @@ it("remembers ambiguous movement through a resize and current read until the nex
   view.body.scrollTop = 30;
   view.body.clientHeight = 30;
   view.callbacks[0]?.();
-  expect(current()).toBe(20);
+  expect(view.body.scrollTop).toBe(30);
+  expect(current()).toBe(30);
   expect(resume(11)).toBe(false);
-  expect(view.write).not.toHaveBeenCalled();
-  expect(peer.move).not.toHaveBeenCalled();
+  expect(view.write).toHaveBeenCalledExactlyOnceWith(key, "30");
+  expect(peer.move).toHaveBeenCalledExactlyOnceWith(30);
   expect(resume(11)).toBe(true);
+  close();
+});
+
+it("preserves the first intentional scroll after an unobserved content-height increase", () => {
+  vi.useFakeTimers();
+  const view = viewport("20");
+  const peer = movementSubscriber();
+  view.subscription.connect = peer.connect;
+  const close = view.bind(key);
+  view.body.glyphSize = 20;
+  view.body.scrollHeight = 480;
+  view.scroll(100);
+  expect(view.body.scrollTop).toBe(100);
+  expect(peer.move).not.toHaveBeenCalled();
+  vi.runAllTimers();
+  expect(view.write).toHaveBeenCalledExactlyOnceWith(key, "25");
+  expect(peer.move).toHaveBeenCalledExactlyOnceWith(25);
+  expect(peer.controls().current()).toBe(25);
+  close();
+});
+
+it("tolerates a fractional native extent clamp without a movement echo", () => {
+  vi.useFakeTimers();
+  const view = viewport("100");
+  view.body.clampScroll = true;
+  const peer = movementSubscriber();
+  view.subscription.connect = peer.connect;
+  const close = view.bind(key);
+  view.body.glyphSize = 8;
+  view.body.scrollHeight = 80;
+  view.body.scrollExtentAdjustment = -0.4;
+  view.scroll(100);
+  expect(view.body.scrollTop).toBe(59.6);
+  view.body.dispatchEvent(new Event("scroll"));
+  vi.runAllTimers();
+  expect(peer.controls().current()).toBe(100);
+  expect(peer.move).not.toHaveBeenCalled();
+  expect(view.write).not.toHaveBeenCalled();
+  close();
+});
+
+it("keeps a controlled typography reflow silent when its font changes the extent", () => {
+  vi.useFakeTimers();
+  const view = viewport("100");
+  view.body.clampScroll = true;
+  const peer = movementSubscriber();
+  view.subscription.connect = peer.connect;
+  let reflow!: (change: () => void) => void;
+  const close = view.bind(key, {
+    panel: {} as HTMLDetailsElement,
+    bind: (change) => {
+      reflow = change;
+      return vi.fn();
+    },
+  });
+  reflow(() => {
+    view.body.glyphSize = 8;
+    view.body.scrollHeight = 80;
+    view.body.scrollTop = 100;
+  });
+  expect(view.body.scrollTop).toBe(60);
+  view.body.dispatchEvent(new Event("scroll"));
+  vi.runAllTimers();
+  expect(peer.controls().current()).toBe(100);
+  expect(peer.move).not.toHaveBeenCalled();
+  expect(view.write).not.toHaveBeenCalled();
   close();
 });
 

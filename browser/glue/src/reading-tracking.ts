@@ -155,7 +155,7 @@ export class PositionTracking {
   private width = 0;
   private height = 0;
   private contentHeight = 0;
-  private layoutInterrupted = false;
+  private movementDuringLayout = false;
   private printed = false;
   private printing = false;
   private subscription: ReturnType<PositionConnector> | undefined;
@@ -203,16 +203,21 @@ export class PositionTracking {
     );
   }
 
-  private restoreLayout() {
+  private checkpointLayout() {
     const { scrollTop, scrollHeight, clientHeight } = this.body;
-    const clamped = Math.max(
-      0,
-      Math.min(this.top, scrollHeight - clientHeight),
-    );
-    // Geometry alone can clamp the old scroll position. An unexplained delta
-    // may also include local movement, so defer a remote resume once.
-    this.layoutInterrupted ||= scrollTop !== this.top && scrollTop !== clamped;
-    this.restore();
+    const extent = Math.max(0, scrollHeight - clientHeight);
+    const clamped = Math.max(0, Math.min(this.top, extent));
+    // The measured extent uses integer pixels, while the native scroll offset
+    // can be fractional even at the boundary.
+    const roundedClamp =
+      (this.top <= 0 || this.top >= extent - 1) &&
+      Math.abs(scrollTop - clamped) <= 1;
+    if (scrollTop === this.top || scrollTop === clamped || roundedClamp) {
+      this.restore();
+      return;
+    }
+    this.movementDuringLayout = true;
+    this.recordScroll();
   }
 
   private edge() {
@@ -248,6 +253,21 @@ export class PositionTracking {
     return !!this.display.key && this.geometry.length > 0 && this.available();
   }
 
+  private captureLayout() {
+    const { body } = this;
+    this.top = body.scrollTop;
+    this.width = body.clientWidth;
+    this.height = body.clientHeight;
+    this.contentHeight = body.scrollHeight;
+  }
+
+  private recordScroll() {
+    this.anchor = this.visible();
+    this.captureLayout();
+    updateDisplay(this.body, this.display, this.anchor);
+    this.writer.schedule();
+  }
+
   restore = () => {
     const { body, display } = this;
     if (!body.isConnected || display.phase() === "retired" || this.inPrint())
@@ -255,10 +275,7 @@ export class PositionTracking {
     if (this.anchor)
       body.scrollTop += this.geometry.rect(this.anchor).top - this.edge();
     else body.scrollTop = 0;
-    this.top = body.scrollTop;
-    this.width = body.clientWidth;
-    this.height = body.clientHeight;
-    this.contentHeight = body.scrollHeight;
+    this.captureLayout();
     updateDisplay(body, display, this.visible());
   };
 
@@ -278,15 +295,12 @@ export class PositionTracking {
   checkpoint = () => {
     if (!this.active() || !this.screen()) return;
     if (this.layoutChanged()) {
-      this.restoreLayout();
+      this.checkpointLayout();
       return;
     }
     if (this.top === this.body.scrollTop) return;
-    this.layoutInterrupted = false;
-    this.anchor = this.visible();
-    this.top = this.body.scrollTop;
-    updateDisplay(this.body, this.display, this.anchor);
-    this.writer.schedule();
+    this.movementDuringLayout = false;
+    this.recordScroll();
   };
 
   flush = () => {
@@ -297,7 +311,7 @@ export class PositionTracking {
 
   resized = () => {
     if (this.active() && this.screen() && this.layoutChanged())
-      this.restoreLayout();
+      this.checkpointLayout();
   };
 
   beforePrint = () => {
@@ -314,7 +328,7 @@ export class PositionTracking {
 
   private seek = (start: number) => {
     if (!canSeek(this.body, this.display.phase()) || !this.valid(start)) return;
-    this.layoutInterrupted = false;
+    this.movementDuringLayout = false;
     this.anchor = start;
     this.restore();
     this.writer.persist();
@@ -324,9 +338,9 @@ export class PositionTracking {
     if (!this.available() || !this.valid(start)) return false;
     // A local movement already visible to the reader takes precedence over a late reply.
     this.checkpoint();
-    const interrupted = this.layoutInterrupted;
-    this.layoutInterrupted = false;
-    if (this.writer.persist() || interrupted) return false;
+    const movedDuringLayout = this.movementDuringLayout;
+    this.movementDuringLayout = false;
+    if (this.writer.persist() || movedDuringLayout) return false;
     this.anchor = start;
     this.writer.persist(false);
     this.restore();

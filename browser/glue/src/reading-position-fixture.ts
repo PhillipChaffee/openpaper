@@ -54,12 +54,19 @@ class ScrollPane extends EventTarget {
   };
   private top = 0;
   clampScroll = false;
+  scrollExtentAdjustment = 0;
   get scrollTop() {
     return this.top;
   }
   set scrollTop(value: number) {
     this.top = this.clampScroll
-      ? Math.max(0, Math.min(value, this.scrollHeight - this.clientHeight))
+      ? Math.max(
+          0,
+          Math.min(
+            value,
+            this.scrollHeight - this.clientHeight + this.scrollExtentAdjustment,
+          ),
+        )
       : value;
   }
   scrollHeight = 120;
