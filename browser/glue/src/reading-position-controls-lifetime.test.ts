@@ -76,13 +76,12 @@ it("recovers an exact interrupted movement before the reopened article observes 
   expect(ui.service.fetcher).not.toHaveBeenCalled();
   ui.service.post
     .mockResolvedValueOnce(reply(ref, 1, 1))
-    .mockResolvedValueOnce(reply(ref, 2, 2));
+    .mockImplementationOnce(async () => {
+      expect(await ui.store.view(ref)).toMatchObject({ revision: 1, value: 2 });
+      return reply(ref, 2, 2);
+    });
   ui.connection.onLine = true;
   ui.events.dispatchEvent(new Event("online"));
-  await vi.waitFor(async () => {
-    expect(await ui.store.view(ref)).toMatchObject({ revision: 1, value: 2 });
-  });
-  reopened.controller.sync();
   await vi.waitFor(async () => {
     expect(await ui.store.view(ref)).toMatchObject({ revision: 2, waiting: 0 });
   });
