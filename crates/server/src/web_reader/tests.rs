@@ -41,6 +41,8 @@ async fn verified_memory_snapshot_powers_get_and_head() -> Result<(), Box<dyn Er
         ("manifest.webmanifest", "application/manifest+json"),
         ("apple-touch-icon.png", "image/png"),
         ("icon.svg", "image/svg+xml"),
+        ("dm-sans.woff2", "font/woff2"),
+        ("newsreader.woff2", "font/woff2"),
     ];
     let extra = kinds.map(|(name, _)| (name, SCRIPT));
     write_package(root, &extra)?;
@@ -56,6 +58,8 @@ async fn verified_memory_snapshot_powers_get_and_head() -> Result<(), Box<dyn Er
         ("/", "text/html; charset=utf-8"),
         ("/index.html?cache=1", "text/html; charset=utf-8"),
         ("/sw.js", "text/javascript; charset=utf-8"),
+        ("/dm-sans.woff2", "font/woff2"),
+        ("/newsreader.woff2", "font/woff2"),
     ] {
         let request = Request::builder().uri(uri).body(Full::new(Bytes::new()))?;
         let reply = reader.response(&request).ok_or("missing asset")?;
@@ -65,7 +69,11 @@ async fn verified_memory_snapshot_powers_get_and_head() -> Result<(), Box<dyn Er
         assert_eq!(reply.headers()[X_CONTENT_TYPE_OPTIONS], "nosniff");
         assert_eq!(
             reply.into_body().collect().await?.to_bytes(),
-            if uri == "/sw.js" { SCRIPT } else { INDEX }
+            if uri.starts_with("/index.html") || uri == "/" {
+                INDEX
+            } else {
+                SCRIPT
+            }
         );
     }
     for (name, mime) in kinds {
@@ -114,6 +122,10 @@ fn inventory_must_identify_only_supported_unique_assets() -> Result<(), Box<dyn 
         "nested/script.js",
         "another.html",
         "passwords.txt",
+        "other.woff2",
+        "nested/dm-sans.woff2",
+        "DM-sans.woff2",
+        "newsreader.woff",
         "profile.db",
         "reader-assets.json",
         "script.js.map",

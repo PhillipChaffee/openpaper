@@ -90,6 +90,7 @@ function libraryControls(fragment: DocumentFragment) {
   const articles = element(fragment, "section", "section");
   const items = element(fragment, "pre", "pre");
   const create = element(fragment, "#replica-create", "button");
+  const panel = fragment.querySelector<HTMLElement>("#folder-recovery");
   const capture =
     fragment.querySelector<HTMLDetailsElement>("#article-capture");
   const receiver = fragment.querySelector<HTMLElement>("#extension-receiver");
@@ -102,6 +103,13 @@ function libraryControls(fragment: DocumentFragment) {
     items,
     articles,
     create,
+    folders: panel
+      ? {
+          panel,
+          send: element(fragment, "#folder-send", "button"),
+          status: element(fragment, "#folder-status", "p"),
+        }
+      : undefined,
     download,
     downloadStatus,
     capture,

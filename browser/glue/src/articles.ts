@@ -1,6 +1,8 @@
 import {
   displayTitle,
-  listResourceSummaries,
+  listResourceSnapshot,
+  type ArticleSnapshot,
+  type ArticleSummary,
   readResources,
 } from "./resources";
 import {
@@ -11,11 +13,14 @@ import {
 import { searchInWorker } from "./article-search-client";
 import type { Binding } from "./confirmed";
 import { bindReadingPosition, positionKey } from "./reading-position";
+import { label, readingControls } from "./reading-controls";
 import { bindArticleEpub, bindArticleExport } from "./article-export";
 import { bindArticlePrint } from "./article-print";
-import { articleArchive, type ArchiveView } from "./article-archive";
+import { articleArchive } from "./article-archive";
+import { folderPanel } from "./folder-panel";
+import type { LibraryView } from "./article-transport";
 
-type Summary = Awaited<ReturnType<typeof listResourceSummaries>>[number];
+type Summary = ArticleSummary;
 type Article = {
   summary: Summary;
   openLifecycle?: HTMLElement;
@@ -35,79 +40,25 @@ type Article = {
 const ordinalDigits = 2;
 const unavailable = "This article is unavailable offline.";
 
-/**
- * Create a reading control using only literal text from the saved item.
- * @param tag - HTML element to create.
- * @param text - Visible content, never interpreted as markup.
- * @param direction - Text direction when it differs from the reader controls.
- * @returns A detached element.
+/** Reflect lifecycle changes in an existing row or open article marker.
+ * @param marker - The visible collection indicator.
+ * @param lifecycle - Current confirmed lifecycle, independent of local edits.
  */
-function label<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  text: string,
-  direction?: "auto" | "ltr",
-) {
-  const node = document.createElement(tag);
-  node.textContent = text;
-  if (direction) node.setAttribute("dir", direction);
-  return node;
+function paintLifecycle(marker: HTMLElement, lifecycle: Summary["lifecycle"]) {
+  const text = lifecycle === "Trashed" ? "In Trash" : "Archived";
+  if (marker.textContent !== text) marker.textContent = text;
+  marker.hidden = lifecycle === "Inbox";
 }
 
-/**
- * Keep an article action unavailable until the confirmed body is shown.
- * @param name - Accessible action name.
- * @param className - Reader action styling.
- * @returns An initially hidden article button.
- */
-function articleControl(name: string, className: string) {
-  const button = label("button", name);
-  button.type = "button";
-  button.className = className;
-  button.hidden = true;
-  return button;
-}
-
-/**
- * Create the named keyboard scroll region before its body is available.
- * @returns A hidden viewport ready to receive literal text.
- */
-function articleBody() {
-  const body = label("div", "");
-  body.className = "article-text";
-  body.hidden = true;
-  body.tabIndex = 0;
-  body.setAttribute("role", "region");
-  body.setAttribute("aria-label", "Article text");
-  return body;
-}
-
-/** Display a verified Archive state without changing the article title or body.
+/** Display a verified collection without changing the article title or body.
  * @param summary - Metadata for the currently selected item.
  * @returns Lifecycle label, hidden for an Inbox article.
  */
 function lifecycleMarker(summary: Summary) {
-  const marker = label("small", "Archived");
+  const marker = label("small", "");
   marker.className = "article-lifecycle";
-  marker.hidden = summary.lifecycle !== "Archived";
+  paintLifecycle(marker, summary.lifecycle);
   return marker;
-}
-
-/** Prepare controls that remain hidden until the selected article's body is ready.
- * @returns Reader actions, reading indicators and the text viewport.
- */
-function readingControls() {
-  const size = articleControl("Large type", "article-size");
-  const save = articleControl("Save article JSON", "article-save");
-  const print = articleControl("Print article", "article-print");
-  const epub = articleControl("Save EPUB", "article-save");
-  const indicator = label("p", "");
-  indicator.className = "article-progress";
-  indicator.hidden = true;
-  const estimate = label("p", "");
-  estimate.className = "article-estimate";
-  estimate.hidden = true;
-  const body = articleBody();
-  return { size, save, print, epub, indicator, estimate, body };
 }
 
 /**
@@ -131,8 +82,8 @@ async function openArticle(
   const status = label("div", "Opening article…");
   status.setAttribute("role", "status");
   status.setAttribute("aria-label", "Article actions");
-  const { size, save, print, epub, indicator, estimate, body } =
-    readingControls();
+  const controls = readingControls();
+  const { size, share, indicator, estimate, body, style, find } = controls;
   let close = () => {};
   back.onclick = () => {
     close();
@@ -144,7 +95,7 @@ async function openArticle(
   panel.replaceChildren(back, heading);
   if (article.summary.url)
     panel.append(label("small", article.summary.url, "ltr"));
-  panel.append(lifecycle, status, size, save, print, epub);
+  panel.append(lifecycle, status, size, share, style.panel, find.panel);
   panel.append(indicator, estimate, body);
   heading.focus();
   const result = await article.read().catch(() => undefined);
@@ -155,19 +106,19 @@ async function openArticle(
   }
   status.textContent = "";
   body.textContent = result.text;
-  body.hidden = false;
-  size.hidden = false;
-  indicator.hidden = false;
-  estimate.hidden = false;
-  bindArticleExport(save, status, result.portable);
-  bindArticlePrint(print, status);
-  bindArticleEpub(epub, status, result.portable);
+  for (const control of [body, size, share, style.panel, indicator, estimate])
+    control.hidden = false;
+  bindArticleExport(controls.save, status, result.portable);
+  bindArticlePrint(controls.print, status);
+  bindArticleEpub(controls.epub, status, result.portable);
   void article.archive?.open(article, indicator);
   close = bindReadingPosition(body, result.key, {
     button: size,
     indicator,
     estimate,
     words: result.wordEnds,
+    style,
+    navigate: find.bind,
   });
   if (document.activeElement === heading)
     panel.scrollIntoView({ block: "start" });
@@ -224,8 +175,9 @@ function articleRow(
     },
     update: (next) => {
       current.summary = next;
-      marker.hidden = next.lifecycle !== "Archived";
-      if (current.openLifecycle) current.openLifecycle.hidden = marker.hidden;
+      paintLifecycle(marker, next.lifecycle);
+      if (current.openLifecycle)
+        paintLifecycle(current.openLifecycle, next.lifecycle);
     },
   };
 }
@@ -265,36 +217,33 @@ async function loadArticle(db: IDBDatabase, binding: Binding, id: string) {
   return { text, key, portable, wordEnds: wordEnds ?? new Uint32Array() };
 }
 
-/**
- * Render the selected replica in its own subtree so discarded reads cannot
- * change the next account or restore a signed-out view.
- * @param host - Library region cleared on account changes.
- * @param db - Local reader database.
- * @param selection - Independently selected saved account and library.
- * @param selection.binding - Replica scope for confirmed resources.
- * @param selection.archive - Mutations require a verified live login.
- * @returns A callback that reconciles newly verified article identities and lifecycle changes in place.
+/** Retain an open row while applying a complete verified library snapshot.
+ * @param surface - Selected panel and search field.
+ * @param surface.panel - Root retained while an article is open.
+ * @param surface.list - Library list retained during reading.
+ * @param surface.controls - Persistent search form.
+ * @param surface.library - Reconciled row identities and sort controls.
+ * @param source - Replica's offline body source and actions.
+ * @param source.db - Authoritative reader database.
+ * @param source.binding - Selected local replica.
+ * @param source.archive - Optional verified editing session.
+ * @returns Reconciler for successive downloads and searches.
  */
-export async function showArticles(
-  host: HTMLElement,
-  db: IDBDatabase,
-  selection: { binding: Binding; archive?: ArchiveView | undefined },
+function reconcileRows(
+  surface: {
+    panel: HTMLElement;
+    list: HTMLElement;
+    controls: ReturnType<typeof searchControls>;
+    library: ReturnType<typeof articleLibraryRows>;
+  },
+  source: { db: IDBDatabase; binding: Binding; archive: Article["archive"] },
 ) {
-  const { binding } = selection;
-  const panel = document.createElement("div");
-  const list = document.createElement("div");
-  const heading = label("h2", "Offline articles");
-  const controls = searchControls();
-  const library = articleLibraryRows(controls.input);
-  const { displayed, elements, append, update } = library;
-  const archive =
-    selection.archive &&
-    articleArchive(db, selection.archive, (id) =>
-      displayTitle(displayed.get(id)?.summary.title ?? null),
-    );
-  const reconcile = (summaries: Summary[], hideNew: boolean) => {
+  const { panel, list, controls, library } = surface;
+  const { displayed, append, update } = library;
+  const { db, binding, archive } = source;
+  return (snapshot: ArticleSnapshot, hideNew: boolean) => {
     const previous = displayed.size;
-    for (const [index, summary] of summaries.entries()) {
+    for (const [index, summary] of snapshot.summaries.entries()) {
       const existing = displayed.get(summary.id);
       if (existing) {
         existing.update(summary);
@@ -313,22 +262,71 @@ export async function showArticles(
     update(previous);
     void archive?.refresh();
   };
-  const refresh = articleSearch(
-    {
-      panel,
-      library,
-      controls,
-      reconcile,
-      readList: () => listResourceSummaries(db, binding),
-    },
-    (query, signal) =>
-      searchInWorker({ database: db.name, binding, query }, panel, signal),
-  );
+}
+
+/**
+ * Render the selected replica in its own subtree so discarded reads cannot
+ * change the next account or restore a signed-out view.
+ * @param host - Library region cleared on account changes.
+ * @param db - Local reader database.
+ * @param selection - Independently selected saved account and library.
+ * @param selection.binding - Replica scope for confirmed resources.
+ * @param selection.archive - Mutations require a verified live login.
+ * @returns A callback that reconciles newly verified article identities and lifecycle changes in place.
+ */
+export async function showArticles(
+  host: HTMLElement,
+  db: IDBDatabase,
+  selection: { binding: Binding; archive?: LibraryView | undefined },
+) {
+  const { binding } = selection;
+  const panel = document.createElement("div");
+  const list = document.createElement("div");
+  const heading = label("h2", "Offline articles");
+  const controls = searchControls();
+  const library = articleLibraryRows(controls.input);
+  const { displayed, elements } = library;
+  const archive =
+    selection.archive &&
+    articleArchive(db, selection.archive, {
+      title: (id) => displayTitle(displayed.get(id)?.summary.title ?? null),
+      folders: library.folders,
+    });
   list.append(heading);
   if (archive) list.append(archive.notice);
   list.append(controls.form, controls.notice, ...elements);
   panel.append(list);
   host.replaceChildren(panel);
+  const rows = reconcileRows(
+    { panel, list, controls, library },
+    { db, binding, archive },
+  );
+  const { search, render } = articleSearch(
+    {
+      panel,
+      library,
+      controls,
+      reconcile: (snapshot, hideNew) => {
+        rows(snapshot, hideNew);
+        folders.update(snapshot.folders);
+      },
+      readList: () => listResourceSnapshot(db, binding),
+    },
+    (query, signal) =>
+      searchInWorker({ database: db.name, binding, query }, panel, signal),
+  );
+  const folders = folderPanel(db, selection, {
+    panel,
+    library,
+    repaint: () => {
+      render();
+      void archive?.refresh();
+    },
+  });
+  const refresh = async () => {
+    await search();
+    void folders.refresh();
+  };
   await refresh();
   return refresh;
 }

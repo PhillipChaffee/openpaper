@@ -1,83 +1,18 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { articleArchive, type ArchiveView } from "./article-archive";
-import { deliverArchive } from "./archive-delivery";
+import { expect, it } from "vitest";
 import {
-  PendingLibraryEdit,
-  readPendingArchive,
-  type PendingArchive,
-} from "./archive-outbox";
-import type { ArticleSummary } from "./resources";
+  moves,
+  read,
+  setup,
+  article,
+  message,
+  pending,
+  item,
+  title,
+} from "./article-edit-fixture";
+import { PendingLibraryEdit } from "./archive-outbox";
 import { SessionRejected } from "./session";
 
-vi.mock("./archive-delivery", () => ({ deliverArchive: vi.fn() }));
-vi.mock("./archive-outbox", () => ({
-  PendingLibraryEdit: class extends Error {},
-  readPendingArchive: vi.fn(),
-}));
-
-class Control {
-  textContent = "";
-  hidden = false;
-  isConnected = true;
-  disabled = false;
-  setAttribute = vi.fn();
-  onclick: (() => Promise<void> | void) | null = null;
-}
-const moves = vi.mocked(deliverArchive);
-const read = vi.mocked(readPendingArchive);
-const db = {} as IDBDatabase;
-const item = "selected";
-const title = "An article";
-const article: ArticleSummary = {
-  id: item,
-  title,
-  url: null,
-  lifecycle: "Inbox",
-  generation: 1,
-};
-const pending: PendingArchive = {
-  item,
-  target: "Archived",
-  operation: "original",
-  bytes: Uint8Array.of(3),
-  sequence: 1,
-};
-const message = "private error detail";
 const archived = "Move to Inbox";
-
-beforeEach(() => {
-  vi.resetAllMocks();
-  read.mockResolvedValue(undefined);
-  moves.mockResolvedValue("Accepted");
-  vi.stubGlobal("document", { createElement: () => new Control() });
-});
-afterEach(() => vi.unstubAllGlobals());
-
-/** Mount one selected replica with controllable feed and transport responses.
- * @returns A real controller with synthetic DOM controls and instrumented actions.
- */
-function setup() {
-  const view = {
-    binding: {} as ArchiveView["binding"],
-    identity: {} as ArchiveView["identity"],
-    active: vi.fn(() => true),
-    recheck: vi.fn(() => Promise.resolve()),
-    refresh: vi.fn(() => Promise.resolve()),
-    download: vi.fn(() => Promise.resolve(true)),
-  };
-  const archive = articleArchive(db, view, (id) =>
-    id === item ? title : "Other",
-  );
-  const open = async (summary = { ...article }) => {
-    const before = vi.fn<(button: Control, status: Control) => void>();
-    await archive.open({ summary }, { before } as unknown as HTMLElement);
-    const pair = before.mock.calls[0];
-    if (!pair) throw Error("Missing reading controls");
-    const [button, status] = pair;
-    return { button, status, summary };
-  };
-  return { view, archive, open };
-}
 
 it("keeps the article and action on the downloaded lifecycle until the feed confirms a change", async () => {
   const { archive, view, open } = setup();

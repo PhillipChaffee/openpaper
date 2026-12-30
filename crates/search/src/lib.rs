@@ -179,6 +179,27 @@ fn phrase_occurrences<'a>(
     })
 }
 
+/// Find every occurrence of one literal phrase in a single text field.
+///
+/// Matching uses adjacent normalized word tokens, including overlapping occurrences.
+/// Ranges are ordered and measured in the original Unicode scalar sequence.
+/// The caller bounds the text size before scanning.
+///
+/// # Errors
+/// Rejects phrases longer than 1024 UTF-8 bytes or outside the range of 1 to 32 tokens.
+pub fn literal_phrase_ranges(text: &str, raw: &str) -> Result<Vec<ScalarRange>, SearchError> {
+    if raw.len() > 1024 {
+        return Err(SearchError("phrase exceeds query length"));
+    }
+    let phrase: Vec<_> = tokens(raw).map(|word| word.term).take(33).collect();
+    if phrase.is_empty() || phrase.len() > 32 {
+        return Err(SearchError("expected 1 to 32 phrase tokens"));
+    }
+    Ok(phrase_occurrences(Field::Body, None, text, &phrase)
+        .map(|hit| hit.range)
+        .collect())
+}
+
 /// Check a parsed query against confirmed title and body text with no revision or annotation
 /// coordinates.
 ///

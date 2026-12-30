@@ -6,6 +6,9 @@ use openpaper_browser::{
 use serde_json::{Value, json};
 use std::error::Error;
 
+#[path = "transitions/article_find.rs"]
+mod article_find;
+
 #[path = "transitions/reading_time.rs"]
 mod reading_time;
 
@@ -390,3 +393,6 @@ fn title_presence_and_order_share_unicode_whitespace_and_bom() {
         [3, 4, 0, 1, 2, 5]
     );
 }
+
+#[path = "transitions/folder_recovery.rs"]
+mod folder_recovery;

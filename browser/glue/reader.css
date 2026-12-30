@@ -278,7 +278,14 @@ pre {
   }
   :root
     #offline-articles
-    :is(.article-size, .article-archive, .article-save, .article-print) {
+    :is(
+      .article-size,
+      .article-archive,
+      .article-trash,
+      .article-move,
+      .article-save,
+      .article-print
+    ) {
     border-color: var(--reader-accent);
   }
   :root #offline-articles .article-size[aria-pressed="true"] {

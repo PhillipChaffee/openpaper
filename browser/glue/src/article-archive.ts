@@ -1,21 +1,15 @@
 import { deliverArchive, type ArchiveAction } from "./archive-delivery";
+import { isMoveTarget } from "./archive-outbox-store";
+import { articleMove } from "./article-move";
+import { armLifecycle, lifecycleChoice } from "./article-lifecycle";
 import {
   PendingLibraryEdit,
   readPendingArchive,
   type PendingArchive,
 } from "./archive-outbox";
-import type { Binding } from "./confirmed";
 import type { ArticleSummary } from "./resources";
-import { SessionRejected, type SessionIdentity } from "./session";
-
-export type ArchiveView = {
-  identity: SessionIdentity;
-  binding: Binding;
-  active: () => boolean;
-  refresh: () => Promise<void>;
-  download: () => Promise<boolean>;
-  recheck: () => Promise<void>;
-};
+import { SessionRejected } from "./session";
+import { guardFor, type LibraryView } from "./article-transport";
 type ArchiveState = {
   pending?: PendingArchive | undefined;
   busy: boolean;
@@ -23,21 +17,15 @@ type ArchiveState = {
   message: string;
 };
 type Article = { summary: ArticleSummary };
+type Names = {
+  title: (id: string) => string;
+  folders: () => readonly { id: string; title: string }[];
+};
 const unavailable =
   "Could not verify saved article updates. Reopen the library to try again.";
 const unconfirmed =
   "Could not confirm the change. Check your connection and download again.";
 const inProgress = "Saving the article change…";
-
-/** Check the selected account immediately before each storage or network step.
- * @param view - Selected library and current grant fence.
- * @returns A guard for the transport and local queue.
- */
-function guardFor(view: ArchiveView) {
-  return () => {
-    if (!view.active()) throw Error("Library selection changed.");
-  };
-}
 
 /** Update the retained reader only from verified resource data.
  * @param db - Browser store.
@@ -47,7 +35,7 @@ function guardFor(view: ArchiveView) {
  */
 async function submit(
   db: IDBDatabase,
-  view: ArchiveView,
+  view: LibraryView,
   action: ArchiveAction,
 ) {
   const { identity, binding, active } = view;
@@ -61,7 +49,7 @@ async function submit(
   } catch (error) {
     if (error instanceof SessionRejected && active()) await view.recheck();
     if (error instanceof PendingLibraryEdit)
-      return "Another library edit is pending. Finish that edit before moving this article.";
+      return "Another library edit is pending. Check Library settings for a folder waiting to sync.";
     return unconfirmed;
   } finally {
     if (active()) await view.refresh();
@@ -75,33 +63,11 @@ async function submit(
     : "Change saved. Download again to see the latest library.";
 }
 
-/** Match each retry to the single action the user has actually seen.
- * @param summary - Latest verified state of the article being read.
- * @param pending - Independently validated pending request, if any.
- * @returns An explicit command and accessible button text.
- */
-function choice(summary: ArticleSummary, pending?: PendingArchive) {
-  const item = summary.id;
-  if (pending) {
-    const { operation: retry, target } = pending;
-    return {
-      action: { item, target, retry },
-      label: target === "Archived" ? "Retry archive" : "Retry move to Inbox",
-    };
-  }
-  const archived = summary.lifecycle === "Archived";
-  const action: ArchiveAction = {
-    item,
-    target: archived ? "Inbox" : "Archived",
-  };
-  return { action, label: archived ? "Move to Inbox" : "Archive" };
-}
-
 /** Keep the current article open when a confirmation changes its library section.
  * @param article - Row whose summary is updated in place.
  * @param before - Insertion point in the article toolbar.
  * @param send - Explicit user action, never called by a feed or list refresh.
- * @returns Paint callback tied to this one reading session.
+ * @returns The lifecycle button, shared status and current render callback.
  */
 function archiveButton(
   article: Article,
@@ -112,17 +78,27 @@ function archiveButton(
   button.className = "article-archive";
   button.type = "button";
   button.hidden = true;
+  const trash = document.createElement("button");
+  trash.className = "article-trash";
+  trash.type = "button";
+  trash.textContent = "Move to Trash";
+  trash.hidden = true;
   const status = document.createElement("div");
   status.className = "article-archive-status";
+  status.tabIndex = -1;
   status.setAttribute("role", "status");
-  status.setAttribute("aria-label", "Archive status");
-  before.before(button, status);
-  return (state: ArchiveState) => {
+  status.setAttribute("aria-label", "Article update status");
+  before.before(button, trash, status);
+  const paint = (state: ArchiveState) => {
     const { pending, busy, message } = state;
     const other = pending && pending.item !== article.summary.id;
     button.onclick = null;
+    trash.onclick = null;
+    trash.hidden =
+      state.unavailable || !!pending || article.summary.lifecycle === "Trashed";
+    trash.disabled = busy || trash.hidden;
     button.hidden = state.unavailable || !!other;
-    button.disabled = true;
+    button.disabled = busy || button.hidden;
     status.textContent = message;
     if (other) {
       status.textContent =
@@ -133,36 +109,108 @@ function archiveButton(
       if (busy && !button.textContent) button.hidden = true;
       return;
     }
-    const { action, label } = choice(article.summary, pending);
+    if (pending && isMoveTarget(pending.target)) {
+      button.hidden = true;
+      button.disabled = true;
+      status.textContent = "Confirmation is pending. Retry this folder move.";
+      return;
+    }
+    const { action, label } = lifecycleChoice(article.summary, pending);
     button.textContent = label;
     if (pending)
       status.textContent = "Confirmation is pending. Retry to check this move.";
-    button.disabled = false;
-    const click = () => {
-      if (!button.isConnected || button.disabled || button.onclick !== click)
-        return;
-      return send(action);
-    };
-    button.onclick = click;
+    armLifecycle(button, action, send);
+    if (!trash.hidden)
+      armLifecycle(
+        trash,
+        { item: article.summary.id, target: "Trashed" },
+        send,
+      );
   };
+  return { button, trash, status, paint };
+}
+
+/** Attach both actions to a single reading session and pending state.
+ * @param article - Live row in the library.
+ * @param before - Insertion point in the article toolbar.
+ * @param actions - Source of destinations and shared delivery action.
+ * @param actions.folders - Folders of this verified replica.
+ * @param actions.send - Explicit user action.
+ * @returns A renderer for this article's controls.
+ */
+function editButtons(
+  article: Article,
+  before: HTMLElement,
+  actions: {
+    folders: Names["folders"];
+    send: (action: ArchiveAction) => Promise<void>;
+  },
+) {
+  const archive = archiveButton(article, before, actions.send);
+  const move = articleMove(
+    before,
+    { article, folders: actions.folders },
+    actions.send,
+  );
+  const controls = [archive.button, archive.trash, move.select, move.button];
+  let displaced: HTMLElement | undefined;
+  return (state: ArchiveState) => {
+    const focused = controls.find((node) => node === document.activeElement);
+    const previous = focused ?? displaced;
+    archive.paint(state);
+    move.paint(state);
+    displaced = state.busy ? previous : undefined;
+    if (state.busy || !previous?.isConnected) return;
+    restoreFocus(previous, archive, move);
+  };
+}
+
+/** Keep focus on an available action unless the reader already moved away.
+ * @param previous - Button or picker focused before repaint.
+ * @param archive - Current lifecycle controls and live status.
+ * @param move - Current destination controls.
+ */
+function restoreFocus(
+  previous: HTMLElement,
+  archive: ReturnType<typeof archiveButton>,
+  move: ReturnType<typeof articleMove>,
+) {
+  if (
+    document.activeElement !== previous &&
+    document.activeElement !== document.body
+  )
+    return;
+  const fallback = archive.button.hidden ? archive.status : archive.button;
+  const placement = move.button.disabled ? move.select : move.button;
+  if (previous === archive.trash && !archive.trash.hidden)
+    archive.trash.focus();
+  else if (previous === archive.button || previous === archive.trash)
+    (archive.button.hidden && !move.group.hidden
+      ? placement
+      : fallback
+    ).focus();
+  else if (move.group.hidden) fallback.focus();
+  else if (previous === move.select && !move.select.disabled)
+    move.select.focus();
+  else placement.focus();
 }
 
 /** Coordinate one pending operation across the article list and the open article.
  * @param db - Authoritative reader store.
  * @param view - Live account controls owned by this selected replica.
- * @param title - Lookup restricted to the current verified library.
+ * @param names - Lookups restricted to the current verified library.
  * @returns A list notice, article toolbar and refresh function.
  */
 export function articleArchive(
   db: IDBDatabase,
-  view: ArchiveView,
-  title: (id: string) => string,
+  view: LibraryView,
+  names: Names,
 ) {
   const notice = document.createElement("p");
   notice.className = "article-archive-notice";
   notice.setAttribute("role", "status");
   notice.hidden = true;
-  let render: ReturnType<typeof archiveButton> | undefined;
+  let render: ReturnType<typeof editButtons> | undefined;
   let version = 0;
   let busy = false;
   const refresh = async (message = "") => {
@@ -178,8 +226,10 @@ export function articleArchive(
       notice.hidden = !pending;
       notice.textContent = pending
         ? "A move is pending for “" +
-          title(pending.item) +
-          "”. Open it in Inbox or Archive to retry."
+          names.title(pending.item) +
+          (names.folders().length
+            ? "”. Choose All folders, then check Inbox, Archive or Trash to retry."
+            : "”. Open it in Inbox, Archive or Trash to retry.")
         : "";
       render?.({ pending, message, busy, unavailable: false });
     } catch {
@@ -200,7 +250,7 @@ export function articleArchive(
     await refresh(render === owner ? message : "");
   };
   const open = (article: Article, before: HTMLElement) => {
-    render = archiveButton(article, before, send);
+    render = editButtons(article, before, { folders: names.folders, send });
     if (busy) render({ message: inProgress, busy, unavailable: false });
     return refresh();
   };

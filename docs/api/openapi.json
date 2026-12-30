@@ -726,6 +726,32 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "folder_names": {
+                      "description": "Present for accounts with named folders.",
+                      "items": {
+                        "properties": {
+                          "epoch": {
+                            "$ref": "#/x-wire-definitions/IncarnationId"
+                          },
+                          "folder": {
+                            "$ref": "#/x-wire-definitions/FolderId"
+                          },
+                          "name": {
+                            "description": "At most 128 UTF-8 bytes, without control characters or surrounding whitespace.",
+                            "maxLength": 128,
+                            "minLength": 1,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "epoch",
+                          "folder",
+                          "name"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
                     "objects": {
                       "items": {
                         "required": [
@@ -786,6 +812,32 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "folder_names": {
+                      "description": "Present for accounts with named folders.",
+                      "items": {
+                        "properties": {
+                          "epoch": {
+                            "$ref": "#/x-wire-definitions/IncarnationId"
+                          },
+                          "folder": {
+                            "$ref": "#/x-wire-definitions/FolderId"
+                          },
+                          "name": {
+                            "description": "At most 128 UTF-8 bytes, without control characters or surrounding whitespace.",
+                            "maxLength": 128,
+                            "minLength": 1,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "epoch",
+                          "folder",
+                          "name"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
                     "objects": {
                       "items": {
                         "required": [
@@ -2614,6 +2666,229 @@
           }
         },
         "summary": "Pull exact resources and typed outcomes at a fixed boundary",
+        "x-required-scope": "read"
+      }
+    },
+    "/v2/folders/name": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          },
+          {
+            "$ref": "#/components/parameters/csrf"
+          },
+          {
+            "$ref": "#/components/parameters/replica"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "destination": {
+                    "$ref": "#/x-wire-definitions/ConnectedDestination"
+                  },
+                  "epoch": {
+                    "$ref": "#/x-wire-definitions/IncarnationId"
+                  },
+                  "folder": {
+                    "$ref": "#/x-wire-definitions/FolderId"
+                  },
+                  "name": {
+                    "description": "At most 128 UTF-8 bytes, without control characters or surrounding whitespace.",
+                    "maxLength": 128,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "destination",
+                  "epoch",
+                  "folder",
+                  "name"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "destination": {
+                      "$ref": "#/x-wire-definitions/ConnectedDestination"
+                    },
+                    "epoch": {
+                      "$ref": "#/x-wire-definitions/IncarnationId"
+                    },
+                    "folder": {
+                      "$ref": "#/x-wire-definitions/FolderId"
+                    },
+                    "name": {
+                      "description": "At most 128 UTF-8 bytes, without control characters or surrounding whitespace.",
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "destination",
+                    "epoch",
+                    "folder",
+                    "name"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "404": {
+            "description": "A requested folder is unknown to the selected projection."
+          },
+          "409": {
+            "description": "Epoch mismatch or a different name was already assigned."
+          },
+          "426": {
+            "description": "Unsupported version, expired lease or stale write incarnation."
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Assign the first private name to a confirmed folder",
+        "x-required-scope": "write"
+      }
+    },
+    "/v2/folders/names": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          },
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "destination": {
+                    "$ref": "#/x-wire-definitions/ConnectedDestination"
+                  },
+                  "epoch": {
+                    "$ref": "#/x-wire-definitions/IncarnationId"
+                  },
+                  "folders": {
+                    "items": {
+                      "$ref": "#/x-wire-definitions/FolderId"
+                    },
+                    "maxItems": 64,
+                    "minItems": 1,
+                    "type": "array",
+                    "uniqueItems": true
+                  }
+                },
+                "required": [
+                  "destination",
+                  "epoch",
+                  "folders"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "destination": {
+                      "$ref": "#/x-wire-definitions/ConnectedDestination"
+                    },
+                    "epoch": {
+                      "$ref": "#/x-wire-definitions/IncarnationId"
+                    },
+                    "names": {
+                      "description": "Entries in request order. A confirmed anonymous folder has a null name.",
+                      "items": {
+                        "properties": {
+                          "folder": {
+                            "$ref": "#/x-wire-definitions/FolderId"
+                          },
+                          "name": {
+                            "anyOf": [
+                              {
+                                "description": "At most 128 UTF-8 bytes, without control characters or surrounding whitespace.",
+                                "maxLength": 128,
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "folder",
+                          "name"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 64,
+                      "minItems": 1,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "destination",
+                    "epoch",
+                    "names"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "404": {
+            "description": "A requested folder is unknown to the selected projection."
+          },
+          "409": {
+            "description": "Epoch mismatch or a different name was already assigned."
+          },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Look up private names for confirmed folders",
         "x-required-scope": "read"
       }
     },

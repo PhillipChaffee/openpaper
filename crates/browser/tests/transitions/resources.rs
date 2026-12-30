@@ -380,6 +380,65 @@ fn searches_only_confirmed_plaintext_from_one_snapshot() -> Result {
     Ok(())
 }
 
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn word_counts_follow_confirmed_plaintext_in_list_and_search() -> Result {
+    use openpaper_browser::{article_word_ends, search_resources};
+    let (binding, mut page, _) = fixture()?;
+    populate(&mut page, 1, 4)?;
+    let title = "Shared title";
+    let near_limit = "a ".repeat(130_000);
+    let bodies = ["😀 Cafe\u{301}, 漢字!", "… 😀!", "", &near_limit];
+    let counts = [3, 0, 0, 130_000];
+    for (n, text) in bodies.iter().enumerate() {
+        page["events"][2 * n]["body"]["text"] = json!(text);
+        page["events"][2 * n]["body"]["title"] = json!(title);
+    }
+    let scope = binding.to_string();
+    let add = page["events"]
+        .as_array_mut()
+        .ok_or("events")?
+        .pop()
+        .ok_or("add")?;
+    let pending = prepare_resources(&scope, "", &[], &serde_json::to_vec(&page)?)?;
+    assert_eq!(pending.summaries().len(), 3);
+    let pending_search =
+        search_resources(&scope, &pending.cursor, &pending.state, "a")?.ok_or("query")?;
+    assert_eq!(pending_search.summaries.len(), 3);
+    assert!(pending_search.matches.is_empty());
+    let pending = restore_resources(&scope, &pending.cursor, &pending.state)?;
+    page["start"] = json!(7);
+    page["events"] = json!([add]);
+    page["cursor"] = json!("confirmed");
+    let saved = prepare_resources(
+        &scope,
+        &pending.cursor,
+        &pending.state,
+        &serde_json::to_vec(&page)?,
+    )?;
+    let restored = restore_resources(&scope, &saved.cursor, &saved.state)?;
+    for view in [&saved, &restored] {
+        let listed = view.summaries();
+        let found = search_resources(&scope, &view.cursor, &view.state, "a")?.ok_or("query")?;
+        assert_eq!(found.matches, vec![view.items[3].clone()]);
+        for (n, (listed, searched)) in listed.iter().zip(&found.summaries).enumerate() {
+            assert_eq!(listed.id, view.items[n]);
+            assert_eq!(searched.id, listed.id);
+            assert_eq!(listed.title.as_deref(), Some(title));
+            assert_eq!(view.text(&listed.id)?.as_deref(), Some(bodies[n]));
+            assert_eq!(listed.word_count, counts[n]);
+            assert_eq!(searched.word_count, listed.word_count);
+            assert_eq!(
+                usize::try_from(listed.word_count)?,
+                article_word_ends(bodies[n])?.len()
+            );
+        }
+        assert_eq!(listed.len(), 4);
+        assert_eq!(found.summaries.len(), 4);
+    }
+    Ok(())
+}
+
 fn legacy_image(binding: &Value, page: &Value) -> Result<Vec<u8>> {
     use openpaper_core::{resource_feed::ResourcePageV2, wire::ReplicaBinding};
     use sha2::{Digest as _, Sha256};
@@ -710,8 +769,20 @@ fn library_prefix_retains_the_original_item_pair_limit() -> Result {
 #[path = "resources_lifecycle.rs"]
 mod lifecycle;
 
+#[path = "resources_folders.rs"]
+mod folders;
+
 #[path = "archive_request.rs"]
 mod archive_request;
 
 #[path = "archive_reservation.rs"]
 mod archive_reservation;
+
+#[path = "article_move.rs"]
+mod article_move;
+
+#[path = "folder_names.rs"]
+mod folder_names;
+
+#[path = "resources_trash.rs"]
+mod trash;

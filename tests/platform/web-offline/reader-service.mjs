@@ -3,12 +3,14 @@
 // npm --prefix browser/glue run build:offline
 // CHROMIUM_PATH=/path/to/chromium node tests/platform/web-offline/reader-service.mjs
 // Add --hosted for direct Rust hosting and signup, or --multi for signup on a multi-user server.
-// Add --archive for archive acknowledgement loss, retry and cross-device restore.
+// Add --archive or --trash for lifecycle acknowledgement loss, retry and cross-device restore.
+// Add --folders to recover two ordered folder creations and then archive and restore.
 // Add --capture to publish twice from a separate device and check replay.
 // Add --form to lose the first reply and retry in the signed-in reader.
 // Add --extension to repeat with two installed extension toolbar actions.
 // Add --automatic to reconnect a subscribed second reader after a toolbar save.
-import { checkArchiveRoundTrip } from "./archive-delivery.mjs";
+import { checkArchiveRoundTrip, checkTrashRoundTrip } from "./archive-delivery.mjs";
+import { checkFolderDelivery } from "./folder-delivery.mjs";
 import { deliverSnapshot } from "./capture-delivery.mjs";
 import { registerInReader } from "./registration.mjs";
 import {
@@ -16,6 +18,7 @@ import {
   checkInstallability,
   checkInventory,
   checkOfflineIcons,
+  checkOfflineFonts,
 } from "./installability.mjs";
 import {
   subscribeAndDisconnect,
@@ -43,7 +46,15 @@ const root = fileURLToPath(new URL("../../../", import.meta.url));
 const bundle = join(root, "target/offline-reader");
 const loopback = "127.0.0.1";
 const archive = process.argv.includes("--archive");
-const archiveLoss = archive ? loseFirstReply("/v2/mutations") : null;
+const trash = process.argv.includes("--trash");
+const archiveLoss = archive || trash ? loseFirstReply("/v2/mutations") : null;
+let interceptLifecycle = archive;
+if (archive && trash) throw new Error("Run --archive and --trash separately.");
+const folderLoss = process.argv.includes("--folders")
+  ? loseFirstReply("/v1/mutations")
+  : null;
+if (folderLoss && archiveLoss)
+  throw new Error("Run --folders separately from --archive and --trash.");
 const automatic = process.argv.includes("--automatic");
 const rejected = automatic ? rejectAndStall() : null;
 const extension = automatic || process.argv.includes("--extension");
@@ -51,7 +62,7 @@ const loss =
   extension || process.argv.includes("--form") ? loseFirstReply() : null;
 const multiple = process.argv.includes("--multi");
 const hosted = multiple || process.argv.includes("--hosted");
-if (hosted && (loss || archiveLoss))
+if (hosted && (loss || archiveLoss || folderLoss))
   throw new Error(
     "--hosted uses the Rust service directly and cannot inject fault responses.",
   );
@@ -61,6 +72,7 @@ const types = {
   ".css": "text/css",
   ".js": "text/javascript",
   ".wasm": "application/wasm",
+  ".woff2": "font/woff2",
   ".txt": "text/plain",
   ".png": "image/png",
   ".webmanifest": "application/manifest+json",
@@ -91,7 +103,11 @@ function servePackage(apiPort) {
           headers: req.headers,
         },
         (reply) => {
-          if (loss?.intercept(req, res, reply) || archiveLoss?.intercept(req, res, reply)) return;
+          if (
+            loss?.intercept(req, res, reply) ||
+            (interceptLifecycle && archiveLoss?.intercept(req, res, reply)) ||
+            folderLoss?.intercept(req, res, reply)
+          ) return;
           res.writeHead(reply.statusCode, reply.headers);
           reply.pipe(res);
         },
@@ -383,6 +399,13 @@ try {
         ),
         "The article starts with space for several lines on a narrow screen",
       );
+      const bottom = await body.evaluate((node) => node.getBoundingClientRect().bottom);
+      for (const readout of [".article-progress", ".article-estimate"]) {
+        const stats = articles.locator(readout);
+        await expect(stats).toBeVisible();
+        const top = await stats.evaluate((node) => node.getBoundingClientRect().top);
+        assert.ok(top >= bottom - 1, `${readout} leaves room for the article on phones`);
+      }
       assert.ok(
         await page.evaluate(
           () => document.documentElement.scrollWidth <= innerWidth,
@@ -391,8 +414,20 @@ try {
     }
   }
   await openArticle();
-  if (archiveLoss)
+  if (folderLoss)
+    await checkFolderDelivery(page, {
+      origin, credentials, device, csrf, article, loss: folderLoss,
+      destination: pages[0].destination,
+      epoch: pages[0].epoch,
+    });
+  if (archive)
     await checkArchiveRoundTrip(page, { origin, credentials, device, article, loss: archiveLoss });
+  if (trash)
+    await checkTrashRoundTrip(page, {
+      origin, credentials, device, article, loss: archiveLoss, owner,
+      destination: pages[0].destination,
+      loseNextReply() { interceptLifecycle = true; },
+    });
   if (automatic)
     await readAfterCheck({ page, origin, download, articles, article });
   const onlineFeedCount = feeds.length;
@@ -409,7 +444,10 @@ try {
   await openArticle();
   await expect(download).toBeDisabled();
   await expect(refresh).toBeDisabled();
-  if (automatic || hosted) await checkOfflineIcons(page, origin);
+  if (automatic || hosted) {
+    await checkOfflineIcons(page, origin);
+    await checkOfflineFonts(page);
+  }
   await expect(page.locator("#article-capture")).toBeHidden();
   assert.equal(feeds.length, onlineFeedCount);
   await context.setOffline(false);

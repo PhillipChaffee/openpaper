@@ -11,8 +11,34 @@ export async function checkInventory(root) {
   const names = inventory.map((entry) => entry.path);
   assert.deepEqual([...names, file].sort(), (await readdir(root)).sort());
   assert.ok(names.includes("sw.js") && names.includes("index.html"));
+  const fonts = [
+    [
+      "dm-sans.woff2",
+      "1bb6b63b6ed0c19c6409557d6c926b6f391f8b17a0d1fcf26e8635d69433f876",
+    ],
+    [
+      "newsreader.woff2",
+      "d04b5b6a934494e5edf6cc6a4fcf32bb2bdd62d7fe9d0c798e09c0184fcb8f29",
+    ],
+  ];
+  const notices = await readFile(join(root, "reader-dependencies.txt"), "utf8");
+  for (const [font, sha256] of fonts) {
+    assert.ok(names.includes(font), font);
+    const data = await readFile(join(root, font));
+    assert.equal(createHash("sha256").update(data).digest("hex"), sha256);
+    const license = await readFile(
+      new URL(
+        "../../../browser/glue/" + font.replace(".woff2", ".txt"),
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    assert.ok(notices.includes(license), font);
+  }
   for (const { path, integrity } of inventory) {
-    assert.match(path, /^[a-z0-9_-]+\.[a-z]+$/u);
+    if (!["dm-sans.woff2", "newsreader.woff2"].includes(path)) {
+      assert.match(path, /^[a-z0-9_-]+\.[a-z]+$/u);
+    }
     const data = await readFile(join(root, path));
     const actual = createHash("sha256").update(data).digest("base64");
     assert.equal(integrity, "sha256-" + actual, path);
@@ -37,6 +63,13 @@ export async function checkHostedReader(origin, root) {
     assert.equal(page.headers.get("x-content-type-options"), "nosniff");
     const body = Buffer.from(await page.arrayBuffer());
     assert.deepEqual(body, method === "GET" ? index : Buffer.alloc(0));
+  }
+  for (const name of ["dm-sans.woff2", "newsreader.woff2"]) {
+    const bytes = await readFile(join(root, name));
+    const response = await get("/" + name);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("content-type"), "font/woff2");
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes);
   }
   const inventory = await get("/reader-assets.json");
   assert.equal(
@@ -121,4 +154,35 @@ export async function checkOfflineIcons(page, origin) {
   console.log(
     "Chromium accepted the app manifest and loaded all four launch icons offline.",
   );
+}
+
+// Load the actual stylesheet-declared faces on the installed offline reader.
+export async function checkOfflineFonts(page) {
+  const result = await withinBrowserTimeout(
+    page.evaluate(async () => {
+      const details = [];
+      for (const [family, file] of [
+        ["DM Sans", "dm-sans.woff2"],
+        ["Newsreader", "newsreader.woff2"],
+      ]) {
+        const faces = await document.fonts.load(
+          `400 16px "${family}"`,
+          "Openpaper",
+        );
+        const response = await fetch("./" + file);
+        details.push({
+          family,
+          faces: faces.map((face) => face.status),
+          mime: response.headers.get("content-type"),
+          ok: response.ok,
+        });
+      }
+      return details;
+    }),
+    "offline reader fonts",
+  );
+  assert.deepEqual(result, [
+    { family: "DM Sans", faces: ["loaded"], mime: "font/woff2", ok: true },
+    { family: "Newsreader", faces: ["loaded"], mime: "font/woff2", ok: true },
+  ]);
 }

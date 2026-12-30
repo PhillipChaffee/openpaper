@@ -6,6 +6,7 @@ import {
   db,
   first,
   list,
+  librarySnapshot,
   position,
   read,
   savedBody,
@@ -18,7 +19,7 @@ import {
 
 it("opens duplicate titles by ID, keeps text literal and returns focus to the clicked row", async () => {
   const { root, show } = setup();
-  list.mockResolvedValueOnce([first, second, untitled]);
+  list.mockResolvedValueOnce(librarySnapshot([first, second, untitled]));
   await show();
   const button = root.at("li", 1).at("button");
   expect(root.find("li")).toHaveLength(3);
@@ -53,12 +54,19 @@ it("opens duplicate titles by ID, keeps text literal and returns focus to the cl
   expect(indicator.setAttribute).not.toHaveBeenCalled();
   expect(estimate.hidden).toBe(false);
   expect(estimate.setAttribute).not.toHaveBeenCalled();
-  expect(position).toHaveBeenCalledWith(body, "position-key", {
-    button: size,
-    indicator,
-    estimate,
-    words: new Uint32Array(),
-  });
+  expect(position.mock.calls).toMatchObject([
+    [
+      body,
+      "position-key",
+      {
+        button: size,
+        indicator,
+        estimate,
+        words: new Uint32Array(),
+        style: { panel: root.at("details", 1) },
+      },
+    ],
+  ]);
   expect(root.at("div", 1).textContent).toBe("");
   await root.at("button").onclick();
   expect(close).toHaveBeenCalledOnce();
@@ -72,14 +80,18 @@ it("opens duplicate titles by ID, keeps text literal and returns focus to the cl
 
 it("offers printing only for a ready selected article", async () => {
   const { root, show } = setup();
-  list.mockResolvedValueOnce([first]);
+  list.mockResolvedValueOnce(librarySnapshot([first]));
   await show();
   read.mockResolvedValueOnce({ text: savedBody });
   const opening = root.at("li").at("button").onclick();
-  const control = root.at("button", 3);
+  const menu = root.at("details");
+  expect(menu.hidden).toBe(true);
+  const control = menu.at("button", 1);
   expect(control.hidden).toBe(true);
   await control.onclick();
   await opening;
+  expect(menu.hidden).toBe(false);
+  expect(menu.at("summary").textContent).toBe("Export and print");
   expect(control.hidden).toBe(false);
   expect(control.textContent).toBe("Print article");
   await root.at("button").onclick();
@@ -88,13 +100,13 @@ it("offers printing only for a ready selected article", async () => {
 
 it("shows no unconfirmed rows and handles missing or unreadable local checkpoints", async () => {
   const { root, show } = setup();
-  list.mockResolvedValueOnce([]);
+  list.mockResolvedValueOnce(librarySnapshot([]));
   await show();
   expect(root.find("li")).toHaveLength(0);
   list.mockRejectedValueOnce(Error());
   await show();
   expect(root.at("p", 1).textContent).toContain("unavailable");
-  list.mockResolvedValueOnce([untitled]);
+  list.mockResolvedValueOnce(librarySnapshot([untitled]));
   await show();
   read.mockResolvedValueOnce({ text: undefined });
   await root.at("li").at("button").onclick();
@@ -103,7 +115,7 @@ it("shows no unconfirmed rows and handles missing or unreadable local checkpoint
 
 it("announces a read failure after focusing the article heading", async () => {
   const { root, show } = setup();
-  list.mockResolvedValueOnce([first]);
+  list.mockResolvedValueOnce(librarySnapshot([first]));
   await show();
   read.mockRejectedValueOnce(Error());
   const opening = root.at("li").at("button").onclick();
@@ -119,12 +131,12 @@ it("announces a read failure after focusing the article heading", async () => {
 
 it("ignores late list and body reads after switching or leaving the selection", async () => {
   const { root, show } = setup();
-  list.mockResolvedValueOnce([first]);
+  list.mockResolvedValueOnce(librarySnapshot([first]));
   const stale = show();
   root.replaceChildren();
   await stale;
   expect(root.children).toEqual([]);
-  list.mockResolvedValueOnce([second]);
+  list.mockResolvedValueOnce(librarySnapshot([second]));
   await show();
   read.mockResolvedValueOnce({ text: "old account" });
   const late = root.at("li").at("button").onclick();
@@ -143,7 +155,7 @@ it("ignores late errors after leaving the library", async () => {
   root.replaceChildren();
   await early;
   expect(status.textContent).not.toContain("unavailable");
-  list.mockResolvedValueOnce([first]);
+  list.mockResolvedValueOnce(librarySnapshot([first]));
   await show();
   read.mockRejectedValueOnce(Error());
   const late = root.at("li").at("button").onclick();
@@ -155,13 +167,13 @@ it("ignores late errors after leaving the library", async () => {
 
 it("adds newly verified rows without replacing an open article or its return focus", async () => {
   const { root, show } = setup();
-  list.mockResolvedValueOnce([first]);
+  list.mockResolvedValueOnce(librarySnapshot([first]));
   const refresh = await show();
   const original = root.at("li").at("button");
   read.mockResolvedValueOnce({ text: savedBody });
   await original.onclick();
   const heading = root.at("h2");
-  list.mockResolvedValueOnce([first, second]);
+  list.mockResolvedValueOnce(librarySnapshot([first, second]));
   await refresh();
   expect(root.at("h2")).toBe(heading);
   expect(root.at("div", 2).textContent).toBe(savedBody);
@@ -178,13 +190,10 @@ const submitQuery = (root: Control, value: string) => {
 
 const snapshot = (
   matches: string[],
-  summaries: { id: string; title: string | null; url: string | null }[] = [
-    first,
-    second,
-  ],
+  summaries: Parameters<typeof librarySnapshot>[0] = [first, second],
 ) => ({
   matches,
-  summaries,
+  ...librarySnapshot(summaries),
 });
 
 const delaySearch = () => {
@@ -199,7 +208,7 @@ const delaySearch = () => {
 
 it("hides obsolete rows synchronously and uses visible Back focus after refresh", async () => {
   const { root, show } = setup();
-  list.mockResolvedValueOnce([first, second]);
+  list.mockResolvedValueOnce(librarySnapshot([first, second]));
   const refresh = await show();
   const input = root.at("input");
   const row = root.at("li");
@@ -227,7 +236,7 @@ it("hides obsolete rows synchronously and uses visible Back focus after refresh"
 
 it("renders newly downloaded IDs from the queried snapshot without refreshing the old list", async () => {
   const { root, show } = setup();
-  list.mockResolvedValueOnce([first]);
+  list.mockResolvedValueOnce(librarySnapshot([first]));
   await show();
   search.mockResolvedValueOnce(snapshot([second.id]));
   await submitQuery(root, "new");
@@ -244,7 +253,7 @@ it("renders newly downloaded IDs from the queried snapshot without refreshing th
 
 it("filters IDs, clears invalid searches and fences obsolete results", async () => {
   const { root, show } = setup();
-  list.mockResolvedValueOnce([first, second]);
+  list.mockResolvedValueOnce(librarySnapshot([first, second]));
   const refresh = await show();
   const submit = (value: string) => submitQuery(root, value);
   const hidden = () => root.find("li").map((row) => row.hidden);
@@ -259,7 +268,7 @@ it("filters IDs, clears invalid searches and fences obsolete results", async () 
   search.mockResolvedValueOnce(snapshot([]));
   await submit("no match");
   expect(root.at("p").textContent).toContain("No matching");
-  list.mockResolvedValueOnce([first, second]);
+  list.mockResolvedValueOnce(librarySnapshot([first, second]));
   await root.at("button", 1).onclick();
   expect(hidden()).toEqual([false, false]);
   const resolve = delaySearch();

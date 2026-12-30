@@ -49,6 +49,8 @@ node tests/platform/web-offline/reader-service.mjs --hosted
 node tests/platform/web-offline/reader-service.mjs --multi
 node tests/platform/web-offline/reader-service.mjs --form
 node tests/platform/web-offline/reader-service.mjs --archive
+node tests/platform/web-offline/reader-service.mjs --trash
+node tests/platform/web-offline/reader-service.mjs --folders
 export OPENPAPER_CHROMIUM="$CHROMIUM_PATH"
 npm --prefix browser/glue run test:extension-capture
 node tests/platform/extension-capture/installed.mjs
@@ -56,6 +58,18 @@ node tests/platform/extension-capture/toolbar.mjs
 node tests/platform/web-offline/reader-service.mjs --extension
 node tests/platform/web-offline/reader-service.mjs --automatic
 ```
+
+The offline reader test opens **Export and print** with the keyboard and
+checks the JSON, EPUB and print actions. It changes the font, line spacing,
+width and alignment, then checks the same text stays in view on a narrow
+screen. An offline reload must preserve the choices. Resetting them must
+leave **Large type** on.
+
+The same offline test checks **Find in article** against the original
+Unicode text. It wraps through repeated matches, finds an accented phrase
+near the end at 320 × 480, and verifies that the selection stays in view.
+Closing the panel or returning to the list must remove the highlight.
+The article must remain a single text node with unchanged contents.
 
 The quote tests compare a selection against its original article after
 changes to the page. The reader tests use temporary profiles and a local
@@ -68,6 +82,13 @@ also checks how two tabs recover from competing saves and a discarded retry.
 The extension test checks both packages and runs their shared capture code
 in Chromium on a local test page.
 
+The `--trash` case creates a folder and files an article using the reader.
+The Rust service commits the Trash move but the test proxy drops its reply.
+The browser must send identical bytes only after an explicit retry. A fresh
+device and an offline reload must find the text in Trash under the same
+folder. After the second device restores the article, the first must see
+one copy in Inbox with the original text and folder.
+
 The `--archive` case drops a successful archive response after the Rust
 service commits it. A second browser must see the article in Archive before
 the first retries. Reloading the first browser and downloading the feed
@@ -75,6 +96,21 @@ must leave the retry under user control. The explicit retry must send
 identical bytes and return the original receipt. The second browser moves
 the article back to Inbox. The first must see the change with the article
 open, then read the original text offline.
+
+The `--folders` case queues two real folder frames with IDs that sort in
+reverse order. It loses the first receipt, reopens the page and checks the
+retry bytes and device order. A stale button in a second tab cannot send
+the next change. The feed must contain each creation once. Archiving and
+restoring the article must then use the next two device sequences.
+The first reader moves the article into the second folder, assigns a
+Unicode name and verifies the assignment receipt. A separate profile
+checks all four folder filters and the name on both selectors, reloads
+from its own service worker offline and verifies the name and full
+article. Offline readers cannot assign names. The second reader reconnects and
+moves the article to **No folder**. The first reader must show the new
+location after downloading without closing the article. Finally, an
+expired session during a folder name lookup must remove the second
+profile's library and leave the first profile's open article alone.
 
 The `--hosted` case starts the Rust binary with `OPENPAPER_WEB_ROOT`
 pointing to the packaged reader. It checks the root GET and HEAD responses,

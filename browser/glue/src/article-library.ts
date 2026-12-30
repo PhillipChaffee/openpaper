@@ -1,11 +1,9 @@
-import { titleOrder, type ArticleSummary } from "./resources";
+import type { ArticleSummary, ArticleSnapshot } from "./resources";
+import { orderRows, type LibraryRow } from "./article-order";
+import { folderFilter, option } from "./folder-filter";
 import type { searchInWorker } from "./article-search-client";
 
-export type LibraryRow = {
-  row: HTMLElement;
-  summary: ArticleSummary;
-  update: (summary: ArticleSummary) => void;
-};
+export type { LibraryRow } from "./article-order";
 
 /**
  * Provide a native keyboard-accessible choice scoped to the selected library.
@@ -22,59 +20,51 @@ function choiceControl(
   caption.className = "article-order";
   const select = document.createElement("select");
   for (const [value, text] of choices) {
-    const option = document.createElement("option");
-    option.textContent = text;
-    option.value = value;
-    select.append(option);
+    select.append(option(value, text));
   }
   select.value = choices[0]?.[0] ?? "";
   caption.append(select);
   return { caption, select };
 }
 
-/**
- * Move existing elements as needed and preserve focus on any moved control.
- * @param rows - Original list element.
- * @param entries - Rows and titles in feed order.
- * @param order - Selected display order.
- */
-function orderRows(rows: HTMLElement, entries: LibraryRow[], order: string) {
-  let ordered = entries.map(({ row }) => row);
-  if (order === "recent") ordered.reverse();
-  if (order === "title") {
-    const indices = titleOrder(entries.map(({ summary }) => summary.title));
-    ordered = Array.from(indices, (index) => ordered[index]).filter(
-      (row) => row !== undefined,
-    );
-  }
-  const focused = document.activeElement;
-  if (ordered.every((row, index) => rows.children[index] === row)) return;
-  rows.replaceChildren(...ordered);
-  if (focused && focused instanceof HTMLElement && rows.contains(focused))
-    focused.focus();
-}
+const sections = new Map<string, ArticleSummary["lifecycle"]>([
+  ["inbox", "Inbox"],
+  ["archive", "Archived"],
+  ["trash", "Trashed"],
+]);
+const scopes = new Map([
+  ["inbox", "Inbox"],
+  ["archive", "Archive"],
+  ["all", "Inbox and Archive"],
+  ["trash", "Trash"],
+]);
 
 /** Hide nonmatching rows and preserve a visible keyboard target across updates.
  * @param entries - Confirmed rows in their original record order.
  * @param criteria - Submitted search matches and selected lifecycle mode.
  * @param criteria.mode - Selected collection's option value.
  * @param criteria.matches - Search result IDs when a query is active.
+ * @param criteria.inFolder - Whether the article belongs in the selected folder.
  * @param input - Search field for fallback focus.
  * @returns Count of currently visible rows.
  */
 function filterRows(
   entries: Iterable<LibraryRow>,
-  criteria: { mode: string; matches: Set<string> | undefined },
+  criteria: {
+    mode: string;
+    matches: Set<string> | undefined;
+    inFolder: (folder: string | null) => boolean;
+  },
   input: HTMLInputElement,
 ) {
   let count = 0;
   for (const { row, summary } of entries) {
-    const inMode =
-      criteria.mode === "all" ||
-      summary.lifecycle ===
-        (criteria.mode === "archive" ? "Archived" : "Inbox");
     const hide =
-      !inMode || (!!criteria.matches && !criteria.matches.has(summary.id));
+      !(criteria.mode === "all"
+        ? summary.lifecycle !== "Trashed"
+        : sections.get(criteria.mode) === summary.lifecycle) ||
+      !criteria.inFolder(summary.folder) ||
+      (!!criteria.matches && !criteria.matches.has(summary.id));
     if (
       hide &&
       !row.hidden &&
@@ -92,11 +82,13 @@ function filterRows(
 /** Own the lifecycle selector and apply it to the current confirmed rows.
  * @param displayed - Stable rows and their latest verified metadata.
  * @param input - Visible fallback if the selector or a row becomes hidden.
+ * @param folder - The independent folder selector.
  * @returns Collection selector and combined visibility callback.
  */
 function lifecycleControl(
   displayed: Map<string, LibraryRow>,
   input: HTMLInputElement,
+  folder: ReturnType<typeof folderFilter>,
 ) {
   const lifecycle = choiceControl("Show articles", [
     ["inbox", "Inbox"],
@@ -105,12 +97,30 @@ function lifecycleControl(
   ]);
   lifecycle.select.id = "article-lifecycle-filter";
   lifecycle.caption.hidden = true;
+  const liveOptions = Array.from(lifecycle.select.children);
+  const count = document.createElement("p");
+  count.setAttribute("role", "status");
+  count.hidden = true;
   const filter = (matches?: Set<string>) => {
     const mode = lifecycle.select.value;
-    const hasArchive = [...displayed.values()].some(
+    const entries = [...displayed.values()];
+    const hasArchive = entries.some(
       ({ summary }) => summary.lifecycle === "Archived",
     );
-    const hide = mode === "inbox" && !hasArchive;
+    const trashed = entries.filter(
+      ({ summary }) => summary.lifecycle === "Trashed",
+    ).length;
+    const inTrash = mode === "trash";
+    const showTrash = inTrash || trashed > 0;
+    const offersTrash = lifecycle.select.children.length > liveOptions.length;
+    if (showTrash !== offersTrash) {
+      lifecycle.select.replaceChildren(
+        ...liveOptions,
+        ...(showTrash ? [option("trash", "Trash")] : []),
+      );
+      lifecycle.select.value = mode;
+    }
+    const hide = mode === "inbox" && !hasArchive && !showTrash;
     if (
       hide &&
       !lifecycle.caption.hidden &&
@@ -119,19 +129,20 @@ function lifecycleControl(
     )
       input.focus();
     lifecycle.caption.hidden = hide;
-    const scope = hide
-      ? undefined
-      : mode === "archive"
-        ? "Archive"
-        : mode === "all"
-          ? "Inbox and Archive"
-          : "Inbox";
+    const scope = hide ? undefined : scopes.get(mode);
+    const total = inTrash ? trashed : displayed.size - trashed;
+    const text = `${String(total)} confirmed ${total === 1 ? "article" : "articles"}${inTrash ? " in Trash" : ""}.`;
+    if (count.textContent !== text) count.textContent = text;
     return {
-      count: filterRows(displayed.values(), { mode, matches }, input),
-      scope,
+      count: filterRows(
+        displayed.values(),
+        { mode, matches, inFolder: folder.includes },
+        input,
+      ),
+      scope: [scope, folder.scope()].filter(Boolean).join(", ") || undefined,
     };
   };
-  return { ...lifecycle, filter };
+  return { ...lifecycle, filter, count };
 }
 
 /**
@@ -150,12 +161,12 @@ export function articleLibraryRows(input: HTMLInputElement) {
     ["recent", "Most recently confirmed first"],
     ["title", "Title A–Z"],
   ]);
-  const lifecycle = lifecycleControl(displayed, input);
+  const folder = folderFilter(input);
   const note = document.createElement("small");
   note.className = "article-order-note";
   note.textContent = "Row numbers show recorded order.";
-  const count = document.createElement("p");
-  count.setAttribute("role", "status");
+  const lifecycle = lifecycleControl(displayed, input, folder);
+  const { count } = lifecycle;
   const reorder = () => {
     orderRows(rows, [...displayed.values()], order.select.value);
   };
@@ -165,8 +176,7 @@ export function articleLibraryRows(input: HTMLInputElement) {
     displayed.set(entry.summary.id, entry);
   };
   const update = (previous: number) => {
-    if (previous !== displayed.size || !count.textContent)
-      count.textContent = `${String(displayed.size)} confirmed ${displayed.size === 1 ? "article" : "articles"}.`;
+    count.hidden = false;
     if (previous !== displayed.size) reorder();
     status.textContent = displayed.size
       ? ""
@@ -175,11 +185,23 @@ export function articleLibraryRows(input: HTMLInputElement) {
   return {
     displayed,
     status,
-    elements: [status, order.caption, lifecycle.caption, note, count, rows],
+    elements: [
+      status,
+      order.caption,
+      lifecycle.caption,
+      folder.caption,
+      note,
+      count,
+      rows,
+    ],
     append,
     update,
     filter: lifecycle.filter,
     lifecycle: lifecycle.select,
+    folder: folder.select,
+    folderAnchor: folder.caption,
+    folders: folder.folders,
+    updateFolders: folder.update,
   };
 }
 
@@ -218,8 +240,8 @@ type SearchView = {
   panel: HTMLElement;
   library: ReturnType<typeof articleLibraryRows>;
   controls: SearchControls;
-  reconcile: (summaries: ArticleSummary[], hideNew: boolean) => void;
-  readList: () => Promise<ArticleSummary[]>;
+  reconcile: (snapshot: ArticleSnapshot, hideNew: boolean) => void;
+  readList: () => Promise<ArticleSnapshot>;
 };
 type Find = (
   query: string,
@@ -237,9 +259,9 @@ async function readUnfiltered(
   render: () => void,
 ) {
   try {
-    const summaries = await view.readList();
+    const snapshot = await view.readList();
     if (!current()) return;
-    view.reconcile(summaries, false);
+    view.reconcile(snapshot, false);
     render();
   } catch {
     if (current())
@@ -250,7 +272,7 @@ async function readUnfiltered(
 /** Own search and lifecycle selection for a single verified library view.
  * @param view - Scoped reader, list controls and snapshot reconciliation callback.
  * @param find - Read matching IDs and summaries from a selected checkpoint.
- * @returns Read callback shared by search, clear and download-triggered refresh.
+ * @returns Read callback and a way to repaint counts without another search.
  */
 export function articleSearch(view: SearchView, find: Find) {
   const { panel, library, controls, reconcile } = view;
@@ -282,7 +304,7 @@ export function articleSearch(view: SearchView, find: Find) {
     try {
       const result = await find(query, pending.signal);
       if (!current()) return;
-      if (result) reconcile(result.summaries, true);
+      if (result) reconcile(result, true);
       matches = new Set(result?.matches);
       phase = result ? "results" : "invalid";
       render();
@@ -307,5 +329,5 @@ export function articleSearch(view: SearchView, find: Find) {
     return search();
   };
   library.lifecycle.onchange = render;
-  return search;
+  return { search, render };
 }

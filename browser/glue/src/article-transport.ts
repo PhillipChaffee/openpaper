@@ -9,6 +9,7 @@ import {
 
 const maxPageBytes = 1_048_576;
 const maxOutcomeBytes = 4096;
+export const maxFolderLookupBytes = 32_768;
 const success = 200;
 const unauthorized = 401;
 export type ArticleSession = {
@@ -17,7 +18,33 @@ export type ArticleSession = {
   check: () => void;
   signal?: AbortSignal;
 };
-type Endpoint = "/v2/mutations" | "/v2/changes";
+const responseLimits = {
+  "/v1/mutations": maxOutcomeBytes,
+  "/v2/mutations": maxOutcomeBytes,
+  "/v2/changes": maxPageBytes,
+  "/v2/folders/name": maxOutcomeBytes,
+  "/v2/folders/names": maxFolderLookupBytes,
+};
+type Endpoint = keyof typeof responseLimits;
+
+export type LibraryView = {
+  identity: SessionIdentity;
+  binding: Binding;
+  active: () => boolean;
+  refresh: () => Promise<void>;
+  download: () => Promise<boolean>;
+  recheck: () => Promise<void>;
+};
+
+/** Check the selected account before each storage or network step.
+ * @param view - Selected library and current grant fence.
+ * @returns A guard for the transport and local queue.
+ */
+export function guardFor(view: LibraryView) {
+  return () => {
+    if (!view.active()) throw Error("Library selection changed.");
+  };
+}
 
 /**
  * Read a response incrementally so even a missing or incorrect Content-Length
@@ -126,8 +153,7 @@ async function loadFrame(
     throw new SessionRejected("The server rejected this session.");
   if (response.status !== success)
     throw Error(`Article service unavailable (${String(response.status)}).`);
-  const limit = step.path === "/v2/changes" ? maxPageBytes : maxOutcomeBytes;
-  return frameBytes(response, limit, step.signal);
+  return frameBytes(response, responseLimits[step.path], step.signal);
 }
 
 /**
@@ -143,11 +169,13 @@ export async function articleTransport(
   const { binding, identity, check, signal } = request;
   signal?.throwIfAborted();
   check();
-  const csrf = await networkStep(
-    signal,
-    (step) => verifySession(binding, identity, step),
-    timedOut,
-  );
+  const verify = () =>
+    networkStep(
+      signal,
+      (step) => verifySession(binding, identity, step),
+      timedOut,
+    );
+  const csrf = await verify();
   const guard = () => {
     signal?.throwIfAborted();
     check();
@@ -155,11 +183,24 @@ export async function articleTransport(
     if (csrfFor(identity) !== csrf) throw Error("Session changed.");
   };
   guard();
-  const send = (path: Endpoint, body: Uint8Array) =>
-    networkStep(
-      signal,
-      (step) => loadFrame(body, csrf, { path, signal: step, guard }),
-      timedOut,
-    );
+  const send = async (path: Endpoint, body: Uint8Array) => {
+    try {
+      return await networkStep(
+        signal,
+        (step) => loadFrame(body, csrf, { path, signal: step, guard }),
+        timedOut,
+      );
+    } catch (error) {
+      if (path === "/v2/folders/names" && error instanceof SessionRejected) {
+        // Remounting after an endpoint-only rejection would repeat this lookup.
+        guard();
+        const live = await verify().catch(() => undefined);
+        guard();
+        if (live === csrf)
+          throw Error("Folder names are unavailable.", { cause: error });
+      }
+      throw error;
+    }
+  };
   return { guard, send };
 }

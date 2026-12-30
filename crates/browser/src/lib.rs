@@ -23,13 +23,22 @@ pub use replica::{confirmed_items, valid_replica};
 mod resources;
 pub use resources::{
     PreparedResources, ResourceSearch, ResourceSummary, article_display_title, article_title_order,
-    article_title_present, prepare_archive_request, prepare_resources, reserve_archive_edit,
-    resource_poll, restore_resources, search_resources, validate_archive_outcome,
-    verify_archive_retry,
+    article_title_present, prepare_article_request, prepare_resources, reserve_article_edit,
+    resource_poll, restore_resources, search_resources, validate_article_outcome,
+    verify_article_retry,
 };
 
 mod epub;
 pub use epub::article_epub;
 
+mod article_find;
+pub use article_find::article_phrase_ranges;
+
 mod reading_time;
 pub use reading_time::article_word_ends;
+
+mod folder_names;
+pub use folder_names::{folder_names_request, verify_folder_names_reply};
+
+mod folder_recovery;
+pub use folder_recovery::{VerifiedFolder, verify_folder_retry};

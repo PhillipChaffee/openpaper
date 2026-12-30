@@ -6,6 +6,7 @@ import { mountAccountPicker } from "./account-picker";
 import { downloadArticles } from "./article-download";
 import { SessionRejected } from "./session";
 import { initializeStore } from "./web";
+import * as web from "./web";
 import { browserStoreBinary } from "../../../tests/platform/web-offline/wasm.mjs";
 vi.mock("./articles", () => ({ showArticles: vi.fn() }));
 vi.mock("./article-download", () => ({ downloadArticles: vi.fn() }));
@@ -171,6 +172,50 @@ it("retains the download and reader across a local folder write and reconciles a
     db.close();
   }
 });
+
+it.each([false, true])(
+  "ignores superseded local reads for the same account, failed %s",
+  async (failure) => {
+    const db = await openStore("picker-overlap-" + String(failure), () => {});
+    vi.stubGlobal("localStorage", {
+      getItem: () => JSON.stringify({ device: identity.device, csrf: "grant" }),
+    });
+    const real = web.selectReplica;
+    let release = () => {};
+    try {
+      const { create, status } = await downloadControls(db);
+      const archive = vi.mocked(showArticles).mock.calls.at(-1)?.[2].archive;
+      if (!archive) throw Error("Missing active library");
+      let started = () => {};
+      const captured = new Promise<void>((resolve) => {
+        started = resolve;
+      });
+      vi.spyOn(web, "selectReplica").mockImplementationOnce(async (...args) => {
+        const previous = await real(...args);
+        await new Promise<void>((resolve) => {
+          release = resolve;
+          started();
+        });
+        if (failure) throw Error("Superseded read");
+        return previous;
+      });
+      const slow = archive.refresh();
+      await captured;
+      await create.onclick?.();
+      expect(status.value).toContain("Pending edit");
+      const latest = status.value;
+      release();
+      await slow;
+      expect(status.value).toBe(latest);
+      expect(create.disabled).toBe(false);
+      expect(archive.active()).toBe(true);
+    } finally {
+      release();
+      vi.restoreAllMocks();
+      db.close();
+    }
+  },
+);
 
 it("discards a late download when the account changes or its grant disappears", async () => {
   const db = await openStore("picker-download-switch", () => {});

@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; manifest-src 'self'; connect-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+      content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; font-src 'self'; manifest-src 'self'; connect-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
     />
     <title>Openpaper</title>
     <meta name="theme-color" content="#233431" />
@@ -222,7 +222,20 @@
               id="replica-items"
               aria-label="First 256 confirmed items"
             ></pre>
-            <button id="replica-create" disabled>Create folder</button>
+            <button id="replica-create" type="button" disabled>
+              Create folder
+            </button>
+            <div id="folder-recovery" hidden>
+              <p id="folder-status" role="status" tabindex="-1"></p>
+              <button
+                id="folder-send"
+                type="button"
+                aria-describedby="folder-status"
+                disabled
+              >
+                Send pending folder
+              </button>
+            </div>
             <output id="replica-status" aria-live="polite"></output>
           </div>
         </aside>

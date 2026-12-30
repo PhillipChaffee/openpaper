@@ -70,10 +70,13 @@ function controls() {
       querySelector: () => null,
     };
   const fragment = {
-    querySelector: (s: string) =>
-      node(
+    querySelector: (s: string) => {
+      if (s === "#folder-status") return node("p");
+      if (s === "#folder-recovery") return node("div");
+      return node(
         s.startsWith("#") ? (s.endsWith("status") ? "output" : "button") : s,
-      ),
+      );
+    },
   };
   const template = {
     localName: "template",

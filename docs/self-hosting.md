@@ -424,18 +424,49 @@ When the reader opens offline, the saved articles remain available and
 so the service can verify the session. Sign in again if prompted.
 
 The current [reader](../crates/browser/src/resources.rs) accepts new
-plain-text items and moves between Inbox and Archive. It reads from the
+plain-text items, moves between Inbox, Archive and Trash, folder creation and
+changes to an article's folder. It reads from the
 start of the library's change history. A checkpoint can hold up to 256
 articles and 4,096 article events within 4 MiB, including metadata and
 change records. Each item's serialized body must fit in 256 KiB. A
 download can reach the byte limit before the article count.
 
 The download stops if the change stream has been replaced, the checkpoint
-is full or the reader encounters an unsupported change such as a deletion
+is full or the reader encounters an unsupported change such as a permanent deletion
 or a text replacement. The last verified page stays saved. Retrying cannot
 skip an unsupported change. Keep the browser data intact and export any
 local articles you need to preserve.
 Saves made under **Browser or desktop** stay in the selected local library.
+
+## Adjust reading style
+
+Open a downloaded article and expand **Reading style**. Choose a serif,
+sans-serif or monospace font, adjust line spacing and width, or justify the
+text. The reader keeps your place as the text moves. **Reset reading style**
+restores the defaults and leaves the separate **Large type** toggle alone.
+
+These choices apply to this browser profile on this site, including when
+offline. If the browser blocks local storage, you can still change how the
+current article looks. Other devices keep their own settings.
+
+Expand **Export and print** to choose **Save article JSON**, **Save EPUB**
+or **Print article**. The display settings leave the saved text and print
+layout unchanged.
+
+## Find a phrase in an article
+
+Open **Find in article** and type a word or phrase. Press **Enter** or
+choose **Find**. Use **Previous match** and **Next match** to move between
+results. Press **Escape** to close the search and keep your reading place.
+
+The search looks for adjacent whole words in the downloaded text. For
+example, `cafe lantern` finds “CAFÉ lantern”. The reader uses the same
+word boundaries and accent handling as library search. Enter up to 32
+words within 1,024 UTF-8 bytes. Punctuation alone does not count as a word.
+
+This search works offline. It never sends the query to your server or
+changes the article. Closing the panel clears the query and highlight.
+The browser can still remember your reading position.
 
 ## Archive or restore an article
 
@@ -449,16 +480,85 @@ view. On another device, download articles or turn on automatic downloads
 to see the change. Each browser displays only the changes it has received
 from the service.
 
-If a move needs confirmation, the list names the article. Open it in Inbox
-or Archive on the same browser and choose **Retry archive** or **Retry move
-to Inbox**. The browser reuses the original request, even if a download
+If a move needs confirmation, the list names the article. Open it in the
+same browser and choose **Retry archive** or **Retry move to Inbox**.
+The browser reuses the original request, even if a download
 already shows the change. Opening an article or downloading again never
 resends a pending move. Keep the original sign-in and browser data until
 the server confirms it.
 
-The browser processes library edits in order. An earlier queued edit,
-including a local folder created in the development controls, can block a
-new move. This release does not upload those folder edits.
+## Move an article to Trash
+
+Update the reader on every device before you use Trash. Earlier versions
+stop downloading when they reach a Trash event. If this happens, open the
+updated reader online and choose **Download articles** to continue.
+
+Open an article in Inbox or Archive and choose **Move to Trash** while
+signed in and online. The article stays open. To find it later, open
+**Show articles** and choose **Trash**. Inbox, Archive and All exclude it.
+You can still search Trash, filter it by folder and read downloaded text
+offline.
+
+Choose **Restore to Inbox** to bring back the article with its original
+text and folder. Restore it before choosing a different folder or
+archiving it. Trash retains the article on the server and in downloaded
+copies. It does not erase the data.
+
+If a reply is lost, open the article in the original browser. Select
+**All folders** and check Inbox, Archive and Trash if necessary. Choose
+**Retry move to Trash** or **Retry move to Inbox** to confirm the original
+request. Download articles on your other devices to see the result.
+
+## Organize articles in folders
+
+After you download a library with folders, use **Folder** to show **All
+folders**, **No folder** or a particular folder. The list includes empty
+folders in creation order. Search and the Inbox, Archive and Trash filters
+work inside the selected folder, including offline.
+
+To move an article, sign in and open it. Choose a folder or **No folder**
+and press **Move article**. The article stays open, and its Inbox or
+Archive status stays the same. Download on another device to see the
+change there.
+
+If the connection drops, open the article in the original browser and
+choose **Retry folder move**. Use **All folders** if the article has
+already moved. The reader resends the original destination and operation
+even if a later download changed the article's location.
+
+## Name a folder
+
+In **Library settings**, choose **Create folder**, then **Send pending
+folder**. After the download, choose the new numbered folder from the
+article list. Enter a **Folder name** and press **Save folder name**.
+Names are private to the account. The number stays beside the name so
+you can still tell two folders with the same name apart.
+
+You can set the name once. Use up to 128 UTF-8 bytes with no leading or
+trailing whitespace or control characters. If the connection drops, choose
+**Download articles** to check for the name before trying the same name
+again. If two devices choose different names, the server keeps the first
+one it accepted.
+
+The reader checks names when the library opens and after a download. You
+can read cached names offline. If you use an older service without the
+folder name endpoints, you can still filter by numbered folders and move
+articles.
+
+## Send a queued folder
+
+If an older folder edit blocks an article move, open **Library settings**
+in the browser that created the folder. Sign in to the original account
+if needed. Choose **Send pending folder** once for each change you want
+to confirm. The reader sends the oldest queued change first. A separate
+tab can show an older queue. In that case the first click updates the
+entry shown there and you must click again to send it.
+
+If confirmation fails, keep the same browser data and sign-in. You can
+safely send the same queued change again. The service recognizes the
+original request and returns its existing receipt. Opening the library
+or downloading the feed never sends a queued folder. If an earlier
+article move or archive action needs confirmation, retry it first.
 
 ## Local preferences and storage
 

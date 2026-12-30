@@ -76,7 +76,7 @@ fn invalid_edits_never_advance_saved_capture() -> Result {
     let accepted = lifecycle_event(&item, 2, Lifecycle::Archived)?;
     let mut invalid = vec![
         lifecycle_event(&item, 2, Lifecycle::Inbox)?,
-        lifecycle_event(&item, 2, Lifecycle::Trashed)?,
+        lifecycle_event(&format!("item:{}", super::OTHER), 2, Lifecycle::Trashed)?,
         lifecycle_event(&format!("item:{}", super::OTHER), 2, Lifecycle::Archived)?,
     ];
     for (field, value) in [

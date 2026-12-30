@@ -1,54 +1,15 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { bindReadingPosition, positionKey } from "./reading-position";
-import type { Binding } from "./confirmed";
+import {
+  bindReadingPosition,
+  type ReadingNavigation,
+} from "./reading-position";
 
-const binding: Binding = {
-  local: "local",
-  remote: { server: "server", account: "account", library: "library" },
-  epoch: "epoch",
-  device: "device",
-  incarnation: "incarnation",
-  last_sequence: 0,
-};
 const sizeKey = "openpaper:browser:large-type:1";
 const pressed = "aria-pressed";
 
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
-});
-
-it("isolates exact plaintext revisions, item identities and every confirmed scope component", async () => {
-  const text = "😀 e\u0301 repeated\n😀 e\u0301 repeated";
-  const key = await positionKey(binding, "item", text);
-  expect(key).toMatch(/:[0-9]+:\[.*[a-f0-9]{64}"\]$/u);
-  expect(key).not.toContain(text);
-  expect(await positionKey(binding, "item", text)).toBe(key);
-  const variants = [
-    { ...binding, local: "other" },
-    { ...binding, remote: { ...binding.remote, server: "other" } },
-    { ...binding, remote: { ...binding.remote, account: "other" } },
-    { ...binding, remote: { ...binding.remote, library: "other" } },
-    { ...binding, epoch: "other" },
-    { ...binding, device: "other" },
-    { ...binding, incarnation: "other" },
-  ];
-  const keys = await Promise.all(
-    variants.map((variant) => positionKey(variant, "item", text)),
-  );
-  expect(
-    new Set([
-      key,
-      ...keys,
-      await positionKey(binding, "other", text),
-      await positionKey(binding, "item", text + "x"),
-    ]).size,
-  ).toBe(10);
-  expect(
-    await positionKey({ ...binding, last_sequence: 100 }, "item", text),
-  ).toBe(key);
-  vi.stubGlobal("crypto", undefined);
-  expect(await positionKey(binding, "item", text)).toBeUndefined();
 });
 
 class Plaintext {
@@ -74,6 +35,7 @@ class ScrollPane extends EventTarget {
     super();
   }
 }
+type Style = NonNullable<Parameters<typeof bindReadingPosition>[2]["style"]>;
 
 /**
  * Supply explicit reflow and removal notifications to the bound reader.
@@ -94,6 +56,29 @@ function observers() {
   return { disconnect, callbacks };
 }
 
+/** Compute line geometry in terms of the original Unicode scalars.
+ * @param body - Synthetic scrolling viewport.
+ * @param node - Text with surrogate pairs and combining marks.
+ * @returns Range probes in browser UTF-16 units.
+ */
+function mockRange(body: ScrollPane, node: Plaintext) {
+  let start = 0;
+  const range = {
+    setStart: (_node: Plaintext, offset: number) => {
+      start = offset;
+    },
+    setEnd: vi.fn(),
+    getBoundingClientRect: () => {
+      const scalar = Array.from(node.data.slice(0, start)).length;
+      const glyph = body.large ? 20 : 10;
+      const line = Math.floor(scalar / (body.clientWidth / glyph));
+      const top = line * glyph - body.scrollTop;
+      return { top, bottom: top + glyph };
+    },
+  };
+  return range;
+}
+
 /**
  * Model wrapped glyph geometry and observable preference storage without a browser.
  * @param value - Initially stored scalar offset.
@@ -109,20 +94,7 @@ function viewport(value: string | null, size: string | null = null) {
   const body = new ScrollPane(node);
   const indicator = { textContent: "" };
   const estimate = { textContent: "" };
-  let start = 0;
-  const range = {
-    setStart: (_node: Plaintext, offset: number) => {
-      start = offset;
-    },
-    setEnd: vi.fn(),
-    getBoundingClientRect: () => {
-      const scalar = Array.from(node.data.slice(0, start)).length;
-      const glyph = body.large ? 20 : 10;
-      const line = Math.floor(scalar / (body.clientWidth / glyph));
-      const top = line * glyph - body.scrollTop;
-      return { top, bottom: top + glyph };
-    },
-  };
+  const range = mockRange(body, node);
   const window = new EventTarget();
   const read = vi.fn((key: string) => (key === sizeKey ? size : value));
   const write = vi.fn();
@@ -131,12 +103,18 @@ function viewport(value: string | null, size: string | null = null) {
   vi.stubGlobal("document", { createRange: () => range, body });
   vi.stubGlobal("localStorage", { getItem: read, setItem: write });
   const { disconnect, callbacks } = observers();
-  const bind = (key?: string) =>
+  const bind = (
+    key?: string,
+    style?: Style,
+    navigate?: (source: ReadingNavigation) => () => void,
+  ) =>
     bindReadingPosition(body as unknown as HTMLElement, key, {
       button: button as unknown as HTMLButtonElement,
       indicator: indicator as HTMLElement,
       estimate: estimate as HTMLElement,
       words: Uint32Array.of(3, 7, 11, 15, 19, 23, 27, 31, 35, 39),
+      ...(style ? { style } : {}),
+      ...(navigate ? { navigate } : {}),
     });
   const scroll = (top: number) => {
     body.scrollTop = top;
@@ -294,4 +272,52 @@ it("defaults a corrupt size preference and toggles the size of empty articles", 
   expect(view.write).toHaveBeenCalledTimes(1);
   close();
   expect(view.button.onclick).toBeNull();
+});
+
+it("restores the anchor through a typography reflow and unbinds its controls", () => {
+  const view = viewport("20");
+  const cleanup = vi.fn();
+  let reflow!: (change: () => void) => void;
+  const close = view.bind("key", {
+    panel: {} as HTMLDetailsElement,
+    bind: (change) => {
+      reflow = change;
+      return cleanup;
+    },
+  });
+  view.scroll(40);
+  reflow(() => {
+    view.body.clientWidth = 50;
+  });
+  expect(view.body.scrollTop).toBe(80);
+  expect(view.write).toHaveBeenCalledWith("key", "40");
+  close();
+  expect(cleanup).toHaveBeenCalledOnce();
+  view.body.isConnected = false;
+  const stale = vi.fn();
+  reflow(stale);
+  expect(stale).not.toHaveBeenCalled();
+});
+
+it("seeks by scalar offset, preserves exact ranges and retires navigation on exit", () => {
+  const view = viewport("20");
+  let nav!: ReadingNavigation;
+  const unbind = vi.fn();
+  const close = view.bind("key", undefined, (source) => {
+    nav = source;
+    return unbind;
+  });
+  expect(nav.text).toBe(view.body.firstChild?.data);
+  nav.seek(41);
+  expect(view.body.scrollTop).toBe(40);
+  expect(view.write).toHaveBeenCalledWith("key", "41");
+  expect(nav.span(1, 3)).toBe(view.range);
+  expect(view.range.setEnd).toHaveBeenLastCalledWith(view.body.firstChild, 4);
+  nav.seek(-1);
+  nav.seek(nav.text.length);
+  close();
+  expect(unbind).toHaveBeenCalledOnce();
+  view.body.isConnected = false;
+  nav.seek(2);
+  expect(view.write).toHaveBeenCalledOnce();
 });

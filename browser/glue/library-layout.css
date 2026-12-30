@@ -93,6 +93,26 @@
   #session-library #offline-articles .article-order {
     margin-top: 0.75rem;
   }
+  #session-library #offline-articles .folder-name-form {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.875rem;
+    align-items: end;
+    margin-block: 0.75rem;
+  }
+  #session-library .folder-name-form label {
+    min-width: 0;
+    flex: 1 1 14rem;
+  }
+  #session-library .folder-name-form input {
+    display: block;
+    width: 100%;
+    margin-top: 0.25rem;
+  }
+  #session-library .folder-name-form small {
+    flex-basis: 100%;
+    color: var(--reader-muted);
+  }
   #session-library #offline-articles p:empty {
     margin: 0;
   }
@@ -113,7 +133,13 @@
   }
   #session-library
     #offline-articles
-    :is(.article-size, .article-archive, .article-print, .article-save) {
+    :is(
+      .article-size,
+      .article-archive,
+      .article-trash,
+      .article-print,
+      .article-save
+    ) {
     margin: 0 0.5rem 0.5rem 0;
   }
 }
@@ -144,6 +170,24 @@
   }
   #session-library #offline-articles h2 {
     margin-bottom: 0.375rem;
+  }
+  #offline-articles > div:has(> .article-text) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  #offline-articles
+    > div:has(> .article-text)
+    > :is(h2, small, div, p, details[open]) {
+    flex-basis: 100%;
+    min-width: 0;
+  }
+  #offline-articles :is(.article-estimate, .article-progress) {
+    order: 1;
+  }
+  #session-library #offline-articles > div:has(> .article-text) > button,
+  #session-library #offline-articles > div > details > summary {
+    font-size: 0.875rem;
   }
   .masthead p {
     font-size: 1.25rem;

@@ -45,7 +45,15 @@ The builds replace the contents of these generated directories.
   [Download articles](docs/self-hosting.md#download-articles) or enable
   automatic downloads to pick up new articles while the reader is visible.
 - [Archive or restore articles](docs/self-hosting.md#archive-or-restore-an-article)
-  and use the Inbox, Archive or All filter to find them offline.
+  and [move them into folders](docs/self-hosting.md#organize-articles-in-folders).
+  [Name folders](docs/self-hosting.md#name-a-folder) on the server, then
+  search and filter by folder or archive status offline.
+- [Move an article to Trash](docs/self-hosting.md#move-an-article-to-trash)
+  and restore it to Inbox with its original text and folder.
+- [Adjust reading style](docs/self-hosting.md#adjust-reading-style) on each
+  device. [Find a phrase](docs/self-hosting.md#find-a-phrase-in-an-article)
+  without leaving the article. Open **Export and print** for a printable
+  copy, EPUB or JSON.
 - [Install the web reader](docs/self-hosting.md#install-the-web-reader)
   on a supported phone or computer. Open it once online and download the
   articles you want to read offline.

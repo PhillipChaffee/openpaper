@@ -1,4 +1,6 @@
 //! HTTP framing and secure web-session behavior over loopback.
+#[path = "http/folder_names.rs"]
+pub mod folder_names;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use openpaper_server::web_reader::ReaderAssets;
 use sha2::{Digest as _, Sha256};
@@ -379,6 +381,7 @@ fn mutation_retries_bind_original_http_bytes() -> Result<(), Box<dyn Error>> {
         &frame.to_string(),
     )?)?;
     assert_eq!(changed["error"], "changed_payload");
+    folder_names::check(port, &headers, &frame["payload"]["Mutation"]["identity"])?;
     server.stop()?;
     Ok(())
 }

@@ -1,6 +1,6 @@
 import {
-  reserve_archive_edit,
-  validate_archive_outcome,
+  reserve_article_edit,
+  validate_article_outcome,
 } from "../../../target/browser-store/openpaper_browser";
 import { commitRows } from "./storage";
 import { resourceCheckpoint } from "./resources";
@@ -55,7 +55,7 @@ export async function readPendingArchive(
 /** Reserve a shared sequence and persist the exact request and local receipt atomically.
  * @param db - Authoritative browser store.
  * @param binding - Selected library, account, and device.
- * @param action - Chosen article, explicit lifecycle and live-view fence.
+ * @param action - Chosen article, explicit destination and live-view fence.
  * @returns Verified durable operation ready for an explicit send.
  */
 export async function stageArchive(
@@ -81,7 +81,7 @@ export async function stageArchive(
     operation,
     sequence: library.binding.last_sequence + 1,
   };
-  const edit = reserve_archive_edit(
+  const edit = reserve_article_edit(
     intentJson(library.binding, intent),
     resources.cursor ?? "",
     resources.state,
@@ -140,7 +140,7 @@ export async function confirmArchive(
   const pending = await readVerified(db, library);
   if (!pending || pending.operation !== operation)
     throw Error("The pending library edit changed.");
-  const outcome = validate_archive_outcome(
+  const outcome = validate_article_outcome(
     JSON.stringify(library.binding),
     pending.item,
     pending.target,

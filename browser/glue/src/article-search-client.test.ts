@@ -62,6 +62,7 @@ it("sends only scope and query, then releases the worker and observer", async ()
   expect(worker.postMessage).toHaveBeenCalledWith(request);
   const result = {
     matches: ["item"],
+    folders: [],
     summaries: [
       {
         id: "item",
@@ -69,6 +70,8 @@ it("sends only scope and query, then releases the worker and observer", async ()
         url: null,
         lifecycle: "Archived" as const,
         generation: 1,
+        folder: null,
+        wordCount: 1,
       },
     ],
   };
