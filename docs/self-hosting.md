@@ -328,9 +328,9 @@ and start page together at the root of the reader.
    available. You can also keep reading in a regular browser tab.
 2. Launch Openpaper from its icon while online. Sign in if prompted.
    The installed app can have separate storage from the browser tab.
-3. Choose **Download articles**, wait for the download to finish, then
-   open an article. Try reopening it with the network disconnected before
-   relying on your offline copy.
+3. Open **Settings**, choose **Download articles** and wait for the download
+   to finish. Open an article and try reopening it with the network
+   disconnected before relying on your offline copy.
 
 Installing the reader does not turn on automatic downloads. The reader
 checks for new articles while visible if you turn that option on. To use
@@ -346,7 +346,7 @@ page. Remove any private query parameters before saving.
 The browser keeps one pending article for this account and library until the
 server confirms the save. After confirmation the reader starts downloading
 updates if a download is not already running. On a different device, sign in
-to the same library and choose **Download articles**.
+to the same library and choose **Download articles** in **Settings**.
 
 If confirmation fails, keep the browser data intact. After reconnecting,
 reload the same reader and choose **Retry save**. This sends the same request
@@ -361,30 +361,50 @@ server stays in the library.
 ## Send a page from the extension
 
 Build the [reader and extension](../README.md#build-the-reader-and-extensions)
-from the same revision. In Chrome, open **Manage extensions**, enable
-**Developer mode**, choose **Load unpacked** and select
-`target/extension/chrome/`. Use a profile you control and a reader you
-trust. The installed toolbar test covers Chromium.
+from the same revision. Use a browser profile you control and a reader you
+trust.
 
-Firefox asks for [permission to send page addresses and
-content](../tests/platform/extension-capture/firefox-consent.md) when you
-send to a linked reader. Declining keeps a pending retry local and stops a
-new send before the extension reads the page. You can still save locally.
+- In Chrome, open **Manage extensions**, enable **Developer mode**, choose
+  **Load unpacked** and select `target/extension/chrome/`.
+- In Firefox, open `about:debugging#/runtime/this-firefox`, choose **Load
+  Temporary Add-on** and select `target/extension/firefox/manifest.json`.
+  Firefox removes temporary add-ons on restart. See the
+  [Firefox consent and qualification notes](../tests/platform/extension-capture/firefox-consent.md).
+
+### Save to the extension on this device
+
+Open Openpaper from the toolbar on the article page and choose **Save visible
+page text**. The extension saves the title, visible top-frame text and URL,
+omitting the query and fragment. Open **Other save options** to enter a
+**Page URL** and choose **Save URL**, or use **Attach a file** to include a file.
+Leave **Desktop library ID** blank for extension storage. Open **Saved
+receipts** to check completed saves. These saves stay in the extension library
+on this device. To use a [registered Linux desktop library](../packaging/native-host/README.md),
+enter its ID and grant the requested permissions.
+
+### Send to your self-hosted reader
 
 1. Sign in to your reader at its HTTPS address. For local development,
-   use a loopback address. Select **Allow extension saves in this tab**.
+   use a loopback address. In **Settings**, select **Allow extension saves in
+   this tab**.
 2. In that tab, open the Openpaper extension and select **Link this reader**.
    Check the displayed origin and account before choosing **Confirm link**.
    Leave the reader tab open.
 3. In a different tab, open an article. Choose **Send page text to reader**
-   in the extension. Wait for **Saved to your reader**. To read elsewhere,
-   sign in to the same library and choose **Download articles**.
+   in the extension. Wait for **Saved to your reader**.
+4. On your phone or another computer, sign in to the same library. In
+   **Settings**, choose **Download articles** or turn on automatic downloads.
 
 This sends the page title, visible article text and source address through
 the linked tab. It omits the URL query and fragment, files and selection
 annotations. Review the page first. Text on a page you signed in to may
 contain private information. The reader handles authentication. The
 extension asks for temporary access to the tabs you select.
+
+Firefox also asks for [permission to send page addresses and
+content](../tests/platform/extension-capture/firefox-consent.md) when you
+send to a linked reader. Declining keeps a pending retry local and stops a
+new send before the extension reads the page. You can still save locally.
 
 If confirmation fails, the extension keeps one pending article in this
 browser profile. Reopen the extension and check the pending title. **Retry
@@ -400,15 +420,15 @@ once you have resolved any pending send.
 
 ## Download articles
 
-Sign in and choose the matching account under **Saved account and library**.
-Select **Download articles** while online. The reader saves each verified
-page to browser storage. If it pauses after 64 pages, select **Download
-articles** again to continue. Once downloaded, articles can be searched,
+Sign in, open **Settings** and choose the matching account under **Saved
+account and library**. Select **Download articles** while online. The reader
+saves each verified page to browser storage. If it pauses after 64 pages,
+select **Download articles** again to continue. Once downloaded, articles can be searched,
 read, printed or saved individually as JSON or EPUB.
 
-To receive new articles without pressing the button each time, turn on
-**Download new articles automatically while this tab is visible**. This
-preference starts off and applies to this browser's signed-in device,
+In **Settings**, turn on **Download new articles automatically while this tab is visible**
+to receive new articles without pressing the button each time. This preference
+starts off and applies to this browser's signed-in device,
 account and library. The reader checks immediately, every 30 seconds
 after a successful check, and when a connected tab becomes visible again.
 An open reader that loses its connection also checks on reconnect.
@@ -436,7 +456,21 @@ is full or the reader encounters an unsupported change such as a permanent delet
 or a text replacement. The last verified page stays saved. Retrying cannot
 skip an unsupported change. Keep the browser data intact and export any
 local articles you need to preserve.
-Saves made under **Browser or desktop** stay in the selected local library.
+
+## Browse and search your reading list
+
+Choose **Reading list** (shown as **Library** in the compact layout) for
+Inbox articles. Open an article and toggle the **Favorite** star to find it
+again in **Favorites**. Choose **Unread** for articles with no recorded
+reading progress or **In progress** for unfinished articles with progress.
+Favorites and reading progress belong to the current device and selected
+account and library. Installing the web reader can give the app separate
+storage from a normal browser tab.
+
+Choose **Search library** on the compact layout or press `/` while browsing
+the library to focus search. Enter your query and press Enter. Choose
+**Clear search** in the wide layout or **Cancel search** in the compact
+layout to remove the query. Press Escape to clear search in either layout.
 
 ## Adjust reading style
 
