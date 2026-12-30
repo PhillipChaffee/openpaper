@@ -292,3 +292,23 @@ it("filters IDs, clears invalid searches and fences obsolete results", async () 
   await stale;
   expect(root.children).toEqual([]);
 });
+
+it("drops the submitted filter and rejects a pending refresh when search is erased", async () => {
+  const { root, show } = setup();
+  list.mockResolvedValueOnce(librarySnapshot([first, second]));
+  const refresh = await show();
+  const input = root.at("input");
+  search.mockResolvedValueOnce(snapshot([first.id]));
+  await submitQuery(root, "first");
+  input.value = "fir";
+  await input.oninput();
+  expect(root.at("li", 1).hidden).toBe(true);
+  const resolve = delaySearch();
+  const pending = refresh();
+  list.mockResolvedValueOnce(librarySnapshot([first, second, untitled]));
+  input.value = "";
+  await input.oninput();
+  resolve(snapshot([first.id]));
+  await pending;
+  expect(root.find("li").filter((row) => !row.hidden)).toHaveLength(3);
+});

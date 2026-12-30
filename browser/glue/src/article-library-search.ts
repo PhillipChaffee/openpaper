@@ -65,6 +65,26 @@ async function readUnfiltered(
   }
 }
 
+/** Bind the explicit submit and clear actions to the same search.
+ * @param controls - Search form and its clear action.
+ * @param apply - Replace the submitted query and refresh visible rows.
+ */
+function bindSearch(
+  controls: SearchControls,
+  apply: (value: string) => Promise<void>,
+) {
+  const { form, input, clear } = controls;
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    return apply(input.value.trim());
+  };
+  clear.onclick = () => {
+    input.value = "";
+    input.focus();
+    return apply("");
+  };
+}
+
 /** Own search and lifecycle selection for a single verified library view.
  * @param view - Scoped reader, list controls and snapshot reconciliation callback.
  * @param find - Read matching IDs and summaries from a selected checkpoint.
@@ -72,7 +92,7 @@ async function readUnfiltered(
  */
 export function articleSearch(view: SearchView, find: Find) {
   const { panel, library, controls, reconcile } = view;
-  const { form, input, clear, notice } = controls;
+  const { notice, input } = controls;
   let query = "";
   let matches: Set<string> | undefined;
   let phase: SearchPhase = "idle";
@@ -112,18 +132,13 @@ export function articleSearch(view: SearchView, find: Find) {
       }
     }
   };
-  form.onsubmit = (event) => {
-    event.preventDefault();
-    const next = input.value.trim();
+  const apply = (next: string) => {
     if (next !== query && next) matches = new Set();
     query = next;
     return search();
   };
-  clear.onclick = () => {
-    input.value = query = "";
-    input.focus();
-    return search();
-  };
+  bindSearch(controls, apply);
+  input.oninput = () => (query && !input.value ? apply("") : undefined);
   library.lifecycle.onchange = () => {
     library.syncLifecycle();
     render();

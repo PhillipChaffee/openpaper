@@ -53,6 +53,7 @@ class Control {
   children: Control[] = [];
   textContent = "";
   value = "";
+  oninput: () => Promise<void> | void = () => {};
   onchange: () => void = () => {};
   onsubmit: (event: { preventDefault: () => void }) => Promise<void> | void =
     () => {};
