@@ -71,7 +71,7 @@ if (proof) {
     new URL("manifest.webmanifest", app),
   );
   for (const file of icons)
-    await cp(new URL("icons/" + file, import.meta.url), new URL(file, app));
+    await cp(new URL(file, import.meta.url), new URL(file, app));
   await cp(
     new URL("offline-index.html", import.meta.url),
     new URL("index.html", app),
