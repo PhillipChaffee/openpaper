@@ -26,18 +26,19 @@ export function holdFavoriteReply() {
     idle: () => active === 0,
     hold() {
       assert.equal(waiting, undefined);
-      let received = false;
       let release;
       const released = new Promise((resolve) => {
         release = resolve;
       });
-      waiting = {
-        received: () => {
-          received = true;
+      const held = { arrived: false, released };
+      waiting = held;
+      return {
+        arrived: () => held.arrived,
+        release() {
+          if (waiting === held) waiting = undefined;
+          release();
         },
-        released,
       };
-      return { arrived: () => received, release };
     },
     intercept(req, res, reply) {
       if (
@@ -47,13 +48,13 @@ export function holdFavoriteReply() {
         reply.statusCode !== 200
       )
         return false;
-      const { received, released } = waiting;
+      const held = waiting;
       waiting = undefined;
       const parts = [];
       reply.on("data", (part) => parts.push(part));
       reply.on("end", async () => {
-        received();
-        await released;
+        held.arrived = true;
+        await held.released;
         res
           .writeHead(reply.statusCode, reply.headers)
           .end(Buffer.concat(parts));
@@ -104,10 +105,27 @@ function library(page, article) {
   };
 }
 
+async function observeResponses(page, urls, action) {
+  const replies = new Map();
+  const record = (response) => {
+    if (urls.includes(response.url()))
+      replies.set(response.url(), response.status());
+  };
+  page.on("response", record);
+  try {
+    await action();
+    await expect
+      .poll(() => urls.map((url) => replies.get(url)))
+      .toEqual(urls.map(() => 200));
+  } finally {
+    page.off("response", record);
+  }
+}
+
 async function download(page, view, origin) {
-  const next = page.waitForResponse(origin + "/v2/changes");
-  await view.refresh.click();
-  assert.equal((await next).status(), 200);
+  await observeResponses(page, [origin + "/v2/changes"], () =>
+    view.refresh.click(),
+  );
   await expect(view.refresh).toBeEnabled();
   await expect(page.locator("#download-status")).toHaveText(
     "Available articles downloaded.",
@@ -124,10 +142,19 @@ async function reloadSignedIn(page) {
   await expect(page.locator("#session-status")).toContainText("Signed in as ");
 }
 
-async function optIn(page, view, origin) {
-  const change = page.waitForResponse(origin + preferences + "changes");
-  await view.sync.check();
-  assert.equal((await change).status(), 200);
+const consent =
+  /(?:existing|current|already).*?(?:favorites?|stars?)|(?:favorites?|stars?).*?(?:existing|current|already)/iu;
+
+async function optIn(page, view, urls) {
+  await expect(view.sync).toHaveAccessibleDescription(consent);
+  const description = await view.sync.getAttribute("aria-describedby");
+  assert.ok(description, "The sync control identifies its consent explanation");
+  await expect(view.sync).toHaveAccessibleDescription(
+    /sync|share|send|upload/iu,
+  );
+  for (const id of description.split(/\s+/u))
+    await expect(page.locator(`[id="${id}"]`)).toBeVisible();
+  await observeResponses(page, urls, () => view.sync.check());
   await expect(view.sync).toBeChecked();
   await expect(view.status).toBeVisible();
   assert.ok(
@@ -162,7 +189,7 @@ async function secondReplica(browser, proof) {
     await download(page, view, origin);
     await view.open();
     await view.pressed(false);
-    await optIn(page, view, origin);
+    await optIn(page, view, [origin + preferences + "changes"]);
     await view.pressed(true);
     await view.checkShelf(true);
     return { other, page, view };
@@ -172,11 +199,14 @@ async function secondReplica(browser, proof) {
   }
 }
 
-async function confirmWithoutSync(page, view, proof, value) {
-  const { favoriteReply, origin } = proof;
+async function idleCount(page, favoriteReply) {
   await page.waitForLoadState("networkidle");
   await expect.poll(favoriteReply.idle).toBe(true);
-  const count = favoriteReply.count();
+  return favoriteReply.count();
+}
+
+async function confirmWithoutSync(page, view, proof, value, count) {
+  const { favoriteReply, origin } = proof;
   await view.toggle.click();
   await view.pressed(value);
   await view.checkShelf(value);
@@ -189,10 +219,8 @@ async function confirmWithoutSync(page, view, proof, value) {
   await disconnected(page.context(), page, true);
   await disconnected(page.context(), page, false);
   await page.clock.fastForward(90_000);
-  await page.waitForLoadState("networkidle");
-  await expect.poll(favoriteReply.idle).toBe(true);
   assert.equal(
-    favoriteReply.count(),
+    await idleCount(page, favoriteReply),
     count,
     "Local stars must not contact the preference service",
   );
@@ -213,13 +241,35 @@ async function offlineChoice(page, view, origin) {
   await view.open();
   await view.pressed(true);
   await view.checkShelf(true);
-  const synced = page.waitForResponse(
-    (response) =>
-      response.url() === origin + assignment && response.status() === 200,
-  );
-  await disconnected(page.context(), page, false);
-  await reloadSignedIn(page);
-  await synced;
+  let verified = false;
+  const attempts = [];
+  const recordSession = (response) => {
+    if (
+      response.url() === origin + "/v1/session" &&
+      response.status() === 200 &&
+      !response.fromServiceWorker()
+    )
+      verified = true;
+  };
+  const recordAssignment = (request) => {
+    if (request.url() === origin + assignment && request.method() === "POST")
+      attempts.push(verified);
+  };
+  page.on("response", recordSession);
+  page.on("request", recordAssignment);
+  try {
+    await observeResponses(page, [origin + assignment], async () => {
+      await disconnected(page.context(), page, false);
+      await reloadSignedIn(page);
+    });
+    assert.ok(
+      attempts.length > 0 && attempts.every(Boolean),
+      "Queued stars are only submitted after successful online session verification",
+    );
+  } finally {
+    page.off("response", recordSession);
+    page.off("request", recordAssignment);
+  }
   await expect(view.sync).toBeChecked();
   await view.open();
   await view.pressed(true);
@@ -228,15 +278,15 @@ async function offlineChoice(page, view, origin) {
 async function optimisticRemoval(remote, proof) {
   const { page, view } = remote;
   const held = proof.favoriteReply.hold();
-  const response = page.waitForResponse(proof.origin + assignment);
-  try {
-    await view.toggle.click();
-    await expect.poll(held.arrived).toBe(true);
-    await view.pressed(false);
-  } finally {
-    held.release();
-  }
-  assert.equal((await response).status(), 200);
+  await observeResponses(page, [proof.origin + assignment], async () => {
+    try {
+      await view.toggle.click();
+      await expect.poll(held.arrived).toBe(true);
+      await view.pressed(false);
+    } finally {
+      held.release();
+    }
+  });
   await view.checkShelf(false);
 }
 
@@ -255,14 +305,12 @@ export async function checkFavoritesDelivery(page, proof) {
     0,
     "Signed-in local readers must not negotiate favorites",
   );
-  await confirmWithoutSync(page, view, proof, true);
-  const uploaded = page.waitForResponse(origin + assignment);
-  await optIn(page, view, origin);
-  assert.equal(
-    (await uploaded).status(),
-    200,
-    "Enrollment uploaded the preexisting local star",
-  );
+  const initial = await idleCount(page, favoriteReply);
+  await confirmWithoutSync(page, view, proof, true, initial);
+  await optIn(page, view, [
+    origin + assignment,
+    origin + preferences + "changes",
+  ]);
   const remote = await secondReplica(page.context().browser(), proof);
   try {
     await disconnected(page.context(), page, true);
@@ -278,11 +326,12 @@ export async function checkFavoritesDelivery(page, proof) {
   } finally {
     await remote.other.close();
   }
+  const count = await idleCount(page, favoriteReply);
   await view.sync.uncheck();
   await expect(view.sync).not.toBeChecked();
   await expect(view.toggle).toHaveAccessibleName("Favorite on this device");
   await view.pressed(true);
-  await confirmWithoutSync(page, view, proof, false);
+  await confirmWithoutSync(page, view, proof, false, count);
   console.log(
     "Isolated readers voluntarily synchronized stars, reconciled an offline choice and stopped requests on opt-out.",
   );
