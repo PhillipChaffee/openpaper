@@ -67,6 +67,8 @@ const guard = () => {};
 const stage = (target: ArchiveTarget = "Archived") =>
   stageArchive(db, binding, { item, target, guard });
 const read = () => readPendingArchive(db, binding, guard);
+const settle = (operation: string, replyBytes: Uint8Array) =>
+  confirmArchive(db, binding, { operation, replyBytes, guard });
 const bytes = (value: unknown) =>
   new TextEncoder().encode(JSON.stringify(value));
 const outbox = (op: string) => "outbox/" + op;
@@ -111,6 +113,17 @@ afterEach(() => {
   db.close();
 });
 
+it("preserves the original Trash target and frozen bytes across a database reopen", async () => {
+  const pending = await stage("Trashed");
+  const name = db.name;
+  db.close();
+  db = await openStore(name, guard);
+  expect(await read()).toEqual(pending);
+  expect(pending.target).toBe("Trashed");
+  await expect(stage("Inbox")).rejects.toThrow(existing);
+  expect(await read()).toEqual(pending);
+});
+
 it("reopens the exact archive and confirms only its outbox row after another library edit", async () => {
   expect(await read()).toBeUndefined();
   const first = await stage();
@@ -131,19 +144,12 @@ it("reopens the exact archive and confirms only its outbox row after another lib
   );
   const folder = await createReplicaFolder(db, selected);
   const queued = await readRow(db, scope, outbox(folder));
-  await expect(
-    confirmArchive(db, binding, {
-      operation: "another",
-      replyBytes: reply(reopened),
-      guard,
-    }),
-  ).rejects.toThrow();
+  await expect(settle("another", reply(reopened))).rejects.toThrow();
   expect(await read()).toEqual(reopened);
-  const outcome: ArchiveOutcome = await confirmArchive(db, binding, {
-    operation: first.operation,
-    replyBytes: reply(reopened),
-    guard,
-  });
+  const outcome: ArchiveOutcome = await settle(
+    first.operation,
+    reply(reopened),
+  );
   expect(outcome).toBe("Accepted");
   expect(await read()).toBeUndefined();
   expect(await readRow(db, scope, outbox(first.operation))).toBeUndefined();
@@ -156,21 +162,13 @@ it("reopens the exact archive and confirms only its outbox row after another lib
 it("advances the one live device sequence through a rejection and restore", async () => {
   const first = await stage();
   await expect(
-    confirmArchive(db, binding, {
-      operation: first.operation,
-      replyBytes: reply(first, { PermanentRejection: "Deleted" }),
-      guard,
-    }),
+    settle(first.operation, reply(first, { PermanentRejection: "Deleted" })),
   ).resolves.toBe("RejectedDeleted");
   const second = await stage("Inbox");
   expect(second.sequence).toBe(2);
-  await expect(
-    confirmArchive(db, binding, {
-      operation: second.operation,
-      replyBytes: reply(second, "NoOp"),
-      guard,
-    }),
-  ).resolves.toBe("NoOp");
+  await expect(settle(second.operation, reply(second, "NoOp"))).resolves.toBe(
+    "NoOp",
+  );
   await expect(read()).resolves.toBeUndefined();
 });
 
@@ -278,11 +276,7 @@ it("rejects changed frozen bytes, destination, and digest without clearing the o
     });
     await expect(read()).rejects.toBeDefined();
     await expect(
-      confirmArchive(db, binding, {
-        operation: pending.operation,
-        replyBytes: reply(pending),
-        guard,
-      }),
+      settle(pending.operation, reply(pending)),
     ).rejects.toBeDefined();
     expect(await readRow(db, scope, "pending-archive")).toBeDefined();
   }

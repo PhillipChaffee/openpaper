@@ -1,6 +1,7 @@
 import { deliverArchive, type ArchiveAction } from "./archive-delivery";
 import { isMoveTarget } from "./archive-outbox-store";
 import { articleMove } from "./article-move";
+import { armLifecycle, lifecycleChoice } from "./article-lifecycle";
 import {
   PendingLibraryEdit,
   readPendingArchive,
@@ -62,28 +63,6 @@ async function submit(
     : "Change saved. Download again to see the latest library.";
 }
 
-/** Match each retry to the single action the user has actually seen.
- * @param summary - Latest verified state of the article being read.
- * @param pending - Independently validated pending request, if any.
- * @returns An explicit command and accessible button text.
- */
-function choice(summary: ArticleSummary, pending?: PendingArchive) {
-  const item = summary.id;
-  if (pending) {
-    const { operation: retry, target } = pending;
-    return {
-      action: { item, target, retry },
-      label: target === "Archived" ? "Retry archive" : "Retry move to Inbox",
-    };
-  }
-  const archived = summary.lifecycle === "Archived";
-  const action: ArchiveAction = {
-    item,
-    target: archived ? "Inbox" : "Archived",
-  };
-  return { action, label: archived ? "Move to Inbox" : "Archive" };
-}
-
 /** Keep the current article open when a confirmation changes its library section.
  * @param article - Row whose summary is updated in place.
  * @param before - Insertion point in the article toolbar.
@@ -99,16 +78,25 @@ function archiveButton(
   button.className = "article-archive";
   button.type = "button";
   button.hidden = true;
+  const trash = document.createElement("button");
+  trash.className = "article-trash";
+  trash.type = "button";
+  trash.textContent = "Move to Trash";
+  trash.hidden = true;
   const status = document.createElement("div");
   status.className = "article-archive-status";
   status.tabIndex = -1;
   status.setAttribute("role", "status");
   status.setAttribute("aria-label", "Article update status");
-  before.before(button, status);
+  before.before(button, trash, status);
   const paint = (state: ArchiveState) => {
     const { pending, busy, message } = state;
     const other = pending && pending.item !== article.summary.id;
     button.onclick = null;
+    trash.onclick = null;
+    trash.hidden =
+      state.unavailable || !!pending || article.summary.lifecycle === "Trashed";
+    trash.disabled = busy || trash.hidden;
     button.hidden = state.unavailable || !!other;
     button.disabled = busy || button.hidden;
     status.textContent = message;
@@ -127,19 +115,19 @@ function archiveButton(
       status.textContent = "Confirmation is pending. Retry this folder move.";
       return;
     }
-    const { action, label } = choice(article.summary, pending);
+    const { action, label } = lifecycleChoice(article.summary, pending);
     button.textContent = label;
     if (pending)
       status.textContent = "Confirmation is pending. Retry to check this move.";
-    button.disabled = false;
-    const click = () => {
-      if (!button.isConnected || button.disabled || button.onclick !== click)
-        return;
-      return send(action);
-    };
-    button.onclick = click;
+    armLifecycle(button, action, send);
+    if (!trash.hidden)
+      armLifecycle(
+        trash,
+        { item: article.summary.id, target: "Trashed" },
+        send,
+      );
   };
-  return { button, status, paint };
+  return { button, trash, status, paint };
 }
 
 /** Attach both actions to a single reading session and pending state.
@@ -164,7 +152,7 @@ function editButtons(
     { article, folders: actions.folders },
     actions.send,
   );
-  const controls = [archive.button, move.select, move.button];
+  const controls = [archive.button, archive.trash, move.select, move.button];
   let displaced: HTMLElement | undefined;
   return (state: ArchiveState) => {
     const focused = controls.find((node) => node === document.activeElement);
@@ -173,23 +161,38 @@ function editButtons(
     move.paint(state);
     displaced = state.busy ? previous : undefined;
     if (state.busy || !previous?.isConnected) return;
-    if (
-      document.activeElement !== previous &&
-      document.activeElement !== document.body
-    )
-      return;
-    const fallback = archive.button.hidden ? archive.status : archive.button;
-    const placement = move.button.disabled ? move.select : move.button;
-    if (previous === archive.button)
-      (archive.button.hidden && !move.group.hidden
-        ? placement
-        : fallback
-      ).focus();
-    else if (move.group.hidden) fallback.focus();
-    else if (previous === move.select && !move.select.disabled)
-      move.select.focus();
-    else placement.focus();
+    restoreFocus(previous, archive, move);
   };
+}
+
+/** Keep focus on an available action unless the reader already moved away.
+ * @param previous - Button or picker focused before repaint.
+ * @param archive - Current lifecycle controls and live status.
+ * @param move - Current destination controls.
+ */
+function restoreFocus(
+  previous: HTMLElement,
+  archive: ReturnType<typeof archiveButton>,
+  move: ReturnType<typeof articleMove>,
+) {
+  if (
+    document.activeElement !== previous &&
+    document.activeElement !== document.body
+  )
+    return;
+  const fallback = archive.button.hidden ? archive.status : archive.button;
+  const placement = move.button.disabled ? move.select : move.button;
+  if (previous === archive.trash && !archive.trash.hidden)
+    archive.trash.focus();
+  else if (previous === archive.button || previous === archive.trash)
+    (archive.button.hidden && !move.group.hidden
+      ? placement
+      : fallback
+    ).focus();
+  else if (move.group.hidden) fallback.focus();
+  else if (previous === move.select && !move.select.disabled)
+    move.select.focus();
+  else placement.focus();
 }
 
 /** Coordinate one pending operation across the article list and the open article.
@@ -225,8 +228,8 @@ export function articleArchive(
         ? "A move is pending for “" +
           names.title(pending.item) +
           (names.folders().length
-            ? "”. Choose All folders, then check Inbox or Archive to retry."
-            : "”. Open it in Inbox or Archive to retry.")
+            ? "”. Choose All folders, then check Inbox, Archive or Trash to retry."
+            : "”. Open it in Inbox, Archive or Trash to retry.")
         : "";
       render?.({ pending, message, busy, unavailable: false });
     } catch {

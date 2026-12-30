@@ -1,16 +1,9 @@
-import {
-  titleOrder,
-  type ArticleSummary,
-  type ArticleSnapshot,
-} from "./resources";
+import type { ArticleSummary, ArticleSnapshot } from "./resources";
+import { orderRows, type LibraryRow } from "./article-order";
 import { folderFilter, option } from "./folder-filter";
 import type { searchInWorker } from "./article-search-client";
 
-export type LibraryRow = {
-  row: HTMLElement;
-  summary: ArticleSummary;
-  update: (summary: ArticleSummary) => void;
-};
+export type { LibraryRow } from "./article-order";
 
 /**
  * Provide a native keyboard-accessible choice scoped to the selected library.
@@ -32,28 +25,6 @@ function choiceControl(
   select.value = choices[0]?.[0] ?? "";
   caption.append(select);
   return { caption, select };
-}
-
-/**
- * Move existing elements as needed and preserve focus on any moved control.
- * @param rows - Original list element.
- * @param entries - Rows and titles in feed order.
- * @param order - Selected display order.
- */
-function orderRows(rows: HTMLElement, entries: LibraryRow[], order: string) {
-  let ordered = entries.map(({ row }) => row);
-  if (order === "recent") ordered.reverse();
-  if (order === "title") {
-    const indices = titleOrder(entries.map(({ summary }) => summary.title));
-    ordered = Array.from(indices, (index) => ordered[index]).filter(
-      (row) => row !== undefined,
-    );
-  }
-  const focused = document.activeElement;
-  if (ordered.every((row, index) => rows.children[index] === row)) return;
-  rows.replaceChildren(...ordered);
-  if (focused && focused instanceof HTMLElement && rows.contains(focused))
-    focused.focus();
 }
 
 const sections = new Map<string, ArticleSummary["lifecycle"]>([
@@ -141,7 +112,8 @@ function lifecycleControl(
     ).length;
     const inTrash = mode === "trash";
     const showTrash = inTrash || trashed > 0;
-    if (showTrash !== lifecycle.select.children.length > liveOptions.length) {
+    const offersTrash = lifecycle.select.children.length > liveOptions.length;
+    if (showTrash !== offersTrash) {
       lifecycle.select.replaceChildren(
         ...liveOptions,
         ...(showTrash ? [option("trash", "Trash")] : []),

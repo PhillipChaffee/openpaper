@@ -72,16 +72,17 @@ function setup() {
     folders: () => folders,
   });
   const open = async (summary = { ...article }) => {
-    const before = vi.fn<(button: Control, status: Control) => void>();
+    const before =
+      vi.fn<(button: Control, trash: Control, status: Control) => void>();
     await archive.open({ summary }, { before } as unknown as HTMLElement);
     const pair = before.mock.calls[0];
     if (!pair) throw Error("Missing reading controls");
-    const [button, status] = pair;
+    const [button, trash, status] = pair;
     const group = before.mock.calls[1]?.[0];
     const [label, move] = group?.append.mock.calls[0] ?? [];
     const select = label?.append.mock.calls[0]?.[0];
     if (!group || !move || !select) throw Error("Missing folder controls");
-    return { button, status, summary, move, select, group };
+    return { button, trash, status, summary, move, select, group };
   };
   return { view, archive, open, folders };
 }

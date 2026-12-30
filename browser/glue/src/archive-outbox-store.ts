@@ -19,7 +19,7 @@ export function isMoveTarget(value: unknown): value is MoveTarget {
     (typeof value === "string" && value.startsWith("folder:"))
   );
 }
-export type ArchiveTarget = "Inbox" | "Archived" | MoveTarget;
+export type ArchiveTarget = "Inbox" | "Archived" | "Trashed" | MoveTarget;
 export type ArchiveIntent = Readonly<{
   item: string;
   target: ArchiveTarget;
@@ -158,6 +158,7 @@ function intentOf(raw: unknown): ArchiveIntent {
     !Number.isSafeInteger(data.sequence) ||
     (data.target !== "Inbox" &&
       data.target !== "Archived" &&
+      data.target !== "Trashed" &&
       !isMoveTarget(data.target))
   )
     throw Error(invalid);

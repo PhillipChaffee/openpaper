@@ -43,6 +43,7 @@
 }
 #offline-articles .article-size,
 #offline-articles .article-archive,
+#offline-articles .article-trash,
 #offline-articles .article-move,
 #offline-articles .article-save,
 #offline-articles .article-print {
@@ -52,9 +53,11 @@
 }
 #offline-articles .article-save,
 #offline-articles .article-print,
+#offline-articles .article-trash,
 #offline-articles .article-archive {
   margin-inline-start: 0.75rem;
 }
+#offline-articles .article-trash:disabled,
 #offline-articles .article-archive:disabled {
   cursor: wait;
   opacity: 0.7;

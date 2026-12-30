@@ -122,7 +122,10 @@ export function articleMove(
       pending.item === article.summary.id
         ? pending
         : undefined;
-    group.hidden = unavailable || !folders.length || (!!pending && !retry);
+    group.hidden =
+      unavailable ||
+      !folders.length ||
+      (!retry && (!!pending || article.summary.lifecycle === "Trashed"));
     button.onclick = null;
     select.onchange = null;
     if (group.hidden || busy) {
