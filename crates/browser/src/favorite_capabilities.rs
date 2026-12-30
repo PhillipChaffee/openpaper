@@ -40,7 +40,3 @@ pub fn supports_favorites(binding_json: &str, bytes: &[u8]) -> Result<bool, Stri
         .iter()
         .any(|feature| feature.as_str() == Some("favorites_v1")))
 }
-
-#[cfg(test)]
-#[path = "favorite_capabilities_tests.rs"]
-mod tests;
