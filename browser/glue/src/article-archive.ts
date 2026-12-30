@@ -1,4 +1,6 @@
 import { deliverArchive, type ArchiveAction } from "./archive-delivery";
+import { isMoveTarget } from "./archive-outbox-store";
+import { articleMove } from "./article-move";
 import {
   PendingLibraryEdit,
   readPendingArchive,
@@ -14,6 +16,10 @@ type ArchiveState = {
   message: string;
 };
 type Article = { summary: ArticleSummary };
+type Names = {
+  title: (id: string) => string;
+  folders: () => readonly { id: string; title: string }[];
+};
 const unavailable =
   "Could not verify saved article updates. Reopen the library to try again.";
 const unconfirmed =
@@ -96,7 +102,7 @@ function archiveButton(
   const status = document.createElement("div");
   status.className = "article-archive-status";
   status.setAttribute("role", "status");
-  status.setAttribute("aria-label", "Archive status");
+  status.setAttribute("aria-label", "Article update status");
   before.before(button, status);
   return (state: ArchiveState) => {
     const { pending, busy, message } = state;
@@ -114,6 +120,11 @@ function archiveButton(
       if (busy && !button.textContent) button.hidden = true;
       return;
     }
+    if (pending && isMoveTarget(pending.target)) {
+      button.hidden = true;
+      status.textContent = "Confirmation is pending. Retry this folder move.";
+      return;
+    }
     const { action, label } = choice(article.summary, pending);
     button.textContent = label;
     if (pending)
@@ -128,21 +139,44 @@ function archiveButton(
   };
 }
 
+/** Attach both actions to a single reading session and pending state.
+ * @param article - Live row in the library.
+ * @param before - Insertion point in the article toolbar.
+ * @param actions - Source of destinations and shared delivery action.
+ * @param actions.folders - Folders of this verified replica.
+ * @param actions.send - Explicit user action.
+ * @returns A renderer for this article's controls.
+ */
+function editButtons(
+  article: Article,
+  before: HTMLElement,
+  actions: {
+    folders: Names["folders"];
+    send: (action: ArchiveAction) => Promise<void>;
+  },
+) {
+  const archive = archiveButton(article, before, actions.send);
+  const move = articleMove(
+    before,
+    { article, folders: actions.folders },
+    actions.send,
+  );
+  return (state: ArchiveState) => {
+    archive(state);
+    move(state);
+  };
+}
+
 /** Coordinate one pending operation across the article list and the open article.
  * @param db - Authoritative reader store.
  * @param view - Live account controls owned by this selected replica.
  * @param names - Lookups restricted to the current verified library.
- * @param names.title - Display title of a confirmed article.
- * @param names.folders - Available folders in confirmed creation order.
  * @returns A list notice, article toolbar and refresh function.
  */
 export function articleArchive(
   db: IDBDatabase,
   view: LibraryView,
-  names: {
-    title: (id: string) => string;
-    folders: () => readonly { id: string; title: string }[];
-  },
+  names: Names,
 ) {
   const notice = document.createElement("p");
   notice.className = "article-archive-notice";
@@ -186,7 +220,7 @@ export function articleArchive(
     await refresh(render === owner ? message : "");
   };
   const open = (article: Article, before: HTMLElement) => {
-    render = archiveButton(article, before, send);
+    render = editButtons(article, before, { folders: names.folders, send });
     if (busy) render({ message: inProgress, busy, unavailable: false });
     return refresh();
   };

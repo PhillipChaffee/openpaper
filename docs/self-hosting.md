@@ -457,6 +457,23 @@ already shows the change. Opening an article or downloading again never
 resends a pending move. Keep the original sign-in and browser data until
 the server confirms it.
 
+## Organize articles in folders
+
+After you download a library with folders, use **Folder** to show **All
+folders**, **No folder** or a particular folder. The list includes empty
+folders in creation order. Search and the Inbox or Archive filter work
+inside the selected folder, including offline.
+
+To move an article, sign in and open it. Choose a folder or **No folder**
+and press **Move article**. The article stays open, and its Inbox or
+Archive status stays the same. Download on another device to see the
+change there.
+
+If the connection drops, open the article in the original browser and
+choose **Retry folder move**. Use **All folders** if the article has
+already moved. The reader resends the original destination and operation
+even if a later download changed the article's location.
+
 ## Send a queued folder
 
 If an older folder edit blocks an article move, open **Library settings**
@@ -470,7 +487,7 @@ If confirmation fails, keep the same browser data and sign-in. You can
 safely send the same queued change again. The service recognizes the
 original request and returns its existing receipt. Opening the library
 or downloading the feed never sends a queued folder. If an earlier
-archive action needs confirmation, retry it first.
+article move or archive action needs confirmation, retry it first.
 
 ## Local preferences and storage
 

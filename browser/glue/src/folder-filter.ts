@@ -7,7 +7,7 @@ type Folder = Readonly<{ id: string; title: string }>;
  * @param title - Visible name of the choice.
  * @returns A native select option.
  */
-function option(value: string, title: string) {
+export function option(value: string, title: string) {
   const node = document.createElement("option");
   node.value = value;
   node.textContent = title;

@@ -7,7 +7,19 @@ import { confirmedScope, type Binding } from "./confirmed";
 import { readCheckpoint } from "./storage";
 
 export const archiveKey = "pending-archive";
-export type ArchiveTarget = "Inbox" | "Archived";
+type MoveTarget = "Root" | `folder:${string}`;
+
+/** Narrow the target discriminator. Wasm checks the canonical ID and receipt.
+ * @param value - Candidate stored or selected destination.
+ * @returns Whether this is a placement rather than a lifecycle transition.
+ */
+export function isMoveTarget(value: unknown): value is MoveTarget {
+  return (
+    value === "Root" ||
+    (typeof value === "string" && value.startsWith("folder:"))
+  );
+}
+export type ArchiveTarget = "Inbox" | "Archived" | MoveTarget;
 export type ArchiveIntent = Readonly<{
   item: string;
   target: ArchiveTarget;
@@ -119,7 +131,7 @@ export async function hasPendingEdit(db: IDBDatabase, scope: string[]) {
 
 /** Encode independently verified selection and immutable operation for Wasm.
  * @param binding - Live binding with its current shared sequence.
- * @param intent - Pending article and explicit lifecycle.
+ * @param intent - Pending article and explicit lifecycle or folder destination.
  * @returns Bounded Wasm selection tuple.
  */
 export function intentJson(binding: Binding, intent: ArchiveIntent) {
@@ -144,7 +156,9 @@ function intentOf(raw: unknown): ArchiveIntent {
     typeof data.operation !== "string" ||
     typeof data.sequence !== "number" ||
     !Number.isSafeInteger(data.sequence) ||
-    (data.target !== "Inbox" && data.target !== "Archived")
+    (data.target !== "Inbox" &&
+      data.target !== "Archived" &&
+      !isMoveTarget(data.target))
   )
     throw Error(invalid);
   return {

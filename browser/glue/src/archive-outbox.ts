@@ -55,7 +55,7 @@ export async function readPendingArchive(
 /** Reserve a shared sequence and persist the exact request and local receipt atomically.
  * @param db - Authoritative browser store.
  * @param binding - Selected library, account, and device.
- * @param action - Chosen article, explicit lifecycle and live-view fence.
+ * @param action - Chosen article, explicit destination and live-view fence.
  * @returns Verified durable operation ready for an explicit send.
  */
 export async function stageArchive(

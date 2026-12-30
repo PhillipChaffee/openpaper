@@ -43,6 +43,7 @@
 }
 #offline-articles .article-size,
 #offline-articles .article-archive,
+#offline-articles .article-move,
 #offline-articles .article-save,
 #offline-articles .article-print {
   border: 1px solid #166357;
@@ -57,6 +58,21 @@
 #offline-articles .article-archive:disabled {
   cursor: wait;
   opacity: 0.7;
+}
+#offline-articles .article-placement:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-block: 0.5rem;
+}
+#offline-articles .article-placement .article-order {
+  min-width: 0;
+  max-width: 100%;
+}
+#offline-articles .article-move:disabled {
+  cursor: default;
+  opacity: 0.65;
 }
 #offline-articles .article-archive-status,
 #offline-articles .article-archive-notice {
