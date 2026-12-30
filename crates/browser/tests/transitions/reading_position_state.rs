@@ -216,7 +216,7 @@ fn acknowledgements_are_bound_to_the_exact_assignment_and_later_revision() -> Re
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
-fn rejects_malformed_inputs_and_noncanonical_numeric_coordinates() -> Result {
+fn rejects_malformed_inputs_and_noncanonical_numeric_coordinates() {
     let scope = reference().to_string();
     let check = |state: &str, action: &str| reading_position_transition(&scope, state, action);
     for invalid in [
@@ -266,6 +266,32 @@ fn rejects_malformed_inputs_and_noncanonical_numeric_coordinates() -> Result {
             "{invalid}"
         );
     }
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn nested_acknowledgements_reject_ambiguous_and_missing_members() -> Result {
+    let pending = step(&Value::Null, &movement(8))?;
+    let raw = ack(0, 8, 1, 8).to_string();
+    for malformed in [
+        raw.replace(
+            "\"expected_revision\":0",
+            "\"expected_revision\":0,\"expected_revi\\u0073ion\":0",
+        ),
+        raw.replace("\"expected_revision\":0", "\"other\":0"),
+        raw.replace("\"revision\":1", "\"revision\":1,\"extra\":0"),
+        raw.replace("\"revision\":1", "\"revision\":1.0"),
+    ] {
+        assert!(
+            reading_position_transition(&reference().to_string(), saved(&pending)?, &malformed)
+                .is_err()
+        );
+    }
+    let escaped = raw.replace("\"expected_revision\":0", "\"expected_revi\\u0073ion\":0");
+    assert_eq!(
+        reading_position_transition(&reference().to_string(), saved(&pending)?, &raw)?,
+        reading_position_transition(&reference().to_string(), saved(&pending)?, &escaped)?
+    );
     Ok(())
 }
 
@@ -304,6 +330,7 @@ fn opaque_state_enforces_pending_invariants() -> Result {
     );
     for (key, replacement) in [
         ("\"pending\":", "\"unknown\":"),
+        ("\"pending\":{", "\"pending\":{\"extra\":0,"),
         ("\"desired\":", "\"unknown\":"),
         ("\"revision\":", "\"revision\":4,\"revision\":"),
         ("\"desired\":", "\"desired\":8,\"desired\":"),
