@@ -132,3 +132,27 @@ it.each(["moved", "failed", "left"])(
     expect(select.focus).toHaveBeenCalledTimes(outcome === "moved" ? 1 : 0);
   },
 );
+
+it("keeps keyboard navigation available when another tab changes the pending operation", async () => {
+  const { open, folders, archive } = setup();
+  folders.push(first);
+  const { group, select, move, button, status } = await open();
+  Object.assign(document, { activeElement: select });
+  await archive.refresh();
+  expect(select.focus).toHaveBeenCalledOnce();
+  read.mockResolvedValueOnce(pending);
+  await archive.refresh();
+  expect(archive.notice.textContent).toContain("All folders");
+  expect(group.hidden).toBe(true);
+  expect(button.focus).toHaveBeenCalledOnce();
+  Object.assign(document, { activeElement: button });
+  read.mockResolvedValueOnce({ ...pending, target: first.id });
+  await archive.refresh();
+  expect(move.focus).toHaveBeenCalledOnce();
+  Object.assign(document, { activeElement: move });
+  read.mockRejectedValueOnce(Error(message));
+  await archive.refresh();
+  expect(group.hidden).toBe(true);
+  expect(status.focus).toHaveBeenCalledOnce();
+  expect(status.textContent).toContain("Could not verify");
+});
