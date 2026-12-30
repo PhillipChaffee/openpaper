@@ -1,5 +1,6 @@
 import {
   favorites_request,
+  supports_favorites,
   verify_favorites_reply,
 } from "../../../target/browser-store/openpaper_browser";
 import { articleTransport, type ArticleSession } from "./article-transport";
@@ -49,40 +50,13 @@ function pinned(session: ArticleSession): ArticleSession {
   };
 }
 
-/** Verify the selected server's authenticated feature advertisement.
- * @param bytes - Original bounded capability body from the live session.
- * @param identity - Independently pinned cookie identity.
- * @returns Whether this service supports the Favorites protocol.
- */
-function supported(bytes: Uint8Array, identity: ArticleSession["identity"]) {
-  const value = JSON.parse(
-    new TextDecoder("utf-8", { fatal: true }).decode(bytes),
-  ) as Partial<{
-    version: string;
-    server: string;
-    library: string;
-    epoch: string;
-    features: unknown[];
-  }> | null;
-  if (
-    !value ||
-    value.version !== "v1" ||
-    value.server !== identity.server ||
-    value.library !== identity.library ||
-    value.epoch !== identity.epoch ||
-    !Array.isArray(value.features) ||
-    value.features.some((feature) => typeof feature !== "string")
-  )
-    throw Error("Invalid server capabilities.");
-  return value.features.includes("favorites_v1");
-}
-
 /** Negotiate the owner-private preference routes for an opted-in, active replica.
  * @param session - Independently selected authenticated browser session.
  * @returns Bounded, verified Favorites transport or undefined for older services.
  */
 export async function favoritesTransport(session: ArticleSession) {
   const selected = pinned(session);
+  const binding = JSON.stringify(selected.binding);
   selected.check();
   const initialGrant = csrfFor(selected.identity);
   const { guard, send, recheck, capabilities } = await articleTransport(
@@ -94,11 +68,10 @@ export async function favoritesTransport(session: ArticleSession) {
     throw Error("Session changed.");
   const bytes = await capabilities();
   guard();
-  const enabled = bytes !== undefined && supported(bytes, selected.identity);
+  const enabled = bytes !== undefined && supports_favorites(binding, bytes);
   await recheck();
   guard();
   if (!enabled) return undefined;
-  const binding = JSON.stringify(selected.binding);
   const exchange = async (
     path: "/v2/favorites/changes" | "/v2/favorites/set",
     selection: string,

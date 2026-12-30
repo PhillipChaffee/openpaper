@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { browserStoreBinary } from "../../../tests/platform/web-offline/wasm.mjs";
 import {
+  ambiguousCapabilities,
   assignment,
   binding,
   capability,
@@ -121,6 +122,7 @@ it("only returns unsupported for a missing route or matching valid feature list"
     Response.json({ ...capability, features: [false] }),
     Response.json({ ...capability, features: "favorites_v1" }),
     new Response("{"),
+    ...ambiguousCapabilities.map((raw) => new Response(raw)),
     Response.json(null),
     new Response(new Uint8Array([0xff])),
     new Response(new Uint8Array(32769)),

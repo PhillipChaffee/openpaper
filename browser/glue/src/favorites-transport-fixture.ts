@@ -36,6 +36,16 @@ export const capability = {
   epoch: identity.epoch,
   features: ["favorites_v1"],
 };
+export const ambiguousCapabilities = [
+  JSON.stringify(capability).replace(
+    '"features":',
+    '"features":[],"features":',
+  ),
+  JSON.stringify(capability).replace(
+    '"library":',
+    '"library":"different","library":',
+  ),
+];
 export const page = {
   destination: remote,
   epoch: identity.epoch,

@@ -151,6 +151,11 @@ async function loadFrame(
     body: new Uint8Array(body),
     signal: step.signal,
   });
+  if (
+    response.status !== success &&
+    (step.path === "/v2/favorites/changes" || step.path === "/v2/favorites/set")
+  )
+    void response.body?.cancel().catch(() => {});
   step.signal.throwIfAborted();
   step.guard();
   if (response.status === unauthorized)
@@ -176,6 +181,7 @@ async function loadCapabilities(signal: AbortSignal, guard: () => void) {
     cache: "no-store",
     signal,
   });
+  if (response.status !== success) void response.body?.cancel().catch(() => {});
   signal.throwIfAborted();
   guard();
   if (response.status === unauthorized)
