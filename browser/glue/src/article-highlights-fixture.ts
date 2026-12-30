@@ -17,6 +17,9 @@ class Control extends EventTarget {
   selectionDirection: "forward" | "backward" | "none" = "none";
   scrollTop = 0;
   className = "";
+  download = "";
+  href = "";
+  onclick: (() => Promise<void>) | null = null;
   firstChild?: object;
   childNodes: object[] = [];
   setAttribute = vi.fn();
@@ -47,6 +50,12 @@ class Control extends EventTarget {
   }
   get isConnected(): boolean {
     return this.tag === "root" || !!this.parent?.isConnected;
+  }
+  get parentNode(): Control | null {
+    return this.parent ?? null;
+  }
+  contains(node: Control): boolean {
+    return this === node || this.children.some((child) => child.contains(node));
   }
   append(...nodes: Control[]) {
     for (const node of nodes) node.parent = this;
@@ -84,6 +93,7 @@ class Control extends EventTarget {
   }
   click() {
     this.dispatchEvent(new Event("click"));
+    void this.onclick?.();
   }
 }
 
@@ -112,7 +122,7 @@ function selectionEnvironment(body: Control, node: Plaintext) {
     removeAllRanges: vi.fn(),
   };
   const document = Object.assign(new EventTarget(), {
-    createElement: (tag: string) => new Control(tag),
+    createElement: vi.fn((tag: string) => new Control(tag)),
     getSelection: () => selection,
     activeElement: body,
   });
@@ -130,20 +140,24 @@ function selectionEnvironment(body: Control, node: Plaintext) {
  */
 function mutationEnvironment() {
   const disconnect = vi.fn();
-  let notify!: () => void;
+  const callbacks = new Set<() => void>();
   vi.stubGlobal(
     "MutationObserver",
     class {
-      constructor(callback: () => void) {
-        notify = callback;
+      constructor(private readonly callback: () => void) {
+        callbacks.add(callback);
       }
       observe = vi.fn();
-      disconnect = disconnect;
+      disconnect() {
+        callbacks.delete(this.callback);
+        disconnect();
+      }
+      takeRecords = () => [];
     },
   );
   return {
     notify: () => {
-      notify();
+      for (const callback of callbacks) callback();
     },
     disconnect,
   };
@@ -178,6 +192,7 @@ export function setup(
   const current = vi.fn(() => true);
   const stop = articleHighlights(body as unknown as HTMLElement, navigation, {
     host: host as unknown as HTMLElement,
+    title: "Saved study title 😀",
     current,
     open: (guard) => {
       guard();

@@ -470,6 +470,51 @@
     overflow-wrap: anywhere;
     resize: vertical;
   }
+  #offline-articles .folio-reader .highlight-download:not([hidden]) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    padding-block: 0.75rem;
+    border-top: 1px solid var(--reader-border);
+  }
+  #offline-articles .folio-reader .highlight-download label {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    max-width: 100%;
+  }
+  #offline-articles .folio-reader .highlight-download :is(button, select) {
+    min-height: 44px;
+    min-width: 44px;
+    max-width: 100%;
+    padding-inline: 0.625rem;
+    border: 1px solid var(--reader-control-border);
+    border-radius: 6px;
+    background: var(--reader-surface);
+    color: var(--reader-accent);
+    font: inherit;
+  }
+  #offline-articles .folio-reader .highlight-download select {
+    appearance: menulist-button;
+    height: 44px;
+  }
+  #offline-articles .folio-reader .highlight-download p {
+    flex-basis: 100%;
+    min-width: 0;
+    margin: 0;
+    color: var(--reader-accent);
+    overflow-wrap: anywhere;
+  }
+  #offline-articles .folio-reader .highlight-download p:empty {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    pointer-events: none;
+  }
 }
 @media screen and (max-width: 760px) {
   #offline-articles .folio-reader > .folio-progress {

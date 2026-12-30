@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { expect } from "../../../browser/glue/node_modules/playwright/test.mjs";
+import { checkNoteDownloads } from "./highlight-download.mjs";
 
 const passage = "stars 🌠 above cafe\u0301 dunes";
 const paragraph = "A gentle wind crosses the meadow by the sea.\n\n";
@@ -231,6 +232,7 @@ export async function checkHighlightsOnline(page, article) {
   await checkLocalActions(page, async () => {
     await disclosure(view);
     await expect(view.panel).toContainText("No highlights yet.");
+    await expect(button(view.panel, "Export notes")).toBeHidden();
     await view.summary.click();
     await expect(view.add).toBeHidden();
     await addSelection(view, last, [], true);
@@ -326,10 +328,12 @@ export async function checkHighlightsOffline(page, article, openArticle) {
       await view.rows.first().locator(".article-highlight-note").textContent(),
       revised,
     );
+    await checkNoteDownloads(view, article, passage, last, revised);
     await select(view, first, false);
     await page.getByRole("button", { name: /Back to articles/u }).click();
     await expect(view.body).toHaveCount(0);
     await expect(view.panel).toHaveCount(0);
+    await expect(page.locator(".highlight-download")).toHaveCount(0);
     await expect(view.add).toHaveCount(0);
     await expect
       .poll(() => page.evaluate((name) => CSS.highlights.has(name), mark))

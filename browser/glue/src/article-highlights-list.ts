@@ -119,7 +119,8 @@ function noteEditor(
   save.disabled = !matches;
   if (row && !matches) editor.append(label("p", revisionConflict));
   const cancel = button(cancelLabel, actions.cancel);
-  editor.append(title, save, cancel);
+  const guidance = label("p", "Exports include only saved notes.");
+  editor.append(title, guidance, save, cancel);
   return {
     editor,
     target: input,
