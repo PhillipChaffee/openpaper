@@ -55,6 +55,16 @@ it("connects the article generation and digest with the measured scalar length",
     },
     expect.anything(),
   );
+  const resume = root
+    .find("button")
+    .find((button) => button.textContent === "Resume from other device");
+  const prompt = resume?.parent;
+  const panel = prompt?.parent;
+  const body = root.find("div").find((node) => node.textContent === "雪 😀 é");
+  if (!prompt || !panel || !body) throw Error("Missing reading prompt or body");
+  expect(panel.children.indexOf(prompt)).toBeLessThan(
+    panel.children.indexOf(body),
+  );
   session?.stop();
   session?.stop();
   session?.move(1);

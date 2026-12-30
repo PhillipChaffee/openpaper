@@ -160,11 +160,11 @@ function placeTools(
     style.panel,
     favorite,
     indicator,
+    estimate,
     body,
     size,
     share,
     tools.panel,
-    estimate,
   );
   return controls;
 }
@@ -175,6 +175,7 @@ function placeTools(
  * @param opening - Summary pinned before the read and its verified result.
  * @param opening.summary - Item metadata as it appeared when opened.
  * @param opening.result - Verified immutable body from one checkpoint.
+ * @param opening.before - Body after both progress readouts and before secondary tools.
  * @returns Optional connector for the exact immutable content generation.
  */
 function positionConnection(
@@ -183,6 +184,7 @@ function positionConnection(
   opening: {
     summary: Summary;
     result: NonNullable<Awaited<ReturnType<Article["read"]>>>;
+    before: HTMLElement;
   },
 ) {
   const { id: item, generation } = opening.summary;
@@ -196,7 +198,11 @@ function positionConnection(
     return {};
   return {
     connect: positionPrompt(
-      panel,
+      {
+        append: (...nodes) => {
+          for (const node of nodes) panel.insertBefore(node, opening.before);
+        },
+      },
       { item, generation, digest },
       article.positions,
     ),
@@ -261,7 +267,7 @@ export async function openArticle(
     },
     style,
     navigate: tools.bind,
-    ...positionConnection(panel, article, { summary, result }),
+    ...positionConnection(panel, article, { summary, result, before: body }),
   });
   if (document.activeElement === heading)
     panel.scrollIntoView({ block: "start" });

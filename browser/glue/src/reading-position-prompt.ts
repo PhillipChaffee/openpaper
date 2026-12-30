@@ -9,24 +9,29 @@ export type PositionReader = {
     reader: { current: () => number; offer: (offset: number | null) => void },
   ): { move: (offset: number) => void; stop: () => void };
 };
+type PromptHost = { append: (...children: HTMLElement[]) => void };
 
 /** Mount native keyboard controls beside the current article readouts.
  * @param host - The panel retained throughout this opening.
  * @returns The initially hidden prompt and its two actions.
  */
-function promptControls(host: HTMLElement) {
+function promptControls(host: PromptHost) {
   const prompt = label("div", "");
   prompt.className = "article-position-prompt";
   prompt.setAttribute("role", "group");
   prompt.setAttribute("aria-label", "Saved reading position");
-  prompt.setAttribute("aria-live", "polite");
   prompt.hidden = true;
   const resume = label("button", "Resume from other device");
   const stay = label("button", "Stay here");
   resume.type = stay.type = "button";
   prompt.append(resume, stay);
-  host.append(prompt);
-  return { prompt, resume, stay };
+  const announcement = label("span", "");
+  announcement.className = "article-position-announcement";
+  announcement.setAttribute("role", "status");
+  announcement.setAttribute("aria-live", "polite");
+  announcement.setAttribute("aria-atomic", "true");
+  host.append(prompt, announcement);
+  return { prompt, resume, stay, announcement };
 }
 
 /** Guard the actions for one exact opening and invalidate superseded offers.
@@ -35,15 +40,16 @@ function promptControls(host: HTMLElement) {
  * @returns Callbacks for verified offers and deliberate local choices.
  */
 function resumeChoice(
-  host: HTMLElement,
+  host: PromptHost,
   source: Parameters<PositionConnector>[0],
 ) {
-  const { prompt, resume, stay } = promptControls(host);
+  const { prompt, resume, stay, announcement } = promptControls(host);
   let decided = false;
   let target: { offset: number } | undefined;
   const hide = () => {
     target = undefined;
     prompt.hidden = true;
+    announcement.textContent = "";
     resume.onclick = stay.onclick = null;
   };
   const dismiss = () => {
@@ -69,6 +75,9 @@ function resumeChoice(
     const choice = { offset };
     target = choice;
     prompt.hidden = false;
+    if (!announcement.textContent)
+      announcement.textContent =
+        "A saved reading position is available from another device.";
     const available = () => active() && target === choice;
     stay.onclick = () => {
       if (available()) dismiss();
@@ -89,7 +98,7 @@ function resumeChoice(
  * @returns Connector using the bound navigation's original scalar mapping.
  */
 export function positionPrompt(
-  host: HTMLElement,
+  host: PromptHost,
   identity: Omit<PositionRef, "length">,
   reader: PositionReader,
 ): PositionConnector {

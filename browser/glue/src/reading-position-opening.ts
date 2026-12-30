@@ -16,6 +16,8 @@ type Enrollment = {
   token: string;
   revision: number;
   ready: boolean;
+  prepared: boolean;
+  preparation?: Promise<void>;
   deferred?: number;
   moves: number;
 };
@@ -23,6 +25,7 @@ type Enrollment = {
 export class PositionOpening {
   private enrollment: Enrollment | undefined;
   private open = true;
+  private offerRevision = 0;
   private readonly reader: Reader;
   private readonly store: Store;
   private readonly journal: Journal;
@@ -63,6 +66,7 @@ export class PositionOpening {
   }
 
   withdraw() {
+    ++this.offerRevision;
     this.reader.offer(null);
   }
 
@@ -76,16 +80,40 @@ export class PositionOpening {
     this.withdraw();
   }
 
-  async activate(token: string, deferred?: number) {
-    if (this.enrollment?.token === token) return;
-    const scope: Enrollment = { token, revision: 0, ready: false, moves: 0 };
+  activate(token: string, deferred?: number) {
+    if (this.enrollment?.token === token)
+      return this.ensurePrepared(this.enrollment);
+    const scope: Enrollment = {
+      token,
+      revision: 0,
+      ready: false,
+      prepared: false,
+      moves: 0,
+    };
     this.enrollment = scope;
-    if (deferred !== undefined) this.move(deferred);
-    try {
-      await this.prepare(scope);
-    } catch {
-      if (this.enrolled(scope)) this.view.failed();
+    if (deferred !== undefined) {
+      scope.moves = 1;
+      scope.deferred = deferred;
+      this.view.moving();
     }
+    return this.ensurePrepared(scope);
+  }
+
+  private ensurePrepared(scope: Enrollment) {
+    if (scope.prepared) return Promise.resolve();
+    scope.preparation ??= this.prepare(scope)
+      .then(() => {
+        scope.prepared = true;
+      })
+      .catch((error: unknown) => {
+        if (!this.enrolled(scope)) return;
+        this.view.failed();
+        throw error;
+      })
+      .finally(() => {
+        delete scope.preparation;
+      });
+    return scope.preparation;
   }
 
   private async prepare(scope: Enrollment) {
@@ -133,23 +161,38 @@ export class PositionOpening {
       })
       .then((accepted) => {
         if (accepted) this.view.changed();
+        else if (this.enrolled(scope) && scope.moves === moves)
+          this.view.failed();
       })
       .catch(() => {
-        if (this.enrolled(scope) && scope.moves === moves) this.view.failed();
+        if (this.enrolled(scope) && scope.moves === moves) {
+          scope.prepared = false;
+          this.view.failed();
+        }
       });
   }
 
   async refresh(token: string, offer: boolean) {
     const scope = this.enrollment;
     if (!scope || scope.token !== token || !this.active(scope)) return;
+    const offerRevision = this.offerRevision;
     const snapshot = await this.store.view(this.ref);
     if (!this.active(scope) || snapshot.token !== token) return;
-    scope.revision = snapshot.revision;
+    scope.revision = Math.max(scope.revision, snapshot.revision);
     if (!offer || !this.canOffer(scope)) return;
     const [first] = await this.store.pending(token, 1, this.ref);
+    const latest = await this.store.view(this.ref);
     if (!this.active(scope)) return;
+    scope.revision = Math.max(scope.revision, latest.revision);
     const offset = this.reader.current();
-    if (!this.canOffer(scope)) return;
+    if (
+      !this.canOffer(scope) ||
+      this.offerRevision !== offerRevision ||
+      scope.revision !== snapshot.revision ||
+      latest.receipt !== snapshot.receipt ||
+      latest.token !== token
+    )
+      return;
     const waiting = first && indexKey(first) === indexKey(this.ref);
     this.reader.offer(
       waiting || snapshot.offset === offset ? null : snapshot.offset,

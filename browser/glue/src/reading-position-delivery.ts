@@ -67,6 +67,7 @@ async function deliver(
     if (!active()) throw Error("Reading position view changed.");
   };
   try {
+    opening?.withdraw();
     view.status("Syncing reading positions…");
     await view.ready();
     check();
@@ -92,6 +93,30 @@ async function deliver(
   }
 }
 
+/** Bound a trailing save timer over a burst of deliberate movement.
+ * @param sync - Explicit delivery at the end of the burst or its time limit.
+ * @returns Scheduling and reset actions sharing one deadline.
+ */
+function movementThrottle(sync: () => void) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let firstMove: number | undefined;
+  return {
+    clear() {
+      if (timer !== undefined) clearTimeout(timer);
+      timer = firstMove = undefined;
+    },
+    schedule() {
+      const now = Date.now();
+      firstMove ??= now;
+      if (timer !== undefined) clearTimeout(timer);
+      timer = setTimeout(
+        sync,
+        Math.max(0, Math.min(delay, firstMove + maxDelay - now)),
+      );
+    },
+  };
+}
+
 /** Throttle sustained reading and coalesce explicit triggers during a single pass.
  * @param db - Authoritative browser database.
  * @param session - Pinned account and replica for transport verification.
@@ -105,14 +130,9 @@ export function positionDelivery(
 ) {
   let pass: AbortController | undefined;
   let requested = false;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let firstMove: number | undefined;
-  const clear = () => {
-    if (timer !== undefined) clearTimeout(timer);
-    timer = firstMove = undefined;
-  };
+  let movementRevision = 0;
   const sync = () => {
-    clear();
+    throttle.clear();
     const token = view.token();
     if (!token) return;
     if (!view.online()) {
@@ -124,35 +144,40 @@ export function positionDelivery(
       return;
     }
     const controller = new AbortController();
+    const revision = movementRevision;
     pass = controller;
     requested = false;
     void deliver(
       db,
       { ...session, signal: controller.signal },
-      { token, opening: view.opening(), view },
+      {
+        token,
+        opening: view.opening(),
+        view: {
+          ...view,
+          status: (message) => {
+            if (revision === movementRevision) view.status(message);
+          },
+        },
+      },
     ).then(() => {
       pass = undefined;
       if (requested) sync();
     });
   };
+  const throttle = movementThrottle(sync);
   return {
     sync,
     move() {
       if (!view.token()) return;
+      ++movementRevision;
       view.status(
         view.online() ? positionStatus.pending : positionStatus.offline,
       );
-      if (!view.online()) return;
-      const now = Date.now();
-      firstMove ??= now;
-      if (timer !== undefined) clearTimeout(timer);
-      timer = setTimeout(
-        sync,
-        Math.max(0, Math.min(delay, firstMove + maxDelay - now)),
-      );
+      if (view.online()) throttle.schedule();
     },
     abort() {
-      clear();
+      throttle.clear();
       requested = false;
       pass?.abort();
     },

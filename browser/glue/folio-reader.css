@@ -23,7 +23,9 @@
     --column: 56rem;
   }
   #offline-articles .folio-reader [hidden],
-  #offline-articles .folio-reader > [role="status"]:empty {
+  #offline-articles
+    .folio-reader
+    > [role="status"]:empty:not(.article-position-announcement) {
     display: none;
   }
   #offline-articles .folio-reader :is(button, summary) {

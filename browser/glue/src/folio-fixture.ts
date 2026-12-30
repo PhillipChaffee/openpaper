@@ -31,11 +31,6 @@ export class Element extends Control {
     this.onchange();
   };
   onkeydown = vi.fn();
-  insertBefore(node: Control, before: Control | null) {
-    this.children.splice(this.children.indexOf(node), 1);
-    const index = before ? this.children.indexOf(before) : this.children.length;
-    this.children.splice(index, 0, node);
-  }
 }
 
 /** Model removal notifications and the lifecycle of each observer.
