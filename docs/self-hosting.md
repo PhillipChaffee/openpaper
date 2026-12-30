@@ -423,17 +423,42 @@ When the reader opens offline, the saved articles remain available and
 **Download articles** stays disabled. After reconnecting, reload the page
 so the service can verify the session. Sign in again if prompted.
 
-The current [reader](../crates/browser/src/resources.rs) accepts newly added
-plain-text items from the start of the library's change history. It can keep
-up to 256 articles in a 4 MiB checkpoint, including metadata and change
-records. Each item's serialized body must fit in 256 KiB. A download can
-reach the byte limit before the article count.
+The current [reader](../crates/browser/src/resources.rs) accepts new
+plain-text items and moves between Inbox and Archive. It reads from the
+start of the library's change history. A checkpoint can hold up to 256
+articles and 4,096 article events within 4 MiB, including metadata and
+change records. Each item's serialized body must fit in 256 KiB. A
+download can reach the byte limit before the article count.
 
-An unsupported change, such as editing or deleting an item, a replaced
-change stream or a full checkpoint stops the download. The last verified
-page stays saved. Retrying cannot skip an unsupported change. Keep the
-browser data intact and export any local articles you need to preserve.
+The download stops if the change stream has been replaced, the checkpoint
+is full or the reader encounters an unsupported change such as a deletion
+or a text replacement. The last verified page stays saved. Retrying cannot
+skip an unsupported change. Keep the browser data intact and export any
+local articles you need to preserve.
 Saves made under **Browser or desktop** stay in the selected local library.
+
+## Archive or restore an article
+
+Open a downloaded article in a signed-in reader while online. Choose
+**Archive** to move it out of Inbox. The article stays open, and you can
+still read it offline. To bring it back, choose **Move to Inbox**.
+
+When a library contains archived articles, **Show articles** lets you
+choose **Inbox**, **Archive** or **All**. Search works inside the selected
+view. On another device, download articles or turn on automatic downloads
+to see the change. Each browser displays only the changes it has received
+from the service.
+
+If a move needs confirmation, the list names the article. Open it in Inbox
+or Archive on the same browser and choose **Retry archive** or **Retry move
+to Inbox**. The browser reuses the original request, even if a download
+already shows the change. Opening an article or downloading again never
+resends a pending move. Keep the original sign-in and browser data until
+the server confirms it.
+
+The browser processes library edits in order. An earlier queued edit,
+including a local folder created in the development controls, can block a
+new move. This release does not upload those folder edits.
 
 ## Local preferences and storage
 

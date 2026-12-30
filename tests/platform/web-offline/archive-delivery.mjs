@@ -77,6 +77,7 @@ export async function checkArchiveRoundTrip(
   };
   page.on("request", countSend);
   try {
+    await expect(first.marker).toBeHidden();
     const attempted = await send(page, origin, first.action, "Archive");
     assert.equal(attempted.reply.status(), 502);
     const committed = JSON.parse(loss.first().toString("utf8"));
@@ -103,14 +104,17 @@ export async function checkArchiveRoundTrip(
     await expect(second.filter).toHaveValue("inbox");
     await expect(second.row).toHaveCount(0);
     await second.filter.selectOption("archive");
+    await expect(second.row.locator(".article-lifecycle")).toBeVisible();
     await expect(second.row.locator(".article-lifecycle")).toHaveText(
       "Archived",
     );
     await second.row.click();
     await expect(second.body).toHaveText(article.text);
+    await expect(second.marker).toBeVisible();
     await expect(second.marker).toHaveText("Archived");
 
     await first.download.click();
+    await expect(first.marker).toBeVisible();
     await expect(first.marker).toHaveText("Archived");
     await expect(first.action).toHaveText("Retry archive");
     assert.equal(

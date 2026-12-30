@@ -115,6 +115,7 @@ function archiveButton(
   const status = document.createElement("div");
   status.className = "article-archive-status";
   status.setAttribute("role", "status");
+  status.setAttribute("aria-label", "Archive status");
   before.before(button, status);
   return (state: ArchiveState) => {
     const { pending, busy, message } = state;

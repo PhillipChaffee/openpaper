@@ -130,6 +130,7 @@ async function openArticle(
   article.openLifecycle = lifecycle;
   const status = label("div", "Opening article…");
   status.setAttribute("role", "status");
+  status.setAttribute("aria-label", "Article actions");
   const { size, save, print, epub, indicator, estimate, body } =
     readingControls();
   let close = () => {};

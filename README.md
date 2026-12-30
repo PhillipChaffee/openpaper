@@ -44,6 +44,8 @@ The builds replace the contents of these generated directories.
   On another device, sign in to the same library and choose
   [Download articles](docs/self-hosting.md#download-articles) or enable
   automatic downloads to pick up new articles while the reader is visible.
+- [Archive or restore articles](docs/self-hosting.md#archive-or-restore-an-article)
+  and use the Inbox, Archive or All filter to find them offline.
 - [Install the web reader](docs/self-hosting.md#install-the-web-reader)
   on a supported phone or computer. Open it once online and download the
   articles you want to read offline.
