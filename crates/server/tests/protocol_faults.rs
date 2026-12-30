@@ -74,6 +74,29 @@ fn retry_with_sqlite_faults(
 
 const ID: &str = "550e8400-e29b-41d4-a716-446655440000";
 const TOKEN: &str = "synthetic-fault-test";
+const BODY: &[u8] = "Clay kiln\n雪 😀".as_bytes();
+
+fn begin() -> Result<Value, Box<dyn Error>> {
+    let line = include_str!("../../../tests/fixtures/wire/valid.ndjson")
+        .lines()
+        .find(|line| line.contains("\"Begin\""))
+        .ok_or("no Begin")?;
+    let mut frame: Value = serde_json::from_str(line)?;
+    let capture = &mut frame["payload"]["Capture"]["Begin"];
+    capture["destination"] = json!({"Connected":{
+        "server":format!("server:{ID}"), "account":format!("account:{ID}"),
+        "library":format!("library:{ID}")
+    }});
+    capture["kind"] = json!("BrowserSnapshot");
+    capture["selections"] = json!([]);
+    capture["payload"]["blob"] = json!(openpaper_core::ids::BlobId::of(BODY));
+    capture["payload"]["length"] = json!(BODY.len());
+    Ok(frame)
+}
+
+fn envelope(frame: &str, data: &[u8]) -> Value {
+    json!({"epoch":format!("incarnation:{ID}"), "frame":frame, "data":base64::engine::general_purpose::STANDARD.encode(data)})
+}
 
 fn fixture(db: &Connection) -> Result<Vec<Value>, Box<dyn Error>> {
     initialize(db)?;

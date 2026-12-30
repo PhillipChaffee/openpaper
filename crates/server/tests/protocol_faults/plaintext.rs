@@ -2,26 +2,6 @@
 use super::*;
 use openpaper_core::ids::{BlobId, PayloadHash};
 
-const BODY: &[u8] = "Clay kiln\n雪 😀".as_bytes();
-
-fn begin() -> Result<Value, Box<dyn Error>> {
-    let line = include_str!("../../../../tests/fixtures/wire/valid.ndjson")
-        .lines()
-        .find(|line| line.contains("\"Begin\""))
-        .ok_or("no Begin")?;
-    let mut frame: Value = serde_json::from_str(line)?;
-    let capture = &mut frame["payload"]["Capture"]["Begin"];
-    capture["destination"] = json!({"Connected":{
-        "server":format!("server:{ID}"), "account":format!("account:{ID}"),
-        "library":format!("library:{ID}")
-    }});
-    capture["kind"] = json!("BrowserSnapshot");
-    capture["selections"] = json!([]);
-    capture["payload"]["blob"] = json!(BlobId::of(BODY));
-    capture["payload"]["length"] = json!(BODY.len());
-    Ok(frame)
-}
-
 const fn metadata() -> Request<'static> {
     Request {
         method: "POST",
@@ -367,10 +347,6 @@ fn plain_text_preserves_the_v1_prefix_then_negotiates_resource_discovery()
         json!({"command":"Add","item":item})
     );
     Ok(())
-}
-
-fn envelope(frame: &str, data: &[u8]) -> Value {
-    json!({"epoch":format!("incarnation:{ID}"), "frame":frame, "data":base64::engine::general_purpose::STANDARD.encode(data)})
 }
 
 #[test]
