@@ -11,6 +11,9 @@ const INVALID: &str = "Invalid reading position selection or reply";
 const LIMIT: usize = 4096;
 const CAPABILITY_LIMIT: usize = 32768;
 
+mod state;
+pub use state::reading_position_transition;
+
 fn number(value: &Value) -> Result<u32, String> {
     value
         .as_u64()
@@ -46,11 +49,21 @@ fn binding(raw: &str) -> Result<ReplicaBinding, String> {
     Ok(typed)
 }
 
+fn scalar(value: &Value, length: u32) -> Result<u32, String> {
+    let offset = number(value)?;
+    if offset >= length {
+        return Err(INVALID.into());
+    }
+    Ok(offset)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Assignment {
     expected_revision: u32,
     offset: u32,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Selection {
     item: ItemId,
     generation: u32,
@@ -76,16 +89,10 @@ impl Selection {
         let length = positive(&value["length"])?;
         let assignment = match members(raw.as_bytes()) {
             4 => None,
-            6 => {
-                let offset = number(&value["offset"])?;
-                if offset >= length {
-                    return Err(INVALID.into());
-                }
-                Some(Assignment {
-                    expected_revision: number(&value["expected_revision"])?,
-                    offset,
-                })
-            }
+            6 => Some(Assignment {
+                expected_revision: number(&value["expected_revision"])?,
+                offset: scalar(&value["offset"], length)?,
+            }),
             _ => return Err(INVALID.into()),
         };
         Ok(Self {
@@ -107,6 +114,17 @@ impl Selection {
         request
     }
 
+    fn entry(&self, entry: &Value) -> Result<Position, String> {
+        if entry.as_object().map(serde_json::Map::len) != Some(5)
+            || entry["item"] != json!(self.item)
+            || entry["generation"] != json!(self.generation)
+            || entry["digest"] != json!(self.digest)
+        {
+            return Err(INVALID.into());
+        }
+        Position::parse(entry, self.length)
+    }
+
     fn verify(&self, binding: &ReplicaBinding, reply: &[u8]) -> Result<Value, String> {
         let value = object(reply)?;
         let entry = &value["entry"];
@@ -114,21 +132,10 @@ impl Selection {
         if members(reply) != 11
             || value["destination"] != json!(binding.remote)
             || value["epoch"] != json!(binding.epoch)
-            || entry["item"] != json!(self.item)
-            || entry["generation"] != json!(self.generation)
-            || entry["digest"] != json!(self.digest)
         {
             return Err(INVALID.into());
         }
-        let revision = number(&entry["revision"])?;
-        let offset = match entry.get("offset").ok_or(INVALID)? {
-            Value::Null if revision == 0 => None,
-            offset if revision > 0 => Some(number(offset)?),
-            _ => return Err(INVALID.into()),
-        };
-        if offset.is_some_and(|offset| offset >= self.length) {
-            return Err(INVALID.into());
-        }
+        let Position { revision, offset } = self.entry(entry)?;
         if let Some(assignment) = &self.assignment
             && (revision == 0
                 || revision < assignment.expected_revision
@@ -137,6 +144,24 @@ impl Selection {
             return Err(INVALID.into());
         }
         Ok(entry.clone())
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Position {
+    revision: u32,
+    offset: Option<u32>,
+}
+
+impl Position {
+    fn parse(value: &Value, length: u32) -> Result<Self, String> {
+        let revision = number(&value["revision"])?;
+        let offset = match value.get("offset").ok_or(INVALID)? {
+            Value::Null if revision == 0 => None,
+            offset if revision > 0 => Some(scalar(offset, length)?),
+            _ => return Err(INVALID.into()),
+        };
+        Ok(Self { revision, offset })
     }
 }
 

@@ -71,5 +71,6 @@ pub use favorite_capabilities::supports_favorites;
 
 mod reading_positions;
 pub use reading_positions::{
-    reading_position_request, supports_reading_positions, verify_reading_position_reply,
+    reading_position_request, reading_position_transition, supports_reading_positions,
+    verify_reading_position_reply,
 };
