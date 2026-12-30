@@ -169,11 +169,13 @@ export async function articleTransport(
   const { binding, identity, check, signal } = request;
   signal?.throwIfAborted();
   check();
-  const csrf = await networkStep(
-    signal,
-    (step) => verifySession(binding, identity, step),
-    timedOut,
-  );
+  const verify = () =>
+    networkStep(
+      signal,
+      (step) => verifySession(binding, identity, step),
+      timedOut,
+    );
+  const csrf = await verify();
   const guard = () => {
     signal?.throwIfAborted();
     check();
@@ -181,11 +183,24 @@ export async function articleTransport(
     if (csrfFor(identity) !== csrf) throw Error("Session changed.");
   };
   guard();
-  const send = (path: Endpoint, body: Uint8Array) =>
-    networkStep(
-      signal,
-      (step) => loadFrame(body, csrf, { path, signal: step, guard }),
-      timedOut,
-    );
+  const send = async (path: Endpoint, body: Uint8Array) => {
+    try {
+      return await networkStep(
+        signal,
+        (step) => loadFrame(body, csrf, { path, signal: step, guard }),
+        timedOut,
+      );
+    } catch (error) {
+      if (path === "/v2/folders/names" && error instanceof SessionRejected) {
+        // Remounting after an endpoint-only rejection would repeat this lookup.
+        guard();
+        const live = await verify().catch(() => undefined);
+        guard();
+        if (live === csrf)
+          throw Error("Folder names are unavailable.", { cause: error });
+      }
+      throw error;
+    }
+  };
   return { guard, send };
 }
