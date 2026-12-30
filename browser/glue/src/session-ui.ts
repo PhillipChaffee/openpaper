@@ -87,6 +87,9 @@ function libraryControls(fragment: DocumentFragment) {
   const status = element(fragment, "#replica-status", "output");
   const download = element(fragment, "#download-articles", "button");
   const downloadStatus = element(fragment, "#download-status", "output");
+  const downloadNotice = fragment.querySelector<HTMLElement>(
+    "#library-download-notice",
+  );
   const articles = element(fragment, "section", "section");
   const items = element(fragment, "pre", "pre");
   const create = element(fragment, "#replica-create", "button");
@@ -112,6 +115,7 @@ function libraryControls(fragment: DocumentFragment) {
       : undefined,
     download,
     downloadStatus,
+    downloadNotice,
     capture,
     receiver,
     automatic,
@@ -144,6 +148,11 @@ async function showLibrary(
   ).content.cloneNode(true) as DocumentFragment;
   const controls = libraryControls(fragment);
   const { status } = controls;
+  const notice = fragment.querySelector<HTMLElement>("#library-session-notice");
+  if (notice)
+    notice.textContent = selection?.offline
+      ? "Offline. Reconnect to download articles."
+      : "";
   view.replaceChildren(fragment);
   try {
     const active = identity
