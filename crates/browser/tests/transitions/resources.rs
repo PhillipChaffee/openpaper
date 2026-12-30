@@ -709,3 +709,6 @@ fn library_prefix_retains_the_original_item_pair_limit() -> Result {
 
 #[path = "resources_lifecycle.rs"]
 mod lifecycle;
+
+#[path = "archive_request.rs"]
+mod archive_request;
