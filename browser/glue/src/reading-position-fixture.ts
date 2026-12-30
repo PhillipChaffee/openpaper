@@ -1,4 +1,21 @@
 import { vi } from "vitest";
+import {
+  bindReadingPosition,
+  type ReadingNavigation,
+} from "./reading-position";
+import type { readingStyle } from "./reading-style";
+
+export const sizeKey = "openpaper:browser:large-type:1";
+const lines = 30;
+const normalGlyph = 10;
+const largeGlyph = 20;
+const measuredWords = 10;
+const firstWordEnd = 3;
+const wordStride = 4;
+const wordEnds = Uint32Array.from(
+  { length: measuredWords },
+  (_, index) => firstWordEnd + index * wordStride,
+);
 
 /**
  * Supply explicit reflow and removal notifications to the bound reader.
@@ -17,4 +34,120 @@ export function observers() {
   vi.stubGlobal("MutationObserver", Observer);
   vi.stubGlobal("ResizeObserver", Observer);
   return { disconnect, callbacks };
+}
+
+export class Plaintext {
+  constructor(public data = "😀e\u0301\n".repeat(lines)) {}
+  get length() {
+    return this.data.length;
+  }
+}
+
+class ScrollPane extends EventTarget {
+  large = false;
+  classList = {
+    toggle: vi.fn((_name: string, value: boolean) => {
+      this.large = value;
+    }),
+  };
+  scrollTop = 0;
+  scrollHeight = 120;
+  clientWidth = 100;
+  clientHeight = 20;
+  clientTop = 0;
+  getBoundingClientRect = () => ({ top: 0 });
+  isConnected = true;
+  constructor(public firstChild: Plaintext | null) {
+    super();
+  }
+}
+type Style = ReturnType<typeof readingStyle>;
+
+/** Compute line geometry in terms of the original Unicode scalars.
+ * @param body - Synthetic scrolling viewport.
+ * @param node - Text with surrogate pairs and combining marks.
+ * @returns Range probes in browser UTF-16 units.
+ */
+function mockRange(body: ScrollPane, node: Plaintext) {
+  let start = 0;
+  const range = {
+    setStart: (_node: Plaintext, offset: number) => {
+      start = offset;
+    },
+    setEnd: vi.fn(),
+    getBoundingClientRect: () => {
+      const scalar = Array.from(node.data.slice(0, start)).length;
+      const glyph = body.large ? largeGlyph : normalGlyph;
+      const line = Math.floor(scalar / (body.clientWidth / glyph));
+      const top = line * glyph - body.scrollTop;
+      return { top, bottom: top + glyph };
+    },
+  };
+  return range;
+}
+
+/**
+ * Model wrapped glyph geometry and observable preference storage without a browser.
+ * @param value - Initially stored scalar offset.
+ * @param size - Initially stored display setting.
+ * @param text - Optional canonical passage for another reading control.
+ * @returns Scroll viewport and lifecycle probes.
+ */
+export function viewport(
+  value: string | null,
+  size: string | null = null,
+  text?: string,
+) {
+  const node = new Plaintext(text);
+  const button = {
+    setAttribute: vi.fn(),
+    onclick: null as (() => void) | null,
+  };
+  const body = new ScrollPane(node);
+  const indicator = { textContent: "" };
+  const estimate = { textContent: "" };
+  const range = mockRange(body, node);
+  const onProgress = vi.fn();
+  const media = { matches: false };
+  const window = Object.assign(new EventTarget(), { matchMedia: () => media });
+  const read = vi.fn((key: string) => (key === sizeKey ? size : value));
+  const write = vi.fn();
+  vi.stubGlobal("window", window);
+  vi.stubGlobal("Text", Plaintext);
+  vi.stubGlobal("document", { createRange: () => range, body });
+  vi.stubGlobal("localStorage", { getItem: read, setItem: write });
+  const { disconnect, callbacks } = observers();
+  const bind = (
+    key?: string,
+    style?: Style,
+    navigate?: (source: ReadingNavigation) => () => void,
+  ) =>
+    bindReadingPosition(body as unknown as HTMLElement, key, {
+      button: button as unknown as HTMLButtonElement,
+      indicator: indicator as HTMLElement,
+      estimate: estimate as HTMLElement,
+      onProgress,
+      words: wordEnds,
+      ...(style ? { style } : {}),
+      ...(navigate ? { navigate } : {}),
+    });
+  const scroll = (top: number) => {
+    body.scrollTop = top;
+    body.dispatchEvent(new Event("scroll"));
+  };
+  return {
+    body,
+    onProgress,
+    button,
+    indicator,
+    estimate,
+    read,
+    write,
+    range,
+    disconnect,
+    window,
+    callbacks,
+    bind,
+    scroll,
+  };
 }

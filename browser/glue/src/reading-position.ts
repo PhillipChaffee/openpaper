@@ -113,9 +113,17 @@ function textSize(body: HTMLElement, button: HTMLButtonElement) {
 
 export type ReadingNavigation = {
   text: string;
+  current: () => number;
   span: (start: number, end: number) => Range;
   seek: (start: number) => void;
 };
+
+type BindingPhase = "active" | "retiring" | "retired";
+
+type BindNavigation = (
+  navigation: ReadingNavigation,
+  words: Uint32Array,
+) => () => void;
 
 type Readouts = {
   indicator: HTMLElement;
@@ -171,6 +179,21 @@ function positionWriter(key: string | undefined, current: () => number) {
   return { persist, schedule };
 }
 
+type PositionReadouts = Readouts & {
+  key: string | undefined;
+  print: MediaQueryList;
+  phase: () => BindingPhase;
+};
+
+/** Allow a final scoped checkpoint during tool cleanup even after DOM removal.
+ * @param body - Viewport that belongs to the original binding.
+ * @param phase - Whether that binding can still accept a seek.
+ * @returns Whether to accept an anchor from its navigation tools.
+ */
+function canSeek(body: HTMLElement, phase: BindingPhase) {
+  return phase === "retiring" || (phase === "active" && body.isConnected);
+}
+
 /**
  * Track the scalar anchor across changes in scroll and line wrapping.
  * @param body - Dedicated article viewport.
@@ -181,14 +204,11 @@ function positionWriter(key: string | undefined, current: () => number) {
  * @param display.indicator - Non-live reading progress text.
  * @param display.estimate - Non-live reading-time text.
  * @param display.words - Precomputed word-end scalar offsets for this body.
+ * @param display.phase - Lifecycle of this revision-specific binding.
  * @returns Operations for recording, restoring and saving the visible position.
  */
-function progress(
-  body: HTMLElement,
-  node: Text,
-  display: Readouts & { key: string | undefined; print: MediaQueryList },
-) {
-  const { key } = display;
+function progress(body: HTMLElement, node: Text, display: PositionReadouts) {
+  const { key, phase } = display;
   const geometry = textGeometry(node);
   let anchor = remembered(key, geometry.length);
   const writer = positionWriter(key, () => anchor);
@@ -201,7 +221,7 @@ function progress(
   const visible = () =>
     body.scrollTop === 0 ? 0 : firstVisible(geometry, edge());
   const restore = () => {
-    if (!body.isConnected) return;
+    if (!body.isConnected || phase() === "retired") return;
     if (anchor) body.scrollTop += geometry.rect(anchor).top - edge();
     else body.scrollTop = 0;
     top = body.scrollTop;
@@ -210,7 +230,7 @@ function progress(
     updateDisplay(body, display, visible());
   };
   const checkpoint = () => {
-    if (!body.isConnected) return;
+    if (!body.isConnected || phase() !== "active") return;
     if (layoutChanged()) {
       restore();
       return;
@@ -224,15 +244,18 @@ function progress(
   const flush = () => {
     checkpoint();
     writer.persist();
+    return anchor;
   };
   const resized = () => {
     if (layoutChanged()) restore();
   };
   const navigation: ReadingNavigation = {
     text: node.data,
+    current: flush,
     span: geometry.span,
     seek(start) {
-      if (!body.isConnected || start < 0 || start >= geometry.length) return;
+      if (!canSeek(body, phase()) || start < 0 || start >= geometry.length)
+        return;
       anchor = start;
       restore();
       writer.persist();
@@ -240,6 +263,36 @@ function progress(
   };
   restore();
   return { checkpoint, flush, resized, restore, navigation };
+}
+
+/** Subscribe to position events for one article until its binding retires.
+ * @param body - Scroll viewport within the original reader.
+ * @param tracking - Bound callbacks for this revision.
+ * @param stop - Cleanup when the reader is removed.
+ * @returns Cleanup for these listeners and observers.
+ */
+function observePosition(
+  body: HTMLElement,
+  tracking: ReturnType<typeof progress>,
+  stop: () => void,
+) {
+  const { checkpoint, flush, resized } = tracking;
+  const layout = new ResizeObserver(resized);
+  const removal = new MutationObserver(() => {
+    if (!body.isConnected) stop();
+  });
+  layout.observe(body);
+  removal.observe(document.body, { childList: true, subtree: true });
+  body.addEventListener("scroll", checkpoint);
+  window.addEventListener("pagehide", flush);
+  window.addEventListener("resize", resized);
+  return () => {
+    layout.disconnect();
+    removal.disconnect();
+    body.removeEventListener("scroll", checkpoint);
+    window.removeEventListener("pagehide", flush);
+    window.removeEventListener("resize", resized);
+  };
 }
 
 /**
@@ -253,7 +306,7 @@ function progress(
  * @param controls.words - Precomputed word ends from the exact confirmed body.
  * @param controls.style - Local typography choices, if provided.
  * @param controls.navigate - Bind tools to the active article's original coordinates.
- * @returns Cleanup that checkpoints before Back detaches the viewport.
+ * @returns Cleanup that checkpoints the scoped article before or after detachment.
  */
 export function bindReadingPosition(
   body: HTMLElement,
@@ -261,10 +314,11 @@ export function bindReadingPosition(
   controls: Readouts & {
     button: HTMLButtonElement;
     style?: ReturnType<typeof readingStyle>;
-    navigate?: (navigation: ReadingNavigation) => () => void;
+    navigate?: BindNavigation;
   },
 ) {
   const { button, indicator, estimate, words } = controls;
+  let phase: BindingPhase = "active";
   const toggle = textSize(body, button);
   indicator.textContent = "Reading progress: No text";
   estimate.textContent = readingTime(words, 0);
@@ -274,10 +328,11 @@ export function bindReadingPosition(
           ...controls,
           key,
           print: window.matchMedia("print"),
+          phase: () => phase,
         })
       : undefined;
   const reflow = (change: () => void) => {
-    if (!body.isConnected) return;
+    if (!body.isConnected || phase !== "active") return;
     tracking?.flush();
     change();
     tracking?.restore();
@@ -287,30 +342,23 @@ export function bindReadingPosition(
   };
   const stopStyle = controls.style?.bind(reflow);
   const stopControls = () => {
+    phase = "retired";
     button.onclick = null;
     stopStyle?.();
   };
   if (!tracking) return stopControls;
-  const { checkpoint, flush, resized } = tracking;
-  const stopNavigation = controls.navigate?.(tracking.navigation);
-  const layout = new ResizeObserver(resized);
-  const removal = new MutationObserver(() => {
-    if (!body.isConnected) stop();
-  });
+  const stopNavigation = controls.navigate?.(tracking.navigation, words);
   const stop = () => {
-    flush();
-    stopNavigation?.();
-    stopControls();
-    layout.disconnect();
-    removal.disconnect();
-    body.removeEventListener("scroll", checkpoint);
-    window.removeEventListener("pagehide", flush);
-    window.removeEventListener("resize", resized);
+    if (phase !== "active") return;
+    tracking.flush();
+    phase = "retiring";
+    try {
+      stopNavigation?.();
+    } finally {
+      stopControls();
+      stopWatching();
+    }
   };
-  layout.observe(body);
-  removal.observe(document.body, { childList: true, subtree: true });
-  body.addEventListener("scroll", checkpoint);
-  window.addEventListener("pagehide", flush);
-  window.addEventListener("resize", resized);
+  const stopWatching = observePosition(body, tracking, stop);
   return stop;
 }
