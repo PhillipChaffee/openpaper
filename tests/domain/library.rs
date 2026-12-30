@@ -506,3 +506,41 @@ fn downloaded_lifecycle_reserves_the_shared_sequence_without_editing_items() -> 
     }
     Ok(())
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn downloaded_moves_leave_optimistic_folder_membership_unchanged() -> Result {
+    use openpaper_core::library::DownloadedTarget;
+    let identity = identity()?;
+    let folder: FolderId = "folder:550e8400-e29b-41d4-a716-446655440010".parse()?;
+    let item = item(1)?;
+    let mut state = LibraryState::new(local()?);
+    state.apply(&Command::Add { item }, None)?;
+    state.bind(ReplicaBinding {
+        local: local()?,
+        remote: identity.destination.clone(),
+        epoch: identity.epoch,
+        device: identity.device,
+        incarnation: identity.incarnation,
+        last_sequence: 0,
+    })?;
+    let target = DownloadedTarget::Folder(Some(folder));
+    let receipt = state.reserve_downloaded_article(item, target, identity.clone(), None)?;
+    assert_eq!(state.folder(item), None);
+    let snapshot = state.snapshot()?;
+    assert_eq!(
+        state.reserve_downloaded_article(
+            item,
+            DownloadedTarget::Folder(None),
+            identity.clone(),
+            Some(&receipt)
+        ),
+        Err(ContractError::ChangedPayload)
+    );
+    assert_eq!(
+        state.reserve_downloaded_article(item, target, identity, Some(&receipt))?,
+        receipt
+    );
+    assert_eq!(state.snapshot()?, snapshot);
+    Ok(())
+}

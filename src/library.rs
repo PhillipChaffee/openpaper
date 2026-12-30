@@ -27,6 +27,36 @@ pub enum Lifecycle {
     Trashed,
 }
 
+/// A single-article edit reserved against an independently verified download.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DownloadedTarget {
+    /// Set the article's lifecycle to inbox.
+    Inbox,
+    /// Set the article's lifecycle to archived.
+    Archived,
+    /// Move to an existing folder, or to the root when absent.
+    Folder(Option<FolderId>),
+}
+
+impl DownloadedTarget {
+    /// Construct the existing wire command for a single downloaded item.
+    #[must_use]
+    pub fn command(self, item: ItemId) -> LibraryCommand {
+        let items = vec![item];
+        match self {
+            Self::Inbox => LibraryCommand::SetLifecycle {
+                items,
+                lifecycle: Lifecycle::Inbox,
+            },
+            Self::Archived => LibraryCommand::SetLifecycle {
+                items,
+                lifecycle: Lifecycle::Archived,
+            },
+            Self::Folder(folder) => LibraryCommand::Move { items, folder },
+        }
+    }
+}
+
 /// An atomic edit. Bulk targets must all exist and occur exactly once.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "command", deny_unknown_fields)]
@@ -289,14 +319,31 @@ impl LibraryState {
         identity: MutationIdentity,
         prior: Option<&CommandReceipt>,
     ) -> Result<CommandReceipt, ContractError> {
-        if lifecycle == Lifecycle::Trashed {
-            return Err(ContractError::InvalidState);
-        }
-        let command = LibraryCommand::SetLifecycle {
-            items: vec![item],
-            lifecycle,
+        let target = match lifecycle {
+            Lifecycle::Inbox => DownloadedTarget::Inbox,
+            Lifecycle::Archived => DownloadedTarget::Archived,
+            Lifecycle::Trashed => return Err(ContractError::InvalidState),
         };
-        self.author(&command, Some(identity), prior, |_| Ok(()))
+        self.reserve_downloaded_article(item, target, identity, prior)
+    }
+
+    /// Reserve or replay a single downloaded article edit without materializing it locally.
+    ///
+    /// At allocation the caller verifies the item, generation and any destination folder
+    /// against the same downloaded checkpoint. Commit the receipt, frozen request,
+    /// binding and authoring image atomically against both checkpoints. Retries use the
+    /// original receipt, item generation and target even after another edit advances the device.
+    ///
+    /// # Errors
+    /// Rejects binding, identity, sequence, revision or prior receipt inconsistencies.
+    pub fn reserve_downloaded_article(
+        &mut self,
+        item: ItemId,
+        target: DownloadedTarget,
+        identity: MutationIdentity,
+        prior: Option<&CommandReceipt>,
+    ) -> Result<CommandReceipt, ContractError> {
+        self.author(&target.command(item), Some(identity), prior, |_| Ok(()))
     }
 
     fn author(

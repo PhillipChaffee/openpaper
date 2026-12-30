@@ -6,7 +6,7 @@ use super::{decode, project};
 use crate::error_text;
 use openpaper_core::{
     ids::{ItemId, OperationId, PayloadHash},
-    library::{LibraryCommand, Lifecycle},
+    library::DownloadedTarget,
     policy::SchemaVersion,
     resource_feed::ResourceChange,
     wire::{
@@ -25,7 +25,7 @@ fn read_binding(value: &str) -> Result<ReplicaBinding, String> {
 
 struct Intent {
     item: ItemId,
-    lifecycle: Lifecycle,
+    target: DownloadedTarget,
     operation: OperationId,
     sequence: u32,
 }
@@ -34,10 +34,11 @@ impl Intent {
     fn new(item: &str, target: &str, operation: &str, sequence: u32) -> Result<Self, String> {
         Ok(Self {
             item: item.parse().map_err(error_text)?,
-            lifecycle: match target {
-                "Inbox" => Lifecycle::Inbox,
-                "Archived" => Lifecycle::Archived,
-                _ => return Err("Unsupported article lifecycle".into()),
+            target: match target {
+                "Inbox" => DownloadedTarget::Inbox,
+                "Archived" => DownloadedTarget::Archived,
+                "Root" => DownloadedTarget::Folder(None),
+                _ => DownloadedTarget::Folder(Some(target.parse().map_err(error_text)?)),
             },
             operation: operation.parse().map_err(error_text)?,
             sequence,
@@ -62,10 +63,7 @@ impl Intent {
         generation: u32,
     ) -> Result<(Vec<u8>, PayloadHash), String> {
         let identity = self.identity(binding)?;
-        let command = LibraryCommand::SetLifecycle {
-            items: vec![self.item],
-            lifecycle: self.lifecycle,
-        };
+        let command = self.target.command(self.item);
         let envelope =
             MutationEnvelopeV1::new(&binding.remote, identity, &command).map_err(error_text)?;
         let hash = envelope.payload_hash;
@@ -102,7 +100,13 @@ impl Intent {
             return Err("Operation already present in the confirmed feed".into());
         }
         let key = self.item.to_string();
-        project(scope, page)?
+        let confirmed = project(scope, page)?;
+        if let DownloadedTarget::Folder(Some(folder)) = self.target
+            && !confirmed.folders.contains(&folder.to_string())
+        {
+            return Err("Destination folder is not confirmed".into());
+        }
+        confirmed
             .summaries
             .into_iter()
             .find(|summary| summary.id == key)
@@ -113,7 +117,8 @@ impl Intent {
 
 /// Verify a saved plaintext checkpoint and prepare the exact POST /v2/mutations body.
 ///
-/// Target is "Inbox" or "Archived". The caller must durably reserve the next shared
+/// Use "Inbox" or "Archived" for lifecycle and "Root" or a confirmed folder ID for placement.
+/// The caller must durably reserve the next shared
 /// device sequence and store these bytes in its ordered outbox before sending them.
 /// Preparation neither mutates the binding nor predicts the service's terminal result.
 ///
@@ -164,7 +169,7 @@ pub fn validate_article_outcome(
     // The plaintext verifier accepts only initial generation-one Put/Add captures.
     let (original, hash) = intent.encode(&binding, 1)?;
     if request != original {
-        return Err("Saved request differs from the selected archive intent".into());
+        return Err("Saved request differs from the selected article intent".into());
     }
     let outcome: MutationOutcomeV1 = serde_json::from_slice(reply).map_err(error_text)?;
     if outcome.operation != intent.operation || outcome.payload_hash != hash {
@@ -175,7 +180,7 @@ pub fn validate_article_outcome(
         TerminalResult::NoOp => "NoOp",
         TerminalResult::PermanentRejection(Rejection::InvalidState) => "RejectedInvalidState",
         TerminalResult::PermanentRejection(Rejection::Deleted) => "RejectedDeleted",
-        _ => return Err("Unsupported archive mutation outcome".into()),
+        _ => return Err("Unsupported article mutation outcome".into()),
     }
     .into())
 }

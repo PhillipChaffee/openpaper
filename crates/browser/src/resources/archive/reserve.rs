@@ -1,4 +1,4 @@
-//! Author and recover one archive mutation using the same local revision and sequence as other edits.
+//! Author and recover one article mutation using the same local revision and sequence as other edits.
 use super::Intent;
 use crate::{PreparedEdit, error_text};
 use openpaper_core::{
@@ -9,7 +9,7 @@ use wasm_bindgen::prelude::*;
 
 fn selection(metadata: &str) -> Result<(ReplicaBinding, Intent), String> {
     if metadata.len() > 4096 {
-        return Err("Oversized archive selection".into());
+        return Err("Oversized article selection".into());
     }
     let (binding, item, target, operation, sequence): (ReplicaBinding, &str, &str, &str, u32) =
         serde_json::from_str(metadata).map_err(error_text)?;
@@ -23,19 +23,14 @@ fn reserve(
     prior: Option<&CommandReceipt>,
 ) -> Result<CommandReceipt, String> {
     state
-        .reserve_downloaded_lifecycle(
-            intent.item,
-            intent.lifecycle,
-            intent.identity(binding)?,
-            prior,
-        )
+        .reserve_downloaded_article(intent.item, intent.target, intent.identity(binding)?, prior)
         .map_err(error_text)
 }
 
 fn body(intent: &Intent, receipt: &CommandReceipt, generation: u32) -> Result<Vec<u8>, String> {
     let inner = receipt
         .encoded_request()
-        .ok_or("Missing archive mutation frame")?;
+        .ok_or("Missing article mutation frame")?;
     intent.wrap(inner.bytes(), generation)
 }
 
@@ -69,7 +64,7 @@ pub fn reserve_article_edit(
     PreparedEdit::from_receipt(&state, &receipt, Some(&request), false)
 }
 
-/// Verify stored V2 bytes before sending a recovered archive or restore.
+/// Verify stored V2 bytes before sending a recovered article edit.
 ///
 /// Supply the current library binding and original item, target, operation and
 /// reserved sequence. Later edits may have increased the library revision and
@@ -93,7 +88,7 @@ pub fn verify_article_retry(
     let subsequent = binding
         .last_sequence
         .checked_sub(intent.sequence)
-        .ok_or("Unreserved archive sequence")?;
+        .ok_or("Unreserved article sequence")?;
     if revision
         .checked_sub(receipt_revision)
         .is_none_or(|elapsed| elapsed < u64::from(subsequent))
@@ -110,7 +105,7 @@ pub fn verify_article_retry(
     let receipt = reserve(&mut state, &binding, &intent, Some(&prior))?;
     // The receiver only confirms immutable first-generation plaintext.
     if body(&intent, &receipt, 1)? != request {
-        return Err("Pending bytes disagree with archive receipt".into());
+        return Err("Pending bytes disagree with article receipt".into());
     }
     Ok(())
 }
