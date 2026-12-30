@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { checkContrast } from "./appearance.mjs";
 
 export const longWord = "W".repeat(512);
@@ -198,6 +199,52 @@ export async function checkPaced({ page, body, text, expect, item, articles, reo
   await expect(word).toHaveText("");
   assert.equal(await body.textContent(), text);
   assert.equal(await body.evaluate((node) => node.childNodes.length), 1);
+}
+
+// Change replicas in the same observer turn as the first automatic word advance.
+export async function switchPacedReplica({ page, expect, picker, active, older, item, text }) {
+  const panel = page.locator(".article-pace");
+  const word = panel.locator(".article-pace-word");
+  await panel.locator("summary").click();
+  await panel.getByRole("button", { name: "Restart" }).click();
+  await expect(word).toHaveText("Downloaded");
+  await panel.getByLabel("Words per minute").selectOption("100");
+  const prefix = "openpaper:browser:position:1:";
+  const positions = () => page.evaluate((prefix) => Object.fromEntries(
+    Object.entries(localStorage).filter(([key]) => key.startsWith(prefix)),
+  ), prefix);
+  const before = await positions();
+  const revision = createHash("sha256").update(text).digest("hex");
+  const key = Object.keys(before).find((name) => {
+    const scope = JSON.parse(name.slice(prefix.length));
+    return scope[1] === active && scope.at(-2) === item && scope.at(-1) === revision;
+  });
+  assert.ok(key);
+  assert.equal(before[key], "0");
+  const displayed = await picker.evaluate((picker, older) => new Promise((resolve, reject) => {
+    const pace = document.querySelector(".article-pace");
+    const word = pace.querySelector(".article-pace-word");
+    const play = pace.querySelector(".article-pace-controls button");
+    const observer = new MutationObserver(() => {
+      observer.disconnect();
+      clearTimeout(timeout);
+      const displayed = word.textContent;
+      picker.value = older;
+      picker.dispatchEvent(new Event("change"));
+      resolve(displayed);
+    });
+    const timeout = setTimeout(() => {
+      observer.disconnect();
+      reject(Error("Paced word did not advance"));
+    }, 3000);
+    observer.observe(word, { childList: true });
+    play.click();
+  }), older);
+  assert.equal(displayed, "article");
+  const expected = { ...before, [key]: String(Array.from(text.slice(0, text.indexOf("article"))).length) };
+  await expect(panel).toHaveCount(0);
+  await expect.poll(positions).toEqual(expected);
+  return { displayed, positions, expected };
 }
 
 async function checkDeferredToggleFocus(page) {
