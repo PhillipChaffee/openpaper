@@ -83,12 +83,17 @@ async function guardedSnapshot(
  * @param options - Current enable request and its live-view fence.
  * @param options.guard - Synchronous live-view fence.
  * @param options.token - Optional proposed token captured at the consent click.
+ * @param options.selected - Immediately report the actual generation selected by this enrollment.
  * @returns Opt-in generation token.
  */
 async function enroll(
   scope: Scope,
   starred: readonly FavoriteRef[],
-  options: { guard: Guard; token?: string | undefined },
+  options: {
+    guard: Guard;
+    token?: string | undefined;
+    selected?: ((token: string) => void) | undefined;
+  },
 ) {
   const { guard } = options;
   let attempted = false;
@@ -96,7 +101,10 @@ async function enroll(
     guard();
     const { generation, enrollment } = await readEnrollment(scope);
     guard();
-    if (enrollment.token !== null) return enrollment.token;
+    if (enrollment.token !== null) {
+      options.selected?.(enrollment.token);
+      return enrollment.token;
+    }
     if (attempted) throw Error("Favorites enrollment changed during opt-in");
     attempted = true;
     const token = options.token ?? crypto.randomUUID();
@@ -114,6 +122,7 @@ async function enroll(
     }));
     const change = prepare(snapshot, edits);
     await publish(scope, snapshot, { ...change, guard });
+    options.selected?.(token);
     return token;
   });
 }
@@ -199,10 +208,13 @@ function readMethods(scope: Scope) {
 function writeMethods(scope: Scope, binding: Binding) {
   return {
     enable: async (
-      starred: readonly FavoriteRef[],
-      guard: Guard,
-      token?: string,
-    ) => enroll(scope, structuredClone(starred), { guard, token }),
+      ...[starred, guard, token, selected]: [
+        readonly FavoriteRef[],
+        Guard,
+        string?,
+        ((token: string) => void)?,
+      ]
+    ) => enroll(scope, structuredClone(starred), { guard, token, selected }),
     disable: async (token: string, guard: Guard) => retire(scope, token, guard),
     revoke: (token: string) => revokeEnrollment(scope, token),
     choose: async (...choice: LocalChoice) => applyChoice(scope, choice),

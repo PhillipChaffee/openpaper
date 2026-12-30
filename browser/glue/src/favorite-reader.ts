@@ -58,7 +58,7 @@ export class Favorites {
       status: (message) => {
         this.status(message);
       },
-      pendingMessage: () => this.pendingMessage(),
+      pendingMessage: () => favoriteStatus.pendingFor(this.selection.verified),
       refresh: async () => {
         this.events.notify();
         await this.read();
@@ -104,7 +104,7 @@ export class Favorites {
       pending: () => {
         if (this.controls.checkbox.checked) {
           ++this.revision;
-          this.status(this.pendingMessage());
+          this.status(favoriteStatus.pendingFor(this.selection.verified));
         }
       },
       committed: (recovered) => {
@@ -143,11 +143,10 @@ export class Favorites {
 
   private status(message: string) {
     if (!this.current()) return;
-    this.controls.status.value = [...this.optimistic.values()].some(
-      ({ failed }) => failed,
-    )
-      ? favoriteStatus.localFailure
-      : message;
+    this.controls.status.value = favoriteStatus.withLocalFailure(
+      message,
+      this.optimistic.values(),
+    );
   }
 
   start() {
@@ -213,16 +212,18 @@ export class Favorites {
         return;
       const previous = this.token;
       this.adopt(view.token);
+      this.consent.adopted();
       this.controls.checkbox.disabled = false;
       const available = this.availableToken();
       const firstPresentation = this.hydrate(available, view.receipts);
+      if (this.presented) this.ready = true;
       this.paint(view.values);
       this.initialReady();
       if (view.token && !available) this.status(favoriteStatus.unavailable);
       else if (initial || previous !== view.token) {
         this.status(
           view.token
-            ? this.pendingMessage()
+            ? favoriteStatus.pendingFor(this.selection.verified)
             : previous
               ? favoriteStatus.turnedOff
               : favoriteStatus.localOnly,
@@ -265,6 +266,7 @@ export class Favorites {
           ++this.revision;
           this.delivery.abort();
           this.token = null;
+          this.ready = !wanted;
           this.optimistic.clear();
           this.paint();
           this.status(
@@ -274,6 +276,8 @@ export class Favorites {
         failed: (wanted) => {
           this.controls.checkbox.checked = false;
           this.disabledHere = !wanted;
+          this.ready = true;
+          this.paint();
           this.status(
             wanted ? favoriteStatus.unavailable : favoriteStatus.disableFailure,
           );
@@ -302,12 +306,6 @@ export class Favorites {
       saved: saved ?? replaces,
       replaces: !!replaces,
     });
-  }
-
-  private pendingMessage() {
-    return this.selection.verified
-      ? favoriteStatus.pending
-      : favoriteStatus.cachedPending;
   }
 
   sync() {

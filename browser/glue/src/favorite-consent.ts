@@ -17,6 +17,11 @@ type View = {
   complete: (wanted: boolean) => Promise<void>;
   notify: () => void;
 };
+type Attempt = {
+  token: string;
+  revoked: boolean;
+  retirement?: Promise<boolean> | undefined;
+};
 
 /** Sequence explicit consent while retiring the captured generation immediately.
  * @param source - Selected replica's durable enrollment store and independent revocations.
@@ -27,35 +32,47 @@ export function favoriteConsent(source: Source, view: View) {
   let intent = 0;
   let transitions = 0;
   let writes = Promise.resolve();
-  let pendingToken: string | null = null;
+  let pending: Attempt | null = null;
+  const retire = (token: string) =>
+    source.revocations.retire(token).then(
+      () => true,
+      () => false,
+    );
   const change = (wanted: boolean, token: string | null) => {
     if (!view.current()) return;
-    const proposal = wanted ? crypto.randomUUID() : null;
-    const retiring = wanted ? null : (token ?? pendingToken);
-    const retired = retiring
-      ? source.revocations.retire(retiring).then(
-          () => true,
-          () => false,
-        )
-      : undefined;
-    pendingToken = proposal;
+    const prior = pending;
+    const attempt: Attempt | null = wanted
+      ? { token: crypto.randomUUID(), revoked: false }
+      : null;
+    const retiring = wanted ? null : (token ?? prior?.token);
+    const retired = retiring ? retire(retiring) : undefined;
+    if (!wanted && prior) {
+      prior.revoked = true;
+      prior.retirement = retired;
+    }
+    pending = attempt;
     const currentIntent = ++intent;
     ++transitions;
     view.begin(wanted);
     const current = () => view.current() && currentIntent === intent;
     writes = writes.then(async () => {
       try {
-        if (retired && !(await retired))
+        const retirement = !wanted && prior ? prior.retirement : retired;
+        if (retirement && !(await retirement))
           throw Error("Could not retire enrollment");
-        if (proposal && current())
-          await enroll(source, { view, token: proposal, current });
+        if (attempt && current())
+          await enroll(source, {
+            view,
+            token: attempt.token,
+            current,
+            selected: acceptEnrollment(attempt, retire),
+          });
       } catch {
         if (current()) view.failed(wanted);
       } finally {
         --transitions;
       }
       if (current()) {
-        pendingToken = null;
         await view.complete(wanted);
       }
     });
@@ -64,7 +81,26 @@ export function favoriteConsent(source: Source, view: View) {
     change,
     intent: () => intent,
     pending: () => transitions !== 0,
+    adopted: () => {
+      pending = null;
+    },
     settled: () => writes,
+  };
+}
+
+/** Capture the chosen generation even if consent was reversed while enable was completing.
+ * @param attempt - Owning opt-in and any exact retirement already requested.
+ * @param retire - Independent retirement operation for a known generation.
+ * @returns Callback for the durable store's selected token.
+ */
+function acceptEnrollment(
+  attempt: Attempt,
+  retire: (token: string) => Promise<boolean>,
+) {
+  return (actual: string) => {
+    if (actual === attempt.token) return;
+    attempt.token = actual;
+    if (attempt.revoked) attempt.retirement = retire(actual);
   };
 }
 
@@ -74,12 +110,18 @@ export function favoriteConsent(source: Source, view: View) {
  * @param request.view - View exposing confirmed local rows and completion notification.
  * @param request.token - Proposed enrollment captured at the consent action.
  * @param request.current - Fence for a superseded opt-in or retired reader.
+ * @param request.selected - Capture the exact selected generation before adoption readback.
  */
 async function enroll(
   source: Source,
-  request: { view: View; token: string; current: () => boolean },
+  request: {
+    view: View;
+    token: string;
+    current: () => boolean;
+    selected: (token: string) => void;
+  },
 ) {
-  const { view, token, current } = request;
+  const { view, token, current, selected } = request;
   const starred = await starredFavorites(
     source.db,
     source.binding,
@@ -89,6 +131,7 @@ async function enroll(
     if (!current()) throw Error("Favorites choice changed.");
   };
   guard();
-  await source.store.enable(starred, guard, token);
+  const actual = await source.store.enable(starred, guard, token, selected);
+  selected(actual);
   view.notify();
 }

@@ -35,15 +35,15 @@ function decodeIntent(raw: string | null): LocalIntent | undefined {
   return { token: parsed.token, id: parsed.id, raw, value: parsed.value };
 }
 
-/** Retain one latest explicit choice per confirmed generation across navigation.
+/** Retain one latest explicit choice per enrollment and confirmed generation across navigation.
  * @param binding - Pinned replica whose verified rows authorize recovery.
  * @returns Exact enrollment and item-scoped local intent operations.
  */
 export function favoriteIntents(binding: Binding) {
   const prefix = "openpaper:favorites-intent:1:";
   const scope = confirmedScope(binding);
-  const key = (ref: FavoriteRef) =>
-    prefix + JSON.stringify([...scope, ref.item, ref.generation]);
+  const key = (token: string, ref: FavoriteRef) =>
+    prefix + JSON.stringify([...scope, token, ref.item, ref.generation]);
   return {
     save(
       token: string,
@@ -53,7 +53,7 @@ export function favoriteIntents(binding: Binding) {
       try {
         const id = crypto.randomUUID();
         const raw = JSON.stringify({ token, id, value });
-        localStorage.setItem(key(ref), raw);
+        localStorage.setItem(key(token, ref), raw);
         return { token, id, raw, value };
       } catch {
         return undefined;
@@ -61,7 +61,7 @@ export function favoriteIntents(binding: Binding) {
     },
     read(token: string, ref: FavoriteRef): LocalIntent | undefined {
       try {
-        const saved = decodeIntent(localStorage.getItem(key(ref)));
+        const saved = decodeIntent(localStorage.getItem(key(token, ref)));
         return saved?.token === token ? saved : undefined;
       } catch {
         return undefined;
@@ -71,7 +71,7 @@ export function favoriteIntents(binding: Binding) {
       try {
         return (
           intent.token === token &&
-          localStorage.getItem(key(ref)) === intent.raw
+          localStorage.getItem(key(token, ref)) === intent.raw
         );
       } catch {
         return undefined;

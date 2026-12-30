@@ -12,6 +12,14 @@ export const favoriteStatus = {
     "Favorites sync stopped here. Could not save the change for other tabs.",
   pending: "Favorites pending. Reconnect or download articles to continue.",
   cachedPending: "Favorites pending. Reload online to sync this device.",
+  pendingFor(verified: boolean) {
+    return verified ? this.pending : this.cachedPending;
+  },
+  withLocalFailure(message: string, choices: Iterable<{ failed: boolean }>) {
+    return [...choices].some(({ failed }) => failed)
+      ? this.localFailure
+      : message;
+  },
 };
 
 type View = {
