@@ -31,6 +31,9 @@ pub use resources::{
 mod epub;
 pub use epub::article_epub;
 
+mod article_find;
+pub use article_find::article_phrase_ranges;
+
 mod reading_time;
 pub use reading_time::article_word_ends;
 
