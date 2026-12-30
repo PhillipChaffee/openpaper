@@ -130,6 +130,8 @@ output {
   margin-bottom: 1rem;
 }
 #session-login,
+#session-register,
+#session-recovery,
 #article-capture,
 .storage-panel,
 .confirmed-panel,
@@ -141,16 +143,39 @@ output {
   margin-block: 1rem;
 }
 #session-login,
+#session-register,
+#session-recovery,
 .storage-panel {
   max-width: 29rem;
 }
-#session-login label,
-#session-login input {
+:is(#session-login, #session-register) :is(label, input) {
   display: block;
   width: 100%;
 }
-#session-login input {
+:is(#session-login, #session-register) input {
   margin-block: 0.25rem 1rem;
+}
+#session-register :is(p, input[aria-describedby]) {
+  margin-block: 0.25rem 0.75rem;
+}
+#session-register p {
+  font-size: 0.94rem;
+  color: var(--reader-muted);
+}
+#session-create-account,
+#session-register-cancel {
+  background: var(--reader-surface);
+  color: var(--reader-accent);
+  margin-block: 0.25rem;
+}
+#session-recovery-code {
+  display: block;
+  padding: 0.75rem;
+  margin-block: 1rem;
+  border: 1px solid var(--reader-border);
+  border-radius: 0.35rem;
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 #storage-status,
 #download-status,
@@ -272,7 +297,8 @@ pre {
   }
 }
 @media print {
-  #article-capture {
+  #article-capture,
+  #session-registration {
     display: none;
   }
   :root {

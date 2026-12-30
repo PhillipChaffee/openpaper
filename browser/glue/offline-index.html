@@ -53,7 +53,75 @@
             required
         /></label>
         <button disabled>Sign in</button>
+        <button id="session-create-account" type="button" hidden disabled>
+          Create account
+        </button>
       </form>
+      <div id="session-registration"></div>
+      <template id="session-registration-controls">
+        <form
+          id="session-register"
+          method="post"
+          novalidate
+          aria-labelledby="registration-heading"
+        >
+          <h2 id="registration-heading">Create your account</h2>
+          <label>
+            Username
+            <input
+              name="username"
+              autocomplete="username"
+              required
+              aria-describedby="registration-name-hint"
+            />
+          </label>
+          <p id="registration-name-hint">Use 1–128 UTF-8 bytes.</p>
+          <label>
+            Password
+            <input
+              name="password"
+              type="password"
+              autocomplete="new-password"
+              required
+              aria-describedby="registration-password-hint"
+            />
+          </label>
+          <p id="registration-password-hint">
+            Use at least 12 and at most 1,024 UTF-8 bytes. Some characters use
+            more than one byte.
+          </p>
+          <label>
+            Confirm password
+            <input
+              name="confirmation"
+              type="password"
+              autocomplete="new-password"
+              required
+            />
+          </label>
+          <button id="session-register-submit" type="submit">
+            Create account
+          </button>
+          <button id="session-register-cancel" type="button">
+            Back to sign in
+          </button>
+        </form>
+        <section
+          id="session-recovery"
+          hidden
+          aria-labelledby="recovery-heading"
+        >
+          <h2 id="recovery-heading">Save your recovery code</h2>
+          <p>
+            This code is shown only once. Write it down and store it somewhere
+            safe offline. You will need it if you forget your password.
+          </p>
+          <code id="session-recovery-code"></code>
+          <button id="session-recovery-acknowledge" type="button">
+            I saved my recovery code. Continue to sign in
+          </button>
+        </section>
+      </template>
       <button id="session-logout" hidden>Sign out</button>
       <section id="session-library" aria-label="Saved library"></section>
       <section class="storage-panel" aria-labelledby="storage-heading">

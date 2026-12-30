@@ -11,6 +11,7 @@ export type SessionIdentity = {
 type Grant = { csrf: string; device: string };
 const unauthorized = 401;
 const unconfigured = 404;
+const registered = 200;
 export const cacheKey = "openpaper.saved-session";
 export const sessionKey = "openpaper.web-session";
 
@@ -152,6 +153,35 @@ export async function signIn(username: string, password: string) {
     sessionKey,
     JSON.stringify({ csrf: grant.csrf, device: grant.device }),
   );
+}
+
+/** Create an account without opening a session or retaining the recovery factor.
+ * @param username - Exact account name entered by the user.
+ * @param password - Exact password supplied to the registration endpoint.
+ * @param signal - Cancellation owned by the visible registration attempt.
+ * @returns One-time recovery code for immediate display only.
+ */
+export async function registerAccount(
+  username: string,
+  password: string,
+  signal: AbortSignal,
+) {
+  const response = await call("register", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username, password }),
+    signal,
+  });
+  if (response.status !== registered)
+    throw Error("Registration was not confirmed.");
+  const result = (await response.json()) as { recovery_code?: unknown } | null;
+  const code = result?.recovery_code;
+  if (
+    typeof code !== "string" ||
+    !/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/u.test(code)
+  )
+    throw Error("Invalid registration response.");
+  return code;
 }
 
 /**
