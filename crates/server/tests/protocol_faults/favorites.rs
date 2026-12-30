@@ -26,27 +26,6 @@ fn assigned(write: &Value, revision: u32) -> Value {
         "item":write["item"],"generation":write["generation"],"revision":revision,"favorite":write["favorite"]}})
 }
 
-fn second_device(
-    db: &Connection,
-    owner: &Value,
-    scope: &str,
-) -> Result<&'static str, Box<dyn Error>> {
-    let token = "synthetic-second-favorite-device";
-    let device = "device:550e8400-e29b-41d4-a716-000000000099";
-    let owner = owner.as_str().ok_or("owner")?;
-    db.execute("INSERT INTO devices VALUES (?1,?2)", params![owner, device])?;
-    db.execute(
-        "INSERT INTO grants VALUES (?1,?2,?3,'personal',?4,9223372036854775807,NULL,0)",
-        params![
-            URL_SAFE_NO_PAD.encode(Sha256::digest(token)),
-            owner,
-            device,
-            scope
-        ],
-    )?;
-    Ok(token)
-}
-
 #[test]
 fn favorite_retries_and_two_devices_preserve_independent_streams() -> Result<(), Box<dyn Error>> {
     let mut db = Connection::open_in_memory()?;

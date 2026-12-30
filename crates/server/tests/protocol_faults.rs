@@ -124,6 +124,27 @@ fn fixture(db: &Connection) -> Result<Vec<Value>, Box<dyn Error>> {
     }
     Ok(mutations)
 }
+fn second_device(
+    db: &Connection,
+    owner: &Value,
+    scope: &str,
+) -> Result<&'static str, Box<dyn Error>> {
+    let token = "synthetic-second-favorite-device";
+    let device = "device:550e8400-e29b-41d4-a716-000000000099";
+    let owner = owner.as_str().ok_or("owner")?;
+    db.execute("INSERT INTO devices VALUES (?1,?2)", params![owner, device])?;
+    db.execute(
+        "INSERT INTO grants VALUES (?1,?2,?3,'personal',?4,9223372036854775807,NULL,0)",
+        params![
+            URL_SAFE_NO_PAD.encode(Sha256::digest(token)),
+            owner,
+            device,
+            scope
+        ],
+    )?;
+    Ok(token)
+}
+
 fn send(db: &mut Connection, path: &str, body: &Value) -> Reply {
     request(db, "POST", path, body, TOKEN)
 }
