@@ -85,14 +85,24 @@ function articleBody() {
   return body;
 }
 
-/** Display a verified Archive state without changing the article title or body.
+/** Reflect lifecycle changes in an existing row or open article marker.
+ * @param marker - The visible collection indicator.
+ * @param lifecycle - Current confirmed lifecycle, independent of local edits.
+ */
+function paintLifecycle(marker: HTMLElement, lifecycle: Summary["lifecycle"]) {
+  const text = lifecycle === "Trashed" ? "In Trash" : "Archived";
+  if (marker.textContent !== text) marker.textContent = text;
+  marker.hidden = lifecycle === "Inbox";
+}
+
+/** Display a verified collection without changing the article title or body.
  * @param summary - Metadata for the currently selected item.
  * @returns Lifecycle label, hidden for an Inbox article.
  */
 function lifecycleMarker(summary: Summary) {
-  const marker = label("small", "Archived");
+  const marker = label("small", "");
   marker.className = "article-lifecycle";
-  marker.hidden = summary.lifecycle !== "Archived";
+  paintLifecycle(marker, summary.lifecycle);
   return marker;
 }
 
@@ -239,8 +249,9 @@ function articleRow(
     },
     update: (next) => {
       current.summary = next;
-      marker.hidden = next.lifecycle !== "Archived";
-      if (current.openLifecycle) current.openLifecycle.hidden = marker.hidden;
+      paintLifecycle(marker, next.lifecycle);
+      if (current.openLifecycle)
+        paintLifecycle(current.openLifecycle, next.lifecycle);
     },
   };
 }
