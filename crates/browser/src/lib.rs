@@ -68,3 +68,8 @@ pub use favorites::{favorite_transition, favorites_request, verify_favorites_rep
 
 mod favorite_capabilities;
 pub use favorite_capabilities::supports_favorites;
+
+mod reading_positions;
+pub use reading_positions::{
+    reading_position_request, supports_reading_positions, verify_reading_position_reply,
+};

@@ -1,4 +1,4 @@
-//! Authenticated service capabilities required by the Favorites transport.
+//! Authenticated optional service capabilities.
 use crate::{error_text, members};
 use openpaper_core::wire::ReplicaBinding;
 use serde_json::{Value, json};
@@ -17,6 +17,14 @@ pub fn supports_favorites(binding_json: &str, bytes: &[u8]) -> Result<bool, Stri
         return Err(INVALID.into());
     }
     let binding: ReplicaBinding = serde_json::from_str(binding_json).map_err(error_text)?;
+    supports_feature(&binding, bytes, "favorites_v1")
+}
+
+pub(crate) fn supports_feature(
+    binding: &ReplicaBinding,
+    bytes: &[u8],
+    feature_name: &str,
+) -> Result<bool, String> {
     let value: Value = serde_json::from_slice(bytes).map_err(error_text)?;
     // Unknown capability members are forward compatible, but a duplicate key
     // collapses during decoding and reduces the total number of members.
@@ -38,7 +46,7 @@ pub fn supports_favorites(binding_json: &str, bytes: &[u8]) -> Result<bool, Stri
     }
     Ok(features
         .iter()
-        .any(|feature| feature.as_str() == Some("favorites_v1")))
+        .any(|feature| feature.as_str() == Some(feature_name)))
 }
 
 #[cfg(test)]

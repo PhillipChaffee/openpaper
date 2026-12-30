@@ -12,6 +12,9 @@ mod article_find;
 #[path = "transitions/favorite_state.rs"]
 mod favorite_state;
 
+#[path = "transitions/reading_positions.rs"]
+mod reading_positions;
+
 #[path = "transitions/reading_time.rs"]
 mod reading_time;
 
