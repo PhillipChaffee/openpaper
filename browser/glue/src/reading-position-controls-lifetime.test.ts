@@ -18,7 +18,7 @@ afterEach(() => {
 
 it("queues cached choices without network and verifies the live session when reopening the library", async () => {
   const ui = await setup(false, true);
-  const article = ui.open(ui.controller);
+  const article = await ui.open(ui.controller);
   await vi.waitFor(() => {
     expect(ui.checkbox.checked).toBe(true);
   });
@@ -44,12 +44,12 @@ it("queues cached choices without network and verifies the live session when reo
 
 it("recovers an exact interrupted movement before the reopened article observes new authority", async () => {
   const ui = await setup(false, true);
-  const article = ui.open(ui.controller);
+  const article = await ui.open(ui.controller);
   await vi.waitFor(() => {
     expect(ui.checkbox.checked).toBe(true);
   });
   await vi.waitFor(() => {
-    expect(ui.status.value).toMatch(/pending/iu);
+    expect(ui.status.value).toMatch(/paused offline/iu);
   });
   article.move(1);
   await vi.waitFor(async () => {
@@ -69,7 +69,7 @@ it("recovers an exact interrupted movement before the reopened article observes 
   });
   ui.stop();
   const reopened = ui.mount(false);
-  ui.open(reopened.controller, 2);
+  await ui.open(reopened.controller, 2);
   await vi.waitFor(async () => {
     expect(await ui.store.view(ref)).toMatchObject({ value: 2 });
   });
@@ -105,7 +105,7 @@ it("retires the exact enrollment for sibling views and immediate reload before a
         respond = resolve;
       }),
   );
-  const article = ui.open(ui.controller);
+  const article = await ui.open(ui.controller);
   await vi.waitFor(() => {
     expect(ui.service.post).toHaveBeenCalledOnce();
   });
@@ -147,7 +147,7 @@ it("ignores a delayed reply when the grant or library selection changes", async 
         respond = resolve;
       }),
   );
-  const article = ui.open(ui.controller);
+  const article = await ui.open(ui.controller);
   await vi.waitFor(() => {
     expect(ui.service.post).toHaveBeenCalledOnce();
   });
@@ -165,15 +165,19 @@ it("ignores a delayed reply when the grant or library selection changes", async 
   ui.db.close();
 });
 
-it("keeps deliberate choices made during enrollment hydration and closing local to the existing grant", async () => {
+it("keeps unproven early choices private and immediately journals the next prepared opening's movement", async () => {
   const ui = await setup(false, true);
-  const first = ui.open(ui.controller);
+  const first = ui.controller.connect(ref, {
+    current: () => 1,
+    offer: vi.fn(),
+  });
   first.move(1);
   first.stop();
-  await vi.waitFor(async () => {
-    expect(await ui.store.view(ref)).toMatchObject({ value: 1, waiting: 1 });
+  await vi.waitFor(() => {
+    expect(ui.checkbox.checked).toBe(true);
   });
-  const second = ui.open(ui.controller, 1);
+  expect(await ui.store.view(ref)).toMatchObject({ value: null, waiting: 0 });
+  const second = await ui.open(ui.controller, 1);
   second.move(2);
   first.move(0);
   first.stop();
@@ -200,7 +204,7 @@ it("keeps consent failure visible and retires a failed opt-out before a fresh op
   expect(ui.checkbox.checked).toBe(false);
   ui.change(true);
   await vi.waitFor(() => {
-    expect(ui.status.value).toMatch(/pending/iu);
+    expect(ui.status.value).toMatch(/paused offline/iu);
   });
   const { token } = await ui.store.view();
   vi.spyOn(ui.db, "transaction").mockImplementationOnce(() => {

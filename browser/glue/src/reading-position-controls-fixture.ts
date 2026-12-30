@@ -76,13 +76,14 @@ export async function setup(verified = true, enrolled = false) {
  * @param offset - Device-local position at the time of opening.
  * @returns Observable remote offers and movement actions.
  */
-function open(
+async function open(
   controller: ReturnType<typeof mountReadingPositions>,
   offset = 0,
 ) {
   const offer = vi.fn();
   let anchor = offset;
-  const subscription = controller.connect(ref, {
+  const connect = await controller.prepare(ref);
+  const subscription = connect(ref, {
     current: () => anchor,
     offer,
   });

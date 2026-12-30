@@ -17,6 +17,7 @@ export const positionStatus = {
   pending:
     "Reading positions pending. Reconnect or download articles to retry.",
   offline: "Reading positions pending. Reconnect to sync.",
+  offlineIdle: "Reading position sync is paused offline.",
   rejected: "Reading position sync paused. Sign in again or reload to retry.",
 };
 
@@ -24,6 +25,7 @@ type View = {
   token: () => string | null;
   opening: () => PositionOpening | undefined;
   ready: () => Promise<void>;
+  waiting: () => Promise<number>;
   online: () => boolean;
   status: (message: string) => void;
   changed: () => void;
@@ -67,7 +69,6 @@ async function deliver(
     if (!active()) throw Error("Reading position view changed.");
   };
   try {
-    opening?.withdraw();
     view.status("Syncing reading positions…");
     await view.ready();
     check();
@@ -77,12 +78,14 @@ async function deliver(
       { token, article: opening?.ref },
     );
     check();
+    if (result.result === "unsupported") opening?.withdraw();
     await opening?.refresh(token, result.result !== "unsupported");
     check();
     view.changed();
     view.status(completion(result));
   } catch (error) {
     if (!active()) return;
+    if (error instanceof SessionRejected) opening?.withdraw();
     await opening?.refresh(token, false).catch(() => {});
     if (active())
       view.status(
@@ -90,6 +93,23 @@ async function deliver(
           ? positionStatus.rejected
           : positionStatus.pending,
       );
+  }
+}
+
+/** Report offline consent using the durable pending index.
+ * @param view - Selected preference presentation.
+ * @param token - Exact enrollment initiating this local read.
+ */
+async function reportOffline(view: View, token: string) {
+  const current = () => view.token() === token && !view.online();
+  try {
+    const waiting = await view.waiting();
+    if (current())
+      view.status(
+        waiting > 0 ? positionStatus.offline : positionStatus.offlineIdle,
+      );
+  } catch {
+    if (current()) view.status(positionStatus.unavailable);
   }
 }
 
@@ -136,20 +156,19 @@ export function positionDelivery(
     const token = view.token();
     if (!token) return;
     if (!view.online()) {
-      view.status(positionStatus.offline);
+      void reportOffline(view, token);
       return;
     }
     if (pass) {
       requested = true;
       return;
     }
-    const controller = new AbortController();
     const revision = movementRevision;
-    pass = controller;
+    pass = new AbortController();
     requested = false;
     void deliver(
       db,
-      { ...session, signal: controller.signal },
+      { ...session, signal: pass.signal },
       {
         token,
         opening: view.opening(),
@@ -169,12 +188,13 @@ export function positionDelivery(
   return {
     sync,
     move() {
-      if (!view.token()) return;
+      const token = view.token();
+      if (!token) return;
       ++movementRevision;
-      view.status(
-        view.online() ? positionStatus.pending : positionStatus.offline,
-      );
-      if (view.online()) throttle.schedule();
+      if (view.online()) {
+        view.status(positionStatus.pending);
+        throttle.schedule();
+      } else void reportOffline(view, token);
     },
     abort() {
       throttle.clear();

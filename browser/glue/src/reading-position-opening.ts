@@ -5,6 +5,12 @@ import type { PositionRef } from "./reading-position-transport";
 
 type Store = ReturnType<typeof readingPositionStore>;
 type Journal = ReturnType<typeof positionJournal>;
+type Snapshot = Awaited<ReturnType<Store["view"]>>;
+export type PreparedPosition = {
+  ref: PositionRef;
+  token: string;
+  revision: number;
+};
 type Reader = { current: () => number; offer: (offset: number | null) => void };
 type View = {
   enrolled: (token: string) => boolean;
@@ -14,18 +20,56 @@ type View = {
 };
 type Enrollment = {
   token: string;
-  revision: number;
-  ready: boolean;
+  revision?: number;
   prepared: boolean;
   preparation?: Promise<void>;
-  deferred?: number;
   moves: number;
 };
+type Offer = { revision: number; offset: number };
+
+/** Read the exact local enrollment, authority and recovery fence before exposing the text.
+ * @param ref - Independently verified document and scalar length.
+ * @param view - Local preparation operations for the selected library.
+ * @param view.store - Durable position authority.
+ * @param view.journal - Independent movement recovery journal.
+ * @param view.token - Current and unrevoked enrollment.
+ * @param view.failed - Visible local preparation failure.
+ * @returns A captured checkpoint when consent and storage agree.
+ */
+export async function preparePositionSnapshot(
+  ref: PositionRef,
+  view: {
+    store: Store;
+    journal: Journal;
+    token: () => string | null;
+    failed: () => void;
+  },
+): Promise<PreparedPosition | undefined> {
+  const token = view.token();
+  if (!token) return undefined;
+  try {
+    const snapshot = await view.store.view(ref);
+    if (snapshot.token !== token || view.token() !== token) return undefined;
+    const ready = await view.journal.prepare({
+      token,
+      ref,
+      guard: () => {
+        if (view.token() !== token)
+          throw Error("Reading position enrollment changed.");
+      },
+    });
+    return ready ? { ref, token, revision: snapshot.revision } : undefined;
+  } catch {
+    view.failed();
+    return undefined;
+  }
+}
 
 export class PositionOpening {
   private enrollment: Enrollment | undefined;
   private open = true;
   private offerRevision = 0;
+  private offered: Offer | undefined;
   private readonly reader: Reader;
   private readonly store: Store;
   private readonly journal: Journal;
@@ -60,6 +104,15 @@ export class PositionOpening {
     return this.active(scope) && scope.moves === 0;
   }
 
+  canCapture() {
+    const scope = this.enrollment;
+    return !!scope && scope.revision !== undefined && this.active(scope);
+  }
+
+  flush() {
+    if (this.open) this.reader.current();
+  }
+
   private check(scope: Enrollment) {
     if (!this.enrolled(scope))
       throw Error("Reading position enrollment changed.");
@@ -67,6 +120,7 @@ export class PositionOpening {
 
   withdraw() {
     ++this.offerRevision;
+    this.offered = undefined;
     this.reader.offer(null);
   }
 
@@ -80,23 +134,37 @@ export class PositionOpening {
     this.withdraw();
   }
 
-  activate(token: string, deferred?: number) {
+  subscription(current: () => boolean, closed: () => void) {
+    return {
+      enrolled: () => current() && this.canCapture(),
+      move: (offset: number) => {
+        if (current()) this.move(offset);
+      },
+      stop: () => {
+        if (!current()) return;
+        this.close();
+        closed();
+      },
+    };
+  }
+
+  activate(token: string, revision?: number) {
     if (this.enrollment?.token === token)
       return this.ensurePrepared(this.enrollment);
     const scope: Enrollment = {
       token,
-      revision: 0,
-      ready: false,
       prepared: false,
       moves: 0,
     };
     this.enrollment = scope;
-    if (deferred !== undefined) {
-      scope.moves = 1;
-      scope.deferred = deferred;
-      this.view.moving();
-    }
+    if (revision !== undefined) this.enable(scope, revision);
     return this.ensurePrepared(scope);
+  }
+
+  private enable(scope: Enrollment, revision: number) {
+    if (!this.active(scope)) return;
+    this.flush();
+    if (this.active(scope)) scope.revision = revision;
   }
 
   private ensurePrepared(scope: Enrollment) {
@@ -117,44 +185,46 @@ export class PositionOpening {
   }
 
   private async prepare(scope: Enrollment) {
-    const snapshot = await this.store.view(this.ref);
-    if (!this.enrolled(scope) || snapshot.token !== scope.token) return;
-    scope.revision = snapshot.revision;
-    scope.ready = true;
-    const recovery = this.open
-      ? this.journal.recover({
-          token: scope.token,
-          ref: this.ref,
-          current: this.reader.current,
-          guard: () => {
-            if (!this.active(scope)) throw Error("Article closed.");
-          },
-        })
-      : Promise.resolve(false);
-    const deferred = scope.deferred;
-    delete scope.deferred;
-    if (deferred !== undefined) this.record(scope, deferred);
-    if (await recovery) this.view.changed();
+    const { token } = scope;
+    const guard = () => {
+      if (!this.active(scope)) throw Error("Article closed.");
+    };
+    if (scope.revision === undefined) {
+      const snapshot = await this.store.view(this.ref);
+      if (!this.active(scope) || snapshot.token !== token) return;
+      if (!(await this.journal.prepare({ token, ref: this.ref, guard })))
+        return;
+      this.enable(scope, snapshot.revision);
+    }
+    if (!this.active(scope)) return;
+    if (
+      await this.journal.recover({
+        token,
+        ref: this.ref,
+        current: this.reader.current,
+        guard,
+      })
+    )
+      this.view.changed();
   }
 
   move(offset: number) {
     const scope = this.enrollment;
-    if (!this.open || !scope || !this.enrolled(scope)) return;
+    if (!scope || !this.active(scope) || scope.revision === undefined) return;
     ++scope.moves;
     this.withdraw();
+    this.record(scope, scope.revision, offset);
     this.view.moving();
-    if (scope.ready) this.record(scope, offset);
-    else scope.deferred = offset;
   }
 
-  private record(scope: Enrollment, offset: number) {
+  private record(scope: Enrollment, revision: number, offset: number) {
     const moves = scope.moves;
     void this.journal
       .record({
         token: scope.token,
         ref: this.ref,
         offset,
-        revision: scope.revision,
+        revision,
         guard: () => {
           this.check(scope);
         },
@@ -177,25 +247,61 @@ export class PositionOpening {
     if (!scope || scope.token !== token || !this.active(scope)) return;
     const offerRevision = this.offerRevision;
     const snapshot = await this.store.view(this.ref);
-    if (!this.active(scope) || snapshot.token !== token) return;
-    scope.revision = Math.max(scope.revision, snapshot.revision);
-    if (!offer || !this.canOffer(scope)) return;
+    if (!this.learn(scope, snapshot)) return;
+    if ((!offer && !this.offered) || !this.canOffer(scope)) return;
     const [first] = await this.store.pending(token, 1, this.ref);
     const latest = await this.store.view(this.ref);
-    if (!this.active(scope)) return;
-    scope.revision = Math.max(scope.revision, latest.revision);
+    if (!this.learn(scope, latest)) return;
     const offset = this.reader.current();
+    if (!this.canOffer(scope) || this.offerRevision !== offerRevision) return;
+    if (!this.consistent(scope, snapshot, latest)) return;
+    const waiting = !!first && indexKey(first) === indexKey(this.ref);
+    const target =
+      waiting || snapshot.offset === offset ? null : snapshot.offset;
+    this.present(snapshot.revision, target, offer);
+  }
+
+  private learn(scope: Enrollment, snapshot: Snapshot) {
+    if (!this.active(scope) || scope.revision === undefined) return false;
+    if (snapshot.token !== scope.token) {
+      this.withdraw();
+      return false;
+    }
+    scope.revision = Math.max(scope.revision, snapshot.revision);
+    return true;
+  }
+
+  private consistent(scope: Enrollment, snapshot: Snapshot, latest: Snapshot) {
     if (
-      !this.canOffer(scope) ||
-      this.offerRevision !== offerRevision ||
-      scope.revision !== snapshot.revision ||
-      latest.receipt !== snapshot.receipt ||
-      latest.token !== token
+      scope.revision === snapshot.revision &&
+      latest.receipt === snapshot.receipt
     )
+      return true;
+    if (
+      this.offered &&
+      (latest.revision !== this.offered.revision ||
+        latest.receipt !== snapshot.receipt)
+    )
+      this.withdraw();
+    return false;
+  }
+
+  private present(revision: number, target: number | null, offer: boolean) {
+    if (!offer) {
+      if (
+        this.offered &&
+        (this.offered.revision !== revision || this.offered.offset !== target)
+      )
+        this.withdraw();
       return;
-    const waiting = first && indexKey(first) === indexKey(this.ref);
-    this.reader.offer(
-      waiting || snapshot.offset === offset ? null : snapshot.offset,
-    );
+    }
+    if (target === null) this.withdraw();
+    else if (
+      this.offered?.revision !== revision ||
+      this.offered.offset !== target
+    ) {
+      this.offered = { revision, offset: target };
+      this.reader.offer(target);
+    }
   }
 }

@@ -10,7 +10,7 @@ afterEach(() => {
 
 it("keeps history local, looks up a deliberate opt-in, offers zero and uses the observed revision for a new choice", async () => {
   const ui = await setup();
-  const article = ui.open(ui.controller, 2);
+  const article = await ui.open(ui.controller, 2);
   await vi.waitFor(() => {
     expect(ui.checkbox.disabled).toBe(false);
   });
@@ -49,7 +49,7 @@ it("journals while a verified request is delayed and never offers a remote offse
         respond = resolve;
       }),
   );
-  const article = ui.open(ui.controller);
+  const article = await ui.open(ui.controller);
   await vi.waitFor(() => {
     expect(ui.service.post).toHaveBeenCalledOnce();
   });

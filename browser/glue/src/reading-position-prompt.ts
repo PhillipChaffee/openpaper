@@ -4,10 +4,15 @@ import type { PositionRef } from "./reading-position-transport";
 
 /** The selected library may subscribe to exact deliberate movement and offer its verified bookmark. */
 export type PositionReader = {
+  prepare?: (ref: PositionRef) => Promise<PositionReader["connect"]>;
   connect(
     ref: PositionRef,
     reader: { current: () => number; offer: (offset: number | null) => void },
-  ): { move: (offset: number) => void; stop: () => void };
+  ): {
+    move: (offset: number) => void;
+    stop: () => void;
+    enrolled?: () => boolean;
+  };
 };
 type PromptHost = { append: (...children: HTMLElement[]) => void };
 
@@ -110,9 +115,10 @@ export function positionPrompt(
     );
     let stopped = false;
     return {
+      immediate: () => subscription.enrolled?.() ?? false,
       move: (offset) => {
         if (stopped) return;
-        dismiss();
+        if (subscription.enrolled?.() ?? true) dismiss();
         subscription.move(offset);
       },
       stop: () => {

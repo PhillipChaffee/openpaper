@@ -13,7 +13,7 @@ afterEach(() => {
 it("uses each own confirmed revision for the next deliberate movement in the same opening", async () => {
   const ui = await setup(true, true);
   ui.service.post.mockResolvedValueOnce(reply(ref, 0, null));
-  const article = ui.open(ui.controller);
+  const article = await ui.open(ui.controller);
   await vi.waitFor(() => {
     expect(ui.status.value).toMatch(/synced/iu);
   });
@@ -45,7 +45,7 @@ it("uses each own confirmed revision for the next deliberate movement in the sam
 it("bounds a continuous movement burst, and coalesces later explicit triggers after failure", async () => {
   const ui = await setup(true, true);
   ui.service.post.mockResolvedValueOnce(reply(ref, 0, null));
-  const article = ui.open(ui.controller);
+  const article = await ui.open(ui.controller);
   await vi.waitFor(() => {
     expect(ui.status.value).toMatch(/synced/iu);
   });
@@ -81,7 +81,7 @@ it("bounds a continuous movement burst, and coalesces later explicit triggers af
 it("reports unsupported service, rejected live session and a later authority conflict without unwanted offers", async () => {
   const ui = await setup(true, true);
   ui.service.capability.mockResolvedValueOnce(Response.json(capability));
-  const article = ui.open(ui.controller, 2);
+  const article = await ui.open(ui.controller, 2);
   await vi.waitFor(() => {
     expect(ui.status.value).toMatch(/does not support/iu);
   });

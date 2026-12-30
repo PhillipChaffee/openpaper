@@ -64,7 +64,11 @@ export type PositionConnector = (source: {
   length: number;
   current: () => number;
   resume: (offset: number) => boolean;
-}) => { move: (offset: number) => void; stop: () => void };
+}) => {
+  move: (offset: number) => void;
+  stop: () => void;
+  immediate?: () => boolean;
+};
 
 export type BindingPhase = "active" | "retiring" | "retired";
 
@@ -267,7 +271,8 @@ export class PositionTracking {
     this.anchor = this.visible();
     this.captureLayout();
     updateDisplay(this.body, this.display, this.anchor);
-    this.writer.schedule();
+    if (this.subscription?.immediate?.()) this.writer.persist();
+    else this.writer.schedule();
   }
 
   restore = () => {
