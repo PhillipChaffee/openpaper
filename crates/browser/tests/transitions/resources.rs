@@ -516,6 +516,8 @@ fn excerpt_reserves_ellipsis_before_choosing_word_boundary() -> Result {
             format!("{}…", words.trim_end()),
         ),
         (format!("{flags} 1234567 next"), format!("{flags}…")),
+        (format!("{flags} abcd xé"), format!("{flags} abcd…")),
+        (format!("{flags} abcd x!é"), format!("{flags} abcd…")),
         (format!("{words}end next"), format!("{words}end…")),
         (
             format!("first second a{}", "\u{301}".repeat(500)),

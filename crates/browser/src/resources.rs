@@ -130,14 +130,14 @@ fn article_excerpt(body: &str, title: Option<&str>) -> Option<String> {
 fn truncated_excerpt(mut excerpt: String, mut count: usize, mut at_word_end: bool) -> String {
     // Reserve space for the ellipsis only after observing more nonblank content.
     while count >= EXCERPT_GRAPHEME_LIMIT || excerpt.len() + '…'.len_utf8() > EXCERPT_BYTE_LIMIT {
-        let Some((index, _)) = excerpt.grapheme_indices(true).next_back() else {
+        let Some((index, grapheme)) = excerpt.grapheme_indices(true).next_back() else {
             break;
         };
+        at_word_end = grapheme == " ";
         excerpt.truncate(index);
         count -= 1;
-        at_word_end = false;
     }
-    // A boundary after a removed grapheme cannot serve as the final word break.
+    // If truncation lands inside a word, look for a nearby preceding boundary.
     if !at_word_end
         && let Some((index, _)) = excerpt
             .grapheme_indices(true)
