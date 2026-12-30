@@ -2,8 +2,16 @@ import { afterEach, expect, it, vi } from "vitest";
 import { mountFavoriteView, setup } from "./favorite-controls-fixture";
 import { favoriteIntents } from "./favorite-intents";
 import { runFavoriteSync } from "./favorite-sync";
-import { first, guard } from "./favorite-sync-fixture";
-import { binding } from "./favorites-transport-fixture";
+import {
+  first,
+  guard,
+  mockFavoritesService,
+  wirePage,
+  wireReceipt,
+  changesRoute,
+  setRoute,
+} from "./favorite-sync-fixture";
+import { binding, entry } from "./favorites-transport-fixture";
 import * as storage from "./storage";
 
 const newer = {
@@ -147,4 +155,86 @@ it("does not extend a live reversal across a later remote decision", async () =>
   expect(await ui.store.pending(token, 8)).toEqual([]);
   ui.retire();
   ui.db.close();
+});
+
+/** Hold the first post-assignment pull while running the real driver against synthetic HTTP.
+ * @returns Requests in delivery order and a release for the delayed feed page.
+ */
+async function holdFirstStarFeed() {
+  const mirror = localStorage;
+  const service = mockFavoritesService();
+  vi.stubGlobal("localStorage", mirror);
+  const actual =
+    await vi.importActual<typeof import("./favorite-sync")>("./favorite-sync");
+  vi.mocked(runFavoriteSync).mockImplementation(actual.runFavoriteSync);
+  const reversed = { ...first, revision: 2, favorite: false };
+  let release = () => {};
+  const held = new Promise<Response>((resolve) => {
+    release = () => {
+      resolve(wirePage(0, [entry]));
+    };
+  });
+  service.post
+    .mockResolvedValueOnce(wirePage(0, []))
+    .mockResolvedValueOnce(wireReceipt(entry))
+    .mockReturnValueOnce(held)
+    .mockResolvedValueOnce(wireReceipt(reversed))
+    .mockResolvedValueOnce(wirePage(1, [reversed]));
+  return { service, release };
+}
+
+it("delivers a live reversal while the first confirmed star is still pulling its feed", async () => {
+  const ui = await setup();
+  const { service, release } = await holdFirstStarFeed();
+  try {
+    await vi.waitFor(() => {
+      expect(ui.checkbox.disabled).toBe(false);
+    });
+    ui.change(true);
+    await vi.waitFor(() => {
+      expect(ui.status.value).toBe("Favorites synced.");
+    });
+    const { token } = await ui.store.view([]);
+    if (!token) throw Error("Missing enrollment");
+    ui.original.preferences.toggle();
+    await vi.waitFor(() => {
+      expect(service.post.mock.calls.map(([path]) => path)).toEqual([
+        changesRoute,
+        setRoute,
+        changesRoute,
+      ]);
+    });
+    expect(
+      (await ui.store.viewWithIntents([first])).authority(first).revision,
+    ).toBe(1);
+    ui.original.preferences.toggle();
+    await vi.waitFor(async () => {
+      expect(await ui.store.pending(token, 8)).toEqual([
+        { ...first, expected_revision: 1, favorite: false },
+      ]);
+    });
+    release();
+    await vi.waitFor(async () => {
+      expect(await ui.store.view([first])).toEqual({
+        token,
+        after: 2,
+        waiting: 0,
+        values: [false],
+      });
+    });
+    expect(service.post.mock.calls[3]).toMatchObject([
+      setRoute,
+      expect.objectContaining({
+        ...first,
+        expected_revision: 1,
+        favorite: false,
+      }),
+      expect.anything(),
+    ]);
+    expect(ui.original.preferences.favorite).toBe(false);
+  } finally {
+    release();
+    ui.retire();
+    ui.db.close();
+  }
 });

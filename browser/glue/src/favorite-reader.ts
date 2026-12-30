@@ -110,8 +110,11 @@ export class Favorites {
       committed: (recovered) => {
         ++this.revision;
         this.events.notify();
-        if (recovered) refresh();
-        else this.sync();
+        // Capture the frozen assignment before delivery can acknowledge it.
+        const token = this.token;
+        void this.read().then(() => {
+          if (!recovered && token === this.token) this.sync();
+        });
       },
       failed: () => {
         this.status(favoriteStatus.localFailure);
