@@ -3,8 +3,10 @@ import {
   bindReadingPosition,
   type ReadingNavigation,
 } from "./reading-position";
+import { observers } from "./reading-position-fixture";
 
 const sizeKey = "openpaper:browser:large-type:1";
+
 const pressed = "aria-pressed";
 
 afterEach(() => {
@@ -36,25 +38,6 @@ class ScrollPane extends EventTarget {
   }
 }
 type Style = NonNullable<Parameters<typeof bindReadingPosition>[2]["style"]>;
-
-/**
- * Supply explicit reflow and removal notifications to the bound reader.
- * @returns Callbacks and disconnect probe for lifecycle assertions.
- */
-function observers() {
-  const disconnect = vi.fn();
-  const callbacks: (() => void)[] = [];
-  class Observer {
-    constructor(callback: () => void) {
-      callbacks.push(callback);
-    }
-    observe = vi.fn();
-    disconnect = disconnect;
-  }
-  vi.stubGlobal("MutationObserver", Observer);
-  vi.stubGlobal("ResizeObserver", Observer);
-  return { disconnect, callbacks };
-}
 
 /** Compute line geometry in terms of the original Unicode scalars.
  * @param body - Synthetic scrolling viewport.
@@ -95,6 +78,7 @@ function viewport(value: string | null, size: string | null = null) {
   const indicator = { textContent: "" };
   const estimate = { textContent: "" };
   const range = mockRange(body, node);
+  const onProgress = vi.fn();
   const window = new EventTarget();
   const read = vi.fn((key: string) => (key === sizeKey ? size : value));
   const write = vi.fn();
@@ -112,6 +96,7 @@ function viewport(value: string | null, size: string | null = null) {
       button: button as unknown as HTMLButtonElement,
       indicator: indicator as HTMLElement,
       estimate: estimate as HTMLElement,
+      onProgress,
       words: Uint32Array.of(3, 7, 11, 15, 19, 23, 27, 31, 35, 39),
       ...(style ? { style } : {}),
       ...(navigate ? { navigate } : {}),
@@ -122,6 +107,7 @@ function viewport(value: string | null, size: string | null = null) {
   };
   return {
     body,
+    onProgress,
     button,
     indicator,
     estimate,
@@ -143,6 +129,7 @@ it("reports current scroll progress without persisting any extra preference", ()
   expect(view.indicator.textContent).toBe("Reading progress: 0%");
   expect(view.estimate.textContent).toContain("under 1 min");
   view.scroll(50);
+  expect(view.onProgress).toHaveBeenLastCalledWith(50);
   expect(view.indicator.textContent).toBe("Reading progress: 50%");
   expect(view.estimate.textContent).toContain("0 min");
   view.scroll(99.5);
@@ -160,9 +147,22 @@ it("reports fully visible short articles and explicitly identifies empty article
   view.body.scrollHeight = view.body.clientHeight;
   view.bind()();
   expect(view.indicator.textContent).toBe("Reading progress: 100%");
+  expect(view.onProgress).toHaveBeenCalledExactlyOnceWith(100);
   view.body.firstChild = null;
   view.bind()();
+  expect(view.onProgress).toHaveBeenCalledOnce();
   expect(view.indicator.textContent).toBe("Reading progress: No text");
+});
+
+it("records progress only once the article has a measurable viewport", () => {
+  const view = viewport(null);
+  view.body.scrollHeight = view.body.clientHeight = 0;
+  view.bind();
+  expect(view.onProgress).not.toHaveBeenCalled();
+  view.body.scrollHeight = 120;
+  view.body.clientHeight = 20;
+  view.callbacks[0]?.();
+  expect(view.onProgress).toHaveBeenCalledExactlyOnceWith(0);
 });
 
 it("restores scalar anchors across reflow, batches writes and removes detached listeners", () => {

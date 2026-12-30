@@ -1,8 +1,11 @@
 import { titleOrder, type ArticleSummary } from "./resources";
 
+import type { FolioPreferences } from "./folio-preferences";
+
 export type LibraryRow = {
   row: HTMLElement;
   summary: ArticleSummary;
+  preferences?: FolioPreferences | undefined;
   update: (summary: ArticleSummary) => void;
 };
 

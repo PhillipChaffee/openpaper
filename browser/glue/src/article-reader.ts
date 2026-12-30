@@ -1,0 +1,150 @@
+import { displayTitle, type ArticleSummary } from "./resources";
+import { bindReadingPosition } from "./reading-position";
+import { label, readingControls } from "./reading-controls";
+import { bindArticleEpub, bindArticleExport } from "./article-export";
+import { bindArticlePrint } from "./article-print";
+import type { articleArchive } from "./article-archive";
+import type { FolioPreferences } from "./folio-preferences";
+import { favoriteButton, folioSource } from "./folio-row";
+
+type Summary = ArticleSummary;
+export type Article = {
+  summary: Summary;
+  preferences?: FolioPreferences | undefined;
+  active?: (() => boolean) | undefined;
+  openLifecycle?: HTMLElement;
+  archive: ReturnType<typeof articleArchive> | undefined;
+  restoreFocus: () => void;
+  read: () => Promise<
+    | {
+        text: string;
+        key: string | undefined;
+        portable: string | undefined;
+        wordEnds: Uint32Array;
+      }
+    | undefined
+  >;
+};
+
+const unavailable = "This article is unavailable offline.";
+
+/** Reflect lifecycle changes in an existing row or open article marker.
+ * @param marker - The visible collection indicator.
+ * @param lifecycle - Current confirmed lifecycle, independent of local edits.
+ */
+export function paintLifecycle(
+  marker: HTMLElement,
+  lifecycle: Summary["lifecycle"],
+) {
+  const text = lifecycle === "Trashed" ? "In Trash" : "Archived";
+  if (marker.textContent !== text) marker.textContent = text;
+  marker.hidden = lifecycle === "Inbox";
+}
+
+/** Display a verified collection without changing the article title or body.
+ * @param summary - Metadata for the currently selected item.
+ * @returns Lifecycle label, hidden for an Inbox article.
+ */
+export function lifecycleMarker(summary: Summary) {
+  const marker = label("small", "");
+  marker.className = "article-lifecycle";
+  paintLifecycle(marker, summary.lifecycle);
+  return marker;
+}
+
+/** Place the verified hostname, literal title and full source in reading order.
+ * @param panel - Current reading surface.
+ * @param article - Selected item and layout preferences.
+ * @param heading - Stable keyboard target for the opened article.
+ */
+function appendTitle(
+  panel: HTMLElement,
+  article: Article,
+  heading: HTMLElement,
+) {
+  const source = article.preferences && folioSource(article.summary.url);
+  if (source) panel.append(source);
+  panel.append(heading);
+  if (article.summary.url) {
+    const url = label("small", article.summary.url, "ltr");
+    if (article.preferences) url.className = "folio-url";
+    panel.append(url);
+  }
+}
+
+/** Announce the result of opening or acting on the current article.
+ * @returns An initially pending live region.
+ */
+function actionStatus() {
+  const status = label("div", "Opening article…");
+  status.setAttribute("role", "status");
+  status.setAttribute("aria-label", "Article actions");
+  return status;
+}
+
+/**
+ * Read the selected body while retaining its original list and focus target.
+ * @param panel - Container owned by this selection only.
+ * @param list - Original library contents.
+ * @param article - Verified item metadata and its scoped read.
+ */
+export async function openArticle(
+  panel: HTMLElement,
+  list: HTMLElement,
+  article: Article,
+) {
+  const back = label("button", "← Back to articles");
+  back.type = "button";
+  const heading = label("h2", displayTitle(article.summary.title), "auto");
+  heading.tabIndex = -1;
+  const lifecycle = lifecycleMarker(article.summary);
+  lifecycle.setAttribute("role", "status");
+  article.openLifecycle = lifecycle;
+  const status = actionStatus();
+  const controls = readingControls();
+  const { size, share, indicator, estimate, body, style, find } = controls;
+  let close = () => {};
+  back.onclick = () => {
+    close();
+    delete article.openLifecycle;
+    article.archive?.close();
+    panel.replaceChildren(list);
+    article.restoreFocus();
+  };
+  const state = article.preferences;
+  panel.replaceChildren(back);
+  appendTitle(panel, article, heading);
+  panel.append(lifecycle, status, size, share, style.panel, find.panel);
+  const active = () =>
+    status.isConnected && article.preferences === state && !!article.active?.();
+  if (state) panel.append(favoriteButton(state, active));
+  panel.append(indicator, estimate, body);
+  heading.focus();
+  const result = await article.read().catch(() => undefined);
+  if (!status.isConnected) return;
+  if (!result) {
+    status.textContent = unavailable;
+    return;
+  }
+  status.textContent = "";
+  body.textContent = result.text;
+  for (const control of [body, size, share, style.panel, indicator, estimate])
+    control.hidden = false;
+  bindArticleExport(controls.save, status, result.portable);
+  bindArticlePrint(controls.print, status);
+  bindArticleEpub(controls.epub, status, result.portable);
+  void article.archive?.open(article, indicator);
+  close = bindReadingPosition(body, result.key, {
+    button: size,
+    indicator,
+    estimate,
+    words: result.wordEnds,
+    onProgress: (percent) => {
+      if (active()) state?.record(percent);
+    },
+    style,
+    navigate: find.bind,
+  });
+  if (document.activeElement === heading)
+    panel.scrollIntoView({ block: "start" });
+}

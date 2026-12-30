@@ -1,0 +1,130 @@
+import type { ArticleSnapshot } from "./resources";
+import type { searchInWorker } from "./article-search-client";
+import type { articleLibraryRows } from "./article-library";
+
+type SearchControls = {
+  form: HTMLFormElement;
+  input: HTMLInputElement;
+  clear: HTMLButtonElement;
+  notice: HTMLElement;
+};
+type SearchPhase = "idle" | "searching" | "results" | "invalid" | "unavailable";
+
+/** Distinguish the visible results from the total confirmed library count.
+ * @param phase - State of the current submitted query, if any.
+ * @param visible - The intersection of the selected lifecycle and matching IDs.
+ * @param visible.count - Rows visible under both filters.
+ * @param visible.scope - Collection label when archive is relevant to the view.
+ * @returns Text for the reader's live status region.
+ */
+function searchNotice(
+  phase: SearchPhase,
+  visible: { count: number; scope: string | undefined },
+) {
+  if (phase === "searching") return "Searching offline articles…";
+  if (phase === "invalid")
+    return "Invalid search. Enter words or double-quoted phrases.";
+  if (phase === "unavailable") return "Offline search is unavailable.";
+  if (phase === "idle" && visible.scope === undefined) return "";
+  const suffix = visible.scope === undefined ? "" : ` in ${visible.scope}`;
+  if (phase === "results" && !visible.count)
+    return `No matching offline articles${suffix}.`;
+  const kind = phase === "results" ? " matching" : "";
+  return `${String(visible.count)}${kind} ${visible.count === 1 ? "article" : "articles"}${suffix}.`;
+}
+
+type SearchView = {
+  panel: HTMLElement;
+  library: ReturnType<typeof articleLibraryRows>;
+  controls: SearchControls;
+  reconcile: (snapshot: ArticleSnapshot, hideNew: boolean) => void;
+  readList: () => Promise<ArticleSnapshot>;
+};
+type Find = (
+  query: string,
+  signal: AbortSignal,
+) => ReturnType<typeof searchInWorker>;
+
+/** Read and reconcile a fresh unfiltered snapshot under the current view revision.
+ * @param view - Selected reader and its authoritative summary reader.
+ * @param current - Predicate rejecting superseded async results.
+ * @param render - Reapply lifecycle visibility to the reconciled rows.
+ */
+async function readUnfiltered(
+  view: SearchView,
+  current: () => boolean,
+  render: () => void,
+) {
+  try {
+    const snapshot = await view.readList();
+    if (!current()) return;
+    view.reconcile(snapshot, false);
+    render();
+  } catch {
+    if (current())
+      view.library.status.textContent = "Offline articles are unavailable.";
+  }
+}
+
+/** Own search and lifecycle selection for a single verified library view.
+ * @param view - Scoped reader, list controls and snapshot reconciliation callback.
+ * @param find - Read matching IDs and summaries from a selected checkpoint.
+ * @returns Read callback and a way to repaint counts without another search.
+ */
+export function articleSearch(view: SearchView, find: Find) {
+  const { panel, library, controls, reconcile } = view;
+  const { form, input, clear, notice } = controls;
+  let query = "";
+  let matches: Set<string> | undefined;
+  let phase: SearchPhase = "idle";
+  let revision = 0;
+  let pending: AbortController | undefined;
+  const beginRead = () => {
+    const now = ++revision;
+    pending?.abort();
+    return () => panel.isConnected && now === revision;
+  };
+  const render = () => {
+    notice.textContent = searchNotice(phase, library.filter(matches));
+  };
+  const search = async () => {
+    const current = beginRead();
+    if (!query) {
+      matches = undefined;
+      phase = "idle";
+      render();
+      return readUnfiltered(view, current, render);
+    }
+    phase = "searching";
+    render();
+    pending = new AbortController();
+    try {
+      const result = await find(query, pending.signal);
+      if (!current()) return;
+      if (result) reconcile(result, true);
+      matches = new Set(result?.matches);
+      phase = result ? "results" : "invalid";
+      render();
+    } catch {
+      if (current()) {
+        matches = new Set();
+        phase = "unavailable";
+        render();
+      }
+    }
+  };
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    const next = input.value.trim();
+    if (next !== query && next) matches = new Set();
+    query = next;
+    return search();
+  };
+  clear.onclick = () => {
+    input.value = query = "";
+    input.focus();
+    return search();
+  };
+  library.lifecycle.onchange = render;
+  return { search, render };
+}
