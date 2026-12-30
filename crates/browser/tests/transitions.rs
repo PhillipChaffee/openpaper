@@ -18,6 +18,9 @@ mod favorite_state;
 #[path = "transitions/reading_time.rs"]
 mod reading_time;
 
+#[path = "transitions/highlights.rs"]
+mod highlights;
+
 #[cfg(target_arch = "wasm32")]
 wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
 

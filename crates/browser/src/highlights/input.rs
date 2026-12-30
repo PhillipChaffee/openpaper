@@ -1,0 +1,81 @@
+//! Exact JSON shape and immutable replica/article identity checks.
+use super::{Checked, INVALID, SCOPE_LIMIT};
+use crate::members;
+use openpaper_core::{
+    ids::{AnnotationId, BlobId, ItemId},
+    wire::ReplicaBinding,
+};
+use serde_json::{Value, json};
+
+pub(super) fn decode(raw: &str, limit: usize) -> Checked<Value> {
+    if raw.len() > limit {
+        return Err(INVALID);
+    }
+    serde_json::from_str(raw).map_err(|_| INVALID)
+}
+
+pub(super) fn exact(value: &Value, raw: &str, count: usize) -> Checked<()> {
+    if value.as_object().is_none() || members(raw.as_bytes()) != count {
+        return Err(INVALID);
+    }
+    Ok(())
+}
+
+pub(super) fn number(value: &Value) -> Checked<u32> {
+    value
+        .as_u64()
+        .and_then(|number| u32::try_from(number).ok())
+        .ok_or(INVALID)
+}
+
+pub(super) fn positive(value: &Value) -> Checked<u32> {
+    let number = number(value)?;
+    if number == 0 {
+        return Err(INVALID);
+    }
+    Ok(number)
+}
+
+pub(super) fn annotation(value: &Value) -> Checked<AnnotationId> {
+    value.as_str().ok_or(INVALID)?.parse().map_err(|_| INVALID)
+}
+
+fn binding(raw: &str) -> Checked<ReplicaBinding> {
+    let value = decode(raw, SCOPE_LIMIT)?;
+    exact(&value, raw, 9)?;
+    if !value["remote"].is_object() {
+        return Err(INVALID);
+    }
+    serde_json::from_value(value).map_err(|_| INVALID)
+}
+
+pub(super) fn scope(binding_raw: &str, reference_raw: &str, text: &str) -> Checked<Value> {
+    let binding = binding(binding_raw)?;
+    let reference = decode(reference_raw, SCOPE_LIMIT)?;
+    exact(&reference, reference_raw, 3)?;
+    let item: ItemId = reference["item"]
+        .as_str()
+        .ok_or(INVALID)?
+        .parse()
+        .map_err(|_| INVALID)?;
+    let digest: BlobId = reference["digest"]
+        .as_str()
+        .ok_or(INVALID)?
+        .parse()
+        .map_err(|_| INVALID)?;
+    if digest != BlobId::of(text.as_bytes()) {
+        return Err(INVALID);
+    }
+    Ok(json!([
+        binding.local,
+        binding.remote.server,
+        binding.remote.account,
+        binding.remote.library,
+        binding.epoch,
+        binding.device,
+        binding.incarnation,
+        item,
+        positive(&reference["generation"])?,
+        digest
+    ]))
+}
