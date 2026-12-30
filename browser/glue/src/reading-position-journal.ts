@@ -282,6 +282,15 @@ export function positionJournal(binding: Binding, store: Store) {
     knownFences: new Map(),
   };
   return {
+    prepare: (request: Selection) =>
+      enqueue(async () => {
+        await learnFence(
+          context,
+          select(context.scope, request),
+          request.guard,
+        );
+        return true;
+      }),
     record: (request: RecordRequest) => record(context, request),
     recover: (request: RecoverRequest) => recover(context, request),
     settled,

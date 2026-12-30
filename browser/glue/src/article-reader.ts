@@ -160,13 +160,25 @@ function placeTools(
     style.panel,
     favorite,
     indicator,
+    estimate,
     body,
     size,
     share,
     tools.panel,
-    estimate,
   );
   return controls;
+}
+
+/** Count Unicode scalars without constructing another copy of the article.
+ * @param text - Exact verified plaintext.
+ * @returns Coordinate length matching the reading geometry.
+ */
+function scalarLength(text: string) {
+  let length = text.length;
+  for (const scalar of text) {
+    if (scalar.length > 1) --length;
+  }
+  return length;
 }
 
 /** Bind a subscriber only if the body and the currently opened row agree.
@@ -175,14 +187,16 @@ function placeTools(
  * @param opening - Summary pinned before the read and its verified result.
  * @param opening.summary - Item metadata as it appeared when opened.
  * @param opening.result - Verified immutable body from one checkpoint.
+ * @param opening.before - Body after both progress readouts and before secondary tools.
  * @returns Optional connector for the exact immutable content generation.
  */
-function positionConnection(
+async function positionConnection(
   panel: HTMLElement,
   article: Article,
   opening: {
     summary: Summary;
     result: NonNullable<Awaited<ReturnType<Article["read"]>>>;
+    before: HTMLElement;
   },
 ) {
   const { id: item, generation } = opening.summary;
@@ -194,13 +208,47 @@ function positionConnection(
     article.summary.generation !== generation
   )
     return {};
+  const positions = article.positions;
+  const reference = { item, generation, digest };
+  const length = scalarLength(opening.result.text);
+  if (!length) return {};
+  const prepared = await positions
+    .prepare?.({ ...reference, length })
+    .catch(() => undefined);
+  if (article.summary.generation !== generation) return {};
   return {
     connect: positionPrompt(
-      panel,
-      { item, generation, digest },
-      article.positions,
+      {
+        append: (...nodes) => {
+          for (const node of nodes) panel.insertBefore(node, opening.before);
+        },
+      },
+      reference,
+      prepared ? { connect: prepared } : positions,
     ),
   };
+}
+
+/** Prepare the verified article and its optional local position snapshot together.
+ * @param panel - Retained article panel.
+ * @param article - Selected article and its independently scoped read.
+ * @param opening - Exact article summary and eventual text viewport.
+ * @param opening.summary - Summary pinned before the read.
+ * @param opening.before - Viewport that follows the inline progress choices.
+ * @returns Verified body and its position connection when the text is available.
+ */
+async function prepareOpening(
+  panel: HTMLElement,
+  article: Article,
+  opening: { summary: Summary; before: HTMLElement },
+) {
+  const result = await article.read().catch(() => undefined);
+  if (!result) return { result, connection: {} };
+  const connection = await positionConnection(panel, article, {
+    ...opening,
+    result,
+  });
+  return { result, connection };
 }
 
 /**
@@ -236,7 +284,10 @@ export async function openArticle(
   const controls = placeTools(panel, article, active);
   const { size, share, indicator, estimate, body, style, tools } = controls;
   heading.focus();
-  const result = await article.read().catch(() => undefined);
+  const { result, connection } = await prepareOpening(panel, article, {
+    summary,
+    before: body,
+  });
   if (!status.isConnected) return;
   if (!result) {
     status.textContent = unavailable;
@@ -261,7 +312,7 @@ export async function openArticle(
     },
     style,
     navigate: tools.bind,
-    ...positionConnection(panel, article, { summary, result }),
+    ...connection,
   });
   if (document.activeElement === heading)
     panel.scrollIntoView({ block: "start" });

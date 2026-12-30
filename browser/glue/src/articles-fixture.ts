@@ -81,6 +81,13 @@ class Control {
     for (const node of nodes) node.parent = this;
     this.children.push(...nodes);
   }
+  insertBefore(node: Control, before: Control | null) {
+    const previous = this.children.indexOf(node);
+    if (previous >= 0) this.children.splice(previous, 1);
+    const index = before ? this.children.indexOf(before) : this.children.length;
+    this.children.splice(index, 0, node);
+    node.parent = this;
+  }
   replaceChildren(...nodes: Control[]) {
     for (const node of this.children) delete node.parent;
     this.children = [];
