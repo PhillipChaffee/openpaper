@@ -50,7 +50,7 @@ fn body(intent: &Intent, receipt: &CommandReceipt, generation: u32) -> Result<Ve
 /// Rejects a mismatched local image, missing sequence history, unconfirmed items,
 /// stale allocation, foreign checkpoints, or unsupported targets.
 #[wasm_bindgen]
-pub fn reserve_archive_edit(
+pub fn reserve_article_edit(
     intent_json: &str,
     cursor: &str,
     image: &[u8],
@@ -79,7 +79,7 @@ pub fn reserve_archive_edit(
 /// Rejects inconsistent library or receipt headers, an unreserved sequence,
 /// a changed intent or a byte difference from the receipted request wrapper.
 #[wasm_bindgen]
-pub fn verify_archive_retry(
+pub fn verify_article_retry(
     intent_json: &str,
     revision: u64,
     state_image: &[u8],

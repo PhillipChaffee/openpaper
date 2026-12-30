@@ -3,7 +3,7 @@
 mod archive;
 mod replay;
 pub use archive::{
-    prepare_archive_request, reserve_archive_edit, validate_archive_outcome, verify_archive_retry,
+    prepare_article_request, reserve_article_edit, validate_article_outcome, verify_article_retry,
 };
 
 use crate::{CAPTURE_BODY_LIMIT, error_text};

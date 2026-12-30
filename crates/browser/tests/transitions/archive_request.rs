@@ -1,6 +1,6 @@
 //! Frozen V2 mutation requests are bound to a checked plaintext and an allocated device sequence.
 use super::{OTHER, Result, fixture};
-use openpaper_browser::{prepare_archive_request, prepare_resources, validate_archive_outcome};
+use openpaper_browser::{prepare_article_request, prepare_resources, validate_article_outcome};
 use serde_json::{Value, json};
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
@@ -10,7 +10,7 @@ fn frozen_request_accepts_only_its_terminal_receipt_after_reservation() -> Resul
     let scope = binding.to_string();
     let saved = prepare_resources(&scope, "", &[], page.to_string().as_bytes())?;
     let op = format!("operation:{OTHER}");
-    let request = prepare_archive_request(
+    let request = prepare_article_request(
         &scope,
         &saved.cursor,
         &saved.state,
@@ -32,7 +32,7 @@ fn frozen_request_accepts_only_its_terminal_receipt_after_reservation() -> Resul
     let reply = json!({"operation":op,"payload_hash":mutation["payload_hash"],"result":"Accepted"});
     binding["last_sequence"] = json!(2);
     let check = |target: &str, bytes: &[u8], reply: &Value| {
-        validate_archive_outcome(
+        validate_article_outcome(
             &binding.to_string(),
             &item,
             target,
@@ -87,7 +87,7 @@ fn preparation_fences_checkpoint_item_operation_and_shared_sequence() -> Result 
                    target: &str,
                    op: &str,
                    seq: u32| {
-        prepare_archive_request(&binding.to_string(), cursor, state, item, target, op, seq)
+        prepare_article_request(&binding.to_string(), cursor, state, item, target, op, seq)
     };
     for (target, seq, valid_item, operation) in [
         ("Archived", 11, item.as_str(), op.as_str()),
@@ -162,7 +162,7 @@ fn recovery_checks_reserved_sequence_scope_and_exact_generation() -> Result {
     let saved = prepare_resources(&binding.to_string(), "", &[], page.to_string().as_bytes())?;
     let op = format!("operation:{OTHER}");
     let prepare = |scope: &Value, sequence| {
-        prepare_archive_request(
+        prepare_article_request(
             &scope.to_string(),
             &saved.cursor,
             &saved.state,
@@ -177,7 +177,7 @@ fn recovery_checks_reserved_sequence_scope_and_exact_generation() -> Result {
     let frame: Value = serde_json::from_str(wrapper["frame"].as_str().ok_or("frame")?)?;
     let reply=json!({"operation":op,"payload_hash":frame["payload"]["Mutation"]["payload_hash"],"result":"NoOp"}).to_string();
     let verify = |scope: &Value, seq: u32, body: &[u8], reply: &[u8]| {
-        validate_archive_outcome(&scope.to_string(), &item, "Inbox", &op, seq, body, reply)
+        validate_article_outcome(&scope.to_string(), &item, "Inbox", &op, seq, body, reply)
     };
     assert!(verify(&binding, 12, &request, reply.as_bytes()).is_err());
     binding["last_sequence"] = json!(12);

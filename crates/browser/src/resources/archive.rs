@@ -1,6 +1,6 @@
 //! Prepare frozen requests from confirmed plaintext without allocating a device sequence.
 mod reserve;
-pub use reserve::{reserve_archive_edit, verify_archive_retry};
+pub use reserve::{reserve_article_edit, verify_article_retry};
 
 use super::{decode, project};
 use crate::error_text;
@@ -121,7 +121,7 @@ impl Intent {
 /// Rejects foreign or damaged checkpoints, pending or unknown items, observed operation
 /// reuse, invalid intent, and a sequence other than the binding's next positive value.
 #[wasm_bindgen]
-pub fn prepare_archive_request(
+pub fn prepare_article_request(
     binding_json: &str,
     cursor: &str,
     image: &[u8],
@@ -147,7 +147,7 @@ pub fn prepare_archive_request(
 /// Rejects an unreserved sequence, changed destination, intent or frozen bytes,
 /// a malformed or mismatched receipt, and results the service cannot emit here.
 #[wasm_bindgen]
-pub fn validate_archive_outcome(
+pub fn validate_article_outcome(
     binding_json: &str,
     item: &str,
     target: &str,

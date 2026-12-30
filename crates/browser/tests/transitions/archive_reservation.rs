@@ -1,7 +1,7 @@
 //! Archive reservations and normal edits share a single optimistic library image.
 use super::{OTHER, Result, fixture};
 use openpaper_browser::{
-    prepare_edit, prepare_resources, reserve_archive_edit, verify_archive_retry,
+    prepare_edit, prepare_resources, reserve_article_edit, verify_article_retry,
 };
 use serde_json::{Value, json};
 
@@ -12,14 +12,14 @@ fn later_local_edit_and_verified_retry_share_the_reserved_sequence() -> Result {
     let view = prepare_resources(&scope.to_string(), "", &[], page.to_string().as_bytes())?;
     let op = format!("operation:{OTHER}");
     let metadata = |scope: &Value| json!([scope, item, "Archived", op, 1]).to_string();
-    let reserved = reserve_archive_edit(&metadata(&scope), &view.cursor, &view.state, 0, &[])?;
+    let reserved = reserve_article_edit(&metadata(&scope), &view.cursor, &view.state, 0, &[])?;
     let post = reserved.request.as_ref().ok_or("missing frozen request")?;
     assert!(!reserved.replay);
     let reserved_binding: Value = serde_json::from_str(&reserved.binding)?;
     assert_eq!(reserved_binding["last_sequence"], 1);
     assert_eq!(reserved.revision, 1);
     let retry = |scope: &Value, state: &[u8], rev: u64, post: &[u8]| {
-        verify_archive_retry(
+        verify_article_retry(
             &metadata(scope),
             rev,
             state,
@@ -51,7 +51,7 @@ fn later_local_edit_and_verified_retry_share_the_reserved_sequence() -> Result {
         .is_err()
     );
     assert!(
-        verify_archive_retry(
+        verify_article_retry(
             &metadata(&advanced),
             later.revision,
             &later.state,
@@ -67,14 +67,14 @@ fn later_local_edit_and_verified_retry_share_the_reserved_sequence() -> Result {
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
 fn bridge_matches_verified_transport_and_refuses_stale_or_altered_intent() -> Result {
-    use openpaper_browser::prepare_archive_request;
+    use openpaper_browser::prepare_article_request;
     use openpaper_core::ids::PayloadHash;
     let (binding, page, item) = fixture()?;
     let view = prepare_resources(&binding.to_string(), "", &[], page.to_string().as_bytes())?;
     let op = format!("operation:{OTHER}");
     let intent = json!([binding, item, "Archived", op, 1]);
     let reserve = |intent: &Value, revision, state: &[u8]| {
-        reserve_archive_edit(
+        reserve_article_edit(
             &intent.to_string(),
             &view.cursor,
             &view.state,
@@ -86,7 +86,7 @@ fn bridge_matches_verified_transport_and_refuses_stale_or_altered_intent() -> Re
     let request = edit.request.as_ref().ok_or("request")?;
     assert_eq!(
         *request,
-        prepare_archive_request(
+        prepare_article_request(
             &binding.to_string(),
             &view.cursor,
             &view.state,
@@ -100,7 +100,7 @@ fn bridge_matches_verified_transport_and_refuses_stale_or_altered_intent() -> Re
     let mut saved = intent;
     saved[0] = serde_json::from_str(&edit.binding)?;
     let retry = |intent: &Value| {
-        verify_archive_retry(
+        verify_article_retry(
             &intent.to_string(),
             edit.revision,
             &edit.state,
@@ -133,7 +133,7 @@ fn bridge_matches_verified_transport_and_refuses_stale_or_altered_intent() -> Re
     assert_eq!(restore.revision, 2);
     let advanced: Value = serde_json::from_str(&restore.binding)?;
     let post = restore.request.as_ref().ok_or("restore")?;
-    verify_archive_retry(
+    verify_article_retry(
         &json!([advanced, item, "Inbox", restore_op, 2]).to_string(),
         2,
         &restore.state,
@@ -144,7 +144,7 @@ fn bridge_matches_verified_transport_and_refuses_stale_or_altered_intent() -> Re
     let mut damaged = restore.receipt.clone();
     damaged[0] ^= 1;
     assert!(
-        verify_archive_retry(
+        verify_article_retry(
             &json!([advanced, item, "Inbox", restore_op, 2]).to_string(),
             2,
             &restore.state,
@@ -154,7 +154,7 @@ fn bridge_matches_verified_transport_and_refuses_stale_or_altered_intent() -> Re
         )
         .is_err()
     );
-    assert!(reserve_archive_edit("malformed", &view.cursor, &view.state, 0, &[]).is_err());
-    assert!(reserve_archive_edit(&" ".repeat(4097), &view.cursor, &view.state, 0, &[]).is_err());
+    assert!(reserve_article_edit("malformed", &view.cursor, &view.state, 0, &[]).is_err());
+    assert!(reserve_article_edit(&" ".repeat(4097), &view.cursor, &view.state, 0, &[]).is_err());
     Ok(())
 }
