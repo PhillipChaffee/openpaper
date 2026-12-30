@@ -11,16 +11,13 @@ import {
   resetFolders,
   type FolderControls,
 } from "./folder-recovery";
-import { downloadAction } from "./download-action";
-import {
-  mountAutomaticDownloads,
-  stopAutomaticDownloads,
-} from "./automatic-downloads";
+import { enableDownload } from "./download-action";
+import { stopAutomaticDownloads } from "./automatic-downloads";
 import { csrfFor, type SessionIdentity } from "./session";
+import { mountFavorites, stopFavorites } from "./favorite-controls";
 import { confirmedScope, type Binding } from "./confirmed";
 import { readRow } from "./storage";
-import { mountCaptureForm } from "./capture-form";
-import { mountReceiver, retireReceiver } from "./reader-receiver";
+import { retireReceiver } from "./reader-receiver";
 
 export type Controls = {
   picker: HTMLSelectElement;
@@ -33,6 +30,8 @@ export type Controls = {
   downloadNotice?: HTMLElement | null;
   folders?: FolderControls | undefined;
   automatic?: HTMLInputElement | null;
+  favorites?:
+    { checkbox: HTMLInputElement; status: HTMLOutputElement } | undefined;
   capture?: HTMLDetailsElement | null;
   receiver?: HTMLElement | null;
 };
@@ -40,7 +39,7 @@ type Choice = Parameters<typeof selectReplica>[1];
 type ActiveChoice = Choice &
   (
     | { identity: SessionIdentity; recheck: () => Promise<void> }
-    | { identity?: undefined }
+    | { identity?: undefined; cachedIdentity?: SessionIdentity }
   );
 
 /**
@@ -145,59 +144,6 @@ async function discover(
 }
 
 /**
- * Connect an explicit download to the independently selected device and visible view.
- * @param db - Authoritative reader database.
- * @param controls - Download button and status display.
- * @param selection - Verified device, binding, and the view-owned liveness fence.
- * @param selection.identity - Session identity available for revalidation.
- * @param selection.binding - Current selected browser replica.
- * @param selection.current - Whether the selected view still owns its controls.
- * @param selection.reader - Access to this selection’s in-place reader refresh callback.
- * @param selection.refresh - Reconcile local authoring and outbox status.
- * @param selection.recheck - Session reconciliation after an explicit server rejection.
- * @returns Article update callbacks only for a verified device.
- */
-function enableDownload(
-  db: IDBDatabase,
-  controls: Controls,
-  selection: {
-    identity: SessionIdentity;
-    binding: Binding;
-    current: () => boolean;
-    reader: () => ReturnType<typeof showArticles>;
-    refresh: () => Promise<void>;
-    recheck: () => Promise<void>;
-  },
-) {
-  const { download } = controls;
-  const { identity, current, recheck } = selection;
-  const csrf = csrfFor(identity);
-  if (!csrf) return;
-  const active = () =>
-    current() && download.isConnected && csrfFor(identity) === csrf;
-  const view = { identity, current: active, recheck, download };
-  if (controls.capture) void mountCaptureForm(db, controls.capture, view);
-  if (controls.receiver) mountReceiver(controls.receiver, view);
-  download.disabled = false;
-  const run = downloadAction(db, controls, { ...selection, active });
-  download.onclick = () => run();
-  if (controls.automatic)
-    mountAutomaticDownloads(controls.automatic, {
-      identity,
-      current: active,
-      run,
-    });
-  return {
-    identity,
-    binding: selection.binding,
-    active,
-    recheck,
-    refresh: selection.refresh,
-    download: run,
-  };
-}
-
-/**
  * Queue a local folder and reconcile the view only while it owns the controls.
  * @param db - Authoritative reader database.
  * @param action - Local edit and its view fence.
@@ -237,6 +183,8 @@ function resetActions(controls: Controls) {
   if (controls.folders) resetFolders(controls.folders);
   if (controls.receiver) retireReceiver(controls.receiver);
   if (controls.automatic) stopAutomaticDownloads(controls.automatic);
+  if (controls.favorites)
+    stopFavorites(controls.favorites.checkbox, controls.favorites.status);
   status.value = "";
   items.textContent = "";
   create.disabled = download.disabled = true;
@@ -289,6 +237,16 @@ function mountReader(
   },
 ) {
   const { active, binding, current, refresh } = selection;
+  const identity = active?.identity ?? active?.cachedIdentity;
+  const favorites =
+    identity && controls.favorites && csrfFor(identity)
+      ? mountFavorites(db, controls.favorites, {
+          binding,
+          identity,
+          current,
+          verified: !!active?.identity,
+        })
+      : undefined;
   const archive = active?.identity
     ? enableDownload(db, controls, {
         identity: active.identity,
@@ -297,9 +255,14 @@ function mountReader(
         reader: () => reader,
         recheck: active.recheck,
         refresh,
+        favorites,
       })
     : undefined;
-  const reader = showArticles(controls.articles, db, { binding, archive });
+  const reader = showArticles(controls.articles, db, {
+    binding,
+    archive,
+    ...(favorites ? { favorites } : {}),
+  });
   if (archive && controls.folders)
     return folderRecovery(db, controls.folders, archive);
   return undefined;

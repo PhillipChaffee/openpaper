@@ -93,6 +93,7 @@ it("opens a saved library offline without granting download controls", async () 
     expect(mount).toHaveBeenLastCalledWith(db, expect.anything(), {
       local: identity.device.replace("device:", "library:"),
       identity: undefined,
+      cachedIdentity: identity,
       destination,
     });
     offline.mockResolvedValueOnce(Response.json(identity));

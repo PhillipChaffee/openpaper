@@ -32,6 +32,7 @@ export async function runFavoriteSync(
   selected.check();
   const transport = await favoritesTransport({ ...selected, checkEnrollment });
   await checkEnrollment();
+  selected.check();
   if (!transport) return "unsupported";
   const { guard, set, changes } = transport;
   guard();

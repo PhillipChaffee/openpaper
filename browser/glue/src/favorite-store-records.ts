@@ -2,7 +2,7 @@ import { favorite_transition } from "../../../target/browser-store/openpaper_bro
 import { commitRows, readCheckpoint } from "./storage";
 
 const maxRevision = 4294967295;
-const enrollmentKey = "enrollment";
+export const enrollmentKey = "enrollment";
 const contentionMessage = "Storage generation changed";
 const stale = "Favorites enrollment changed";
 const corrupt = "Invalid stored Favorites row or enrollment";
@@ -23,6 +23,7 @@ type Projection = {
   state: string;
   value: boolean;
   pending: FavoriteAssignment | null;
+  intent?: string | undefined;
 };
 export type Action =
   | { kind: "read" }
@@ -81,7 +82,7 @@ function isRevision(value: unknown): value is number {
  * @param value - Persisted enrollment identity.
  * @returns Whether the token has the complete UUIDv4 encoding.
  */
-function isToken(value: unknown): value is string {
+export function isToken(value: unknown): value is string {
   return (
     typeof value === "string" &&
     /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![\s\S])/iu.test(
@@ -185,8 +186,17 @@ export async function readEnrollment(scope: Scope) {
     scope.keys,
     [enrollmentKey],
   );
-  const missing = records[0] === undefined;
-  const enrollment = missing ? disabled() : decodeMetadata(records[0]);
+  return checkedEnrollment(generation, records[0]);
+}
+
+/** Validate enrollment metadata from an atomic storage snapshot.
+ * @param generation - Exact selected namespace's revision.
+ * @param raw - Persisted enrollment value, if present.
+ * @returns Canonical enrollment and storage revision.
+ */
+export function checkedEnrollment(generation: number, raw: unknown) {
+  const missing = raw === undefined;
+  const enrollment = missing ? disabled() : decodeMetadata(raw);
   if (
     !Number.isSafeInteger(generation) ||
     generation < 0 ||
@@ -255,12 +265,16 @@ function storedProjection(key: string, raw: unknown, token: string | null) {
   if (!isToken(fields["token"]) || !Object.hasOwn(fields, "token"))
     throw Error(corrupt);
   if (fields["token"] !== token) return null;
-  exactKeys(fields, ["token", "state"]);
+  const intent = Object.hasOwn(fields, "intent") ? fields["intent"] : undefined;
+  if (Object.hasOwn(fields, "intent")) {
+    exactKeys(fields, ["token", "state", "intent"]);
+    if (!isToken(intent)) throw Error(corrupt);
+  } else exactKeys(fields, ["token", "state"]);
   const state = fields["state"];
   if (typeof state !== "string") throw Error(corrupt);
   const projection = transition(rowRef(key), state, { kind: "read" });
   if (projection.state !== state) throw Error(corrupt);
-  return projection;
+  return { ...projection, ...(typeof intent === "string" ? { intent } : {}) };
 }
 
 /** Read only requested identities at the generation of the checked enrollment.
@@ -330,22 +344,36 @@ export async function publish(
  */
 export function prepare(
   snapshot: Snapshot,
-  edits: readonly { ref: FavoriteRef; action: Action }[],
+  edits: readonly {
+    ref: FavoriteRef;
+    action: Action;
+    intent?: string | undefined;
+    replay?: boolean | undefined;
+  }[],
   after = snapshot.enrollment.after,
 ) {
   const { enrollment } = snapshot;
   const pending = new Set(enrollment.pending);
   const rows: Write[] = [];
-  for (const { ref, action } of edits) {
+  for (const { ref, action, intent, replay } of edits) {
     const key = rowKey(ref);
-    const result = transition(
-      ref,
-      snapshot.rows.get(key)?.state ?? "null",
-      action,
-    );
+    const previous = snapshot.rows.get(key);
+    if (intent !== undefined) {
+      if (!isToken(intent) || action.kind !== "choose") throw Error(corrupt);
+      if (previous?.intent === intent && replay !== false) continue;
+    }
+    const result = transition(ref, previous?.state ?? "null", action);
     if (result.pending === null) pending.delete(key);
     else pending.add(key);
-    rows.push([key, { token: enrollment.token, state: result.state }]);
+    const receipt = intent ?? previous?.intent;
+    rows.push([
+      key,
+      {
+        token: enrollment.token,
+        state: result.state,
+        ...(receipt ? { intent: receipt } : {}),
+      },
+    ]);
   }
   return {
     rows,
