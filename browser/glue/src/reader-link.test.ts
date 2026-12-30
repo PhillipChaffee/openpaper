@@ -4,6 +4,7 @@ import { browserStoreBinary } from "../../../tests/platform/web-offline/wasm.mjs
 import { initializeStore } from "./web";
 import { openStore } from "./storage";
 import { SessionRejected, verifiedIdentity } from "./session";
+import type { CapturePermission } from "./capture-consent";
 import { receiveLinkedCapture } from "./connected-capture";
 import { mountReceiver, retireReceiver } from "./reader-receiver";
 import {
@@ -18,15 +19,20 @@ type Injection = {
   func: (...args: unknown[]) => unknown;
   args?: unknown[];
 };
-const { query, executeScript } = vi.hoisted(() => ({
-  query: vi.fn<() => Promise<{ id?: number }[]>>(),
+const { query, executeScript, getAll } = vi.hoisted(() => ({
+  query: vi.fn<() => Promise<{ id?: number; incognito?: boolean }[]>>(),
+  getAll: vi.fn<() => Promise<CapturePermission>>(),
   executeScript:
     vi.fn<
       (call: Injection) => Promise<{ result: unknown; documentId?: string }[]>
     >(),
 }));
 vi.mock("./client", () => ({
-  api: { tabs: { query }, scripting: { executeScript } },
+  api: {
+    tabs: { query },
+    scripting: { executeScript },
+    permissions: { getAll },
+  },
 }));
 vi.mock("./connected-capture", () => ({ receiveLinkedCapture: vi.fn() }));
 await initializeStore({ module_or_path: browserStoreBinary() });
@@ -292,4 +298,18 @@ it("times out without a receipt if the linked reader stops listening", async () 
   );
   await vi.advanceTimersByTimeAsync(21_000);
   await pending;
+});
+
+it("blocks private reader linking and fences payload delivery after Firefox revocation", async () => {
+  reader().button.onclick();
+  query.mockResolvedValueOnce([{ id: 7, incognito: true }]);
+  await expect(inspectReader()).rejects.toThrow("private browsing");
+  expect(executeScript).not.toHaveBeenCalled();
+  const link = await inspectReader();
+  vi.stubGlobal("location", { origin, protocol: "moz-extension:" });
+  getAll.mockResolvedValueOnce({});
+  await expect(deliverToReader(link, body)).rejects.toThrow(
+    "Firefox data sharing permission",
+  );
+  expect(receive).not.toHaveBeenCalled();
 });

@@ -74,13 +74,13 @@ const frameFor = (operation: Wire["CaptureMessageV1"]) => ({
 });
 
 /** Send bounded chunks on the port that accepted Begin.
- * @param port - Active transfer connection.
+ * @param send - Current permission-checked exchange.
  * @param manifest - Frozen descriptor list.
  * @param blobs - Durable sender bytes.
  * @returns The commit response.
  */
 async function transfer(
-  port: NativePort,
+  send: (frame: unknown) => Promise<Reply>,
   manifest: Wire["CaptureEnvelopeV1"],
   blobs: Blob[],
 ) {
@@ -98,8 +98,7 @@ async function transfer(
         await blob.slice(offset, offset + descriptor.chunk_size).arrayBuffer(),
       );
       check(
-        await exchange(
-          port,
+        await send(
           frameFor({
             Chunk: {
               capture: manifest.capture,
@@ -113,27 +112,36 @@ async function transfer(
       );
     }
   }
-  return exchange(port, frameFor({ Commit: manifest.capture }));
+  return send(frameFor({ Commit: manifest.capture }));
 }
 
 /** Resume the frozen capture on a fresh, registered native host connection.
  * @param draft - Durable request and attachments.
  * @param port - Fresh port to the registered host.
+ * @param guard - Fresh permission check before every outbound frame.
  * @returns A validated named receipt.
  */
-export async function sendNative(draft: Draft, port: NativePort) {
+export async function sendNative(
+  draft: Draft,
+  port: NativePort,
+  guard?: () => Promise<void>,
+) {
+  const send = async (frame: unknown) => {
+    if (guard) await guard();
+    return exchange(port, frame);
+  };
   try {
     const original = JSON.parse(new TextDecoder().decode(draft.begin)) as {
       payload: { Capture: { Begin: Wire["CaptureEnvelopeV1"] } };
     };
     const manifest = original.payload.Capture.Begin;
-    let reply = await exchange(port, frameFor({ Status: manifest.capture }));
+    let reply = await send(frameFor({ Status: manifest.capture }));
     if (!reply?.payload?.Receipt) {
       check(reply, "unknown", "pending");
-      reply = await exchange(port, original);
+      reply = await send(original);
       if (!reply?.payload?.Receipt) {
         check(reply, "pending");
-        reply = await transfer(port, manifest, draft.blobs);
+        reply = await transfer(send, manifest, draft.blobs);
       }
     }
     if (!reply?.payload?.Receipt)

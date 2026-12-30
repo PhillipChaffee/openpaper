@@ -34,9 +34,15 @@ for (const engine of ["chrome", "firefox"]) {
           browser_specific_settings: {
             gecko: {
               id: "capture@openpaper.local",
-              data_collection_permissions: { required: ["none"] },
+              strict_min_version: "140.0",
+              data_collection_permissions: {
+                required: ["none"],
+                optional: ["browsingActivity", "websiteContent"],
+              },
             },
+            gecko_android: { strict_min_version: "142.0" },
           },
+          incognito: "not_allowed",
         }
       : {}),
   };
