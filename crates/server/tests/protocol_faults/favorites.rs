@@ -1,6 +1,9 @@
 //! Conditional favorites are independent of article change streams.
 use super::*;
 
+#[path = "favorite_compatibility.rs"]
+mod compatibility;
+
 const SET: &str = "/v2/favorites/set";
 const CHANGES: &str = "/v2/favorites/changes";
 
