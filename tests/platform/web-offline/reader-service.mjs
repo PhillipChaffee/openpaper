@@ -399,6 +399,13 @@ try {
         ),
         "The article starts with space for several lines on a narrow screen",
       );
+      const bottom = await body.evaluate((node) => node.getBoundingClientRect().bottom);
+      for (const readout of [".article-progress", ".article-estimate"]) {
+        const stats = articles.locator(readout);
+        await expect(stats).toBeVisible();
+        const top = await stats.evaluate((node) => node.getBoundingClientRect().top);
+        assert.ok(top >= bottom - 1, `${readout} leaves room for the article on phones`);
+      }
       assert.ok(
         await page.evaluate(
           () => document.documentElement.scrollWidth <= innerWidth,

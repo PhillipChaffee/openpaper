@@ -1,6 +1,33 @@
 //! Search contract over decomposed Unicode and document revisions.
-use openpaper_search::{Document, Field, Query, compile, matches};
+use openpaper_search::{Document, Field, Query, compile, literal_phrase_ranges, matches};
 use std::error::Error;
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn literal_phrase_reports_overlaps_in_original_scalars() -> Result<(), Box<dyn Error>> {
+    let text = "🪶 Cafe\u{301} CAFÉ, cafe";
+    let ranges = literal_phrase_ranges(text, "café café")?;
+    assert_eq!(
+        serde_json::to_value(ranges)?,
+        serde_json::json!([["2", "12"], ["8", "18"]])
+    );
+    assert!(literal_phrase_ranges(text, "cafe tea")?.is_empty());
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn literal_phrase_bounds_utf8_bytes_and_word_count_independently() -> Result<(), Box<dyn Error>> {
+    let longest = "é".repeat(512);
+    let most_words = "w ".repeat(32);
+    for phrase in [&longest, &most_words] {
+        assert_eq!(literal_phrase_ranges(phrase, phrase)?.len(), 1);
+    }
+    assert!(literal_phrase_ranges("", &(longest + "a")).is_err());
+    assert!(literal_phrase_ranges("", &(most_words + "w")).is_err());
+    assert!(literal_phrase_ranges("", "…").is_err());
+    Ok(())
+}
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
