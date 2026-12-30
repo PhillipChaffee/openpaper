@@ -44,11 +44,13 @@ function scalar(key: string) {
 /** Keep favorites and last observed reading progress independent of delivery.
  * @param binding - Selected local account and library replica.
  * @param article - Verified identity and generation from its checkpoint.
+ * @param choose - Record an explicit toggle in the selected replica when enrolled.
  * @returns Mutable preferences owned by this row and its reader.
  */
 export function folioPreferences(
   binding: Binding,
   article: Pick<ArticleSummary, "id" | "generation">,
+  choose?: (favorite: boolean) => void,
 ) {
   const scope = JSON.stringify([
     ...confirmedScope(binding),
@@ -58,7 +60,15 @@ export function folioPreferences(
   const favorite = scalar("openpaper:folio:favorite:1:" + scope);
   const position = scalar("openpaper:folio:progress:1:" + scope);
   const complete = scalar("openpaper:folio:complete:1:" + scope);
+  let synchronized = false;
   return {
+    get favoriteName() {
+      return synchronized ? "Favorite" : "Favorite on this device";
+    },
+    setSynchronized(value: boolean | null, enrolled: boolean) {
+      synchronized = enrolled;
+      if (value !== null) favorite.set(String(value));
+    },
     get favorite() {
       return favorite.value === "true";
     },
@@ -74,14 +84,20 @@ export function folioPreferences(
         : undefined;
     },
     reload(key: string | null) {
-      const changed = [favorite, position, complete].filter(
+      const fields = synchronized
+        ? [position, complete]
+        : [favorite, position, complete];
+      const changed = fields.filter(
         (field) => key === null || field.key === key,
       );
       for (const field of changed) field.reload();
       return changed.length > 0;
     },
     toggle() {
-      favorite.set(String(favorite.latest() !== "true"));
+      const latest = synchronized ? favorite.value : favorite.latest();
+      const next = latest !== "true";
+      favorite.set(String(next));
+      choose?.(next);
     },
     record(percent: number) {
       if (this.progress === percent || this.progress === completedPercent)

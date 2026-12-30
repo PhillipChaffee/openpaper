@@ -1,0 +1,115 @@
+import type { ArticleSession } from "./article-transport";
+import { runFavoriteSync } from "./favorite-sync";
+import { SessionRejected } from "./session";
+
+type View = {
+  verified: boolean;
+  current: () => boolean;
+  token: () => string | null;
+  status: (message: string) => void;
+  pendingMessage: () => string;
+  refresh: () => Promise<void>;
+};
+
+/** Describe a bounded pass without exposing the service's response details.
+ * @param result - Verified driver's completion state.
+ * @returns Actionable feedback for the selected replica.
+ */
+function completion(result: Awaited<ReturnType<typeof runFavoriteSync>>) {
+  if (result === "unsupported")
+    return "This server does not support favorites sync. Choices are kept here.";
+  if (result === "partial")
+    return "More favorites pending. Download articles to continue.";
+  return "Favorites synced.";
+}
+
+/** Deliver at most one pass at a time, retaining a new explicit trigger.
+ * @param db - Selected replica's database.
+ * @param session - Independently selected binding and authenticated device.
+ * @param view - Live enrollment and presentation callbacks.
+ * @returns Trigger and cancellation operations for the owning selection.
+ */
+export function favoriteDelivery(
+  db: IDBDatabase,
+  session: Pick<ArticleSession, "binding" | "identity">,
+  view: View,
+) {
+  let pass: AbortController | undefined;
+  let requested = false;
+  const sync = () => {
+    const token = view.token();
+    if (!view.current() || !token) return;
+    if (!view.verified || !navigator.onLine) {
+      view.status(view.pendingMessage());
+      return;
+    }
+    if (pass) {
+      requested = true;
+      return;
+    }
+    const controller = new AbortController();
+    pass = controller;
+    requested = false;
+    void deliver(
+      db,
+      { ...session, token, signal: controller.signal },
+      view,
+    ).then((retry) => {
+      pass = undefined;
+      if (requested && (retry || controller.signal.aborted)) sync();
+    });
+  };
+  return {
+    sync,
+    abort() {
+      requested = false;
+      pass?.abort();
+    },
+  };
+}
+
+/** Finish one bounded delivery pass and refresh only its still-selected reader.
+ * @param db - Authoritative Favorites store.
+ * @param session - Fixed selection, consent generation and cancellation signal.
+ * @param view - Reader's live consent and presentation callbacks.
+ * @returns Whether a newer explicit trigger may continue immediately.
+ */
+async function deliver(
+  db: IDBDatabase,
+  session: Pick<ArticleSession, "binding" | "identity"> & {
+    token: string;
+    signal: AbortSignal;
+  },
+  view: View,
+) {
+  const { token, signal, binding, identity } = session;
+  const active = () =>
+    view.current() && view.token() === token && !signal.aborted;
+  const check = () => {
+    if (!active()) throw Error("Favorites enrollment changed.");
+  };
+  try {
+    view.status("Syncing favorites…");
+    const result = await runFavoriteSync(
+      db,
+      { binding, identity, check, signal },
+      token,
+    );
+    check();
+    await view.refresh();
+    check();
+    view.status(completion(result));
+    return result !== "unsupported";
+  } catch (error) {
+    if (active()) {
+      await view.refresh();
+      if (active())
+        view.status(
+          error instanceof SessionRejected
+            ? "Favorites sync paused. Sign in again or reload to retry."
+            : view.pendingMessage(),
+        );
+    }
+    return false;
+  }
+}

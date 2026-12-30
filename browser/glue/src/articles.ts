@@ -10,28 +10,22 @@ import { searchInWorker } from "./article-search-client";
 import type { Binding } from "./confirmed";
 import { positionKey } from "./reading-position";
 import { label } from "./reading-controls";
-import {
-  openArticle,
-  lifecycleMarker,
-  paintLifecycle,
-  type Article,
-} from "./article-reader";
+import { openArticle, lifecycleMarker, type Article } from "./article-reader";
 import { observePreferences } from "./folio-storage-events";
 import { folioControls } from "./folio-controls";
-import { folioPreferences } from "./folio-preferences";
 import { folioRow } from "./folio-row";
+import {
+  rowPreferences,
+  mutableRow,
+  type FolioView,
+} from "./article-row-state";
+import type { FavoriteControls } from "./favorite-controls";
 import { folioSearch } from "./folio-search";
 import { articleArchive } from "./article-archive";
 import { folderPanel } from "./folder-panel";
 import type { LibraryView } from "./article-transport";
 
 const ordinalDigits = 2;
-type FolioView = {
-  binding: Binding;
-  active: () => boolean;
-  render: () => void;
-  fallback: HTMLElement;
-};
 
 /** Render verified metadata in the selected reader layout.
  * @param summary - Confirmed article identity and display fields.
@@ -96,7 +90,7 @@ function articleRow(
   const current: Article = {
     archive: article.archive,
     active: folio?.active,
-    preferences: folio && folioPreferences(folio.binding, summary),
+    preferences: folio && rowPreferences(folio, summary),
     summary,
     read,
     restoreFocus: () => {
@@ -123,52 +117,6 @@ function articleRow(
   };
   row.append(button);
   return mutableRow(current, elements, folio);
-}
-
-/** Reconcile an article row with checkpoint and storage updates.
- * @param current - Selected article and any open reader controls.
- * @param elements - Stable row and metadata painters.
- * @param folio - Replica owning local preferences.
- * @returns Row callbacks retained across downloads.
- */
-function mutableRow(
-  current: Article,
-  elements: ReturnType<typeof rowElements>,
-  folio?: FolioView,
-): LibraryRow {
-  const { row, paint, marker } = elements;
-  return {
-    row,
-    get preferences() {
-      return current.preferences;
-    },
-    get summary() {
-      return current.summary;
-    },
-    storageChanged(key) {
-      if (!current.preferences?.reload(key)) return false;
-      paint?.(current.preferences);
-      current.openFavorite?.setAttribute(
-        "aria-pressed",
-        String(current.preferences.favorite),
-      );
-      return true;
-    },
-    update: (next) => {
-      const replaced = current.summary.generation !== next.generation;
-      const moved = current.summary.lifecycle !== next.lifecycle;
-      if (folio && replaced) {
-        current.leave?.();
-        current.preferences = folioPreferences(folio.binding, next);
-      }
-      current.summary = next;
-      paintLifecycle(marker, next.lifecycle);
-      if ((replaced || moved) && current.preferences)
-        paint?.(current.preferences);
-      if (current.openLifecycle)
-        paintLifecycle(current.openLifecycle, next.lifecycle);
-    },
-  };
 }
 
 /**
@@ -260,7 +208,11 @@ function reconcileRows(
   };
 }
 
-type Selection = { binding: Binding; archive?: LibraryView | undefined };
+type Selection = {
+  binding: Binding;
+  archive?: LibraryView | undefined;
+  favorites?: FavoriteControls | undefined;
+};
 /** Install the selected library controls before reading its checkpoint.
  * @param host - Root cleared on account changes.
  * @param db - Authoritative local reader database.
@@ -317,7 +269,7 @@ function librarySurface(
 export async function showArticles(
   host: HTMLElement,
   db: IDBDatabase,
-  selection: { binding: Binding; archive?: LibraryView | undefined },
+  selection: Selection,
 ) {
   const { binding } = selection;
   const surface = librarySurface(host, db, selection);
@@ -331,8 +283,11 @@ export async function showArticles(
       render: () => {
         render();
       },
-      active: () => !selection.archive || selection.archive.active(),
+      active: () =>
+        (!selection.archive || selection.archive.active()) &&
+        (!selection.favorites || selection.favorites.current()),
       fallback: folio.group,
+      favorites: selection.favorites,
     },
   });
   const { search, render } = articleSearch(
@@ -343,6 +298,8 @@ export async function showArticles(
       reconcile: (snapshot, hideNew) => {
         rows(snapshot, hideNew);
         folders.update(snapshot.folders);
+        if (folio)
+          selection.favorites?.present([...library.displayed.values()], render);
       },
       readList: () => listResourceSnapshot(db, binding),
     },

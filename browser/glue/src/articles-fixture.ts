@@ -2,6 +2,7 @@ import { afterEach, vi } from "vitest";
 import { showArticles } from "./articles";
 import type { Binding } from "./confirmed";
 import type { ArticleSnapshot, ArticleSummary } from "./resources";
+import type { FavoriteControls } from "./favorite-controls";
 const { list, read, search, titleOrder } = vi.hoisted(() => ({
   list: vi.fn(),
   read: vi.fn(),
@@ -93,14 +94,21 @@ class Control {
     return node;
   }
 }
-const setup = (root = new Control("root"), replica = binding) => {
+const setup = (
+  root = new Control("root"),
+  replica = binding,
+  favorites?: FavoriteControls,
+) => {
   position.mockReturnValue(close);
   vi.stubGlobal("document", {
     createElement: (tag: string) => new Control(tag),
   });
   vi.stubGlobal("HTMLElement", Control);
   const show = () =>
-    showArticles(root as unknown as HTMLElement, db, { binding: replica });
+    showArticles(root as unknown as HTMLElement, db, {
+      binding: replica,
+      favorites,
+    });
   return { root, show };
 };
 afterEach(() => {
