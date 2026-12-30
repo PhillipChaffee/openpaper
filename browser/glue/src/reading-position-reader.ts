@@ -202,7 +202,7 @@ export class Positions implements PositionReader {
       () => {
         this.opening = undefined;
         this.delivery.abort();
-        this.sync();
+        this.delivery.sync(opening.ref);
       },
     );
   }

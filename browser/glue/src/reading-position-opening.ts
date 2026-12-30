@@ -242,7 +242,7 @@ export class PositionOpening {
       });
   }
 
-  async refresh(token: string, offer: boolean) {
+  async refresh(token: string, offer: boolean, guard?: () => void) {
     const scope = this.enrollment;
     if (!scope || scope.token !== token || !this.active(scope)) return;
     const offerRevision = this.offerRevision;
@@ -258,6 +258,7 @@ export class PositionOpening {
     const waiting = !!first && indexKey(first) === indexKey(this.ref);
     const target =
       waiting || snapshot.offset === offset ? null : snapshot.offset;
+    guard?.();
     this.present(snapshot.revision, target, offer);
   }
 

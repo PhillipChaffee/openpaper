@@ -53,6 +53,7 @@ export type ReadingNavigation = {
   current: () => number;
   span: (start: number, end: number) => Range;
   seek: (start: number) => void;
+  advance?: (start: number) => void;
 };
 
 /** Observe persisted, intentional scalar movements in the active reader.
@@ -189,6 +190,7 @@ export class PositionTracking {
         current: this.flush,
         resume: this.resume,
       });
+    if (this.subscription) this.navigation.advance = this.advance;
   }
 
   stop() {
@@ -331,6 +333,14 @@ export class PositionTracking {
   afterPrint = () => {
     this.printing = false;
     this.resized();
+  };
+
+  // Capture the word under the current consent. Playback aligns the viewport on pause.
+  private advance = (start: number) => {
+    if (!this.active() || !this.valid(start)) return;
+    this.movementDuringLayout = false;
+    this.anchor = start;
+    this.writer.persist();
   };
 
   private seek = (start: number) => {

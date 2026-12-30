@@ -1,6 +1,7 @@
 import type { ArticleSession } from "./article-transport";
 import type { PositionOpening } from "./reading-position-opening";
 import { runReadingPositionSync } from "./reading-position-sync";
+import type { PositionRef } from "./reading-position-transport";
 import { SessionRejected } from "./session";
 
 const delay = 3_000;
@@ -16,6 +17,8 @@ export const positionStatus = {
     "Sync stopped here. Could not save this change for other tabs.",
   pending:
     "Reading positions pending. Reconnect or download articles to retry.",
+  lookupFailed:
+    "Could not check reading positions. Download articles to retry.",
   offline: "Reading positions pending. Reconnect to sync.",
   offlineIdle: "Reading position sync is paused offline.",
   rejected: "Reading position sync paused. Sign in again or reload to retry.",
@@ -53,12 +56,20 @@ function completion(result: Result) {
  * @param pass - Delivery's guarded opening and presentation callbacks.
  * @param pass.token - Exact selected enrollment generation.
  * @param pass.opening - Captured document connection, if any.
+ * @param pass.closing - Prefer queued movements when returning to the library.
+ * @param pass.sameBurst - A new movement already has its own trailing timer.
  * @param pass.view - Callbacks owned by the active library.
  */
 async function deliver(
   db: IDBDatabase,
   session: Omit<ArticleSession, "check">,
-  pass: { token: string; opening?: PositionOpening | undefined; view: View },
+  pass: {
+    token: string;
+    opening?: PositionOpening | undefined;
+    closing?: PositionRef | undefined;
+    view: View;
+    sameBurst: () => boolean;
+  },
 ) {
   const { token, opening, view } = pass;
   const active = () =>
@@ -68,6 +79,7 @@ async function deliver(
   const check = () => {
     if (!active()) throw Error("Reading position view changed.");
   };
+  let verified: (() => void) | undefined;
   try {
     view.status("Syncing reading positions…");
     await view.ready();
@@ -75,42 +87,70 @@ async function deliver(
     const result = await runReadingPositionSync(
       db,
       { ...session, check },
-      { token, article: opening?.ref },
+      {
+        token,
+        article: opening?.ref,
+        closing: pass.closing,
+        sameBurst: pass.sameBurst,
+        verified: (guard) => {
+          verified = guard;
+        },
+      },
     );
     check();
     if (result.result === "unsupported") opening?.withdraw();
-    await opening?.refresh(token, result.result !== "unsupported");
+    await opening?.refresh(token, !!verified, verified);
     check();
     view.changed();
     view.status(completion(result));
   } catch (error) {
     if (!active()) return;
-    if (error instanceof SessionRejected) opening?.withdraw();
-    await opening?.refresh(token, false).catch(() => {});
-    if (active())
-      view.status(
-        error instanceof SessionRejected
-          ? positionStatus.rejected
-          : positionStatus.pending,
-      );
+    if (error instanceof SessionRejected) {
+      opening?.withdraw();
+      view.status(positionStatus.rejected);
+      return;
+    }
+    await opening?.refresh(token, !!verified, verified).catch(() => {
+      opening.withdraw();
+    });
+    if (active()) await reportQueue(view, active, true);
   }
 }
 
-/** Report offline consent using the durable pending index.
+/** Distinguish unsent movements from an idle queue when delivery is unavailable.
  * @param view - Selected preference presentation.
- * @param token - Exact enrollment initiating this local read.
+ * @param current - Enrollment and connectivity fence for the pending read.
+ * @param online - Whether a service request failed while connected.
  */
-async function reportOffline(view: View, token: string) {
-  const current = () => view.token() === token && !view.online();
+async function reportQueue(
+  view: View,
+  current: () => boolean,
+  online: boolean,
+) {
   try {
     const waiting = await view.waiting();
-    if (current())
-      view.status(
-        waiting > 0 ? positionStatus.offline : positionStatus.offlineIdle,
-      );
+    if (!current()) return;
+    const pending = online ? positionStatus.pending : positionStatus.offline;
+    const idle = online
+      ? positionStatus.lookupFailed
+      : positionStatus.offlineIdle;
+    view.status(waiting > 0 ? pending : idle);
   } catch {
     if (current()) view.status(positionStatus.unavailable);
   }
+}
+
+/** Report offline consent while the same enrollment is still offline.
+ * @param view - Selected library presentation and local storage operations.
+ * @param token - Exact enrollment initiating this local read.
+ * @returns Completion of the guarded status update.
+ */
+function reportOffline(view: View, token: string) {
+  return reportQueue(
+    view,
+    () => view.token() === token && !view.online(),
+    false,
+  );
 }
 
 /** Bound a trailing save timer over a burst of deliberate movement.
@@ -137,6 +177,20 @@ function movementThrottle(sync: () => void) {
   };
 }
 
+/** Protect the pending message of a newer movement against replies to this burst.
+ * @param view - Presentation and storage for the selected library.
+ * @param sameBurst - Whether the movement revision is unchanged.
+ * @returns View scoped to status changes for this request.
+ */
+function burstView(view: View, sameBurst: () => boolean): View {
+  return {
+    ...view,
+    status: (message) => {
+      if (sameBurst()) view.status(message);
+    },
+  };
+}
+
 /** Throttle sustained reading and coalesce explicit triggers during a single pass.
  * @param db - Authoritative browser database.
  * @param session - Pinned account and replica for transport verification.
@@ -149,9 +203,9 @@ export function positionDelivery(
   view: View,
 ) {
   let pass: AbortController | undefined;
-  let requested = false;
+  let requested: (() => void) | undefined;
   let movementRevision = 0;
-  const sync = () => {
+  const sync = (closing?: PositionRef) => {
     throttle.clear();
     const token = view.token();
     if (!token) return;
@@ -160,28 +214,28 @@ export function positionDelivery(
       return;
     }
     if (pass) {
-      requested = true;
+      requested = () => {
+        sync(closing);
+      };
       return;
     }
     const revision = movementRevision;
+    const sameBurst = () => revision === movementRevision;
     pass = new AbortController();
-    requested = false;
+    requested = undefined;
     void deliver(
       db,
       { ...session, signal: pass.signal },
       {
         token,
         opening: view.opening(),
-        view: {
-          ...view,
-          status: (message) => {
-            if (revision === movementRevision) view.status(message);
-          },
-        },
+        sameBurst,
+        closing,
+        view: burstView(view, sameBurst),
       },
     ).then(() => {
       pass = undefined;
-      if (requested) sync();
+      requested?.();
     });
   };
   const throttle = movementThrottle(sync);
@@ -198,7 +252,7 @@ export function positionDelivery(
     },
     abort() {
       throttle.clear();
-      requested = false;
+      requested = undefined;
       pass?.abort();
     },
   };

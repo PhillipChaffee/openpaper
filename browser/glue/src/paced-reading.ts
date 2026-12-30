@@ -16,6 +16,7 @@ export interface Player {
 interface Options {
   current: () => number;
   seek: (start: number) => void;
+  advance?: ((start: number) => void) | undefined;
   open: (anchor: number) => Player;
 }
 
@@ -82,17 +83,8 @@ function controls() {
   actions.append(play, previous, next, restart, pace);
   fields.append(word, progress, actions);
   panel.append(summary, fields);
-  return {
-    panel,
-    summary,
-    word,
-    progress,
-    play,
-    previous,
-    next,
-    restart,
-    rate,
-  };
+  const display = { panel, summary, word, progress };
+  return { ...display, play, previous, next, restart, rate };
 }
 
 type Controls = ReturnType<typeof controls>;
@@ -205,6 +197,10 @@ class Playback {
       return;
     }
     this.show(this.player);
+    if (this.options.advance) {
+      this.anchor = this.player.start();
+      this.options.advance(this.anchor);
+    }
     this.schedule();
   };
 

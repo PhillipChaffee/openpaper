@@ -256,11 +256,17 @@ export function selectPending(
 
 /** Return only the values needed to present an explicit position transition.
  * @param projection - Result from the validated reducer.
- * @returns Authoritative coordinate, projected coordinate and conflict flag.
+ * @returns Authority, local choice, conflict flag and any frozen assignment remaining after the edit.
  */
 export function position(projection: Projection) {
-  const { revision, offset, value, conflict } = projection;
-  return { revision, offset, value, conflict };
+  const { revision, offset, value, conflict, pending } = projection;
+  return {
+    revision,
+    offset,
+    value,
+    conflict,
+    pending: pending && Object.freeze(pending),
+  };
 }
 
 /** Empty metadata contains neither enrollment authority nor pending work.

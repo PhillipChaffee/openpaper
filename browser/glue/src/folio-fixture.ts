@@ -24,6 +24,15 @@ export class Element extends Control {
   id = "";
   className = "";
   classList = { add: vi.fn(), remove: vi.fn(), toggle: vi.fn() };
+  before(...nodes: Control[]) {
+    for (const node of nodes) this.parent?.insertBefore(node, this);
+  }
+  after(...nodes: Control[]) {
+    if (!this.parent) return;
+    const { children } = this.parent;
+    const next = children[children.indexOf(this) + 1] ?? null;
+    for (const node of nodes) this.parent.insertBefore(node, next);
+  }
   getClientRects = () => [0];
   closest = vi.fn();
   click = () => this.onclick();
