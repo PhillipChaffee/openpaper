@@ -15,11 +15,31 @@ export function option(value: string, title: string) {
   return node;
 }
 
+/** Pair confirmed folder IDs with optional names in creation order.
+ * @param ids - Current folder identities.
+ * @param labels - Known names keyed by identity.
+ * @returns Picker entries with stable ordinal labels.
+ */
+function folderEntries(
+  ids: readonly string[],
+  labels?: ReadonlyMap<string, string>,
+) {
+  return ids.map((id, index) => {
+    const fallback = `Folder ${String(index + 1)}`;
+    const title = labels?.get(id);
+    return { id, title: title ? title + " · " + fallback : fallback };
+  });
+}
+
 /** Maintain the confirmed folders of this selected library in creation order.
  * @param input - Fallback focus if the folder selector becomes hidden.
+ * @param browsingFolders - Whether the active shelf awaits its first folder.
  * @returns Selector, membership test, result scope and the current folder names.
  */
-export function folderFilter(input: HTMLInputElement) {
+export function folderFilter(
+  input: HTMLInputElement,
+  browsingFolders?: () => boolean,
+) {
   const caption = document.createElement("label");
   caption.textContent = "Folder";
   caption.className = "article-order";
@@ -35,11 +55,7 @@ export function folderFilter(input: HTMLInputElement) {
     ids: readonly string[],
     labels?: ReadonlyMap<string, string>,
   ) => {
-    const next = ids.map((id, index) => {
-      const fallback = `Folder ${String(index + 1)}`;
-      const title = labels?.get(id);
-      return { id, title: title ? title + " · " + fallback : fallback };
-    });
+    const next = folderEntries(ids, labels);
     if (
       next.length === names.length &&
       next.every(
@@ -47,7 +63,8 @@ export function folderFilter(input: HTMLInputElement) {
       )
     )
       return;
-    const selected = select.value;
+    const selected =
+      !names.length && browsingFolders?.() ? (ids[0] ?? all) : select.value;
     names = next;
     select.replaceChildren(
       option(all, "All folders"),

@@ -10,6 +10,7 @@ import {
 } from "../extension-capture/extension-browser.mjs";
 import { withinBrowserTimeout } from "../extension-capture/browser-timeout.mjs";
 import { openToolbarPopup } from "../extension-capture/toolbar-popup.mjs";
+import { verifyToolbarLayout } from "../extension-capture/toolbar-layout.mjs";
 
 function articleServer(source) {
   const text = source.text.replaceAll("&", "&amp;").replaceAll("<", "&lt;");
@@ -51,23 +52,8 @@ async function signIn(reader, credentials, { origin, device, owner }) {
 async function usePopup(sender, page, id, action) {
   const popup = await openToolbarPopup(sender, page, id);
   try {
-    await popup.waitFor(
-      () => document.querySelector("#reader-link")?.disabled === false,
-    );
-    const size = await popup.evaluate(() => ({
-      width: innerWidth,
-      scroll: document.documentElement.scrollWidth,
-    }));
-    assert.ok(
-      size.width >= 280 && size.scroll <= size.width,
-      JSON.stringify(size),
-    );
+    await verifyToolbarLayout(popup);
     return await action(popup);
-  } catch (error) {
-    const status = await popup.evaluate(
-      () => document.querySelector("#reader-message")?.textContent,
-    );
-    throw new Error("Toolbar status: " + status, { cause: error });
   } finally {
     await popup.detach();
   }

@@ -134,6 +134,7 @@ function archiveButton(
  * @param article - Live row in the library.
  * @param before - Insertion point in the article toolbar.
  * @param actions - Source of destinations and shared delivery action.
+ * @param actions.secondary - Insertion point for the less frequent filing actions.
  * @param actions.folders - Folders of this verified replica.
  * @param actions.send - Explicit user action.
  * @returns A renderer for this article's controls.
@@ -142,13 +143,15 @@ function editButtons(
   article: Article,
   before: HTMLElement,
   actions: {
+    secondary: HTMLElement;
     folders: Names["folders"];
     send: (action: ArchiveAction) => Promise<void>;
   },
 ) {
   const archive = archiveButton(article, before, actions.send);
+  if (actions.secondary !== before) actions.secondary.before(archive.trash);
   const move = articleMove(
-    before,
+    actions.secondary,
     { article, folders: actions.folders },
     actions.send,
   );
@@ -195,6 +198,18 @@ function restoreFocus(
   else placement.focus();
 }
 
+/** Direct the reader to a pending change even if the current folder hides it.
+ * @param pending - The last unconfirmed edit in this library.
+ * @param names - Lookups for the confirmed library.
+ * @returns Instructions using the item's display title.
+ */
+function pendingNotice(pending: PendingArchive, names: Names) {
+  const help = names.folders().length
+    ? "Choose All folders, then check Inbox, Archive or Trash to retry."
+    : "Open it in Inbox, Archive or Trash to retry.";
+  return "A move is pending for “" + names.title(pending.item) + "”. " + help;
+}
+
 /** Coordinate one pending operation across the article list and the open article.
  * @param db - Authoritative reader store.
  * @param view - Live account controls owned by this selected replica.
@@ -224,13 +239,7 @@ export function articleArchive(
       );
       if (revision !== version || !view.active()) return;
       notice.hidden = !pending;
-      notice.textContent = pending
-        ? "A move is pending for “" +
-          names.title(pending.item) +
-          (names.folders().length
-            ? "”. Choose All folders, then check Inbox, Archive or Trash to retry."
-            : "”. Open it in Inbox, Archive or Trash to retry.")
-        : "";
+      notice.textContent = pending ? pendingNotice(pending, names) : "";
       render?.({ pending, message, busy, unavailable: false });
     } catch {
       if (revision !== version || !view.active()) return;
@@ -249,8 +258,12 @@ export function articleArchive(
     busy = false;
     await refresh(render === owner ? message : "");
   };
-  const open = (article: Article, before: HTMLElement) => {
-    render = editButtons(article, before, { folders: names.folders, send });
+  const open = (article: Article, before: HTMLElement, secondary = before) => {
+    render = editButtons(article, before, {
+      folders: names.folders,
+      send,
+      secondary,
+    });
     if (busy) render({ message: inProgress, busy, unavailable: false });
     return refresh();
   };

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { openStore, commitRows } from "./storage";
 import { showArticles } from "./articles";
 import { mountAccountPicker } from "./account-picker";
+import { downloadAction } from "./download-action";
 import { downloadArticles } from "./article-download";
 import { SessionRejected } from "./session";
 import { initializeStore } from "./web";
@@ -68,6 +69,7 @@ function makeControls() {
     create,
     download: { ...create, isConnected: true },
     downloadStatus: { value: "" } as HTMLOutputElement,
+    downloadNotice: { textContent: "" } as HTMLElement,
   };
 }
 
@@ -94,6 +96,7 @@ async function downloadControls(db: IDBDatabase) {
       create: view.create as unknown as HTMLButtonElement,
       download: view.download as unknown as HTMLButtonElement,
       downloadStatus: view.downloadStatus,
+      downloadNotice: view.downloadNotice,
     },
     { local: library, destination: remote, identity, recheck },
   );
@@ -106,7 +109,7 @@ it("opens the download action only for the current device and refreshes the reta
     getItem: () => JSON.stringify({ device: identity.device, csrf: "grant" }),
   });
   try {
-    const { download, downloadStatus, repaint, picker } =
+    const { download, downloadStatus, downloadNotice, repaint, picker } =
       await downloadControls(db);
     expect(download.disabled).toBe(false);
     vi.mocked(downloadArticles)
@@ -116,18 +119,44 @@ it("opens the download action only for the current device and refreshes the reta
         return true;
       })
       .mockResolvedValueOnce(false)
-      .mockRejectedValueOnce(Error());
+      .mockRejectedValueOnce(Error())
+      .mockResolvedValueOnce(true)
+      .mockRejectedValueOnce(new TypeError("Offline"));
     await download.onclick?.();
     expect(downloadStatus.value).toContain("downloaded");
+    expect(downloadNotice.textContent).toBe("");
     expect(repaint).toHaveBeenCalledOnce();
     await download.onclick?.();
     expect(downloadStatus.value).toContain("page limit");
+    expect(downloadNotice.textContent).toContain("paused");
     await download.onclick?.();
     expect(downloadStatus.value).toContain("Saved articles are retained");
+    expect(downloadNotice.textContent).toContain("stopped");
+    await download.onclick?.();
+    expect(downloadNotice.textContent).toBe("");
+    const run = downloadAction(
+      db,
+      {
+        download: download as unknown as HTMLButtonElement,
+        downloadStatus,
+        downloadNotice,
+      },
+      {
+        binding: { local: library, ...replica },
+        identity,
+        reader: () => Promise.resolve(repaint),
+        current: () => true,
+        active: () => true,
+        recheck: async () => {},
+      },
+    );
+    expect(await run(new AbortController().signal)).toBe(false);
+    expect(downloadNotice.textContent).toContain("stopped");
     expect(download.disabled).toBe(false);
     picker.value = empty;
     await picker.onchange();
     expect(download.disabled).toBe(true);
+    expect(downloadNotice.textContent).toBe("");
   } finally {
     db.close();
   }

@@ -17,6 +17,7 @@ const complete = 100;
  * progress, independent of the saved scalar anchor and library state.
  * @param body - Scroll viewport whose layout has been restored.
  * @param indicator - Plain-text readout without live announcements.
+ * @returns Measured percentage of the available scroll distance.
  */
 function showProgress(body: HTMLElement, indicator: HTMLElement) {
   const extent = body.scrollHeight - body.clientHeight;
@@ -26,6 +27,7 @@ function showProgress(body: HTMLElement, indicator: HTMLElement) {
       : Math.max(0, Math.floor((body.scrollTop / extent) * complete));
   const message = `Reading progress: ${String(percent)}%`;
   if (indicator.textContent !== message) indicator.textContent = message;
+  return percent;
 }
 
 /**
@@ -119,6 +121,7 @@ type Readouts = {
   indicator: HTMLElement;
   estimate: HTMLElement;
   words: Uint32Array;
+  onProgress?: ((percent: number) => void) | undefined;
 };
 
 /**
@@ -127,8 +130,16 @@ type Readouts = {
  * @param display - Readouts and precomputed word-end offsets.
  * @param start - First visible scalar after scrolling or restoring layout.
  */
-function updateDisplay(body: HTMLElement, display: Readouts, start: number) {
-  showProgress(body, display.indicator);
+function updateDisplay(
+  body: HTMLElement,
+  display: Readouts & { print: MediaQueryList },
+  start: number,
+) {
+  // Print expands the viewport to the full text, which would imply completion.
+  if (body.clientHeight > 0 && !display.print.matches) {
+    const percent = showProgress(body, display.indicator);
+    display.onProgress?.(percent);
+  }
   const time = readingTime(display.words, start);
   if (display.estimate.textContent !== time)
     display.estimate.textContent = time;
@@ -165,6 +176,7 @@ function positionWriter(key: string | undefined, current: () => number) {
  * @param body - Dedicated article viewport.
  * @param node - Canonical text node in the viewport.
  * @param display - Saved anchor namespace and visual readout.
+ * @param display.print - Live media query for the print layout.
  * @param display.key - Isolated preference namespace, if available.
  * @param display.indicator - Non-live reading progress text.
  * @param display.estimate - Non-live reading-time text.
@@ -174,7 +186,7 @@ function positionWriter(key: string | undefined, current: () => number) {
 function progress(
   body: HTMLElement,
   node: Text,
-  display: Readouts & { key: string | undefined },
+  display: Readouts & { key: string | undefined; print: MediaQueryList },
 ) {
   const { key } = display;
   const geometry = textGeometry(node);
@@ -258,7 +270,11 @@ export function bindReadingPosition(
   estimate.textContent = readingTime(words, 0);
   const tracking =
     body.firstChild instanceof Text
-      ? progress(body, body.firstChild, { key, indicator, estimate, words })
+      ? progress(body, body.firstChild, {
+          ...controls,
+          key,
+          print: window.matchMedia("print"),
+        })
       : undefined;
   const reflow = (change: () => void) => {
     if (!body.isConnected) return;

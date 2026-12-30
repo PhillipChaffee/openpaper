@@ -7,8 +7,8 @@
   "scope": "./",
   "start_url": "./",
   "display": "standalone",
-  "theme_color": "#233431",
-  "background_color": "#f6f5ef",
+  "theme_color": "#fcfaf5",
+  "background_color": "#fcfaf5",
   "categories": ["books", "productivity"],
   "icons": [
     {

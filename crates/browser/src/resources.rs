@@ -24,10 +24,13 @@ use wasm_bindgen::prelude::*;
 const IMAGE_LIMIT: usize = 4 * WireMessage::MAX_BYTES;
 const PAGE_LIMIT: usize = 256;
 const ARTICLE_LIMIT: usize = 256;
+const EXCERPT_GRAPHEME_LIMIT: usize = 160;
+const EXCERPT_BYTE_LIMIT: usize = 768;
+const EXCERPT_WORD_TAIL_LIMIT: usize = 24;
 // Matches the typed change-batch bound; edits do not consume article slots.
 const HISTORY_LIMIT: usize = 4096;
 
-/// Display metadata of a confirmed plaintext item, without its article body.
+/// Display metadata of a confirmed plaintext item with a bounded excerpt.
 #[wasm_bindgen(getter_with_clone)]
 #[derive(Debug, Clone)]
 pub struct ResourceSummary {
@@ -47,9 +50,12 @@ pub struct ResourceSummary {
     /// Number of Unicode words in the exact confirmed article plaintext.
     #[wasm_bindgen(readonly)]
     pub word_count: u32,
+    /// Bounded literal plaintext preview, absent for blank body content.
+    #[wasm_bindgen(readonly)]
+    pub excerpt: Option<String>,
 }
 
-// Keep replay metadata independent of the on-demand reading estimate.
+// Keep replay metadata independent of on-demand plaintext display fields.
 #[derive(Debug)]
 struct ConfirmedSummary {
     id: ItemId,
@@ -61,7 +67,7 @@ struct ConfirmedSummary {
 }
 
 impl ConfirmedSummary {
-    fn with_word_count(&self, body: &str) -> ResourceSummary {
+    fn with_plaintext_metadata(&self, body: &str) -> ResourceSummary {
         ResourceSummary {
             id: self.id.to_string(),
             title: self.title.clone(),
@@ -71,8 +77,78 @@ impl ConfirmedSummary {
             generation: self.generation,
             // The capture byte bound also bounds the number of nonempty words.
             word_count: body.unicode_word_indices().map(|_| 1).sum(),
+            excerpt: article_excerpt(body, self.title.as_deref()),
         }
     }
+}
+
+fn without_title_line<'a>(body: &'a str, title: Option<&str>) -> &'a str {
+    if let Some(title) = title.filter(|title| article_title_present(title))
+        && let Some((line, rest)) = body
+            .trim_start_matches(|character: char| {
+                character.is_whitespace() || character == '\u{feff}'
+            })
+            .split_once([
+                '\r', '\n', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}',
+            ])
+        && trim_title(line)
+            .split_whitespace()
+            .eq(trim_title(title).split_whitespace())
+    {
+        return rest;
+    }
+    body
+}
+
+fn article_excerpt(body: &str, title: Option<&str>) -> Option<String> {
+    let mut excerpt = String::new();
+    let mut count = 0;
+    let mut separated = false;
+    for grapheme in without_title_line(body, title).graphemes(true) {
+        if grapheme.chars().all(char::is_whitespace) {
+            if count > 0 {
+                separated = true;
+            }
+            continue;
+        }
+        let space = usize::from(separated);
+        if count + space + 1 > EXCERPT_GRAPHEME_LIMIT
+            || excerpt.len() + space + grapheme.len() > EXCERPT_BYTE_LIMIT
+        {
+            return Some(truncated_excerpt(excerpt, count, separated));
+        }
+        if separated {
+            excerpt.push(' ');
+        }
+        excerpt.push_str(grapheme);
+        count += space + 1;
+        separated = false;
+    }
+    (!excerpt.is_empty()).then_some(excerpt)
+}
+
+fn truncated_excerpt(mut excerpt: String, mut count: usize, mut at_word_end: bool) -> String {
+    // Reserve space for the ellipsis only after observing more nonblank content.
+    while count >= EXCERPT_GRAPHEME_LIMIT || excerpt.len() + '…'.len_utf8() > EXCERPT_BYTE_LIMIT {
+        let Some((index, grapheme)) = excerpt.grapheme_indices(true).next_back() else {
+            break;
+        };
+        at_word_end = grapheme == " ";
+        excerpt.truncate(index);
+        count -= 1;
+    }
+    // If truncation lands inside a word, look for a nearby preceding boundary.
+    if !at_word_end
+        && let Some((index, _)) = excerpt
+            .grapheme_indices(true)
+            .rev()
+            .take(EXCERPT_WORD_TAIL_LIMIT)
+            .find(|(_, grapheme)| *grapheme == " ")
+    {
+        excerpt.truncate(index);
+    }
+    excerpt.push('…');
+    excerpt
 }
 
 fn trim_title(title: &str) -> &str {
@@ -161,13 +237,13 @@ pub struct PreparedResources {
 
 #[wasm_bindgen]
 impl PreparedResources {
-    /// List confirmed metadata with plaintext word counts in feed order, preserving identical titles.
+    /// List confirmed metadata with plaintext word counts and excerpts in feed order.
     #[must_use]
     pub fn summaries(&self) -> Vec<ResourceSummary> {
         // Replay inserts confirmed metadata and text together.
         self.summaries
             .iter()
-            .map(|summary| summary.with_word_count(&self.text[&summary.id]))
+            .map(|summary| summary.with_plaintext_metadata(&self.text[&summary.id]))
             .collect()
     }
 
@@ -290,7 +366,7 @@ pub fn search_resources(
         if matches_plaintext(summary.title.as_deref().unwrap_or_default(), body, &query) {
             hits.push(summary.id.to_string());
         }
-        summaries.push(summary.with_word_count(body));
+        summaries.push(summary.with_plaintext_metadata(body));
     }
     Ok(Some(ResourceSearch {
         matches: hits,

@@ -52,6 +52,7 @@ const inbox = {
   generation: 1,
   folder: null,
   wordCount: 3,
+  excerpt: text,
 };
 const encode = (value: unknown) =>
   new TextEncoder().encode(JSON.stringify(value));
@@ -218,7 +219,10 @@ it("returns the same article counts and order from restored lists and subset sea
   const other = "item:550e8400-e29b-41d4-a716-000000000002";
   const firstText = "😀 Cafe\u0301, 漢字!";
   const secondText = "… 😀!";
-  const summaries = [inbox, { ...inbox, id: other, wordCount: 0 }];
+  const summaries = [
+    { ...inbox, excerpt: firstText },
+    { ...inbox, id: other, wordCount: 0, excerpt: secondText },
+  ];
   try {
     await publish(db, "first", [
       {
@@ -255,3 +259,44 @@ it("returns the same article counts and order from restored lists and subset sea
     db.close();
   }
 });
+
+it.each([
+  { name: "blank", body: "   \n  \t", expected: undefined },
+  {
+    name: "literal",
+    body: `${title}\n<h1>שלום</h1>   世界`,
+    expected: "<h1>שלום</h1> 世界",
+  },
+  { name: "bounded", body: "🇵🇪".repeat(120), expected: `${"🇵🇪".repeat(95)}…` },
+])(
+  "returns $name excerpt metadata after checkpoint replay",
+  async ({ name, body, expected }) => {
+    const db = await openStore(`resource-preview-${name}`, () => {});
+    try {
+      await publish(db, "ready", [
+        {
+          position: 1,
+          action: "put",
+          kind: "items",
+          generation: 1,
+          id: item,
+          body: { id: item, title, text: body },
+        },
+        { position: 2, action: "typed", record: add },
+      ]);
+      const listed = await listResourceSummaries(db, binding);
+      expect(listed[0]?.excerpt).toBe(expected);
+      expect(Object.hasOwn(listed[0] ?? {}, "excerpt")).toBe(
+        expected !== undefined,
+      );
+      expect(await searchResources(db, binding, "title")).toEqual({
+        matches: [item],
+        folders: [],
+        summaries: listed,
+      });
+      expect((await readResources(db, binding, item)).text).toBe(body);
+    } finally {
+      db.close();
+    }
+  },
+);

@@ -89,6 +89,7 @@ export function readingStyle(body: HTMLElement) {
   panel.hidden = true;
   const summary = document.createElement("summary");
   summary.textContent = "Reading style";
+  summary.title = "Reading style";
   const fields = document.createElement("section");
   fields.className = "article-typography-fields";
   const saved = savedStyle();

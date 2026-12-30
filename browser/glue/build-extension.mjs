@@ -1,18 +1,36 @@
 import { URL } from "node:url";
 // Package each browser's background entry point and local Wasm with the popup.
-import { cp, mkdir, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { packageModules } from "./package-modules.mjs";
 const root = new URL("../../", import.meta.url);
+const popup = await readFile(
+  new URL("browser/extension/popup.html", root),
+  "utf8",
+);
+const packagedPopup = popup.replace(
+  'href="../glue/fonts.css"',
+  'href="./fonts.css"',
+);
 for (const engine of ["chrome", "firefox"]) {
   const output = new URL("target/extension/" + engine + "/", root);
   await rm(output, { recursive: true, force: true });
   await mkdir(output, { recursive: true });
   await cp(new URL("browser/extension/", root), output, { recursive: true });
+  await writeFile(new URL("popup.html", output), packagedPopup);
   for (const file of ["openpaper_browser.js", "openpaper_browser_bg.wasm"])
     await cp(
       new URL("target/browser-store/" + file, root),
       new URL(file, output),
     );
+  for (const file of [
+    "fonts.css",
+    "dm-sans.woff2",
+    "dm-sans.txt",
+    "newsreader.woff2",
+    "newsreader.txt",
+  ]) {
+    await cp(new URL(file, import.meta.url), new URL(file, output));
+  }
   await packageModules(output, ["popup", "background"]);
   const icons = {};
   for (const size of [16, 32, 48, 128]) {

@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { launchExtension, extensionWorker } from "./extension-browser.mjs";
 import { openToolbarPopup } from "./toolbar-popup.mjs";
+import { verifyToolbarLayout } from "./toolbar-layout.mjs";
+import { verifyToolbarMeasurement } from "./toolbar-layout-fixture.mjs";
 import { withinBrowserTimeout } from "./browser-timeout.mjs";
 import { readStoredCaptures } from "./stored-state.mjs";
 
@@ -49,9 +51,8 @@ try {
 
   const popup = await openToolbarPopup(context, page, extensionId);
   try {
-    await popup.waitFor(
-      () => document.querySelector("#page")?.disabled === false,
-    );
+    const { bodyWidth: width } = await verifyToolbarLayout(popup);
+    assert.ok(width >= 320 && width <= 400, `Toolbar popup width: ${width}px`);
     assert.equal(await popup.evaluate(() => chrome.runtime.id), extensionId);
     assert.equal(
       await popup.evaluate(
@@ -59,12 +60,14 @@ try {
       ),
       0,
     );
+    await verifyVisible(popup, "#page");
     await popup.click("#page");
     await popup.waitFor(() =>
       document
         .querySelector("output")
-        .textContent.startsWith("Saved in extension library "),
+        .textContent.startsWith("Saved in extension library."),
     );
+    await verifyVisible(popup, "output");
     const saved = await popup.evaluate(readStoredCaptures);
     assert.equal(saved.outbox.length, 1);
     assert.equal(saved.published.length, 1);
@@ -88,6 +91,7 @@ try {
     assert.equal(manifest.capture, receipt.capture);
     assert.deepEqual(manifest.destination, receipt.destination);
     assert.equal(storedText, text);
+    await popup.click("#receipt-details summary");
     const ui = await popup.evaluate(async () => {
       const [tab] = await chrome.tabs.query({
         active: true,
@@ -99,10 +103,12 @@ try {
           document.querySelectorAll("#receipts li"),
           (entry) => entry.textContent,
         ),
+        libraryId: document.querySelector("#library-id").textContent,
         grants: await chrome.permissions.getAll(),
       };
     });
     assert.equal(ui.activeUrl, url + "?synthetic=omitted");
+    assert.equal(ui.libraryId, "Browser library ID: " + saved.library);
     assert.deepEqual(ui.history, [
       `${receipt.item} · ${receipt.destination.Local}`,
     ]);
@@ -111,6 +117,7 @@ try {
   } finally {
     await popup.detach();
   }
+  await verifyToolbarMeasurement(context);
   console.log(
     "Chromium",
     context.browser().version(),
@@ -123,4 +130,20 @@ try {
     await new Promise((resolve) => server.close(resolve));
     await rm(profile, { recursive: true, force: true });
   }
+}
+
+async function verifyVisible(popup, selector) {
+  assert.equal(
+    await popup.evaluate((selector) => {
+      const rect = document.querySelector(selector).getBoundingClientRect();
+      return (
+        scrollY === 0 &&
+        rect.top >= 0 &&
+        rect.height > 0 &&
+        rect.bottom <= Math.min(innerHeight, 498)
+      );
+    }, selector),
+    true,
+    `${selector} must fit the initial toolbar viewport`,
+  );
 }

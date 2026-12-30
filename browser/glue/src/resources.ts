@@ -191,6 +191,7 @@ export type ArticleSummary = {
   generation: number;
   folder: string | null;
   wordCount: number;
+  excerpt?: string;
 };
 
 export type ArticleSnapshot = {
@@ -232,6 +233,7 @@ function takeSummaries(rows: ResourceSummary[]): ArticleSummary[] {
         generation,
         folder,
         word_count,
+        excerpt,
       }): ArticleSummary => {
         if (
           lifecycle !== "Inbox" &&
@@ -247,6 +249,7 @@ function takeSummaries(rows: ResourceSummary[]): ArticleSummary[] {
           generation,
           folder: folder ?? null,
           wordCount: word_count,
+          ...(excerpt === undefined ? {} : { excerpt }),
         };
       },
     );

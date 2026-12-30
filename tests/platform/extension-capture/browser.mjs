@@ -38,6 +38,13 @@ for (const name of before[0].filter((file) => file !== "manifest.json")) {
     assert.deepEqual(await readFile(chrome), await readFile(new URL(name, packageRoot("firefox"))), name);
 }
 for (const engine of engines) {
+  for (const name of ["fonts.css", "newsreader.woff2", "newsreader.txt", "dm-sans.woff2", "dm-sans.txt"]) {
+    assert.deepEqual(
+      await readFile(new URL(name, packageRoot(engine))),
+      await readFile(new URL("../../../browser/glue/" + name, import.meta.url)),
+      engine + " packaged " + name,
+    );
+  }
   const url = new URL("../" + engine + "/manifest.json", app);
   const manifest = JSON.parse(await readFile(url, "utf8"));
   assert.deepEqual(manifest.action.default_icon, manifest.icons);
@@ -92,14 +99,16 @@ const server = createServer(async (req, res) => {
     res.end(await readFile(new URL(name, app)));
     return;
   }
-  if (!/^[a-z_-]+\.(?:js|wasm)$/.test(name)) {
+  const media = { js: "text/javascript", wasm: "application/wasm", css: "text/css", woff2: "font/woff2" };
+  const match = /^[a-z_-]+\.(js|wasm|css|woff2)$/.exec(name);
+  if (!match) {
     res.writeHead(404).end();
     return;
   }
   try {
     res.setHeader(
       "Content-Type",
-      name.endsWith(".wasm") ? "application/wasm" : "text/javascript",
+      media[match[1]],
     );
     res.end(await readFile(new URL(name, app)));
   } catch {

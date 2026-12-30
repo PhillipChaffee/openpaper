@@ -45,4 +45,5 @@ export function armLifecycle(
     return send(action);
   };
   button.onclick = click;
+  button.title = button.textContent;
 }

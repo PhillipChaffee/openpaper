@@ -53,6 +53,7 @@ class Control {
   children: Control[] = [];
   textContent = "";
   value = "";
+  oninput: () => Promise<void> | void = () => {};
   onchange: () => void = () => {};
   onsubmit: (event: { preventDefault: () => void }) => Promise<void> | void =
     () => {};
@@ -92,15 +93,14 @@ class Control {
     return node;
   }
 }
-const setup = () => {
+const setup = (root = new Control("root"), replica = binding) => {
   position.mockReturnValue(close);
   vi.stubGlobal("document", {
     createElement: (tag: string) => new Control(tag),
   });
   vi.stubGlobal("HTMLElement", Control);
-  const root = new Control("root");
   const show = () =>
-    showArticles(root as unknown as HTMLElement, db, { binding });
+    showArticles(root as unknown as HTMLElement, db, { binding: replica });
   return { root, show };
 };
 afterEach(() => {

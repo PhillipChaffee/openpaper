@@ -292,6 +292,7 @@
     > :is(aside, main)
     > :not(#session-library),
   #session-library:has(.article-text:not([hidden])) > :not(#offline-articles),
+  #offline-articles :is(.folio-source, .article-lifecycle),
   #offline-articles
     > div:has(.article-text:not([hidden]))
     > :not(h2, small, .article-text) {
