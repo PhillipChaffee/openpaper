@@ -105,6 +105,9 @@ fn favorite_validation_and_current_article_generation() -> Result<(), Box<dyn Er
     let write = created(&mut db)?;
     for (field, malformed) in [
         ("item", json!("item:bad")),
+        ("item", json!(17)),
+        ("epoch", Value::Null),
+        ("epoch", json!("stale")),
         ("generation", json!(0)),
         ("generation", json!(4_294_967_296_u64)),
         ("generation", json!(1.0)),
@@ -117,6 +120,8 @@ fn favorite_validation_and_current_article_generation() -> Result<(), Box<dyn Er
         bad[field] = malformed;
         assert_eq!(send(&mut db, SET, &bad).status, 400, "{field}");
     }
+    assert_eq!(send(&mut db, SET, &Value::Null).status, 400);
+    assert_eq!(send(&mut db, CHANGES, &json!([])).status, 400);
     for field in [
         "destination",
         "epoch",
@@ -362,10 +367,25 @@ fn favorites_install_export_revision_historical_epochs_and_delete() -> Result<()
     );
     let mut entry = assigned(&write, 1)["entry"].clone();
     entry["epoch"] = write["epoch"].clone();
+    let original = send(&mut db, export, &Value::Null).body;
+    assert_eq!(original["favorites"], json!([entry]));
+    let mut changed = write.clone();
+    changed["expected_revision"] = json!(1);
+    changed["favorite"] = json!(false);
+    assert_eq!(send(&mut db, SET, &changed).body, assigned(&changed, 2));
     assert_eq!(
-        send(&mut db, export, &Value::Null).body["favorites"],
-        json!([entry])
+        request(
+            &mut db,
+            "DELETE",
+            "/v1/account",
+            &json!({"receipt":original["receipt"]}),
+            TOKEN
+        )
+        .status,
+        409
     );
+    entry["revision"] = json!(2);
+    entry["favorite"] = json!(false);
     let mut next = write.clone();
     let new_epoch = "incarnation:550e8400-e29b-41d4-a716-446655440099";
     db.execute("UPDATE service SET epoch=?1", [new_epoch])?;
@@ -410,6 +430,72 @@ fn favorites_install_export_revision_historical_epochs_and_delete() -> Result<()
         db.query_row("SELECT count(*) FROM favorites", [], |r| r.get::<_, u32>(0))?,
         0
     );
+    Ok(())
+}
+
+#[test]
+fn favorite_growth_does_not_rebase_an_article_cursor_at_capacity() -> Result<(), Box<dyn Error>> {
+    let mut db = Connection::open_in_memory()?;
+    let write = created(&mut db)?;
+    let item = write["item"].as_str().ok_or("item")?;
+    let owner = write["destination"]["account"].as_str().ok_or("owner")?;
+    let path = format!("/v1/items/{item}");
+    for text in ["old".repeat(128), "updated".into()] {
+        assert_eq!(
+            request(
+                &mut db,
+                "PUT",
+                &path,
+                &json!({"id":item,"text":text}),
+                TOKEN
+            )
+            .status,
+            200
+        );
+    }
+    let previous = send(&mut db, "/v2/changes", &json!({"epoch":write["epoch"]})).body;
+    let cursor = json!({"epoch":write["epoch"],"cursor":previous["cursor"]});
+    db.execute("INSERT INTO objects SELECT ?1,'blobs','quota-fixture',zeroblob(64*1024*1024
+        -(SELECT coalesce(sum(length(CAST(body AS BLOB))),0) FROM objects WHERE owner=?1)
+        -(SELECT sum(length(image)) FROM mutation_state WHERE owner=?1)
+        -(SELECT sum(length(CAST(body AS BLOB))) FROM resource_events WHERE owner=?1 AND body IS NOT NULL)
+        -(SELECT sum(length(CAST(record AS BLOB))) FROM mutation_changes WHERE owner=?1)-1)", [owner])?;
+    assert_eq!(send(&mut db, SET, &write).status, 413);
+    let next = send(&mut db, "/v2/changes", &cursor);
+    assert_eq!(next.status, 200);
+    assert_eq!(next.body["high_water"], previous["high_water"]);
+    assert_eq!(next.body["cursor"], previous["cursor"]);
+    assert_eq!(next.body["events"], json!([]));
+    assert_eq!(
+        send(&mut db, CHANGES, &changes(&write, 0)).body["entries"],
+        json!([])
+    );
+    db.execute("DELETE FROM objects WHERE id='quota-fixture'", [])?;
+    assert_eq!(send(&mut db, SET, &write).body, assigned(&write, 1));
+    Ok(())
+}
+
+#[test]
+fn favorite_page_and_export_fail_atomically_on_sqlite_errors() -> Result<(), Box<dyn Error>> {
+    let mut db = Connection::open_in_memory()?;
+    let write = created(&mut db)?;
+    db.execute("UPDATE grants SET scope='all'", [])?;
+    assert_eq!(send(&mut db, SET, &write).body, assigned(&write, 1));
+    let read = changes(&write, 0);
+    let page = retry_with_sqlite_faults(&mut db, "POST", CHANGES, &read)?;
+    assert_eq!(page.body["entries"], json!([assigned(&write, 1)["entry"]]));
+    let exported = retry_with_sqlite_faults(&mut db, "GET", "/v1/account/export", &Value::Null)?;
+    assert_eq!(exported.body["favorites"][0]["revision"], 1);
+    db.execute("PRAGMA ignore_check_constraints=ON", [])?;
+    db.execute("UPDATE favorites SET generation=1.5", [])?;
+    assert_eq!(send(&mut db, CHANGES, &read).status, 500);
+    assert_eq!(
+        request(&mut db, "GET", "/v1/account/export", &Value::Null, TOKEN).status,
+        500
+    );
+    db.execute("UPDATE favorites SET generation=1", [])?;
+    db.execute("PRAGMA ignore_check_constraints=OFF", [])?;
+    assert_eq!(send(&mut db, CHANGES, &read).body, page.body);
     Ok(())
 }
 
