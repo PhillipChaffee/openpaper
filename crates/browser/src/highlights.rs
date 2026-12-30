@@ -5,7 +5,10 @@ use wasm_bindgen::prelude::*;
 mod export;
 mod input;
 mod record;
+mod search;
 mod state;
+
+pub use search::{HighlightSearch, prepare_highlight_search};
 
 use record::Text;
 use state::{Action, State};
