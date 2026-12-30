@@ -22,14 +22,45 @@
     </h1>
   </header>
   <main>
+    <section class="quick-save" aria-labelledby="capture-heading">
+      <h2 id="capture-heading">Save page</h2>
+      <p id="capture-destination">
+        Save to your extension library on this device.
+      </p>
+      <p id="capture-attachment"></p>
+      <p id="capture-privacy">
+        Captures title, visible top-frame text and URL. Queries and fragments
+        are omitted.
+      </p>
+      <button
+        id="page"
+        aria-describedby="capture-destination capture-attachment capture-privacy"
+        disabled
+      >
+        Save visible page text
+      </button>
+      <div id="quick-result">
+        <div id="capture-result">
+          <button id="retry" hidden>Retry</button>
+          <output aria-live="polite"></output>
+        </div>
+      </div>
+    </section>
     <section id="reader-actions" hidden aria-labelledby="reader-heading">
       <h2 id="reader-heading">Web reader</h2>
       <p id="reader-target"></p>
-      <p>
-        Sending shares the page title, visible text and URL with the linked
-        reader. URL queries and fragments are omitted.
+      <p id="reader-privacy">
+        Shares page title, visible text and URL with this reader. Queries and
+        fragments are omitted.
       </p>
-      <button id="reader-send" hidden disabled>Send page text to reader</button>
+      <button
+        id="reader-send"
+        aria-describedby="reader-target reader-privacy"
+        hidden
+        disabled
+      >
+        Send page text to reader
+      </button>
       <p id="reader-message" role="status"></p>
       <div class="options">
         <button id="reader-link" class="secondary" disabled>
@@ -50,26 +81,29 @@
         </button>
       </details>
     </section>
-    <section aria-labelledby="capture-heading">
-      <h2 id="capture-heading">Browser or desktop</h2>
-      <button id="page" disabled>Save visible page text</button>
-      <form>
-        <label>Page URL <input type="url" required /></label
-        ><button disabled>Save URL</button>
-      </form>
-      <label>Attach a file <input id="attachment" type="file" /></label>
-      <label
-        >Desktop library ID (leave blank for extension storage)
-        <input id="desktop" type="text"
-      /></label>
-      <p>
-        Captures the top frame only. Entering a desktop library ID sends the
-        capture and any attachment to the desktop app.
-      </p>
-      <button id="retry" hidden>Retry</button>
-      <output aria-live="polite"></output>
-      <details>
+    <section aria-label="Save options and receipts">
+      <details id="save-options">
+        <summary>Other save options</summary>
+        <p id="options-active"></p>
+        <form>
+          <label>Page URL <input type="url" required /></label
+          ><button disabled>Save URL</button>
+        </form>
+        <div id="manual-result"></div>
+        <label>Attach a file <input id="attachment" type="file" /></label>
+        <label
+          >Desktop library ID (leave blank for extension storage)
+          <input id="desktop" type="text"
+        /></label>
+        <p>
+          Entering a desktop library ID sends the capture and any attachment to
+          the desktop app. Linked reader sends share page text only. Capture
+          excludes forms, hidden text and editable content.
+        </p>
+      </details>
+      <details id="receipt-details">
         <summary>Saved receipts</summary>
+        <p id="library-id"></p>
         <ul id="receipts"></ul>
       </details>
     </section>

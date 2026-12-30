@@ -73,6 +73,7 @@ export async function verifyFirstUseRetry(page) {
     await fresh.waitForFunction(
       () => !document.querySelector("#page").disabled,
     );
+    await fresh.getByText("Other save options", { exact: true }).click();
     await fresh
       .locator("input[type=url]")
       .fill("https://example.org/first-use");

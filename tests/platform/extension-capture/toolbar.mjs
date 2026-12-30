@@ -63,12 +63,14 @@ try {
       ),
       0,
     );
+    await verifyVisible(popup, "#page");
     await popup.click("#page");
     await popup.waitFor(() =>
       document
         .querySelector("output")
-        .textContent.startsWith("Saved in extension library "),
+        .textContent.startsWith("Saved in extension library."),
     );
+    await verifyVisible(popup, "output");
     const saved = await popup.evaluate(readStoredCaptures);
     assert.equal(saved.outbox.length, 1);
     assert.equal(saved.published.length, 1);
@@ -92,6 +94,7 @@ try {
     assert.equal(manifest.capture, receipt.capture);
     assert.deepEqual(manifest.destination, receipt.destination);
     assert.equal(storedText, text);
+    await popup.click("#receipt-details summary");
     const ui = await popup.evaluate(async () => {
       const [tab] = await chrome.tabs.query({
         active: true,
@@ -103,10 +106,12 @@ try {
           document.querySelectorAll("#receipts li"),
           (entry) => entry.textContent,
         ),
+        libraryId: document.querySelector("#library-id").textContent,
         grants: await chrome.permissions.getAll(),
       };
     });
     assert.equal(ui.activeUrl, url + "?synthetic=omitted");
+    assert.equal(ui.libraryId, "Browser library ID: " + saved.library);
     assert.deepEqual(ui.history, [
       `${receipt.item} · ${receipt.destination.Local}`,
     ]);
@@ -127,4 +132,20 @@ try {
     await new Promise((resolve) => server.close(resolve));
     await rm(profile, { recursive: true, force: true });
   }
+}
+
+async function verifyVisible(popup, selector) {
+  assert.equal(
+    await popup.evaluate((selector) => {
+      const rect = document.querySelector(selector).getBoundingClientRect();
+      return (
+        scrollY === 0 &&
+        rect.top >= 0 &&
+        rect.height > 0 &&
+        rect.bottom <= Math.min(innerHeight, 498)
+      );
+    }, selector),
+    true,
+    `${selector} must fit the initial toolbar viewport`,
+  );
 }

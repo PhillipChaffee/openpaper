@@ -45,10 +45,14 @@ async function openPopup(context) {
   );
   assert.match(
     await popup.locator("output").textContent(),
-    /^Destination library:/,
+    /^Ready to save\.$/,
   );
   assert.equal(await popup.getByRole("button", { name: "Retry" }).count(), 0);
   await popup.getByText("Saved receipts", { exact: true }).click();
+  assert.match(
+    await popup.locator("#library-id").textContent(),
+    /^Browser library ID: library:/,
+  );
   return { popup, id: runtime.id };
 }
 
@@ -58,13 +62,14 @@ try {
   const first = await openPopup(context);
   const history = first.popup.locator("#receipts li");
   assert.equal(await history.count(), 0);
+  await first.popup.getByText("Other save options", { exact: true }).click();
   await first.popup.getByLabel("Page URL").fill(source);
   await first.popup.getByRole("button", { name: "Save URL" }).click();
   await first.popup.waitForFunction(
     () =>
       document
         .querySelector("output")
-        .textContent.startsWith("Saved in extension library "),
+        .textContent.startsWith("Saved in extension library."),
     undefined,
     { timeout: browserTimeout },
   );

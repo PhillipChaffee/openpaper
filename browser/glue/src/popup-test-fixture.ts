@@ -47,7 +47,7 @@ export const library = "library:extension";
 export const desktop = "library:desktop";
 export const id = "capture:current";
 export const permission = { permissions: ["nativeMessaging"] };
-export const desktopReceipt = `Saved in desktop library ${desktop} · item:${id}`;
+export const desktopReceipt = `Saved in desktop library ${desktop}.`;
 export const snapshot: Snapshot = {
   title: "Page title",
   url: "https://example.org/article",
@@ -74,7 +74,31 @@ export function receipt(capture = id, destination = library) {
  * @returns Mutable surface used by the event wiring.
  */
 function button() {
-  return { disabled: true, hidden: true, onclick: () => Promise.resolve() };
+  return {
+    disabled: true,
+    hidden: true,
+    onclick: () => Promise.resolve(),
+    focus: vi.fn(),
+  };
+}
+
+/** Track the live result region as it moves between capture actions.
+ * @returns Result and both presentation slots.
+ */
+function resultControls() {
+  const result = { parentElement: undefined as unknown };
+  const quickResult = {
+    append: vi.fn(() => {
+      result.parentElement = quickResult;
+    }),
+  };
+  const manualResult = {
+    append: vi.fn(() => {
+      result.parentElement = manualResult;
+    }),
+  };
+  result.parentElement = quickResult;
+  return { result, quickResult, manualResult };
 }
 
 /** Install the static popup DOM and controlled capture services.
@@ -87,12 +111,16 @@ export function fixture() {
   const page = button(),
     save = button(),
     retry = button();
-  const output = { textContent: "" };
+  const output = { textContent: "", scrollIntoView: vi.fn() };
+  const { result, quickResult, manualResult } = resultControls();
   const form = {
     onsubmit: vi.fn<(event: { preventDefault(): void }) => void>(),
+    querySelector: () => save,
   };
-  const picker = { value: "", files: [] as File[] };
-  const target = { value: "" };
+  const picker = { value: "", files: [] as File[], onchange: vi.fn() };
+  const target = { value: "", oninput: vi.fn() };
+  const destination = { textContent: "" };
+  const attachment = { textContent: "" };
   const receipts = { replaceChildren: vi.fn() };
   const controls = {
     output,
@@ -101,10 +129,23 @@ export function fixture() {
     form,
     "#attachment": picker,
     "#desktop": target,
-    "input[type=url]": { value: snapshot.url },
+    "#capture-destination": destination,
+    "#capture-attachment": attachment,
+    "input[type=url]": { value: snapshot.url, oninput: vi.fn() },
+    "#save-options": { open: false, ontoggle: vi.fn() },
+    "#capture-result": result,
+    "#quick-result": quickResult,
+    "#manual-result": manualResult,
+    "#options-active": { textContent: "" },
+    "#library-id": { textContent: "" },
     "#receipts": receipts,
   };
+  const focus = { activeElement: undefined as unknown, body: {} };
   vi.stubGlobal("document", {
+    get activeElement() {
+      return focus.activeElement;
+    },
+    body: focus.body,
     querySelector: (selector: keyof typeof controls) => controls[selector],
     querySelectorAll: () => [page, save],
     createDocumentFragment: () => {
@@ -116,7 +157,7 @@ export function fixture() {
     },
     createElement: () => ({ textContent: "" }),
   });
-  const view = { page, save, retry, picker, target, receipts };
+  const view = { page, save, retry, picker, target, receipts, focus };
   return { close, db, ...controls, ...view };
 }
 

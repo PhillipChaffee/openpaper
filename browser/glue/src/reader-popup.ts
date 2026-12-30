@@ -256,6 +256,7 @@ async function run(popup: Popup, action: Action) {
   } finally {
     render(popup);
     for (const button of buttons) button.disabled = !popup.snapshot;
+    if (action === "send") ui.message.scrollIntoView({ block: "nearest" });
   }
 }
 
