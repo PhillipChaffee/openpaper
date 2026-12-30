@@ -29,7 +29,7 @@ export async function checkArticleEpub(page, articles, expected, expect) {
   });
   try {
     await page.keyboard.press("Space");
-    await expect(articles.getByRole("status")).toHaveText("Unable to save this article as EPUB.");
+    await expect(articles.getByRole("status", { name: "Article actions" })).toHaveText("Unable to save this article as EPUB.");
     await expect(save).toBeFocused();
   } finally {
     await page.evaluate(() => window.restoreArticleDownload());

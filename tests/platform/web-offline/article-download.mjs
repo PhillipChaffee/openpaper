@@ -44,6 +44,10 @@ async function readingPosition(page, body, sizeControl, expect, tabKey) {
   await expect(page.getByRole("button", { name: "Print article" })).toBeFocused();
   await page.keyboard.press(tabKey);
   await expect(page.getByRole("button", { name: "Save EPUB" })).toBeFocused();
+  const archive = page.getByRole("button", { name: "Archive", exact: true });
+  await expect(archive).toBeEnabled();
+  await page.keyboard.press(tabKey);
+  await expect(archive).toBeFocused();
   await page.keyboard.press(tabKey);
   await expect(body).toBeFocused();
   await expect.poll(() => body.evaluate((node) => node.scrollTop)).toBe(0);
@@ -256,7 +260,7 @@ const directionText = "مرحبا بالعالم 123\n\nEnglish code = 456\n\nש
 async function checkArticleDirection({ articles, expect, page }) {
   const row = articles.getByRole("button", { name: /example\.invalid\/rtl/u });
   const title = row.locator("strong");
-  const url = row.locator("small");
+  const url = row.getByText(directionUrl, { exact: true });
   await expect(title).toHaveText(directionTitle);
   await expect(title).toHaveCSS("direction", "rtl");
   await expect(url).toHaveText(directionUrl);
@@ -268,7 +272,7 @@ async function checkArticleDirection({ articles, expect, page }) {
   await expect(heading).toHaveText(directionTitle);
   await expect(heading).toHaveCSS("direction", "rtl");
   await expect(heading).toBeFocused();
-  await expect(articles.locator("small")).toHaveCSS("direction", "ltr");
+  await expect(articles.getByText(directionUrl, { exact: true })).toHaveCSS("direction", "ltr");
   const body = articles.locator(".article-text");
   await expect(body).toHaveText(directionText);
   assert.equal(await body.textContent(), directionText);
@@ -1003,7 +1007,7 @@ export async function checkArticleDownload({
   const refusedEpub = articles.getByRole("button", { name: "Save EPUB" });
   await refusedEpub.focus();
   await page.keyboard.press("Space");
-  await expect(articles.getByRole("status")).toHaveText("Unable to save this article as EPUB. Some characters cannot be represented in EPUB.");
+  await expect(articles.getByRole("status", { name: "Article actions" })).toHaveText("Unable to save this article as EPUB. Some characters cannot be represented in EPUB.");
   await expect(refusedEpub).toBeFocused();
   await context.setOffline(false);
   await articles.getByRole("button", { name: /Back to articles/u }).click();

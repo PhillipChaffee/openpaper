@@ -2,12 +2,31 @@ import { expect, it, vi } from "vitest";
 import {
   first,
   list,
+  read,
+  savedBody,
   search,
   second,
   setup,
   titleOrder,
   untitled,
 } from "./articles-fixture";
+
+it.each([true, false])(
+  "brings the article into view only if the heading still owns focus (%s)",
+  async (keepFocus) => {
+    const { root, show } = setup();
+    list.mockResolvedValueOnce([first]);
+    await show();
+    read.mockResolvedValueOnce({ text: savedBody });
+    const opening = root.at("li").at("button").onclick();
+    Object.assign(document, {
+      activeElement: keepFocus ? root.at("h2") : root.at("button"),
+    });
+    await opening;
+    const scroll = root.at("div").scrollIntoView;
+    expect(scroll.mock.calls).toEqual(keepFocus ? [[{ block: "start" }]] : []);
+  },
+);
 
 it("orders existing rows, counts the library, and places new search summaries in the active order", async () => {
   const { root, show } = setup();
@@ -29,7 +48,7 @@ it("orders existing rows, counts the library, and places new search summaries in
   titleOrder.mockReturnValueOnce(Uint32Array.of(0, 1, 2));
   select.onchange();
   expect(root.find("li")).toEqual(original);
-  const added = { id: "added", title: "Alpha", url: null };
+  const added = { ...untitled, id: "added", title: "Alpha" };
   titleOrder.mockReturnValue(Uint32Array.of(3, 0, 1, 2));
   const form = root.at("form");
   root.at("input").value = "alpha";

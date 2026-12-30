@@ -2,8 +2,29 @@
 // cargo build --locked -p openpaper-server
 // npm --prefix browser/glue run build:offline
 // CHROMIUM_PATH=/path/to/chromium node tests/platform/web-offline/reader-service.mjs
+// Add --hosted for direct Rust hosting and signup, or --multi for signup on a multi-user server.
+// Add --archive for archive acknowledgement loss, retry and cross-device restore.
 // Add --capture to publish twice from a separate device and check replay.
+// Add --form to lose the first reply and retry in the signed-in reader.
+// Add --extension to repeat with two installed extension toolbar actions.
+// Add --automatic to reconnect a subscribed second reader after a toolbar save.
+import { checkArchiveRoundTrip } from "./archive-delivery.mjs";
 import { deliverSnapshot } from "./capture-delivery.mjs";
+import { registerInReader } from "./registration.mjs";
+import {
+  checkHostedReader,
+  checkInstallability,
+  checkInventory,
+  checkOfflineIcons,
+} from "./installability.mjs";
+import {
+  subscribeAndDisconnect,
+  reconnect,
+  readAfterCheck,
+  verifyOptOut,
+  rejectAndStall,
+} from "./automatic-delivery.mjs";
+import { loseFirstReply, submitArticle } from "./form-delivery.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -21,6 +42,19 @@ import {
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const bundle = join(root, "target/offline-reader");
 const loopback = "127.0.0.1";
+const archive = process.argv.includes("--archive");
+const archiveLoss = archive ? loseFirstReply("/v2/mutations") : null;
+const automatic = process.argv.includes("--automatic");
+const rejected = automatic ? rejectAndStall() : null;
+const extension = automatic || process.argv.includes("--extension");
+const loss =
+  extension || process.argv.includes("--form") ? loseFirstReply() : null;
+const multiple = process.argv.includes("--multi");
+const hosted = multiple || process.argv.includes("--hosted");
+if (hosted && (loss || archiveLoss))
+  throw new Error(
+    "--hosted uses the Rust service directly and cannot inject fault responses.",
+  );
 const directory = await mkdtemp(join(tmpdir(), "openpaper-reader-service-"));
 const types = {
   ".html": "text/html",
@@ -28,6 +62,8 @@ const types = {
   ".js": "text/javascript",
   ".wasm": "application/wasm",
   ".txt": "text/plain",
+  ".png": "image/png",
+  ".webmanifest": "application/manifest+json",
 };
 
 async function listen(server) {
@@ -44,6 +80,7 @@ async function close(server) {
 function servePackage(apiPort) {
   return createServer(async (req, res) => {
     if (/^\/v[12]\//u.test(req.url)) {
+      if (rejected?.intercept(req, res)) return true;
       // Preserve the real service's cookies, CSRF headers, status, and body.
       const upstream = request(
         {
@@ -54,6 +91,7 @@ function servePackage(apiPort) {
           headers: req.headers,
         },
         (reply) => {
+          if (loss?.intercept(req, res, reply) || archiveLoss?.intercept(req, res, reply)) return;
           res.writeHead(reply.statusCode, reply.headers);
           reply.pipe(res);
         },
@@ -92,13 +130,15 @@ function servePackage(apiPort) {
 const reservation = createServer();
 let service, proxy, context;
 try {
+  if (automatic || hosted) await checkInventory(bundle);
   const apiPort = await listen(reservation);
   await close(reservation);
   service = spawn(join(root, "target/debug/openpaper-server"), [], {
     env: {
       OPENPAPER_DATABASE: join(directory, "service.sqlite"),
-      OPENPAPER_MODE: "single",
+      OPENPAPER_MODE: multiple ? "multi" : "single",
       OPENPAPER_PORT: String(apiPort),
+      ...(hosted ? { OPENPAPER_WEB_ROOT: bundle } : {}),
     },
     stdio: ["ignore", "ignore", "inherit"],
   });
@@ -127,8 +167,9 @@ try {
     )
     .toBe(401);
 
-  proxy = servePackage(apiPort);
-  const origin = `http://${loopback}:${await listen(proxy)}`;
+  if (!hosted) proxy = servePackage(apiPort);
+  const origin = `http://${loopback}:${hosted ? apiPort : await listen(proxy)}`;
+  if (hosted) await checkHostedReader(origin, bundle);
   context = await chromium.launchPersistentContext(join(directory, "profile"), {
     executablePath:
       process.env.CHROMIUM_PATH ??
@@ -150,6 +191,7 @@ try {
     .toBe("activated");
   // The worker intentionally does not claim its installation client.
   const page = await context.newPage();
+  if (automatic) await page.clock.install();
   page.setDefaultTimeout(10_000);
   page.setDefaultNavigationTimeout(15_000);
   await page.goto(origin);
@@ -160,16 +202,22 @@ try {
     )
     .toBe(true);
   await expect(page.locator("#session-status")).toHaveText("Signed out.");
+  if (automatic || hosted) await checkInstallability(context, page, origin);
 
   const credentials = {
     username: "reader-service-test",
     password: randomUUID(),
   };
-  const registration = await page.request.post(origin + "/v1/register", {
-    data: credentials,
-  });
-  assert.equal(registration.status(), 200, "Register synthetic account");
-  const { owner, library } = await registration.json();
+  async function registerByApi() {
+    const registration = await page.request.post(origin + "/v1/register", {
+      data: credentials,
+    });
+    assert.equal(registration.status(), 200, "Register synthetic account");
+    return registration.json();
+  }
+  const { owner, library } = hosted
+    ? await registerInReader(page, origin, credentials, multiple)
+    : await registerByApi();
   await page.getByLabel("Username").fill(credentials.username);
   await page.getByLabel("Password").fill(credentials.password);
   const [login] = await Promise.all([
@@ -183,27 +231,58 @@ try {
   );
   const download = page.getByRole("button", { name: "Download articles" });
   const articles = page.locator("#offline-articles");
+  const refresh = page.locator("#automatic-downloads");
   await expect(download).toBeEnabled();
   await expect(articles).toContainText("0 confirmed articles.");
+  await expect(refresh).not.toBeChecked();
+  if (automatic)
+    await subscribeAndDisconnect({
+      page,
+      context,
+      refresh,
+      articles,
+      download,
+      origin,
+    });
 
   const source = {
     title: "Loopback article handbook",
     url: "https://example.invalid/reader-service",
     text: "Synthetic article 雪 😀\n\nLiteral <b>markup</b> & accents cafe\u0301.\n",
   };
-  const capture = process.argv.includes("--capture");
-  const id = capture
-    ? await deliverSnapshot(
-        context.browser(),
-        origin,
-        credentials,
-        { device, owner, library },
-        source,
-      )
-    : "item:" + randomUUID();
+  const capture = hosted || process.argv.includes("--capture");
+  let id;
+  if (extension) {
+    const { sendFromToolbar } = await import("./linked-delivery.mjs");
+    const result = await sendFromToolbar(credentials, source, {
+      directory,
+      device,
+      origin,
+      owner,
+      loss,
+    });
+    id = result.id;
+    source.url = result.url;
+  } else if (loss) {
+    id = await submitArticle(context.browser(), credentials, source, {
+      origin,
+      device,
+      loss,
+    });
+  } else if (capture) {
+    id = await deliverSnapshot(
+      context.browser(),
+      origin,
+      credentials,
+      { device, owner, library },
+      source,
+    );
+  } else {
+    id = "item:" + randomUUID();
+  }
   const article = { ...source, id };
   const itemPath = origin + "/v1/items/" + id;
-  if (!capture) {
+  if (!capture && !loss) {
     const created = await page.request.put(itemPath, {
       data: article,
       headers: { "X-CSRF-Token": csrf },
@@ -219,7 +298,8 @@ try {
   page.on("response", (response) => {
     if (response.url() === origin + "/v2/changes") feeds.push(response);
   });
-  await download.click();
+  if (automatic) await reconnect({ page, origin, context });
+  else await download.click();
   await expect(page.locator("#download-status")).toHaveText(
     "Available articles downloaded.",
   );
@@ -253,6 +333,27 @@ try {
     ),
   );
 
+  if (hosted) {
+    for (const width of [320, 390, 1280]) {
+      await page.setViewportSize({ width, height: width === 320 ? 640 : 844 });
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await expect(articles.locator("li").first()).toBeInViewport({
+        ratio: 0.5,
+      });
+      await expect(
+        page.getByRole("link", { name: "Library settings" }),
+      ).toBeInViewport();
+      assert.ok(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      );
+    }
+    await page.getByRole("link", { name: "Library settings" }).click();
+    await expect(page.locator("#library-settings")).toBeFocused();
+    await expect(refresh).toBeInViewport();
+    await page.setViewportSize({ width: 320, height: 640 });
+  }
   async function openArticle() {
     await articles
       .getByRole("button", { name: /Loopback article handbook/u })
@@ -270,8 +371,30 @@ try {
     assert.equal(await heading.textContent(), article.title);
     assert.equal(await body.textContent(), article.text);
     await expect(body.locator("b")).toHaveCount(0);
+    if (hosted) {
+      await expect(heading).toBeFocused();
+      await expect(body).toBeInViewport();
+      await expect(
+        articles.getByRole("button", { name: /Back to articles/u }),
+      ).toBeInViewport();
+      assert.ok(
+        await body.evaluate(
+          (node) => node.getBoundingClientRect().top < innerHeight * 0.75,
+        ),
+        "The article starts with space for several lines on a narrow screen",
+      );
+      assert.ok(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      );
+    }
   }
   await openArticle();
+  if (archiveLoss)
+    await checkArchiveRoundTrip(page, { origin, credentials, device, article, loss: archiveLoss });
+  if (automatic)
+    await readAfterCheck({ page, origin, download, articles, article });
   const onlineFeedCount = feeds.length;
   await context.setOffline(true);
   const reloaded = await page.reload();
@@ -285,6 +408,9 @@ try {
   await expect(articles).toContainText("1 confirmed article.");
   await openArticle();
   await expect(download).toBeDisabled();
+  await expect(refresh).toBeDisabled();
+  if (automatic || hosted) await checkOfflineIcons(page, origin);
+  await expect(page.locator("#article-capture")).toBeHidden();
   assert.equal(feeds.length, onlineFeedCount);
   await context.setOffline(false);
   await page.reload();
@@ -292,10 +418,22 @@ try {
     "Signed in as " + owner,
   );
   await expect(download).toBeEnabled();
+  if (automatic) {
+    await verifyOptOut({ page, context, refresh, articles, download, feeds });
+    await rejected.verify(page, refresh);
+  }
   if (capture)
     console.log("Two device sessions, two sends, one saved article.");
+  if (extension)
+    console.log(
+      "Installed toolbar recovered a lost reply in another tab. One article reached the second device.",
+    );
+  else if (loss)
+    console.log(
+      "Reader form recovered a lost reply after reload. One article reached the second device.",
+    );
   console.log(
-    `Real service: signed in, downloaded ${pages.length} resource pages and reopened the exact plaintext after an offline reload.`,
+    `Real service: signed in, downloaded ${pages.length} resource ${pages.length === 1 ? "page" : "pages"} and reopened the exact plaintext after an offline reload.`,
   );
 } finally {
   try {

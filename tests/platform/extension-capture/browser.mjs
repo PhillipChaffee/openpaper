@@ -40,11 +40,36 @@ for (const name of before[0].filter((file) => file !== "manifest.json")) {
 for (const engine of engines) {
   const url = new URL("../" + engine + "/manifest.json", app);
   const manifest = JSON.parse(await readFile(url, "utf8"));
+  assert.deepEqual(manifest.action.default_icon, manifest.icons);
+  assert.deepEqual(Object.keys(manifest.icons), ["16", "32", "48", "128"]);
+  for (const [size, name] of Object.entries(manifest.icons)) {
+    const bytes = await readFile(new URL(name, packageRoot(engine)));
+    assert.equal(bytes.toString("hex", 0, 8), "89504e470d0a1a0a");
+    assert.equal(bytes.readUInt32BE(16), Number(size));
+    assert.equal(bytes.readUInt32BE(20), Number(size));
+  }
   assert.deepEqual(manifest.permissions, ["activeTab", "scripting"]);
   assert.deepEqual(manifest.optional_permissions, ["nativeMessaging"]);
   assert.equal(manifest.host_permissions, undefined);
   assert.equal(manifest.externally_connectable, undefined);
   assert.equal(manifest.content_scripts, undefined);
+  if (engine === "firefox") {
+    assert.equal(manifest.incognito, "not_allowed");
+    assert.deepEqual(manifest.browser_specific_settings, {
+      gecko: {
+        id: "capture@openpaper.local",
+        strict_min_version: "140.0",
+        data_collection_permissions: {
+          required: ["none"],
+          optional: ["browsingActivity", "websiteContent"],
+        },
+      },
+      gecko_android: { strict_min_version: "142.0" },
+    });
+  } else {
+    assert.equal(manifest.incognito, undefined);
+    assert.equal(manifest.browser_specific_settings, undefined);
+  }
   assert.equal(manifest.background.type, "module");
   assert.deepEqual(
     engine === "chrome"

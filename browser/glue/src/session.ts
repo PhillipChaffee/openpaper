@@ -11,11 +11,20 @@ export type SessionIdentity = {
 type Grant = { csrf: string; device: string };
 const unauthorized = 401;
 const unconfigured = 404;
+const registered = 200;
+const forbidden = 403;
+const conflict = 409;
 export const cacheKey = "openpaper.saved-session";
 export const sessionKey = "openpaper.web-session";
 
 /** Indicates the server explicitly rejected or replaced the selected session. */
 export class SessionRejected extends Error {}
+
+/** Registration did not create an account because the name already belongs to one. */
+export class UsernameTaken extends Error {}
+
+/** The server has disabled new registrations. */
+export class RegistrationClosed extends Error {}
 
 /**
  * Contact the same-origin Openpaper session endpoint. Refuse redirects carrying form data.
@@ -34,16 +43,31 @@ function call(path: string, options: RequestInit = {}) {
 
 /**
  * Resolve the active identity exclusively from its HttpOnly cookie.
+ * @param signal - Optional cancellation shared with the enclosing service operation.
  * @returns Authenticated session, signed-out state, or absent service.
  */
-export async function currentSession() {
-  const response = await call("session");
+export async function currentSession(signal?: AbortSignal) {
+  const response = await call("session", signal ? { signal } : undefined);
   if (response.status === unauthorized) return null;
   if (response.status === unconfigured) return undefined;
   if (!response.ok) throw Error("Could not verify the server session.");
-  const identity = (await response.json()) as SessionIdentity;
-  const local = identity.library;
-  if (!valid_replica(local, JSON.stringify(makeBinding(local, identity))))
+  return verifiedIdentity(await response.json());
+}
+
+/** Keep only the five public identity fields checked by the Rust replica decoder.
+ * @param value - Service session response or reader invitation.
+ * @returns The service, library, account, device and epoch identifiers.
+ */
+export function verifiedIdentity(value: unknown): SessionIdentity {
+  if (!value || typeof value !== "object")
+    throw Error("Invalid session identity.");
+  const { server, account, library, device, epoch } = value as SessionIdentity;
+  const identity = { server, account, library, device, epoch };
+  if (
+    typeof device !== "string" ||
+    typeof library !== "string" ||
+    !valid_replica(library, JSON.stringify(makeBinding(library, identity)))
+  )
     throw Error("Invalid session identity.");
   return identity;
 }
@@ -137,6 +161,37 @@ export async function signIn(username: string, password: string) {
     sessionKey,
     JSON.stringify({ csrf: grant.csrf, device: grant.device }),
   );
+}
+
+/** Create an account without opening a session or retaining the recovery factor.
+ * @param username - Exact account name entered by the user.
+ * @param password - Exact password supplied to the registration endpoint.
+ * @param signal - Cancellation owned by the visible registration attempt.
+ * @returns One-time recovery code for immediate display only.
+ */
+export async function registerAccount(
+  username: string,
+  password: string,
+  signal: AbortSignal,
+) {
+  const response = await call("register", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username, password }),
+    signal,
+  });
+  if (response.status === conflict) throw new UsernameTaken();
+  if (response.status === forbidden) throw new RegistrationClosed();
+  if (response.status !== registered)
+    throw Error("Registration was not confirmed.");
+  const result = (await response.json()) as { recovery_code?: unknown } | null;
+  const code = result?.recovery_code;
+  if (
+    typeof code !== "string" ||
+    !/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/u.test(code)
+  )
+    throw Error("Invalid registration response.");
+  return code;
 }
 
 /**

@@ -63,7 +63,11 @@ export function readRow(
  * @param change - Atomic write set and input generation.
  * @param change.expected - Generation read before proposing this edit.
  * @param change.rows - Verified records to publish together.
+ * @param change.remove - Scoped keys to delete in the same commit.
  * @param change.claim - Identity that must be unique across destination namespaces.
+ * @param change.witness - Optional independently read scope that supplied evidence for the write.
+ * @param change.witness.scope - Namespace of the evidence.
+ * @param change.witness.generation - Generation observed while reading the evidence.
  * @param change.guard - Optional view-owned fence, checked immediately before staging writes.
  * @returns Committed generation and effective durability.
  */
@@ -73,7 +77,9 @@ export function commitRows(
   change: {
     expected: number;
     rows: ReadonlyArray<readonly [string, unknown]>;
+    remove?: readonly string[];
     claim?: string;
+    witness?: { scope: readonly string[]; generation: number };
     guard?: () => void;
   },
 ): Promise<{ revision: number; durability: IDBTransactionDurability }> {
@@ -88,15 +94,22 @@ export function commitRows(
     let cause: unknown;
     const revisions = tx.objectStore("revisions");
     const key = [...scope];
+    const witness = change.witness
+      ? revisions.get([...change.witness.scope])
+      : undefined;
     const request = revisions.get(key);
     request.onsuccess = () => {
       try {
         change.guard?.();
-        if ((request.result ?? 0) !== expected) {
+        if (
+          (request.result ?? 0) !== expected ||
+          (witness && (witness.result ?? 0) !== change.witness?.generation)
+        ) {
           throw new Error("Storage generation changed");
         }
         const store = tx.objectStore("rows");
         if (change.claim) store.add(true, ["claim", change.claim]);
+        for (const id of change.remove ?? []) store.delete([...scope, id]);
         for (const [id, value] of rows) store.put(value, [...scope, id]);
         revisions.put(expected + 1, key);
       } catch (error) {

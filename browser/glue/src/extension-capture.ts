@@ -6,8 +6,8 @@ import {
   SourceDigest,
 } from "../../../target/browser-store/openpaper_browser";
 import { capture } from "./web";
+import { extensionOutbox as queue } from "./capture-integrity";
 
-const queue = ["extension-outbox"];
 const chunkSize = 65536;
 const maxWireLength = 0xffff_ffff;
 export type Draft = {
@@ -145,7 +145,7 @@ async function resumePage(db: IDBDatabase, id: string, sender?: NativeSender) {
   const intake =
     pending.native && sender
       ? { receipt: await sender(pending) }
-      : await capture(db, pending);
+      : await capture(db, { ...pending, expectedCapture: id });
   if (!intake.receipt) throw new Error("Local library receipt missing");
   await commitRows(db, scope, {
     expected: generation,

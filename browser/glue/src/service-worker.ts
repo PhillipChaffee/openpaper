@@ -58,11 +58,14 @@ export function registerAppCache(
     );
   });
   worker.addEventListener("fetch", (event) => {
-    if (event.request.method !== "GET" || !urls.has(event.request.url)) return;
+    if (event.request.method !== "GET") return;
+    const assetUrl = new URL(event.request.url);
+    assetUrl.hash = "";
+    if (!urls.has(assetUrl.href)) return;
     event.respondWith(
       (async () => {
         const cache = await worker.caches.open(cacheName);
-        const asset = await cache.match(event.request.url);
+        const asset = await cache.match(assetUrl.href);
         if (!asset) throw new Error("Packaged asset unavailable");
         return asset;
       })(),

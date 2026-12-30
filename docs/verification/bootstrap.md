@@ -31,6 +31,91 @@ gates or `./gates wasm-coverage` for Wasm coverage alone. To run inside
 headless Chrome, set `WASM_BINDGEN_USE_BROWSER=1` and point `CHROMEDRIVER` at the
 driver matching the installed browser.
 
+## Test the packaged browser paths
+
+After installing the browser prerequisites, replace the example path with
+your Chromium executable. The browser workflow uses the revision installed
+by the locked Playwright package. Run these commands at the repository root.
+
+```sh
+export CHROMIUM_PATH=/path/to/chromium
+npm ci --prefix tests/platform/reader-proof --ignore-scripts
+npm --prefix tests/platform/reader-proof run anchors
+npm --prefix browser/glue run test:web-offline
+cargo build --locked -p openpaper-server
+node tests/platform/web-offline/reader-service.mjs
+node tests/platform/web-offline/reader-service.mjs --capture
+node tests/platform/web-offline/reader-service.mjs --hosted
+node tests/platform/web-offline/reader-service.mjs --multi
+node tests/platform/web-offline/reader-service.mjs --form
+node tests/platform/web-offline/reader-service.mjs --archive
+export OPENPAPER_CHROMIUM="$CHROMIUM_PATH"
+npm --prefix browser/glue run test:extension-capture
+node tests/platform/extension-capture/installed.mjs
+node tests/platform/extension-capture/toolbar.mjs
+node tests/platform/web-offline/reader-service.mjs --extension
+node tests/platform/web-offline/reader-service.mjs --automatic
+```
+
+The quote tests compare a selection against its original article after
+changes to the page. The reader tests use temporary profiles and a local
+service with synthetic data. The `--capture` case sends one snapshot twice
+from a separate session and checks for one article after an offline reload.
+The `--form` case drops the server's first successful receipt, reloads the
+sender, retries through the signed-in form and checks for an identical
+request, the same receipt and exactly one article on a second device. It
+also checks how two tabs recover from competing saves and a discarded retry.
+The extension test checks both packages and runs their shared capture code
+in Chromium on a local test page.
+
+The `--archive` case drops a successful archive response after the Rust
+service commits it. A second browser must see the article in Archive before
+the first retries. Reloading the first browser and downloading the feed
+must leave the retry under user control. The explicit retry must send
+identical bytes and return the original receipt. The second browser moves
+the article back to Inbox. The first must see the change with the article
+open, then read the original text offline.
+
+The `--hosted` case starts the Rust binary with `OPENPAPER_WEB_ROOT`
+pointing to the packaged reader. It checks the root GET and HEAD responses,
+confirms the inventory stays private and opens the app directly on the API
+port. Chromium creates the first account at a width of 320 pixels, checks
+that the recovery code is cleared on acknowledgement and verifies that
+single-user registration closes. The `--multi` case drops a successful
+registration response, verifies that signing in works without resubmission
+and checks that a taken name allows another choice. Both runs verify the
+installable manifest, sign in, download one article from two identical
+submissions and reopen the article and icons offline.
+
+Use the full pinned Chromium build for the [installed extension
+tests](../../tests/platform/extension-capture/README.md). The `--extension`
+case links a signed-in tab using the toolbar, captures a separate loopback
+page and loses the first successful response. A retry from another tab must
+send the same bytes and receive the original receipt. The second browser
+profile downloads one copy, then reopens it offline. Stopping the reader
+must prevent the next send from reaching the server.
+
+The `--automatic` case takes the second reader offline before the toolbar
+save. It checks automatic delivery on reconnect, reading through the next
+scheduled update and persisted opt-out. A separate fault rejects a feed
+request and stalls the follow-up session response. The reader must return
+to sign-in without displaying the previous account.
+
+The automatic case also verifies every public file against
+`reader-assets.json`, checks that Chromium parses the manifest without
+installability errors and decodes all four reader icons offline.
+It stops short of installing an app on the host operating system.
+
+After editing [the vector artwork](../../browser/glue/icons/openpaper.svg),
+use the pinned Chromium executable in `CHROMIUM_PATH` to regenerate the
+reader and extension icons. Review the PNGs and rebuild both packages.
+
+```sh
+node tests/platform/web-offline/render-icons.mjs
+npm --prefix browser/glue run build:offline
+npm --prefix browser/glue run build:extension
+```
+
 ## Verify the Full Lint revision
 
 Both reusable Rust workflows and the local gate launcher use the full-lint merge

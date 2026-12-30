@@ -425,3 +425,84 @@ fn refresh_remembers_tag_additions_removed_between_pulls() -> Result {
     assert_eq!(reopened.snapshot()?, after_pull);
     Ok(())
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn downloaded_lifecycle_reserves_the_shared_sequence_without_editing_items() -> Result {
+    let id = identity()?;
+    let library = local()?;
+    let target = item(1)?;
+    let folder = "folder:550e8400-e29b-41d4-a716-446655440010".parse()?;
+    for present in [false, true] {
+        let mut state = LibraryState::new(library);
+        if present {
+            state.apply(&Command::Add { item: target }, None)?;
+        }
+        state.bind(ReplicaBinding {
+            local: library,
+            remote: id.destination.clone(),
+            epoch: id.epoch,
+            device: id.device,
+            incarnation: id.incarnation,
+            last_sequence: 0,
+        })?;
+        let initial = state.revision();
+        assert_eq!(
+            state.reserve_downloaded_lifecycle(target, Lifecycle::Trashed, id.clone(), None),
+            Err(ContractError::InvalidState)
+        );
+        let receipt =
+            state.reserve_downloaded_lifecycle(target, Lifecycle::Archived, id.clone(), None)?;
+        assert_eq!(receipt.revision, initial + 1);
+        assert_eq!(state.lifecycle(target), present.then_some(Lifecycle::Inbox));
+        assert_eq!(
+            receipt.mutation().ok_or("missing mutation")?.command,
+            Command::SetLifecycle {
+                items: vec![target],
+                lifecycle: Lifecycle::Archived
+            }
+        );
+        let binding = state.binding().ok_or("missing binding")?;
+        assert_eq!(binding.last_sequence, 1);
+        let mut reopened =
+            LibraryState::restore_at(library, receipt.revision, Some(binding), &state.snapshot()?)?;
+        let next = MutationIdentity {
+            operation: "operation:550e8400-e29b-41d4-a716-446655440099".parse()?,
+            ..id.clone()
+        };
+        let create = Command::CreateFolder { folder };
+        assert_eq!(
+            reopened.apply_with_prior(&create, Some(next.clone()), None),
+            Err(ContractError::InvalidState)
+        );
+        reopened.apply_with_prior(
+            &create,
+            Some(MutationIdentity {
+                sequence: 2,
+                ..next
+            }),
+            None,
+        )?;
+        let saved = reopened.snapshot()?;
+        assert_eq!(
+            reopened.reserve_downloaded_lifecycle(
+                target,
+                Lifecycle::Inbox,
+                id.clone(),
+                Some(&receipt)
+            ),
+            Err(ContractError::ChangedPayload)
+        );
+        assert_eq!(
+            reopened.reserve_downloaded_lifecycle(
+                target,
+                Lifecycle::Archived,
+                id.clone(),
+                Some(&receipt)
+            )?,
+            receipt
+        );
+        assert_eq!(reopened.snapshot()?, saved);
+    }
+    Ok(())
+}

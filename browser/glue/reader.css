@@ -44,6 +44,9 @@ body {
 }
 .masthead p {
   margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
   font:
     bold 1.5rem/1.3 Georgia,
     serif;
@@ -82,6 +85,7 @@ h2 {
 }
 button,
 input,
+textarea,
 select {
   font: inherit;
   color: inherit;
@@ -104,6 +108,7 @@ select:disabled {
   cursor: default;
 }
 input,
+textarea,
 select {
   border: 1px solid var(--reader-control-border);
   background: var(--reader-surface);
@@ -125,6 +130,9 @@ output {
   margin-bottom: 1rem;
 }
 #session-login,
+#session-register,
+#session-recovery,
+#article-capture,
 .storage-panel,
 .confirmed-panel,
 .library-picker {
@@ -135,16 +143,39 @@ output {
   margin-block: 1rem;
 }
 #session-login,
+#session-register,
+#session-recovery,
 .storage-panel {
   max-width: 29rem;
 }
-#session-login label,
-#session-login input {
+:is(#session-login, #session-register) :is(label, input) {
   display: block;
   width: 100%;
 }
-#session-login input {
+:is(#session-login, #session-register) input {
   margin-block: 0.25rem 1rem;
+}
+#session-register :is(p, input[aria-describedby]) {
+  margin-block: 0.25rem 0.75rem;
+}
+#session-register p {
+  font-size: 0.94rem;
+  color: var(--reader-muted);
+}
+#session-create-account,
+#session-register-cancel {
+  background: var(--reader-surface);
+  color: var(--reader-accent);
+  margin-block: 0.25rem;
+}
+#session-recovery-code {
+  display: block;
+  padding: 0.75rem;
+  margin-block: 1rem;
+  border: 1px solid var(--reader-border);
+  border-radius: 0.35rem;
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 #storage-status,
 #download-status,
@@ -164,9 +195,69 @@ output {
 .library-picker select {
   width: 100%;
 }
+.library-picker .automatic-downloads {
+  display: flex;
+  flex-basis: 100%;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 2.75rem;
+  cursor: pointer;
+}
+#automatic-downloads {
+  width: 1.2rem;
+  min-height: 1.2rem;
+  margin: 0;
+  flex: none;
+  accent-color: var(--reader-accent);
+}
 .library-picker output {
   flex-basis: 100%;
   margin: 0;
+}
+#extension-receiver {
+  flex-basis: 100%;
+}
+#extension-receiver button {
+  background: var(--reader-surface);
+  color: var(--reader-accent);
+}
+#extension-receiver p {
+  color: var(--reader-muted);
+  margin: 0.5rem 0 0;
+}
+#extension-receiver p:empty {
+  margin: 0;
+}
+#article-capture summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--reader-accent);
+  padding-block: 0.625rem;
+}
+#capture-review {
+  color: var(--reader-accent);
+  text-underline-offset: 0.2em;
+}
+#article-capture form {
+  max-width: 42rem;
+}
+#article-capture :is(input, textarea) {
+  display: block;
+  width: 100%;
+  margin-block: 0.25rem 1rem;
+}
+#article-capture textarea {
+  resize: vertical;
+  min-height: 6rem;
+  line-height: 1.5;
+}
+#article-capture :is(p, output) {
+  margin-block: 0.75rem;
+  color: var(--reader-muted);
+}
+#capture-discard {
+  color: var(--reader-accent);
+  background: var(--reader-surface);
 }
 pre {
   white-space: pre-wrap;
@@ -185,7 +276,9 @@ pre {
   :root #offline-articles button:hover {
     background: var(--article-hover);
   }
-  :root #offline-articles :is(.article-size, .article-save, .article-print) {
+  :root
+    #offline-articles
+    :is(.article-size, .article-archive, .article-save, .article-print) {
     border-color: var(--reader-accent);
   }
   :root #offline-articles .article-size[aria-pressed="true"] {
@@ -206,6 +299,10 @@ pre {
   }
 }
 @media print {
+  #article-capture,
+  #session-registration {
+    display: none;
+  }
   :root {
     color-scheme: light;
     color: black;

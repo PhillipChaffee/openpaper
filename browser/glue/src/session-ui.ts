@@ -1,4 +1,7 @@
 import { mountAccountPicker } from "./account-picker";
+import { stopAutomaticDownloads } from "./automatic-downloads";
+import { networkStep } from "./network-step";
+import { mountRegistration } from "./registration-ui";
 import {
   cacheKey,
   csrfFor,
@@ -50,7 +53,12 @@ function savedIdentity() {
  */
 async function readIdentity() {
   try {
-    return { identity: await currentSession(), offline: false };
+    const identity = await networkStep(
+      undefined,
+      currentSession,
+      "Session verification timed out. Sign in again or reload to retry.",
+    );
+    return { identity, offline: false };
   } catch (error) {
     if (!(error instanceof TypeError)) throw error;
     const cached = savedIdentity();
@@ -59,6 +67,47 @@ async function readIdentity() {
       identity: cached,
     };
   }
+}
+
+/** Retire the current selection before removing it during a session transition.
+ * @param view - Region containing the account and its saved articles.
+ */
+function clearLibrary(view: HTMLElement) {
+  const control = view.querySelector<HTMLInputElement>("#automatic-downloads");
+  if (control) stopAutomaticDownloads(control);
+  view.replaceChildren();
+}
+
+/** Read the controls while they still belong to the template fragment.
+ * @param fragment - Fresh library DOM before insertion into the reader.
+ * @returns The visible account, article and transport controls.
+ */
+function libraryControls(fragment: DocumentFragment) {
+  const picker = element(fragment, "select", "select");
+  const status = element(fragment, "#replica-status", "output");
+  const download = element(fragment, "#download-articles", "button");
+  const downloadStatus = element(fragment, "#download-status", "output");
+  const articles = element(fragment, "section", "section");
+  const items = element(fragment, "pre", "pre");
+  const create = element(fragment, "#replica-create", "button");
+  const capture =
+    fragment.querySelector<HTMLDetailsElement>("#article-capture");
+  const receiver = fragment.querySelector<HTMLElement>("#extension-receiver");
+  const automatic = fragment.querySelector<HTMLInputElement>(
+    "#automatic-downloads",
+  );
+  return {
+    picker,
+    status,
+    items,
+    articles,
+    create,
+    download,
+    downloadStatus,
+    capture,
+    receiver,
+    automatic,
+  };
 }
 
 /**
@@ -85,13 +134,8 @@ async function showLibrary(
     "#library-controls",
     "template",
   ).content.cloneNode(true) as DocumentFragment;
-  const picker = element(fragment, "select", "select");
-  const status = element(fragment, "#replica-status", "output");
-  const download = element(fragment, "#download-articles", "button");
-  const downloadStatus = element(fragment, "#download-status", "output");
-  const articles = element(fragment, "section", "section");
-  const items = element(fragment, "pre", "pre");
-  const create = element(fragment, "#replica-create", "button");
+  const controls = libraryControls(fragment);
+  const { status } = controls;
   view.replaceChildren(fragment);
   try {
     const active = identity
@@ -107,11 +151,7 @@ async function showLibrary(
           },
         }
       : undefined;
-    await mountAccountPicker(
-      db,
-      { picker, status, items, articles, create, download, downloadStatus },
-      active,
-    );
+    await mountAccountPicker(db, controls, active);
   } catch (error) {
     status.value = String(error);
   }
@@ -183,6 +223,7 @@ function subscribe(refresh: () => Promise<void>) {
  * @param session - Revision and identity owned by the current session controls.
  * @param session.current - Predicate that rejects superseded session reads.
  * @param session.setActive - Store the current identity before enabling logout.
+ * @param session.setRegistration - Expose account creation only for a verified signed-out service.
  * @param session.recheck - Reconcile a session rejected by the article transport.
  */
 async function reconcileSession(
@@ -191,21 +232,27 @@ async function reconcileSession(
   session: {
     current: () => boolean;
     setActive: (identity: SessionIdentity | null) => void;
+    setRegistration: (available: boolean) => void;
     recheck: () => Promise<void>;
   },
 ) {
   const { current, setActive } = session;
   const { form, logout, status, view } = controls;
   const grant = localStorage.getItem(sessionKey);
-  view.replaceChildren();
+  clearLibrary(view);
+  status.value = "Checking your session…";
   logout.hidden = true;
   let resolved;
   try {
     resolved = await readIdentity();
   } catch (error) {
     if (current()) {
-      view.replaceChildren();
-      status.value = String(error);
+      clearLibrary(view);
+      form.hidden = false;
+      status.value =
+        error instanceof Error
+          ? error.message
+          : "Could not verify this session.";
     }
     return;
   }
@@ -217,13 +264,14 @@ async function reconcileSession(
     localStorage.setItem(cacheKey, JSON.stringify(active));
   }
   setStatus({ form, logout, status }, identity, offline);
+  session.setRegistration(!offline && identity === null);
   if (active)
     await showLibrary(db, view, {
       identity: active,
       offline,
       recheck: session.recheck,
     });
-  else view.replaceChildren();
+  else clearLibrary(view);
   if (!active && !knownService() && (identity === undefined || offline))
     await showLibrary(db, view);
 }
@@ -235,17 +283,20 @@ async function reconcileSession(
 export async function mountSession(db: IDBDatabase) {
   const controls = sessionControls();
   const { form, name, secret, submit, logout, status, view } = controls;
+  const registration = mountRegistration(controls);
   let active: SessionIdentity | null = null;
   let revision = 0;
   const refresh = async (): Promise<void> => {
     const now = ++revision;
     active = null;
+    registration?.setAvailable(false);
     const current = () => now === revision;
     await reconcileSession(db, controls, {
       current,
       setActive: (identity) => {
         active = identity;
       },
+      setRegistration: (available) => registration?.setAvailable(available),
       recheck: async () => {
         localStorage.setItem(cacheKey, "null");
         await refresh();
@@ -254,23 +305,27 @@ export async function mountSession(db: IDBDatabase) {
   };
   form.onsubmit = async (event) => {
     event.preventDefault();
+    if (form.hidden || submit.disabled) return;
     submit.disabled = true;
-    view.replaceChildren();
+    registration?.updateStart();
+    clearLibrary(view);
     const password = secret.value;
     secret.value = "";
     try {
       await signIn(name.value, password);
       await refresh();
     } catch (error) {
+      if (registration) await refresh();
       status.value = String(error);
     } finally {
       submit.disabled = false;
+      registration?.updateStart();
     }
   };
   logout.onclick = async () => {
     if (!active) return;
     logout.disabled = true;
-    view.replaceChildren();
+    clearLibrary(view);
     try {
       await signOut(active);
       await refresh();

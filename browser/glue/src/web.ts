@@ -6,7 +6,7 @@ import {
   readCheckpoint,
   storageCapability,
 } from "./storage";
-import { verifyBlob, verifyReplay, type Intake } from "./capture-integrity";
+import { verifyBlob, replayCapture, type Intake } from "./capture-integrity";
 import initializeStore, {
   CapturePlan,
   prepare_edit,
@@ -249,6 +249,14 @@ function localIntakeRows(
   }
 }
 
+type CaptureRequest = {
+  destination: Destination;
+  begin: Uint8Array;
+  item: string;
+  blobs: readonly Blob[];
+  expectedCapture?: string;
+};
+
 /**
  * Commit verified source blobs and the local intake or connected queue record together.
  * @param db - Open authoritative database.
@@ -257,41 +265,35 @@ function localIntakeRows(
  * @param request.begin - Original encoded capture manifest.
  * @param request.item - Item identity for local intake.
  * @param request.blobs - Immutable source materials.
+ * @param request.expectedCapture - Capture ID selected from the extension outbox.
  * @returns Durable intake record for this capture.
  * @throws UnboundCaptureError when a legacy local capture lacks a verifiable
- * item binding. Local command receipts record revisions without a capture ID,
- * so the existing data stays intact until its original binding can be restored.
+ * item binding or matching original extension draft.
  */
-export async function capture(
-  db: IDBDatabase,
-  request: {
-    destination: Destination;
-    begin: Uint8Array;
-    item: string;
-    blobs: readonly Blob[];
-  },
-) {
+export async function capture(db: IDBDatabase, request: CaptureRequest) {
   const destination = structuredClone(request.destination);
   const blobs = structuredClone(request.blobs);
   const item = request.item;
   const frozen = new Uint8Array(request.begin);
   const plan = new CapturePlan(frozen, JSON.stringify(destination));
   try {
+    const id = plan.capture();
+    if (request.expectedCapture !== undefined && request.expectedCapture !== id)
+      throw new Error("Capture ID does not match its outbox key");
     const scope = captureScope(destination);
-    const captureKey = "capture/" + plan.capture();
-    const itemKey = "local-item/" + plan.capture();
+    const captureKey = "capture/" + id;
+    const itemKey = "local-item/" + id;
     const blobKeys = plan.pending_blobs().map((id) => "blob/" + id);
     const keys = [captureKey, "state", itemKey, ...blobKeys];
     const { generation, values } = await readCheckpoint(db, scope, keys);
     const prior = values[0] as Intake | undefined;
     if (prior !== undefined) {
       const [, , committedItem, ...stored] = values;
-      await verifyReplay(plan, prior, {
-        frozen,
-        local: "Local" in destination,
-        committedItem,
-        blobKeys,
-        stored,
+      await replayCapture(db, plan, {
+        prior,
+        destination,
+        retry: { frozen, committedItem, blobKeys, stored },
+        publication: { scope, generation, itemKey },
       });
       return prior;
     }

@@ -1,6 +1,12 @@
 /// <reference lib="dom" />
 
-type Boundary = { path: number[]; text: string; offset: number };
+type Ancestor = [tag: string, hidden: boolean, role: string | null];
+type Boundary = {
+  path: number[];
+  text: string;
+  offset: number;
+  ancestors?: Ancestor[];
+};
 
 /**
  * Keep an explicit text point or find the nearest selected text in document order.
@@ -61,7 +67,21 @@ function boundary(root: Element, point: [Text, number]): Boundary {
     path.push(Array.prototype.indexOf.call(parent.childNodes, cursor));
     cursor = parent;
   }
-  return { path: path.reverse(), text: node.data, offset };
+  const observed: Boundary = { path: path.reverse(), text: node.data, offset };
+  const ancestors: Ancestor[] = [];
+  for (
+    let element = node.parentElement;
+    element;
+    element = element.parentElement
+  ) {
+    ancestors.push([
+      element.localName,
+      element.hasAttribute("hidden"),
+      element.getAttribute("role"),
+    ]);
+  }
+  if (ancestors.length) observed.ancestors = ancestors;
+  return observed;
 }
 
 /**
@@ -88,7 +108,24 @@ export function captureSelection(
     !range.toString()
   )
     throw new RangeError("No mapped text inside selection");
-  const start = boundary(root, textPoint(root, range, true));
-  const end = boundary(root, textPoint(root, range, false));
-  return capture(JSON.stringify([start, end]));
+  const start = textPoint(root, range, true);
+  const end = textPoint(root, range, false);
+  const points = [boundary(root, start)];
+  if (start[0] !== end[0]) {
+    const walker = root.ownerDocument.createTreeWalker(
+      range.commonAncestorContainer,
+      NodeFilter.SHOW_TEXT,
+    );
+    walker.currentNode = start[0];
+    for (
+      let node = walker.nextNode() as Text | null;
+      node !== end[0];
+      node = walker.nextNode() as Text | null
+    ) {
+      if (!node) throw new RangeError("Detached selection");
+      if (node.length) points.push(boundary(root, [node, 0]));
+    }
+  }
+  points.push(boundary(root, end));
+  return capture(JSON.stringify(points));
 }

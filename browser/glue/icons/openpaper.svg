@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Openpaper">
+  <defs>
+    <linearGradient id="jade" x1="0" y1="0" x2=".65" y2="1">
+      <stop stop-color="#237969"/>
+      <stop offset="1" stop-color="#0c4a43"/>
+    </linearGradient>
+    <linearGradient id="ivory">
+      <stop stop-color="#fffcf2"/>
+      <stop offset=".78" stop-color="#fcf8e9"/>
+      <stop offset="1" stop-color="#e0dac3"/>
+    </linearGradient>
+  </defs>
+  <rect id="tile" width="512" height="512" rx="113" fill="url(#jade)"/>
+  <g id="paper">
+    <path fill="#093e39" d="M65 160Q140 115 256 168Q368 116 447 160V388Q443 399 428 396Q348 379 272 412Q256 420 240 412Q164 379 84 396Q69 399 65 388Z"/>
+    <path fill="#a0cfc0" d="M64 156Q161 127 256 168Q351 127 448 156V366Q448 383 430 380Q344 364 269 397Q256 403 243 397Q168 364 82 380Q64 383 64 366Z"/>
+    <path fill="url(#ivory)" d="M83 126Q87 113 107 111Q189 104 252 148V378Q191 336 99 347Q83 349 83 336Z"/>
+    <path fill="#fffdf3" d="M429 126Q425 113 405 111Q323 104 260 148V378Q321 336 413 347Q429 349 429 336Z"/>
+    <path fill="#c9c5ab" d="M252 148H260V378L256 381L252 378Z"/>
+    <path fill="none" stroke="#89ac9e" stroke-linecap="round" stroke-width="13" d="M126 180Q175 176 211 197M126 224Q175 220 211 241M126 268Q158 265 184 274"/>
+    <path fill="#e5894d" d="M314 123Q344 112 375 111V253L345 233L314 259Z"/>
+    <path fill="#f8b369" d="M314 123Q343 113 375 111L314 155Z"/>
+  </g>
+</svg>

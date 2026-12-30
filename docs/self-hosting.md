@@ -4,6 +4,38 @@ The Rust HTTP service stores accounts, library data and synchronization state
 in a SQLite database on your machine. You choose its location. Optional object
 storage is planned. SQLite is the currently available server backend.
 
+## Run the reader and API together
+
+[Build the browser reader](#package-the-browser-reader) once, then start
+the Rust service from the repository root. Use a private folder outside
+the generated package for the database. This example creates that folder
+if needed and reuses it on subsequent starts.
+
+```sh
+umask 077
+data="$HOME/openpaper-data"
+mkdir -p -m 700 "$data" &&
+  OPENPAPER_WEB_ROOT="$PWD/target/offline-reader" \
+  OPENPAPER_DATABASE="$data/service.db" \
+  OPENPAPER_MODE=single \
+  cargo run --locked -p openpaper-server
+```
+
+Open `http://127.0.0.1:8742/` on this computer. Choose **Create account**
+to [register locally](#register-your-account) before exposing
+the service through a proxy. Return to sign-in when ready. The reader
+and the API now share one address. For access from a phone or another
+computer, forward an HTTPS origin to the loopback listener as described
+in [service identity and ownership](decisions/service-auth.md).
+
+Point `OPENPAPER_WEB_ROOT` at a trusted, complete build. During startup
+the service reads `reader-assets.json`, verifies each listed file against
+its checksum and keeps the verified contents in memory. A missing or
+mismatched file prevents startup. Keep the package stable during startup
+and restart the service after replacing the package. The inventory limit
+is 64 KiB, with up to 256 public files, 16 MiB per file and 32 MiB total.
+Leave the variable unset for an API-only server.
+
 ## Start the local API
 
 From a checkout of this repository, you need Rust 1.98.0 (the pinned toolchain
@@ -40,8 +72,26 @@ curl --noproxy '*' -sS -o /dev/null -w '%{http_code}\n' \
 
 ## Register your account
 
-Complete registration over loopback before adding a TLS front end. The
-packaged browser reader has a sign-in form. Initial registration uses the API.
+Complete registration over loopback before adding a TLS front end.
+
+1. Open your local reader while it can reach the service. Choose **Create
+   account** beside **Sign in**.
+2. Enter a username, a password and the same password again. The username
+   can take 1 to 128 UTF-8 bytes and the password 12 to 1,024 UTF-8 bytes.
+   Select **Create account** to submit.
+3. Save the one-time recovery code offline before leaving the page.
+   Acknowledge that you saved it. Sign in with your username and password.
+
+If a name is taken, choose **Create account** again to try a different
+one. If registration is closed, use an existing account. A lost response
+may mean the server already created the account. Try signing in before
+submitting another request. The reader never resends the form on its own.
+The service cannot show the same recovery code again.
+
+### Register through the API
+
+If you run the standalone API, you can register from a terminal instead.
+Skip this step if you already created your account in the reader.
 In the second terminal, set `data` to the same directory you chose above.
 The script prompts for a username and a password of at least 12 bytes. It saves
 registration's one-time recovery response in a new private file and prints
@@ -257,14 +307,160 @@ The deployable static reader is in `target/offline-reader/`, including its
 service worker. Opening the package shows the Openpaper library and sign-in
 controls. The synthetic reader workload is built separately in
 `target/offline-reader-proof/` by `npm --prefix browser/glue run test:web-offline`.
-The Rust API only provides HTTP endpoints. Serve the package
-with a separate web server from the root of an HTTPS origin and proxy requests
+You can [run the reader and API together](#run-the-reader-and-api-together)
+or serve the package separately at the root of an HTTPS origin. When using
+a separate web server, proxy requests
 for `/v1/` and `/v2/` at that same origin to `http://127.0.0.1:8742`. The
 browser sign-in uses a Secure, HttpOnly session cookie and same-origin requests.
 Use HTTPS for the reader, preserve API paths at the proxy and keep the API
 listener on loopback. See [service identity and ownership](decisions/service-auth.md)
-for cookie and proxy requirements. This is the package and API arrangement for
-self-hosting. The quick start above checks the standalone API.
+for cookie and proxy requirements.
+
+## Install the web reader
+
+Open the reader over HTTPS. For development on this computer, you can use
+a loopback address. Opening `index.html` directly from disk will not work.
+Serve `manifest.webmanifest` as `application/manifest+json`, the icons as
+`image/png` and `sw.js` as JavaScript. Keep the manifest, service worker
+and start page together at the root of the reader.
+
+1. Use the browser's **Install** or **Add to Home Screen** command where
+   available. You can also keep reading in a regular browser tab.
+2. Launch Openpaper from its icon while online. Sign in if prompted.
+   The installed app can have separate storage from the browser tab.
+3. Choose **Download articles**, wait for the download to finish, then
+   open an article. Try reopening it with the network disconnected before
+   relying on your offline copy.
+
+Installing the reader does not turn on automatic downloads. The reader
+checks for new articles while visible if you turn that option on. To use
+the browser extension, keep a signed-in tab open in that browser profile.
+
+## Save an article
+
+While signed in and online, open **Save an article**. Enter a title, paste the
+article text and choose **Save to library**. You can include an HTTP or HTTPS
+source URL. The reader stores the URL as a reference. It does not fetch the
+page. Remove any private query parameters before saving.
+
+The browser keeps one pending article for this account and library until the
+server confirms the save. After confirmation the reader starts downloading
+updates if a download is not already running. On a different device, sign in
+to the same library and choose **Download articles**.
+
+If confirmation fails, keep the browser data intact. After reconnecting,
+reload the same reader and choose **Retry save**. This sends the same request
+so the server can return the original receipt. Opening the reader alone
+does not send a pending save. If another tab has a pending article, follow
+the review link to resolve it without leaving your current draft.
+
+To abandon a retry, open **Stop retrying** and choose **Remove pending copy**.
+This removes the local pending copy. An article already accepted by the
+server stays in the library.
+
+## Send a page from the extension
+
+Build the [reader and extension](../README.md#build-the-reader-and-extensions)
+from the same revision. In Chrome, open **Manage extensions**, enable
+**Developer mode**, choose **Load unpacked** and select
+`target/extension/chrome/`. Use a profile you control and a reader you
+trust. The installed toolbar test covers Chromium.
+
+Firefox asks for [permission to send page addresses and
+content](../tests/platform/extension-capture/firefox-consent.md) when you
+send to a linked reader. Declining keeps a pending retry local and stops a
+new send before the extension reads the page. You can still save locally.
+
+1. Sign in to your reader at its HTTPS address. For local development,
+   use a loopback address. Select **Allow extension saves in this tab**.
+2. In that tab, open the Openpaper extension and select **Link this reader**.
+   Check the displayed origin and account before choosing **Confirm link**.
+   Leave the reader tab open.
+3. In a different tab, open an article. Choose **Send page text to reader**
+   in the extension. Wait for **Saved to your reader**. To read elsewhere,
+   sign in to the same library and choose **Download articles**.
+
+This sends the page title, visible article text and source address through
+the linked tab. It omits the URL query and fragment, files and selection
+annotations. Review the page first. Text on a page you signed in to may
+contain private information. The reader handles authentication. The
+extension asks for temporary access to the tabs you select.
+
+If confirmation fails, the extension keeps one pending article in this
+browser profile. Reopen the extension and check the pending title. **Retry
+send** submits the original article, even on a different page. If the reader
+tab closed or reloaded, repeat the linking steps with the same account and
+library before retrying. Opening the popup alone leaves the copy unsent.
+**Stop retrying** and **Remove pending copy** discard the local retry
+without deleting any article already received by the service.
+
+Choose **Stop receiving extension saves** in the reader to turn off that
+tab's invitation. Use **Disconnect** in the extension to forget the reader
+once you have resolved any pending send.
+
+## Download articles
+
+Sign in and choose the matching account under **Saved account and library**.
+Select **Download articles** while online. The reader saves each verified
+page to browser storage. If it pauses after 64 pages, select **Download
+articles** again to continue. Once downloaded, articles can be searched,
+read, printed or saved individually as JSON or EPUB.
+
+To receive new articles without pressing the button each time, turn on
+**Download new articles automatically while this tab is visible**. This
+preference starts off and applies to this browser's signed-in device,
+account and library. The reader checks immediately, every 30 seconds
+after a successful check, and when a connected tab becomes visible again.
+An open reader that loses its connection also checks on reconnect.
+
+Automatic checks pause when the tab is hidden or offline. After an error,
+the reader gradually increases the delay up to eight minutes. You can still
+choose **Download articles** to try sooner. Uncheck the option to stop
+automatic checks and leave downloaded articles in place. A browser opened
+from an offline cache must first verify its session online.
+
+When the reader opens offline, the saved articles remain available and
+**Download articles** stays disabled. After reconnecting, reload the page
+so the service can verify the session. Sign in again if prompted.
+
+The current [reader](../crates/browser/src/resources.rs) accepts new
+plain-text items and moves between Inbox and Archive. It reads from the
+start of the library's change history. A checkpoint can hold up to 256
+articles and 4,096 article events within 4 MiB, including metadata and
+change records. Each item's serialized body must fit in 256 KiB. A
+download can reach the byte limit before the article count.
+
+The download stops if the change stream has been replaced, the checkpoint
+is full or the reader encounters an unsupported change such as a deletion
+or a text replacement. The last verified page stays saved. Retrying cannot
+skip an unsupported change. Keep the browser data intact and export any
+local articles you need to preserve.
+Saves made under **Browser or desktop** stay in the selected local library.
+
+## Archive or restore an article
+
+Open a downloaded article in a signed-in reader while online. Choose
+**Archive** to move it out of Inbox. The article stays open, and you can
+still read it offline. To bring it back, choose **Move to Inbox**.
+
+When a library contains archived articles, **Show articles** lets you
+choose **Inbox**, **Archive** or **All**. Search works inside the selected
+view. On another device, download articles or turn on automatic downloads
+to see the change. Each browser displays only the changes it has received
+from the service.
+
+If a move needs confirmation, the list names the article. Open it in Inbox
+or Archive on the same browser and choose **Retry archive** or **Retry move
+to Inbox**. The browser reuses the original request, even if a download
+already shows the change. Opening an article or downloading again never
+resends a pending move. Keep the original sign-in and browser data until
+the server confirms it.
+
+The browser processes library edits in order. An earlier queued edit,
+including a local folder created in the development controls, can block a
+new move. This release does not upload those folder edits.
+
+## Local preferences and storage
 
 The web reader's Appearance control follows the system setting by default.
 Choose Light or Dark to keep an explicit appearance in this browser's local

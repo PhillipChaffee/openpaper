@@ -18,6 +18,7 @@ const types = {
   ".wasm": "application/wasm",
   ".css": "text/css",
   ".png": "image/png",
+  ".webmanifest": "application/manifest+json",
 };
 const server = createServer(async (req, res) => {
   if (req.url.startsWith("/v1/")) {

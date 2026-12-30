@@ -6,10 +6,16 @@ import {
   valid_replica,
 } from "./account-actions";
 import { showArticles } from "./articles";
-import { downloadArticles } from "./article-download";
-import { csrfFor, SessionRejected, type SessionIdentity } from "./session";
+import { downloadAction } from "./download-action";
+import {
+  mountAutomaticDownloads,
+  stopAutomaticDownloads,
+} from "./automatic-downloads";
+import { csrfFor, type SessionIdentity } from "./session";
 import { confirmedScope, type Binding } from "./confirmed";
 import { readRow } from "./storage";
+import { mountCaptureForm } from "./capture-form";
+import { mountReceiver, retireReceiver } from "./reader-receiver";
 
 export type Controls = {
   picker: HTMLSelectElement;
@@ -19,6 +25,9 @@ export type Controls = {
   create: HTMLButtonElement;
   download: HTMLButtonElement;
   downloadStatus: HTMLOutputElement;
+  automatic?: HTMLInputElement | null;
+  capture?: HTMLDetailsElement | null;
+  receiver?: HTMLElement | null;
 };
 type Choice = Parameters<typeof selectReplica>[1];
 type ActiveChoice = Choice &
@@ -129,17 +138,6 @@ async function discover(
 }
 
 /**
- * Describe a failed feed without interpreting untrusted server output.
- * @param error - Transport, verification or session exception.
- * @returns Human-readable reason for a stopped download.
- */
-function downloadReason(error: unknown) {
-  if (error instanceof TypeError) return "Could not contact the server.";
-  if (error instanceof Error && error.message) return error.message;
-  return "The feed or saved checkpoint could not be verified or is unsupported.";
-}
-
-/**
  * Connect an explicit download to the independently selected device and visible view.
  * @param db - Authoritative reader database.
  * @param controls - Download button and status display.
@@ -147,8 +145,10 @@ function downloadReason(error: unknown) {
  * @param selection.identity - Session identity available for revalidation.
  * @param selection.binding - Current selected browser replica.
  * @param selection.current - Whether the selected view still owns its controls.
- * @param selection.reader - Promise of the in-place reader refresh callback.
+ * @param selection.reader - Access to this selection’s in-place reader refresh callback.
+ * @param selection.refresh - Reconcile local authoring and outbox status.
  * @param selection.recheck - Session reconciliation after an explicit server rejection.
+ * @returns Article update callbacks only for a verified device.
  */
 function enableDownload(
   db: IDBDatabase,
@@ -157,50 +157,36 @@ function enableDownload(
     identity: SessionIdentity;
     binding: Binding;
     current: () => boolean;
-    reader: ReturnType<typeof showArticles>;
+    reader: () => ReturnType<typeof showArticles>;
+    refresh: () => Promise<void>;
     recheck: () => Promise<void>;
   },
 ) {
-  const { download, downloadStatus } = controls;
-  const { identity, binding, current, reader, recheck } = selection;
+  const { download } = controls;
+  const { identity, current, recheck } = selection;
   const csrf = csrfFor(identity);
   if (!csrf) return;
+  const active = () =>
+    current() && download.isConnected && csrfFor(identity) === csrf;
+  const view = { identity, current: active, recheck, download };
+  if (controls.capture) void mountCaptureForm(db, controls.capture, view);
+  if (controls.receiver) mountReceiver(controls.receiver, view);
   download.disabled = false;
-  download.onclick = async () => {
-    download.disabled = true;
-    downloadStatus.value = "Downloading articles…";
-    const check = () => {
-      if (!current() || !download.isConnected || csrfFor(identity) !== csrf)
-        throw Error("Library selection changed.");
-    };
-    try {
-      check();
-      const complete = await downloadArticles(db, { binding, identity, check });
-      check();
-      downloadStatus.value = complete
-        ? "Available articles downloaded."
-        : "Download paused at its page limit. Download again to continue.";
-    } catch (error) {
-      if (
-        error instanceof SessionRejected &&
-        current() &&
-        download.isConnected &&
-        csrfFor(identity) === csrf
-      ) {
-        await recheck();
-        return;
-      }
-      if (current()) {
-        downloadStatus.value = `Download stopped. Saved articles are retained. ${downloadReason(error)}`;
-      }
-    } finally {
-      if (current() && download.isConnected) {
-        await (
-          await reader
-        )();
-        if (current()) download.disabled = false;
-      }
-    }
+  const run = downloadAction(db, controls, { ...selection, active });
+  download.onclick = () => run();
+  if (controls.automatic)
+    mountAutomaticDownloads(controls.automatic, {
+      identity,
+      current: active,
+      run,
+    });
+  return {
+    identity,
+    binding: selection.binding,
+    active,
+    recheck,
+    refresh: selection.refresh,
+    download: run,
   };
 }
 
@@ -240,6 +226,9 @@ async function createFolder(
  */
 function resetActions(controls: Controls) {
   const { create, download, downloadStatus, status, items } = controls;
+  if (controls.capture) controls.capture.hidden = true;
+  if (controls.receiver) retireReceiver(controls.receiver);
+  if (controls.automatic) stopAutomaticDownloads(controls.automatic);
   status.value = "";
   items.textContent = "";
   create.disabled = download.disabled = true;
@@ -262,6 +251,15 @@ function scopeChanged(reading: Binding | undefined, binding: Binding) {
 }
 
 /**
+ * Clear the previous account before starting any asynchronous lookup.
+ * @param controls - Retained picker controls and library region.
+ */
+function resetSelection(controls: Controls) {
+  resetActions(controls);
+  controls.articles.replaceChildren();
+}
+
+/**
  * Own the selected replica view across local authoring and remote article reads.
  * @param db - Reader database.
  * @param controls - Account selection, visible contents and local edit controls.
@@ -275,13 +273,9 @@ function selectionRefresher(
 ) {
   const { status, items, articles, create } = controls;
   let generation = 0;
-  let reader: ReturnType<typeof showArticles>;
   const refresh = async (choice: Choice | undefined, reading?: Binding) => {
     const current = reading ? generation : ++generation;
-    if (!reading) {
-      resetActions(controls);
-      articles.replaceChildren();
-    }
+    if (!reading) resetSelection(controls);
     if (!choice) return;
     try {
       const view = await selectedView(db, choice);
@@ -291,18 +285,25 @@ function selectionRefresher(
         await refresh(choice);
         return;
       }
-      if (!reading) reader = showArticles(articles, db, binding);
+      const selected = !active || active.local === choice.local;
+      const update = () => refresh(choice, binding);
+      if (!reading) {
+        const archive =
+          selected && active?.identity
+            ? enableDownload(db, controls, {
+                identity: active.identity,
+                binding,
+                current: () => current === generation,
+                reader: () => reader,
+                recheck: active.recheck,
+                refresh: update,
+              })
+            : undefined;
+        const reader = showArticles(articles, db, { binding, archive });
+      }
       items.textContent = confirmedLibraryItems(view.replica).join("\n");
       status.value = view.status;
-      if (active && active.local !== choice.local) return;
-      if (!reading && active?.identity)
-        enableDownload(db, controls, {
-          identity: active.identity,
-          binding,
-          current: () => current === generation,
-          reader,
-          recheck: active.recheck,
-        });
+      if (!selected) return;
       create.disabled = false;
       create.onclick = () =>
         createFolder(db, {
@@ -310,14 +311,13 @@ function selectionRefresher(
           status,
           replica: view.replica,
           current: () => current === generation,
-          refresh: () => refresh(choice, binding),
+          refresh: update,
         });
     } catch (error) {
       if (current !== generation) return;
       if (reading) {
         ++generation;
-        resetActions(controls);
-        articles.replaceChildren();
+        resetSelection(controls);
       }
       status.value = String(error);
     }

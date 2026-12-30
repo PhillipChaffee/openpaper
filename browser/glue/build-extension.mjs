@@ -13,19 +13,21 @@ for (const engine of ["chrome", "firefox"]) {
       new URL("target/browser-store/" + file, root),
       new URL(file, output),
     );
-  await packageModules(output, [
-    "web",
-    "extension-page",
-    "native",
-    "extension-capture",
-  ]);
+  await packageModules(output, ["popup", "background"]);
+  const icons = {};
+  for (const size of [16, 32, 48, 128]) {
+    const name = "openpaper-" + size + ".png";
+    await cp(new URL("icons/" + name, import.meta.url), new URL(name, output));
+    icons[size] = name;
+  }
   const manifest = {
     manifest_version: 3,
     name: "Openpaper capture",
     version: "0.1.0",
     permissions: ["activeTab", "scripting"],
     optional_permissions: ["nativeMessaging"],
-    action: { default_popup: "popup.html" },
+    icons,
+    action: { default_popup: "popup.html", default_icon: icons },
     content_security_policy: {
       extension_pages:
         "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'",
@@ -39,9 +41,15 @@ for (const engine of ["chrome", "firefox"]) {
           browser_specific_settings: {
             gecko: {
               id: "capture@openpaper.local",
-              data_collection_permissions: { required: ["none"] },
+              strict_min_version: "140.0",
+              data_collection_permissions: {
+                required: ["none"],
+                optional: ["browsingActivity", "websiteContent"],
+              },
             },
+            gecko_android: { strict_min_version: "142.0" },
           },
+          incognito: "not_allowed",
         }
       : {}),
   };

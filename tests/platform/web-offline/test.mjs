@@ -9,6 +9,18 @@ import { checkAppearance, checkContrast } from "./appearance.mjs";
 import { checkSearchResponsiveness } from "./search-responsiveness.mjs";
 import { upgradeState, waitForRetiredShell, waitForWaitingShell, watchUpgrade, workerProbeSource } from "./worker-upgrade.mjs";
 
+// Only the reader's local, decorative mark belongs in the production shell.
+async function checkReaderMark(page, expect) {
+  const mark = page.locator(".masthead img");
+  await expect(page.locator("img")).toHaveCount(1);
+  await expect(mark).toHaveAttribute("src", "./openpaper-192.png");
+  await expect(mark).toHaveAttribute("alt", "");
+  assert.equal(await mark.evaluate(async (image) => {
+    await image.decode();
+    return image.naturalWidth;
+  }), 192);
+}
+
 export async function run(engine, expect) {
   const root = new URL("../../../", import.meta.url);
   const source = (path) => readFile(new URL(path, root), "utf8");
@@ -38,6 +50,8 @@ export async function run(engine, expect) {
     js: "text/javascript",
     wasm: "application/wasm",
     png: "image/png",
+    webmanifest: "application/manifest+json",
+    json: "application/json",
     txt: "text/plain",
   };
   const packageAssets = async (name) => {
@@ -128,7 +142,8 @@ export async function run(engine, expect) {
     await expect(page.getByRole("heading", { name: "Your library", level: 1 })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Sign in to your library" })).toBeVisible();
     await expect(page.locator("#session-status")).toHaveText("Signed out.");
-    await expect(page.locator("article, img, #saved-account")).toHaveCount(0);
+    await expect(page.locator("article, #saved-account")).toHaveCount(0);
+    await checkReaderMark(page, expect);
     const viewport = page.viewportSize();
     const tabKey = engine.name() === "webkit" && process.platform === "darwin" ? "Alt+Tab" : "Tab";
     await page.setViewportSize({ width: 320, height: 640 });
@@ -381,7 +396,8 @@ export async function run(engine, expect) {
     page = fresh;
     await expect(page).toHaveTitle("Openpaper");
     await expect(page.getByRole("heading", { level: 1, name: "Your library" })).toBeVisible();
-    await expect(page.locator("article, img")).toHaveCount(0);
+    await expect(page.locator("article")).toHaveCount(0);
+    await checkReaderMark(page, expect);
     await checkAfterShellUpdate({ page, expect, saved: savedArticle });
     await sibling.close();
     // Release the synthetic login and preferences before exercising other saved replicas.

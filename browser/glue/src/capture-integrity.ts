@@ -1,4 +1,62 @@
+import { commitRows, readCheckpoint } from "./storage";
+import type { Wire } from "./generated/wire";
 import type { CapturePlan } from "../../../target/browser-store/openpaper_browser";
+
+export const extensionOutbox = ["extension-outbox"] as const;
+
+type StoredDraft = {
+  native?: unknown;
+  destination?: { Local?: unknown };
+  begin?: unknown;
+  item?: unknown;
+  blobs?: unknown;
+};
+
+/**
+ * Compare encoded manifests byte for byte.
+ * @param begin - Stored frame whose type is untrusted.
+ * @param frozen - Encoded Begin used to construct the verifier.
+ * @returns Whether both frames are identical.
+ */
+function sameBegin(begin: unknown, frozen: Uint8Array) {
+  return (
+    begin instanceof Uint8Array &&
+    begin.length === frozen.length &&
+    begin.every((byte, index) => byte === frozen[index])
+  );
+}
+
+/**
+ * Read the original staged identity surviving an interrupted local extension publication.
+ * The original pending draft is the first generation of its outbox scope.
+ * @param db - Extension-owned database.
+ * @param library - Library named by the validated capture.
+ * @param capture - Frozen request identity and exact Begin.
+ * @param capture.id - Capture ID from the verifier.
+ * @param capture.frozen - Encoded Begin used to construct the verifier.
+ * @returns Independent item evidence and its generation, if the draft still matches.
+ */
+async function readStagedItem(
+  db: IDBDatabase,
+  library: string,
+  capture: { id: string; frozen: Uint8Array },
+) {
+  const scope = [...extensionOutbox, capture.id];
+  const { generation, values } = await readCheckpoint(db, scope, ["pending"]);
+  const staged = values[0] as StoredDraft | undefined;
+  if (
+    generation !== 1 ||
+    staged?.destination?.Local !== library ||
+    Object.keys(staged.destination).length !== 1 ||
+    (staged.native !== undefined && staged.native !== false) ||
+    typeof staged.item !== "string" ||
+    !Array.isArray(staged.blobs) ||
+    staged.blobs.some((blob: unknown) => !(blob instanceof Blob)) ||
+    !sameBegin(staged.begin, capture.frozen)
+  )
+    return undefined;
+  return { item: staged.item, witness: { scope, generation } };
+}
 
 /** Frozen browser capture and its persisted publication outcome. */
 export type Intake = {
@@ -74,36 +132,58 @@ async function verifyStoredBlobs(
 }
 
 /**
- * Validate a retry against one consistent snapshot without republishing the capture.
+ * Validate a retry without republishing the capture, restoring an independently staged item if needed.
+ * @param db - Open authoritative database.
  * @param plan - Original manifest verifier.
- * @param prior - Persisted intake.
- * @param retry - Frozen request and rows read alongside the intake.
- * @param retry.frozen - Exact original Begin bytes.
- * @param retry.local - Whether the destination is a local library.
- * @param retry.committedItem - Independent item binding for local publications.
- * @param retry.blobKeys - Ordered keys from the original manifest.
- * @param retry.stored - Corresponding persisted source rows.
+ * @param recovery - Persisted intake and evidence for the original publication.
+ * @param recovery.prior - Durable intake being replayed.
+ * @param recovery.destination - Validated capture destination.
+ * @param recovery.retry - Frozen request and rows read alongside the intake.
+ * @param recovery.retry.frozen - Exact original Begin bytes.
+ * @param recovery.retry.committedItem - Independent item binding for local publications.
+ * @param recovery.retry.blobKeys - Ordered keys from the original manifest.
+ * @param recovery.retry.stored - Corresponding persisted source rows.
+ * @param recovery.publication - Checkpoint used when restoring a missing local item binding.
+ * @param recovery.publication.scope - Library database namespace.
+ * @param recovery.publication.generation - Generation read with the stored intake.
+ * @param recovery.publication.itemKey - Key for the restored item binding.
  */
-export async function verifyReplay(
+export async function replayCapture(
+  db: IDBDatabase,
   plan: CapturePlan,
-  prior: Intake,
-  retry: {
-    frozen: Uint8Array;
-    local: boolean;
-    committedItem: unknown;
-    blobKeys: string[];
-    stored: unknown[];
+  recovery: {
+    prior: Intake;
+    destination: Wire["CaptureEnvelopeV1"]["destination"];
+    retry: {
+      frozen: Uint8Array;
+      committedItem: unknown;
+      blobKeys: string[];
+      stored: unknown[];
+    };
+    publication: { scope: string[]; generation: number; itemKey: string };
   },
 ) {
-  const { frozen, blobKeys, stored } = retry;
-  if (
-    !(prior.begin instanceof Uint8Array) ||
-    prior.hash !== plan.hash() ||
-    prior.begin.length !== frozen.length ||
-    !prior.begin.every((byte, index) => byte === frozen[index])
-  ) {
+  const { prior, destination, retry, publication } = recovery;
+  const { frozen, committedItem, blobKeys, stored } = retry;
+  if (prior.hash !== plan.hash() || !sameBegin(prior.begin, frozen)) {
     throw new Error("Capture ID already has a different request");
   }
-  verifyOutcome(plan, prior, retry);
+  const staged =
+    committedItem === undefined && "Local" in destination
+      ? await readStagedItem(db, destination.Local, {
+          id: plan.capture(),
+          frozen,
+        })
+      : undefined;
+  verifyOutcome(plan, prior, {
+    local: "Local" in destination,
+    committedItem: staged?.item ?? committedItem,
+  });
   await verifyStoredBlobs(plan, blobKeys, stored);
+  if (staged)
+    await commitRows(db, publication.scope, {
+      expected: publication.generation,
+      rows: [[publication.itemKey, staged.item]],
+      witness: staged.witness,
+    });
 }

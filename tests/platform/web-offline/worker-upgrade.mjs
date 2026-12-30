@@ -126,9 +126,13 @@ export async function waitForWaitingShell(options) {
   try {
     await page.evaluate(async () => {
       const registration = await navigator.serviceWorker.ready;
+      window.fixtureReaderRegistration = registration;
       await registration.update();
     });
-    await page.waitForFunction(async () => Boolean((await navigator.serviceWorker.ready).waiting));
+    // Poll a synchronous state predicate on the registration that requested the update.
+    await page.waitForFunction(() =>
+      window.fixtureReaderRegistration.waiting?.state === "installed",
+    );
   } catch (error) {
     throw await upgradeFailure("Reader shell did not reach its waiting worker.", error, options);
   }

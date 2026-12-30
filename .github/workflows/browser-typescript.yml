@@ -7,7 +7,7 @@ name: Browser TypeScript
 
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
   pull_request:
 
 concurrency:
@@ -64,6 +64,11 @@ jobs:
           node node_modules/playwright/cli.js install --with-deps --no-shell chromium
           browser=$(node --input-type=module -e 'import { chromium } from "playwright"; console.log(chromium.executablePath())')
           printf 'CHROMIUM_PATH=%s\nOPENPAPER_CHROMIUM=%s\n' "$browser" "$browser" >> "$GITHUB_ENV"
+      - name: Check quote anchors and changed page text in Chromium
+        working-directory: tests/platform/reader-proof
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run anchors
       - name: Packaged offline reader proof (Chromium)
         run: npm run test:web-offline
       - name: Verify real server downloads and repeated saves across sessions
@@ -72,10 +77,22 @@ jobs:
           cargo build --locked -p openpaper-server
           node tests/platform/web-offline/reader-service.mjs
           node tests/platform/web-offline/reader-service.mjs --capture
+          node tests/platform/web-offline/reader-service.mjs --hosted
+          node tests/platform/web-offline/reader-service.mjs --multi
+          node tests/platform/web-offline/reader-service.mjs --form
+          node tests/platform/web-offline/reader-service.mjs --archive
       - name: Packaged extension capture proof (Chromium)
         run: |
           npm run build:extension
           node ../../tests/platform/extension-capture/browser.mjs
+      - name: Check installed extension restart and toolbar saves in Chromium
+        run: |
+          node ../../tests/platform/extension-capture/installed.mjs
+          node ../../tests/platform/extension-capture/toolbar.mjs
+      - name: Send through the installed toolbar and reopen on a second offline reader
+        run: node ../../tests/platform/web-offline/reader-service.mjs --extension
+      - name: Receive a toolbar save automatically on a reconnecting reader
+        run: node ../../tests/platform/web-offline/reader-service.mjs --automatic
       # vitest writes coverage/lcov.info (reportOnFailure keeps it on a red
       # build). Free for public repositories, no account and no secret: the
       # action takes the built-in GITHUB_TOKEN. lcov is Coveralls' native

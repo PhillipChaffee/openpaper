@@ -1,5 +1,5 @@
 //! Bounded loopback HTTP/1 transport for a TLS reverse proxy.
-use crate::{Failure, Reply, Request, admit, admitted};
+use crate::{Failure, Reply, Request, admit, admitted, web_reader::ReaderAssets};
 use http_body_util::{BodyExt as _, Full, Limited};
 use hyper::{
     Request as HttpRequest, Response,
@@ -160,14 +160,36 @@ pub async fn serve(
     redirect: Arc<str>,
     stop: impl Future<Output = ()>,
 ) -> io::Result<()> {
+    serve_with_reader(db, listener, single, redirect, None, stop).await
+}
+
+/// Serves the normal API and an optional verified reader package on one listener.
+///
+/// The public assets bypass database admission and authentication. API requests
+/// retain their existing admission policy and response handling. The same
+/// transport connection and deadline limits apply to both.
+///
+/// # Errors
+/// Returns listener errors. On shutdown, admitted connections drain within their deadline.
+pub async fn serve_with_reader(
+    db: Connection,
+    listener: TcpListener,
+    single: bool,
+    redirect: Arc<str>,
+    reader: Option<ReaderAssets>,
+    stop: impl Future<Output = ()>,
+) -> io::Result<()> {
     let db = Arc::new(Mutex::new(db));
+    let reader = reader.map(Arc::new);
     run_connections(
         || async {
             let (socket, address) = listener.accept().await?;
             let db = Arc::clone(&db);
             let redirect = Arc::clone(&redirect);
+            let reader = reader.clone();
             Ok(async move {
                 let service = service_fn(move |request| {
+                    let asset = reader.as_ref().and_then(|reader| reader.response(&request));
                     let result = dispatch(
                         Arc::clone(&db),
                         request,
@@ -176,6 +198,9 @@ pub async fn serve(
                         Arc::clone(&redirect),
                     );
                     async move {
+                        if let Some(asset) = asset {
+                            return Ok::<_, Infallible>(asset);
+                        }
                         Ok::<_, Infallible>(response(result.await.unwrap_or_else(Failure::reply)))
                     }
                 });

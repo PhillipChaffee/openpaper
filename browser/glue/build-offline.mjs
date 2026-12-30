@@ -53,12 +53,34 @@ if (proof) {
     ),
   );
 } else {
-  names = ["index.html", "reader.css", "reader-dependencies.txt"];
+  const icons = [
+    "openpaper-192.png",
+    "openpaper-512.png",
+    "openpaper-maskable.png",
+    "apple-touch-icon.png",
+  ];
+  names = [
+    "index.html",
+    "reader.css",
+    "reader-dependencies.txt",
+    "manifest.webmanifest",
+    ...icons,
+  ];
+  await cp(
+    new URL("manifest.webmanifest", import.meta.url),
+    new URL("manifest.webmanifest", app),
+  );
+  for (const file of icons)
+    await cp(new URL(file, import.meta.url), new URL(file, app));
   await cp(
     new URL("offline-index.html", import.meta.url),
     new URL("index.html", app),
   );
   await cp(new URL("reader.css", import.meta.url), new URL("reader.css", app));
+  await appendFile(
+    new URL("reader.css", app),
+    await readFile(new URL("library-layout.css", import.meta.url)),
+  );
   await cp(
     new URL("licenses/reader-dependencies.txt", root),
     new URL("reader-dependencies.txt", app),
@@ -109,3 +131,15 @@ await writeFile(
     JSON.stringify({ assets, version }) +
     ");\n",
 );
+if (!proof) {
+  // The server inventory names real files only. The worker caches both root aliases.
+  const inventory = assets.filter(({ path }) => path !== "./");
+  inventory.push({
+    path: "sw.js",
+    integrity: "sha256-" + digest(await readFile(new URL("sw.js", app))),
+  });
+  await writeFile(
+    new URL("reader-assets.json", app),
+    JSON.stringify(inventory) + "\n",
+  );
+}

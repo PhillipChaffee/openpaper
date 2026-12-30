@@ -8,6 +8,7 @@ import {
   csrfFor,
   currentSession,
   knownService,
+  registerAccount,
   sessionKey,
   sessionReplica,
   signIn,
@@ -30,6 +31,41 @@ beforeEach(() => {
     setItem: (key: string, value: string) => m.set(key, value),
   });
   vi.stubGlobal("fetch", fetcher.mockReset());
+});
+it("sends one same-origin registration and accepts only a valid recovery response without storing it", async () => {
+  const recovery = "A".repeat(43);
+  const password = "synthetic passphrase";
+  fetcher.mockResolvedValueOnce(Response.json({ recovery_code: recovery }));
+  const controller = new AbortController();
+  expect(await registerAccount("user", password, controller.signal)).toBe(
+    recovery,
+  );
+  expect(fetcher).toHaveBeenCalledExactlyOnceWith("/v1/register", {
+    method: "POST",
+    credentials: "same-origin",
+    cache: "no-store",
+    redirect: "error",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      username: "user",
+      password,
+    }),
+    signal: controller.signal,
+  });
+  expect(knownService()).toBe(false);
+  for (const response of [
+    new Response(null, { status: 403 }),
+    Response.json({ recovery_code: recovery }, { status: 201 }),
+    Response.json(null),
+    Response.json({ recovery_code: "invalid" }),
+    new Response("invalid JSON"),
+  ]) {
+    fetcher.mockResolvedValueOnce(response);
+    await expect(
+      registerAccount("user", password, controller.signal),
+    ).rejects.toThrow();
+  }
+  expect(knownService()).toBe(false);
 });
 it("validates the cookie identity and distinguishes unavailable services from signed-out sessions", async () => {
   for (const [code, expected] of [

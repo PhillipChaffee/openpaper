@@ -1,24 +1,33 @@
-import { titleOrder } from "./resources";
+import { titleOrder, type ArticleSummary } from "./resources";
+import type { searchInWorker } from "./article-search-client";
+
+export type LibraryRow = {
+  row: HTMLElement;
+  summary: ArticleSummary;
+  update: (summary: ArticleSummary) => void;
+};
 
 /**
  * Provide a native keyboard-accessible choice scoped to the selected library.
- * @returns Labeled ordering selector.
+ * @param title - Accessible caption for the selector.
+ * @param choices - Stable option values and display names.
+ * @returns Labeled selector with its first option selected.
  */
-function orderControl() {
+function choiceControl(
+  title: string,
+  choices: readonly (readonly [string, string])[],
+) {
   const caption = document.createElement("label");
-  caption.textContent = "Order articles";
+  caption.textContent = title;
   caption.className = "article-order";
   const select = document.createElement("select");
-  for (const [value, text] of [
-    ["recorded", "Recorded order"],
-    ["recent", "Most recently confirmed first"],
-    ["title", "Title A–Z"],
-  ] as const) {
+  for (const [value, text] of choices) {
     const option = document.createElement("option");
     option.textContent = text;
     option.value = value;
     select.append(option);
   }
+  select.value = choices[0]?.[0] ?? "";
   caption.append(select);
   return { caption, select };
 }
@@ -29,15 +38,11 @@ function orderControl() {
  * @param entries - Rows and titles in feed order.
  * @param order - Selected display order.
  */
-function orderRows(
-  rows: HTMLElement,
-  entries: { row: HTMLElement; title: string | null }[],
-  order: string,
-) {
+function orderRows(rows: HTMLElement, entries: LibraryRow[], order: string) {
   let ordered = entries.map(({ row }) => row);
   if (order === "recent") ordered.reverse();
   if (order === "title") {
-    const indices = titleOrder(entries.map(({ title }) => title));
+    const indices = titleOrder(entries.map(({ summary }) => summary.title));
     ordered = Array.from(indices, (index) => ordered[index]).filter(
       (row) => row !== undefined,
     );
@@ -49,34 +54,115 @@ function orderRows(
     focused.focus();
 }
 
+/** Hide nonmatching rows and preserve a visible keyboard target across updates.
+ * @param entries - Confirmed rows in their original record order.
+ * @param criteria - Submitted search matches and selected lifecycle mode.
+ * @param criteria.mode - Selected collection's option value.
+ * @param criteria.matches - Search result IDs when a query is active.
+ * @param input - Search field for fallback focus.
+ * @returns Count of currently visible rows.
+ */
+function filterRows(
+  entries: Iterable<LibraryRow>,
+  criteria: { mode: string; matches: Set<string> | undefined },
+  input: HTMLInputElement,
+) {
+  let count = 0;
+  for (const { row, summary } of entries) {
+    const inMode =
+      criteria.mode === "all" ||
+      summary.lifecycle ===
+        (criteria.mode === "archive" ? "Archived" : "Inbox");
+    const hide =
+      !inMode || (!!criteria.matches && !criteria.matches.has(summary.id));
+    if (
+      hide &&
+      !row.hidden &&
+      row.isConnected &&
+      input.isConnected &&
+      row.contains(document.activeElement)
+    )
+      input.focus();
+    row.hidden = hide;
+    if (!hide) count++;
+  }
+  return count;
+}
+
+/** Own the lifecycle selector and apply it to the current confirmed rows.
+ * @param displayed - Stable rows and their latest verified metadata.
+ * @param input - Visible fallback if the selector or a row becomes hidden.
+ * @returns Collection selector and combined visibility callback.
+ */
+function lifecycleControl(
+  displayed: Map<string, LibraryRow>,
+  input: HTMLInputElement,
+) {
+  const lifecycle = choiceControl("Show articles", [
+    ["inbox", "Inbox"],
+    ["archive", "Archive"],
+    ["all", "All"],
+  ]);
+  lifecycle.select.id = "article-lifecycle-filter";
+  lifecycle.caption.hidden = true;
+  const filter = (matches?: Set<string>) => {
+    const mode = lifecycle.select.value;
+    const hasArchive = [...displayed.values()].some(
+      ({ summary }) => summary.lifecycle === "Archived",
+    );
+    const hide = mode === "inbox" && !hasArchive;
+    if (
+      hide &&
+      !lifecycle.caption.hidden &&
+      input.isConnected &&
+      lifecycle.caption.contains(document.activeElement)
+    )
+      input.focus();
+    lifecycle.caption.hidden = hide;
+    const scope = hide
+      ? undefined
+      : mode === "archive"
+        ? "Archive"
+        : mode === "all"
+          ? "Inbox and Archive"
+          : "Inbox";
+    return {
+      count: filterRows(displayed.values(), { mode, matches }, input),
+      scope,
+    };
+  };
+  return { ...lifecycle, filter };
+}
+
 /**
- * Own the displayed rows, selection-scoped ordering and total confirmed count.
+ * Own confirmed rows, ordering, lifecycle filtering and the total library count.
+ * @param input - Search field to focus when a selected lifecycle hides a control.
  * @returns List controls and callbacks for reconciling the confirmed prefix.
  */
-export function articleLibraryRows() {
+export function articleLibraryRows(input: HTMLInputElement) {
   const status = document.createElement("p");
   status.textContent = "Loading articles…";
   status.setAttribute("role", "status");
   const rows = document.createElement("ol");
-  const displayed = new Map<string, HTMLElement>();
-  const order = orderControl();
+  const displayed = new Map<string, LibraryRow>();
+  const order = choiceControl("Order articles", [
+    ["recorded", "Recorded order"],
+    ["recent", "Most recently confirmed first"],
+    ["title", "Title A–Z"],
+  ]);
+  const lifecycle = lifecycleControl(displayed, input);
   const note = document.createElement("small");
   note.className = "article-order-note";
   note.textContent = "Row numbers show recorded order.";
   const count = document.createElement("p");
   count.setAttribute("role", "status");
-  const entries: { row: HTMLElement; title: string | null }[] = [];
   const reorder = () => {
-    orderRows(rows, entries, order.select.value);
+    orderRows(rows, [...displayed.values()], order.select.value);
   };
   order.select.onchange = reorder;
-  const append = (
-    summary: { id: string; title: string | null },
-    row: HTMLElement,
-  ) => {
-    rows.append(row);
-    displayed.set(summary.id, row);
-    entries.push({ row, title: summary.title });
+  const append = (entry: LibraryRow) => {
+    rows.append(entry.row);
+    displayed.set(entry.summary.id, entry);
   };
   const update = (previous: number) => {
     if (previous !== displayed.size || !count.textContent)
@@ -89,8 +175,137 @@ export function articleLibraryRows() {
   return {
     displayed,
     status,
-    elements: [status, order.caption, note, count, rows],
+    elements: [status, order.caption, lifecycle.caption, note, count, rows],
     append,
     update,
+    filter: lifecycle.filter,
+    lifecycle: lifecycle.select,
   };
+}
+
+type SearchControls = {
+  form: HTMLFormElement;
+  input: HTMLInputElement;
+  clear: HTMLButtonElement;
+  notice: HTMLElement;
+};
+type SearchPhase = "idle" | "searching" | "results" | "invalid" | "unavailable";
+
+/** Distinguish the visible results from the total confirmed library count.
+ * @param phase - State of the current submitted query, if any.
+ * @param visible - The intersection of the selected lifecycle and matching IDs.
+ * @param visible.count - Rows visible under both filters.
+ * @param visible.scope - Collection label when archive is relevant to the view.
+ * @returns Text for the reader's live status region.
+ */
+function searchNotice(
+  phase: SearchPhase,
+  visible: { count: number; scope: string | undefined },
+) {
+  if (phase === "searching") return "Searching offline articles…";
+  if (phase === "invalid")
+    return "Invalid search. Enter words or double-quoted phrases.";
+  if (phase === "unavailable") return "Offline search is unavailable.";
+  if (phase === "idle" && visible.scope === undefined) return "";
+  const suffix = visible.scope === undefined ? "" : ` in ${visible.scope}`;
+  if (phase === "results" && !visible.count)
+    return `No matching offline articles${suffix}.`;
+  const kind = phase === "results" ? " matching" : "";
+  return `${String(visible.count)}${kind} ${visible.count === 1 ? "article" : "articles"}${suffix}.`;
+}
+
+type SearchView = {
+  panel: HTMLElement;
+  library: ReturnType<typeof articleLibraryRows>;
+  controls: SearchControls;
+  reconcile: (summaries: ArticleSummary[], hideNew: boolean) => void;
+  readList: () => Promise<ArticleSummary[]>;
+};
+type Find = (
+  query: string,
+  signal: AbortSignal,
+) => ReturnType<typeof searchInWorker>;
+
+/** Read and reconcile a fresh unfiltered snapshot under the current view revision.
+ * @param view - Selected reader and its authoritative summary reader.
+ * @param current - Predicate rejecting superseded async results.
+ * @param render - Reapply lifecycle visibility to the reconciled rows.
+ */
+async function readUnfiltered(
+  view: SearchView,
+  current: () => boolean,
+  render: () => void,
+) {
+  try {
+    const summaries = await view.readList();
+    if (!current()) return;
+    view.reconcile(summaries, false);
+    render();
+  } catch {
+    if (current())
+      view.library.status.textContent = "Offline articles are unavailable.";
+  }
+}
+
+/** Own search and lifecycle selection for a single verified library view.
+ * @param view - Scoped reader, list controls and snapshot reconciliation callback.
+ * @param find - Read matching IDs and summaries from a selected checkpoint.
+ * @returns Read callback shared by search, clear and download-triggered refresh.
+ */
+export function articleSearch(view: SearchView, find: Find) {
+  const { panel, library, controls, reconcile } = view;
+  const { form, input, clear, notice } = controls;
+  let query = "";
+  let matches: Set<string> | undefined;
+  let phase: SearchPhase = "idle";
+  let revision = 0;
+  let pending: AbortController | undefined;
+  const beginRead = () => {
+    const now = ++revision;
+    pending?.abort();
+    return () => panel.isConnected && now === revision;
+  };
+  const render = () => {
+    notice.textContent = searchNotice(phase, library.filter(matches));
+  };
+  const search = async () => {
+    const current = beginRead();
+    if (!query) {
+      matches = undefined;
+      phase = "idle";
+      render();
+      return readUnfiltered(view, current, render);
+    }
+    phase = "searching";
+    render();
+    pending = new AbortController();
+    try {
+      const result = await find(query, pending.signal);
+      if (!current()) return;
+      if (result) reconcile(result.summaries, true);
+      matches = new Set(result?.matches);
+      phase = result ? "results" : "invalid";
+      render();
+    } catch {
+      if (current()) {
+        matches = new Set();
+        phase = "unavailable";
+        render();
+      }
+    }
+  };
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    const next = input.value.trim();
+    if (next !== query && next) matches = new Set();
+    query = next;
+    return search();
+  };
+  clear.onclick = () => {
+    input.value = query = "";
+    input.focus();
+    return search();
+  };
+  library.lifecycle.onchange = render;
+  return search;
 }

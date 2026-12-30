@@ -57,5 +57,5 @@ export function readActivePage() {
       quote: Array.from(text).slice(start, end).join(""),
       range: [String(start), String(end)],
     });
-  return { url, text, selections };
+  return { url, text, selections, title: document.title.trim() };
 }

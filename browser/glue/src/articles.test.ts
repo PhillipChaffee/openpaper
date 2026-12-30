@@ -259,6 +259,7 @@ it("filters IDs, clears invalid searches and fences obsolete results", async () 
   search.mockResolvedValueOnce(snapshot([]));
   await submit("no match");
   expect(root.at("p").textContent).toContain("No matching");
+  list.mockResolvedValueOnce([first, second]);
   await root.at("button", 1).onclick();
   expect(hidden()).toEqual([false, false]);
   const resolve = delaySearch();
