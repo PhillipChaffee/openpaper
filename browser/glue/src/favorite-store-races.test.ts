@@ -66,6 +66,63 @@ it("rejects corrupt enrollment and duplicate or malformed pending keys", async (
   }
 });
 
+it("rejects malformed enrollment envelopes and noncanonical pending keys", async () => {
+  const token = await store.enable([ref], guard);
+  const valid = { token, after: 0, pending: [key] };
+  for (const enrollment of [
+    null,
+    [],
+    new Map(Object.entries(valid)),
+    { ...valid, extra: true },
+    { token, pending: [] },
+    { token, pending: [], extra: true },
+    { ...valid, token: 42 },
+    { ...valid, token: suffix.replace("4f36", "5f36") },
+    { ...valid, token: suffix.replace("be25", "7e25") },
+    { ...valid, token: token + "\n" },
+    { ...valid, after: "0" },
+    { ...valid, after: 0.5 },
+    { ...valid, after: 2 ** 32 },
+    { ...valid, after: NaN },
+    { ...valid, pending: {} },
+    { ...valid, pending: [null] },
+    { ...valid, pending: Array<unknown>(1) },
+    { ...valid, pending: Object.assign([key], { extra: true }) },
+    { ...valid, pending: ["row"] },
+    { ...valid, pending: [key + "/extra"] },
+    { ...valid, pending: [key.slice(0, -1) + "01"] },
+    { ...valid, pending: [key.slice(0, -1) + "1e0"] },
+    { ...valid, pending: [key.slice(0, -1) + "0"] },
+    { ...valid, pending: [key.replace(suffix, suffix.toUpperCase())] },
+  ]) {
+    await overwrite([[enrollmentKey, enrollment]]);
+    const before = await checkpoint();
+    await expect(store.view([ref])).rejects.toBeDefined();
+    expect(await checkpoint()).toEqual(before);
+  }
+});
+
+it("rejects malformed current row envelopes and tags", async () => {
+  const token = await store.enable([ref], guard);
+  const { values } = await checkpoint();
+  for (const raw of [
+    null,
+    [],
+    new Date(),
+    { state: "null" },
+    { token: null, state: "null" },
+    { token: token + "\n", state: "null" },
+    { token },
+    { token, state: "null", extra: true },
+    { ...(values[1] as object), extra: true },
+  ]) {
+    await overwrite([[key, raw]]);
+    const before = await checkpoint();
+    await expect(store.pending(token, 1)).rejects.toBeDefined();
+    expect(await checkpoint()).toEqual(before);
+  }
+});
+
 it("rejects a truncated continuation page without changing the cursor or rows", async () => {
   const token = await store.enable([ref], guard);
   const before = await checkpoint();
