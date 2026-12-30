@@ -43,8 +43,13 @@ export class Control {
 
 class Events extends EventTarget {
   hidden = false;
+  activeElement: Control | null = null;
   createElement(tag: string) {
-    return new Control(tag);
+    const control = new Control(tag);
+    control.focus.mockImplementation(() => {
+      this.activeElement = control;
+    });
+    return control;
   }
 }
 

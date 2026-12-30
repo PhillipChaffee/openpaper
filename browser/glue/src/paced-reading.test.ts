@@ -56,6 +56,7 @@ it("opens lazily at the current canonical word and does not jump on a stationary
 it("scrolls on expansion once and restores the originating summary on explicit close", () => {
   const f = setup();
   const unbind = f.pace.bind(f.options);
+  f.summary.focus();
   f.expand(true);
   expect(f.panel.scrollIntoView).toHaveBeenCalledExactlyOnceWith({
     block: "start",
@@ -66,9 +67,11 @@ it("scrolls on expansion once and restores the originating summary on explicit c
   f.play.onclick?.();
   vi.advanceTimersByTime(200);
   expect(f.panel.scrollIntoView).toHaveBeenCalledTimes(1);
+  f.play.focus();
   f.summary.onclick?.();
   f.expand(false);
   expect(f.summary.focus).toHaveBeenCalledWith({ preventScroll: true });
+  expect(f.doc.activeElement).toBe(f.summary);
   expect(f.summary.scrollIntoView).toHaveBeenCalledExactlyOnceWith({
     block: "center",
     behavior: "instant",
@@ -77,6 +80,8 @@ it("scrolls on expansion once and restores the originating summary on explicit c
   f.expand(false);
   expect(f.summary.scrollIntoView).toHaveBeenCalledTimes(1);
   f.expand(true);
+  f.word.focus();
+  f.summary.focus.mockClear();
   const preventDefault = vi.fn();
   f.panel.onkeydown?.({
     key: "Escape",
@@ -85,9 +90,44 @@ it("scrolls on expansion once and restores the originating summary on explicit c
   } as unknown as KeyboardEvent);
   f.panel.ontoggle?.();
   expect(preventDefault).toHaveBeenCalledOnce();
+  expect(f.summary.focus).toHaveBeenCalledOnce();
   expect(f.summary.scrollIntoView).toHaveBeenCalledTimes(2);
   unbind();
   expect(f.summary.onclick).toBeNull();
+});
+
+it("leaves intervening focus and scroll alone when a native toggle arrives", () => {
+  const f = setup();
+  const unbind = f.pace.bind(f.options);
+  const other = f.doc.createElement("button");
+  f.summary.focus();
+  f.summary.onclick?.();
+  f.panel.open = true;
+  other.focus();
+  f.panel.ontoggle?.();
+  expect(f.panel.scrollIntoView).not.toHaveBeenCalled();
+  f.summary.onclick?.();
+  f.panel.open = false;
+  other.focus();
+  f.panel.ontoggle?.();
+  expect(f.doc.activeElement).toBe(other);
+  expect(f.summary.scrollIntoView).not.toHaveBeenCalled();
+  f.summary.onclick?.();
+  f.expand(true);
+  f.word.focus();
+  f.summary.focus.mockClear();
+  f.panel.onkeydown?.({
+    key: "Escape",
+    isComposing: false,
+    preventDefault: vi.fn(),
+  } as unknown as KeyboardEvent);
+  expect(f.summary.focus).toHaveBeenCalledOnce();
+  other.focus();
+  f.panel.ontoggle?.();
+  expect(f.summary.focus).toHaveBeenCalledOnce();
+  expect(f.doc.activeElement).toBe(other);
+  expect(f.summary.scrollIntoView).not.toHaveBeenCalled();
+  unbind();
 });
 
 it("does not reposition an absent, hidden, or ordinary reader", () => {
@@ -97,6 +137,7 @@ it("does not reposition an absent, hidden, or ordinary reader", () => {
     if (scenario === "hidden") f.doc.hidden = true;
     if (scenario === "ordinary") f.panel.closest.mockReturnValue(null);
     const unbind = f.pace.bind(f.options);
+    f.summary.focus();
     f.expand(true);
     expect(f.panel.scrollIntoView).not.toHaveBeenCalled();
     f.summary.onclick?.();

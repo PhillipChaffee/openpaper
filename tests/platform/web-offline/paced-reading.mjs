@@ -24,6 +24,11 @@ export async function checkPaced({ page, body, text, expect, item, articles, reo
   await expect(play).toHaveText("Play");
   await expect(rate).toHaveValue("300");
   await checkFocusedViewport(page, expect);
+  await checkDeferredToggleFocus(page);
+  await summary.focus();
+  await page.keyboard.press("Enter");
+  await expect(word).toHaveText("greenhouse");
+  await checkFocusedViewport(page, expect);
   const focusedScroll = await page.evaluate(() => scrollY);
   const position = /^Word (\d+) of (\d+)$/u.exec(await progress.textContent());
   assert.ok(position);
@@ -193,6 +198,31 @@ export async function checkPaced({ page, body, text, expect, item, articles, reo
   await expect(word).toHaveText("");
   assert.equal(await body.textContent(), text);
   assert.equal(await body.evaluate((node) => node.childNodes.length), 1);
+}
+
+async function checkDeferredToggleFocus(page) {
+  for (const action of ["summary", "summary", "Escape"]) {
+    const outcome = await page.evaluate(async (action) => {
+      const pace = document.querySelector(".article-pace");
+      const summary = pace.querySelector("summary");
+      const word = pace.querySelector(".article-pace-word");
+      const other = document.querySelector(".article-size");
+      const toggled = new Promise((resolve) => pace.addEventListener("toggle", resolve, { once: true }));
+      if (action === "Escape") {
+        word.focus();
+        word.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      } else {
+        summary.focus();
+        summary.click();
+      }
+      other.focus();
+      other.scrollIntoView({ block: "center", behavior: "instant" });
+      const before = scrollY;
+      await toggled;
+      return { focused: document.activeElement === other, stationary: scrollY === before };
+    }, action);
+    assert.deepEqual(outcome, { focused: true, stationary: true }, `Intervening focus before ${action} toggle`);
+  }
 }
 
 async function checkFocusedViewport(page, expect) {

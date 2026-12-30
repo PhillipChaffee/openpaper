@@ -299,11 +299,12 @@ function bind(ui: Controls, options: Options) {
     playback.toggle();
     const changed = ui.panel.open !== wasOpen;
     wasOpen = ui.panel.open;
-    if (folio && changed && ui.panel.isConnected && !document.hidden) {
+    const available = ui.panel.isConnected && !document.hidden;
+    const focused = document.activeElement === ui.summary;
+    if (folio && changed && available && focused) {
       if (wasOpen) {
         ui.panel.scrollIntoView({ block: "start", behavior: "instant" });
       } else if (returnToSummary) {
-        ui.summary.focus({ preventScroll: true });
         ui.summary.scrollIntoView({ block: "center", behavior: "instant" });
       }
     }
@@ -311,6 +312,7 @@ function bind(ui: Controls, options: Options) {
   };
   ui.summary.onclick = () => {
     returnToSummary = ui.panel.open;
+    if (folio) ui.summary.focus({ preventScroll: true });
   };
   ui.panel.onkeydown = (event) => {
     if (event.key !== "Escape" || !ui.panel.open || event.isComposing) return;
