@@ -20,14 +20,76 @@ permission declarations and request behavior.
 
 `npm --prefix browser/glue run test:extension-capture` checks the generated
 manifest, packaged runtime and the consent, denial, revocation and replay unit
-cases. To exercise Firefox's actual prompt, install the Firefox package in a
-fresh test profile, link a test reader, choose Send, and decline the request.
-Confirm no new draft appears. Grant permission on Send and revoke either data
-permission in `about:addons` before retrying a previously queued draft. Confirm
-that Firefox prompts again and that the queued article survives a denial.
+cases.
+
+## Installed Firefox qualification
+
+Build the Firefox package and run the headless check from the repository root.
+
+```sh
+npm --prefix browser/glue run build:extension
+node tests/platform/extension-capture/firefox-installed.mjs
+```
+
+Set `OPENPAPER_FIREFOX` to the Firefox executable if it is installed in another
+location. The test uses Firefox's native WebDriver BiDi temporary extension
+installation, a disposable offline profile and a rejecting loopback proxy.
+It installs the original package, checks the add-on ID and the registered
+extension UUID, probes navigation to its installed popup, and removes the
+temporary add-on.
+
+On macOS, Firefox 162.0.2 accepted the package from commit
+`99e02ef280fb684d2f16ebb71cacc5bebfb507e1`, registered the UUID and removed the
+temporary add-on. Normal BiDi navigation to the installed `moz-extension:`
+popup and to `about:debugging` returned `unsupported operation` with the
+message `Navigation ... is not allowed in this context`. This leaves popup
+execution, IndexedDB persistence and optional browser consent prompts awaiting
+a browser UI test. The headless check does not use elevated browser privileges
+or change signature validation.
+
+## Manual browser UI qualification
+
+Use a new disposable Firefox profile and synthetic loopback content. The
+reader must be a separate local deployment with a synthetic database and
+account. Use the reader package and API arrangement in
+[self-hosting](../../../docs/self-hosting.md). Keep both the reader and article
+origins on loopback.
+
+1. Open `about:debugging#/runtime/this-firefox`, choose Load Temporary Add-on,
+   and select `target/extension/firefox/manifest.json`.
+2. In `about:addons`, open Openpaper's Permissions and data panel. Verify that
+   the optional browsing activity and website content permissions are off.
+3. Open the extension, enter a synthetic loopback article URL with a query in
+   the Page URL field, leave Desktop library ID blank, and choose Save URL.
+   Confirm the extension reports one saved receipt without a consent request.
+   Close and reopen the popup in the same profile and confirm the receipt
+   remains. The two data permissions should still be off.
+4. Sign in to the local reader as the synthetic user and choose Allow extension
+   saves in this tab. On that reader tab, open the extension, choose Link this
+   reader, review the displayed loopback destination and confirm the link.
+5. Open a second loopback tab with a synthetic visible article. From the
+   toolbar, choose Send page text to reader and decline the Firefox consent
+   request. Confirm neither a pending draft nor a new reader article appears.
+6. Choose Send again and accept the two data permissions. Confirm the reader
+   receives the synthetic article once, with the source URL query omitted.
+7. Stop receiving extension saves in the reader and send a second synthetic
+   article. Wait for the extension to report an unconfirmed save and expose
+   Retry send. In `about:addons`, revoke either optional data permission.
+8. Reopen and relink the same local reader account if necessary. Choose Retry
+   send and decline the permission request. Confirm the pending article is
+   retained and the reader still has no copy. Retry again, grant consent, and
+   confirm there is exactly one copy of the second article.
+9. Remove the temporary add-on and discard the test profile and local fixtures.
+
+Firefox removes temporary add-ons on browser restart. The automated check
+does not establish persistence across a restart or signed-install behavior.
 
 ## Mozilla references
 
 - [Firefox built-in data consent](https://www.extensionworkshop.com/documentation/develop/firefox-builtin-data-consent/)
 - [Add-on policies, section 6](https://extensionworkshop.com/documentation/publish/add-on-policies/)
 - [Permissions API request](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/permissions/request)
+- [Native BiDi connection](https://developer.mozilla.org/en-US/docs/Web/WebDriver/How_to/Create_BiDi_connection)
+- [BiDi temporary extension installation](https://developer.mozilla.org/en-US/docs/Mozilla/Firefox/Releases/138)
+- [Temporary extension installation](https://extensionworkshop.com/documentation/develop/temporary-installation-in-firefox/)
+- [Testing permission prompts](https://extensionworkshop.com/documentation/develop/test-permission-requests/)
