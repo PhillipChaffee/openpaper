@@ -11,6 +11,7 @@
 // Add --automatic to reconnect a subscribed second reader after a toolbar save.
 // Add --favorites to synchronize voluntary stars across isolated readers.
 // Add --positions to synchronize deliberately shared reading positions.
+// Add --highlights to verify local highlights and notes across offline visits.
 import { checkArchiveRoundTrip, checkTrashRoundTrip } from "./archive-delivery.mjs";
 import { checkFolderDelivery } from "./folder-delivery.mjs";
 import { checkFavoritesDelivery, holdFavoriteReply } from "./favorites-delivery.mjs";
@@ -19,6 +20,11 @@ import {
   observePositions,
   positionFixture,
 } from "./reading-position-delivery.mjs";
+import {
+  checkHighlightsOnline,
+  checkHighlightsOffline,
+  highlightFixture,
+} from "./article-highlights.mjs";
 import { deliverSnapshot } from "./capture-delivery.mjs";
 import { registerInReader } from "./registration.mjs";
 import { checkFolioLayout, checkShelfOrder } from "./folio.mjs";
@@ -67,6 +73,7 @@ if (folderLoss && archiveLoss)
 const automatic = process.argv.includes("--automatic");
 const favorites = process.argv.includes("--favorites");
 const positions = process.argv.includes("--positions");
+const highlights = process.argv.includes("--highlights");
 const favoriteReply = favorites ? holdFavoriteReply() : null;
 const rejected = automatic ? rejectAndStall() : null;
 const extension = automatic || process.argv.includes("--extension");
@@ -283,6 +290,7 @@ try {
     text: "Synthetic article 雪 😀\n\nLiteral <b>markup</b> & accents cafe\u0301.\n",
   };
   if (positions) source.text += positionFixture;
+  if (highlights) source.text += highlightFixture;
   const capture = hosted || process.argv.includes("--capture");
   let id;
   if (extension) {
@@ -433,6 +441,7 @@ try {
     }
   }
   await openArticle();
+  if (highlights) await checkHighlightsOnline(page, article);
   if (positions)
     await checkPositionDelivery(page, {
       origin,
@@ -483,6 +492,7 @@ try {
     await checkOfflineFonts(page);
   }
   await expect(page.locator("#article-capture")).toBeHidden();
+  if (highlights) await checkHighlightsOffline(page, article, openArticle);
   assert.equal(feeds.length, onlineFeedCount);
   await context.setOffline(false);
   await page.reload();
