@@ -300,7 +300,7 @@ export async function openArticle(
   bindArticleExport(controls.save, status, result.portable);
   bindArticlePrint(controls.print, status);
   bindArticleEpub(controls.epub, status, result.portable);
-  void article.archive?.open(article, indicator, state ? estimate : indicator);
+  void article.archive?.open(article, indicator, state && tools.panel);
   close = bindReadingPosition(body, result.key, {
     button: size,
     indicator,

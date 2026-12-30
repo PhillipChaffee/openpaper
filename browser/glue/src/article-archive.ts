@@ -134,7 +134,7 @@ function archiveButton(
  * @param article - Live row in the library.
  * @param before - Insertion point in the article toolbar.
  * @param actions - Source of destinations and shared delivery action.
- * @param actions.secondary - Insertion point for the less frequent filing actions.
+ * @param actions.afterTools - Last reading tool before Folio filing actions.
  * @param actions.folders - Folders of this verified replica.
  * @param actions.send - Explicit user action.
  * @returns A renderer for this article's controls.
@@ -143,18 +143,18 @@ function editButtons(
   article: Article,
   before: HTMLElement,
   actions: {
-    secondary: HTMLElement;
+    afterTools: HTMLElement | undefined;
     folders: Names["folders"];
     send: (action: ArchiveAction) => Promise<void>;
   },
 ) {
   const archive = archiveButton(article, before, actions.send);
-  if (actions.secondary !== before) actions.secondary.before(archive.trash);
   const move = articleMove(
-    actions.secondary,
+    before,
     { article, folders: actions.folders },
     actions.send,
   );
+  actions.afterTools?.after(archive.trash, move.group);
   const controls = [archive.button, archive.trash, move.select, move.button];
   let displaced: HTMLElement | undefined;
   return (state: ArchiveState) => {
@@ -258,11 +258,11 @@ export function articleArchive(
     busy = false;
     await refresh(render === owner ? message : "");
   };
-  const open = (article: Article, before: HTMLElement, secondary = before) => {
+  const open = (article: Article, before: HTMLElement, tools?: HTMLElement) => {
     render = editButtons(article, before, {
       folders: names.folders,
       send,
-      secondary,
+      afterTools: tools,
     });
     if (busy) render({ message: inProgress, busy, unavailable: false });
     return refresh();
