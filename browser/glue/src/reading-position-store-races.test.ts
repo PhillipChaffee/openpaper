@@ -72,11 +72,15 @@ it("does not opt back in after a racing consent change returns to disabled", asy
   vi.spyOn(storage, "commitRows").mockImplementationOnce(
     async (database, keys, change) => {
       const intervening = await another.enable(guard);
-      await another.disable(intervening, guard);
+      await another.revoke(intervening);
       return actual(database, keys, change);
     },
   );
-  await expect(store.enable(guard)).rejects.toBeDefined();
+  const selected = vi.fn();
+  await expect(
+    store.enable(guard, crypto.randomUUID(), selected),
+  ).rejects.toBeDefined();
+  expect(selected).not.toHaveBeenCalled();
   expect((await store.view()).token).toBeNull();
 });
 
