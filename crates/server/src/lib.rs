@@ -10,6 +10,7 @@ pub mod projection;
 pub mod protocol;
 pub mod reseed;
 pub mod uploads;
+pub mod web_reader;
 
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 use serde_json::{Value, json};

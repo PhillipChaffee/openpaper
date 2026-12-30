@@ -4,6 +4,38 @@ The Rust HTTP service stores accounts, library data and synchronization state
 in a SQLite database on your machine. You choose its location. Optional object
 storage is planned. SQLite is the currently available server backend.
 
+## Run the reader and API together
+
+[Build the browser reader](#package-the-browser-reader) once, then start
+the Rust service from the repository root. Use a private folder outside
+the generated package for the database. This example creates that folder
+if needed and reuses it on subsequent starts.
+
+```sh
+umask 077
+data="$HOME/openpaper-data"
+mkdir -p -m 700 "$data" &&
+  OPENPAPER_WEB_ROOT="$PWD/target/offline-reader" \
+  OPENPAPER_DATABASE="$data/service.db" \
+  OPENPAPER_MODE=single \
+  cargo run --locked -p openpaper-server
+```
+
+Open `http://127.0.0.1:8742/` on this computer. In another terminal,
+[register your first account](#register-your-account) before exposing
+the service through a proxy. Return to the reader and sign in. The reader
+and the API now share one address. For access from a phone or another
+computer, forward an HTTPS origin to the loopback listener as described
+in [service identity and ownership](decisions/service-auth.md).
+
+Point `OPENPAPER_WEB_ROOT` at a trusted, complete build. During startup
+the service reads `reader-assets.json`, verifies each listed file against
+its checksum and keeps the verified contents in memory. A missing or
+mismatched file prevents startup. Keep the package stable during startup
+and restart the service after replacing the package. The inventory limit
+is 64 KiB, with up to 256 public files, 16 MiB per file and 32 MiB total.
+Leave the variable unset for an API-only server.
+
 ## Start the local API
 
 From a checkout of this repository, you need Rust 1.98.0 (the pinned toolchain
@@ -257,14 +289,14 @@ The deployable static reader is in `target/offline-reader/`, including its
 service worker. Opening the package shows the Openpaper library and sign-in
 controls. The synthetic reader workload is built separately in
 `target/offline-reader-proof/` by `npm --prefix browser/glue run test:web-offline`.
-The Rust API only provides HTTP endpoints. Serve the package
-with a separate web server from the root of an HTTPS origin and proxy requests
+You can [run the reader and API together](#run-the-reader-and-api-together)
+or serve the package separately at the root of an HTTPS origin. When using
+a separate web server, proxy requests
 for `/v1/` and `/v2/` at that same origin to `http://127.0.0.1:8742`. The
 browser sign-in uses a Secure, HttpOnly session cookie and same-origin requests.
 Use HTTPS for the reader, preserve API paths at the proxy and keep the API
 listener on loopback. See [service identity and ownership](decisions/service-auth.md)
-for cookie and proxy requirements. This is the package and API arrangement for
-self-hosting. The quick start above checks the standalone API.
+for cookie and proxy requirements.
 
 ## Install the web reader
 
