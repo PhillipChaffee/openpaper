@@ -13,6 +13,7 @@ import {
 import { searchInWorker } from "./article-search-client";
 import type { Binding } from "./confirmed";
 import { bindReadingPosition, positionKey } from "./reading-position";
+import { readingStyle } from "./reading-style";
 import { bindArticleEpub, bindArticleExport } from "./article-export";
 import { bindArticlePrint } from "./article-print";
 import { articleArchive } from "./article-archive";
@@ -111,7 +112,16 @@ function readingControls() {
   estimate.className = "article-estimate";
   estimate.hidden = true;
   const body = articleBody();
-  return { size, save, print, epub, indicator, estimate, body };
+  return {
+    size,
+    save,
+    print,
+    epub,
+    indicator,
+    estimate,
+    body,
+    style: readingStyle(body),
+  };
 }
 
 /**
@@ -135,7 +145,7 @@ async function openArticle(
   const status = label("div", "Opening article…");
   status.setAttribute("role", "status");
   status.setAttribute("aria-label", "Article actions");
-  const { size, save, print, epub, indicator, estimate, body } =
+  const { size, save, print, epub, indicator, estimate, body, style } =
     readingControls();
   let close = () => {};
   back.onclick = () => {
@@ -148,7 +158,7 @@ async function openArticle(
   panel.replaceChildren(back, heading);
   if (article.summary.url)
     panel.append(label("small", article.summary.url, "ltr"));
-  panel.append(lifecycle, status, size, save, print, epub);
+  panel.append(lifecycle, status, size, save, print, epub, style.panel);
   panel.append(indicator, estimate, body);
   heading.focus();
   const result = await article.read().catch(() => undefined);
@@ -161,6 +171,7 @@ async function openArticle(
   body.textContent = result.text;
   body.hidden = false;
   size.hidden = false;
+  style.panel.hidden = false;
   indicator.hidden = false;
   estimate.hidden = false;
   bindArticleExport(save, status, result.portable);
@@ -172,6 +183,7 @@ async function openArticle(
     indicator,
     estimate,
     words: result.wordEnds,
+    style,
   });
   if (document.activeElement === heading)
     panel.scrollIntoView({ block: "start" });

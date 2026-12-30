@@ -74,6 +74,7 @@ class ScrollPane extends EventTarget {
     super();
   }
 }
+type Style = NonNullable<Parameters<typeof bindReadingPosition>[2]["style"]>;
 
 /**
  * Supply explicit reflow and removal notifications to the bound reader.
@@ -131,12 +132,13 @@ function viewport(value: string | null, size: string | null = null) {
   vi.stubGlobal("document", { createRange: () => range, body });
   vi.stubGlobal("localStorage", { getItem: read, setItem: write });
   const { disconnect, callbacks } = observers();
-  const bind = (key?: string) =>
+  const bind = (key?: string, style?: Style) =>
     bindReadingPosition(body as unknown as HTMLElement, key, {
       button: button as unknown as HTMLButtonElement,
       indicator: indicator as HTMLElement,
       estimate: estimate as HTMLElement,
       words: Uint32Array.of(3, 7, 11, 15, 19, 23, 27, 31, 35, 39),
+      ...(style ? { style } : {}),
     });
   const scroll = (top: number) => {
     body.scrollTop = top;
@@ -294,4 +296,29 @@ it("defaults a corrupt size preference and toggles the size of empty articles", 
   expect(view.write).toHaveBeenCalledTimes(1);
   close();
   expect(view.button.onclick).toBeNull();
+});
+
+it("restores the anchor through a typography reflow and unbinds its controls", () => {
+  const view = viewport("20");
+  const cleanup = vi.fn();
+  let reflow!: (change: () => void) => void;
+  const close = view.bind("key", {
+    panel: {} as HTMLDetailsElement,
+    bind: (change) => {
+      reflow = change;
+      return cleanup;
+    },
+  });
+  view.scroll(40);
+  reflow(() => {
+    view.body.clientWidth = 50;
+  });
+  expect(view.body.scrollTop).toBe(80);
+  expect(view.write).toHaveBeenCalledWith("key", "40");
+  close();
+  expect(cleanup).toHaveBeenCalledOnce();
+  view.body.isConnected = false;
+  const stale = vi.fn();
+  reflow(stale);
+  expect(stale).not.toHaveBeenCalled();
 });
