@@ -293,15 +293,21 @@ fn check_generations(
 }
 
 pub(crate) fn account_capacity(db: &Connection, owner: &str) -> Result<()> {
+    crate::feed::bound_history(db, owner, account_available(db, owner)?)
+}
+
+pub(crate) fn account_available(db: &Connection, owner: &str) -> Result<i64> {
+    // Favorite rows include two 32-bit integers and a boolean alongside their identifiers.
     let bytes:i64=db.query_row("SELECT
         (SELECT coalesce(sum(length(CAST(body AS BLOB))),0) FROM objects WHERE owner=?1) +
         (SELECT coalesce(sum(length(capture)+length(epoch)+length(digest)+length(item)),0) FROM capture_receipts WHERE owner=?1) +
         (SELECT coalesce(sum(length(folder)+length(epoch)+length(CAST(name AS BLOB))),0) FROM folder_names WHERE owner=?1) +
+        (SELECT coalesce(sum(length(epoch)+length(item)+9),0) FROM favorites WHERE owner=?1) +
         (SELECT coalesce(sum(length(image)),0) FROM mutation_state WHERE owner=?1) +
         (SELECT coalesce(sum(length(CAST(record AS BLOB))),0) FROM mutation_changes WHERE owner=?1)",
         [owner], |r|r.get(0))?;
     if bytes > 64 * 1024 * 1024 {
         return Err(Failure(413));
     }
-    crate::feed::bound_history(db, owner, 64 * 1024 * 1024 - bytes)
+    Ok(64 * 1024 * 1024 - bytes)
 }

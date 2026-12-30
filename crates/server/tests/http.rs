@@ -1,4 +1,6 @@
 //! HTTP framing and secure web-session behavior over loopback.
+#[path = "http/favorites.rs"]
+pub mod favorites;
 #[path = "http/folder_names.rs"]
 pub mod folder_names;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -381,6 +383,7 @@ fn mutation_retries_bind_original_http_bytes() -> Result<(), Box<dyn Error>> {
         &frame.to_string(),
     )?)?;
     assert_eq!(changed["error"], "changed_payload");
+    favorites::check(port, &headers, account, &frame["payload"]["Mutation"])?;
     folder_names::check(port, &headers, &frame["payload"]["Mutation"]["identity"])?;
     server.stop()?;
     Ok(())

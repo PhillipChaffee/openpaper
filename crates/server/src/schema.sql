@@ -50,6 +50,19 @@ CREATE TABLE IF NOT EXISTS folder_names (
 CREATE TRIGGER IF NOT EXISTS version_folder_name AFTER INSERT ON folder_names BEGIN
  INSERT INTO export_versions VALUES (NEW.owner,1) ON CONFLICT(owner) DO UPDATE SET revision=revision+1;
 END;
+CREATE TABLE IF NOT EXISTS favorites (
+ owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, epoch TEXT NOT NULL, item TEXT NOT NULL,
+ generation INTEGER NOT NULL CHECK(generation BETWEEN 1 AND 4294967295),
+ revision INTEGER NOT NULL CHECK(revision BETWEEN 1 AND 4294967295),
+ favorite INTEGER NOT NULL CHECK(favorite IN (0,1)), PRIMARY KEY(owner,epoch,item,generation)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS favorite_revisions ON favorites(owner,epoch,revision);
+CREATE TRIGGER IF NOT EXISTS version_favorite_insert AFTER INSERT ON favorites BEGIN
+ INSERT INTO export_versions VALUES (NEW.owner,1) ON CONFLICT(owner) DO UPDATE SET revision=revision+1;
+END;
+CREATE TRIGGER IF NOT EXISTS version_favorite_update AFTER UPDATE ON favorites BEGIN
+ UPDATE export_versions SET revision=revision+1 WHERE owner=NEW.owner;
+END;
 CREATE TRIGGER IF NOT EXISTS version_insert AFTER INSERT ON objects BEGIN
  INSERT INTO export_versions VALUES (NEW.owner,1) ON CONFLICT(owner) DO UPDATE SET revision=revision+1;
 END;

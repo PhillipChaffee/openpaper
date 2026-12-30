@@ -699,6 +699,8 @@ mod resource_integrity;
 #[path = "protocol_faults/folder_recovery.rs"]
 mod folder_recovery;
 
+#[path = "protocol_faults/favorites.rs"]
+mod favorites;
 #[path = "protocol_faults/folder_names.rs"]
 mod folder_names;
 
