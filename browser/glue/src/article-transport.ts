@@ -28,6 +28,8 @@ const responseLimits = {
   "/v2/folders/names": maxFolderLookupBytes,
   "/v2/favorites/changes": 32_768,
   "/v2/favorites/set": maxOutcomeBytes,
+  "/v2/reading-position/get": maxOutcomeBytes,
+  "/v2/reading-position/set": maxOutcomeBytes,
 };
 type Endpoint = keyof typeof responseLimits;
 
@@ -151,17 +153,21 @@ async function loadFrame(
     body: new Uint8Array(body),
     signal: step.signal,
   });
-  if (
-    response.status !== success &&
-    (step.path === "/v2/favorites/changes" || step.path === "/v2/favorites/set")
-  )
-    void response.body?.cancel().catch(() => {});
-  step.signal.throwIfAborted();
-  step.guard();
-  if (response.status === unauthorized)
-    throw new SessionRejected("The server rejected this session.");
-  if (response.status !== success)
-    throw Error(`Article service unavailable (${String(response.status)}).`);
+  try {
+    step.signal.throwIfAborted();
+    step.guard();
+    if (response.status === unauthorized)
+      throw new SessionRejected("The server rejected this session.");
+    if (response.status !== success)
+      throw Error(`Article service unavailable (${String(response.status)}).`);
+  } catch (error) {
+    if (
+      step.path.startsWith("/v2/favorites/") ||
+      step.path.startsWith("/v2/reading-position/")
+    )
+      void response.body?.cancel().catch(() => {});
+    throw error;
+  }
   return frameBytes(response, responseLimits[step.path], step.signal);
 }
 
@@ -181,14 +187,21 @@ async function loadCapabilities(signal: AbortSignal, guard: () => void) {
     cache: "no-store",
     signal,
   });
-  if (response.status !== success) void response.body?.cancel().catch(() => {});
-  signal.throwIfAborted();
-  guard();
-  if (response.status === unauthorized)
-    throw new SessionRejected("The server rejected this session.");
-  if (response.status === notFound) return undefined;
-  if (response.status !== success)
-    throw Error(`Capabilities unavailable (${String(response.status)}).`);
+  try {
+    signal.throwIfAborted();
+    guard();
+    if (response.status === unauthorized)
+      throw new SessionRejected("The server rejected this session.");
+    if (response.status === notFound) {
+      void response.body?.cancel().catch(() => {});
+      return undefined;
+    }
+    if (response.status !== success)
+      throw Error(`Capabilities unavailable (${String(response.status)}).`);
+  } catch (error) {
+    void response.body?.cancel().catch(() => {});
+    throw error;
+  }
   return frameBytes(response, maxCapabilityBytes, signal);
 }
 
