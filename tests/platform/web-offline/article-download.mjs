@@ -614,6 +614,8 @@ export async function checkArticleDownload({
   await page.setViewportSize(viewport);
   await expect(articles).toContainText("No offline articles");
   await expect(articles).toContainText("0 confirmed articles.");
+  await expect(order).toHaveValue("recent");
+  await order.selectOption("recorded");
   await expect(order).toHaveValue("recorded");
   const libraryContrast = [
     ["#saved-account", "#saved-account"],
@@ -1039,7 +1041,8 @@ export async function checkArticleDownload({
   await expect(indicator).toHaveText("Reading progress: 0%");
   assert.equal(await currentTime(body, estimate, expect), initialTime);
   await articles.getByRole("button", { name: /Back to articles/u }).click();
-  await expect(order).toHaveValue("recorded");
+  await expect(order).toHaveValue("recent");
+  await expect(results.first()).toContainText("example.invalid/second");
   await order.selectOption("title");
   const leadingBom = "\uFEFF alpha \u0085";
   const leadingNel = "\u0085ALPHA\uFEFF";

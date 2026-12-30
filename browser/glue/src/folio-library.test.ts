@@ -74,9 +74,9 @@ function installed() {
     setItem: (key: string, value: string) => values.set(key, value),
   });
   const articles = [
-    first,
-    { ...second, lifecycle: "Archived" as const },
     { ...untitled, lifecycle: "Trashed" as const },
+    { ...second, lifecycle: "Archived" as const },
+    first,
   ];
   list.mockResolvedValue(librarySnapshot(articles, ["f"]));
   const button = (name: string) => {
@@ -99,6 +99,24 @@ function installed() {
     },
   };
 }
+
+it("starts with the most recently saved article and retains the recorded order option", async () => {
+  const { root, show } = installed();
+  list.mockResolvedValue(
+    librarySnapshot([
+      { ...first, title: "Original" },
+      { ...second, title: "New arrival" },
+    ]),
+  );
+  await show();
+  const titles = () => root.find("strong").map((item) => item.textContent);
+  const order = root.at("select");
+  expect(order.value).toBe("recent");
+  expect(titles()).toEqual(["New arrival", "Original"]);
+  order.value = "recorded";
+  order.onchange();
+  expect(titles()).toEqual(["Original", "New arrival"]);
+});
 
 it("uses confirmed shelf membership, device reading progress and stable row focus", async () => {
   const { root, show, button, visibility, scrollTo } = installed();

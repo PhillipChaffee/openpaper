@@ -29,15 +29,18 @@ function choiceControl(
 
 /** Offer the same order modes to compact and installed readers.
  * @param folio - Use the short label and toolbar styling of the installed reader.
- * @returns Labeled native select with feed order as the initial choice.
+ * @returns Labeled select with the latest saves first in the installed library.
  */
 function orderControl(folio: boolean) {
   const order = choiceControl("Order articles", [
-    ["recorded", "Recorded order"],
+    ["recorded", folio ? "Oldest first" : "Recorded order"],
     ["recent", folio ? "Newest first" : "Most recently confirmed first"],
     ["title", "Title A–Z"],
   ]);
-  if (folio) order.caption.className += " folio-order";
+  if (folio) {
+    order.caption.className += " folio-order";
+    order.select.value = "recent";
+  }
   return order;
 }
 
