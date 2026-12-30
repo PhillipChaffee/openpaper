@@ -261,6 +261,9 @@
     background-color: var(--reader-rail);
     border: 1px solid var(--reader-border);
   }
+  #offline-articles .folio-reader .article-pace :is(button, summary, select) {
+    min-height: max(46px, 2.875rem);
+  }
   #offline-articles .folio-reader .article-pace-word {
     font-family: var(--font-serif);
   }

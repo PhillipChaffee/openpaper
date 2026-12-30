@@ -111,6 +111,7 @@ function saveRate(rate: HTMLSelectElement) {
 
 class Playback {
   private player: Player | undefined;
+  private anchor = 0;
   private synced = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -133,11 +134,32 @@ class Playback {
     );
   }
 
+  private openAt(anchor: number) {
+    this.player?.free();
+    const player = this.options.open(anchor);
+    this.player = player;
+    this.anchor = anchor;
+    this.synced = player.start();
+    this.show(player);
+  }
+
+  private align() {
+    const anchor = this.options.current();
+    if (anchor === this.anchor) return false;
+    if (this.ui.panel.open) this.openAt(anchor);
+    return true;
+  }
+
+  private follow(player: Player, anchor = player.start()) {
+    this.anchor = anchor;
+    this.synced = player.start();
+    this.options.seek(anchor);
+  }
+
   private sync() {
     const player = this.player;
-    if (!player || player.start() === this.synced) return;
-    this.synced = player.start();
-    this.options.seek(this.synced);
+    if (!player || this.align() || player.start() === this.synced) return;
+    this.follow(player);
   }
 
   private clearTimer() {
@@ -165,9 +187,7 @@ class Playback {
       return;
     }
     if (this.player) return;
-    this.player = this.options.open(this.options.current());
-    this.synced = this.player.start();
-    this.show(this.player);
+    this.openAt(this.options.current());
   };
 
   private canPlay() {
@@ -180,7 +200,7 @@ class Playback {
   }
 
   private tick = () => {
-    if (!this.canPlay() || !this.player?.advance()) {
+    if (!this.canPlay() || this.align() || !this.player?.advance()) {
       this.pause();
       return;
     }
@@ -192,6 +212,7 @@ class Playback {
     if (this.timer !== undefined) {
       this.pause();
     } else if (this.canPlay()) {
+      this.align();
       this.schedule();
     }
   };
@@ -204,29 +225,62 @@ class Playback {
     else this.pause();
   };
 
-  private move(index: number) {
+  private move(delta: number) {
+    if (!this.player || !this.ui.panel.open) return;
+    if (this.align()) this.clearTimer();
     const player = this.player;
-    if (!player || !this.ui.panel.open) return;
+    const index = player.index() + delta;
     if (index < 0 || index >= player.count()) return;
     this.clearTimer();
     player.seek(index);
     this.show(player);
-    this.sync();
+    this.follow(player);
   }
 
   previous = () => {
-    this.move((this.player?.index() ?? 0) - 1);
+    this.move(-1);
   };
   next = () => {
-    this.move((this.player?.index() ?? 0) + 1);
+    this.move(1);
   };
   restart = () => {
-    this.move(0);
+    const player = this.player;
+    if (!player || !this.ui.panel.open) return;
+    this.clearTimer();
+    player.seek(0);
+    this.show(player);
+    this.follow(player, 0);
   };
 
   visibility = () => {
     if (document.hidden) this.pause();
   };
+}
+
+/** Observe closing transitions even when native toggle events are coalesced.
+ * @param panel - The playback disclosure, whose open attribute tracks each change.
+ * @param playback - Controller that must release its cursor on every close.
+ * @returns Observer scoped exclusively to this disclosure.
+ */
+function watchClose(panel: HTMLDetailsElement, playback: Playback) {
+  const observer = new MutationObserver((records) => {
+    const closed = records.some((record, index) => {
+      const next = records[index + 1];
+      return (
+        record.oldValue !== null &&
+        (next ? next.oldValue === null : !panel.open)
+      );
+    });
+    if (!closed) return;
+    playback.close();
+    if (panel.open) playback.toggle();
+  });
+  observer.observe(panel, {
+    attributes: true,
+    attributeFilter: ["open"],
+    attributeOldValue: true,
+  });
+  return observer;
 }
 
 /** Bind the hidden panel for a confirmed article with at least one word.
@@ -236,6 +290,7 @@ class Playback {
  */
 function bind(ui: Controls, options: Options) {
   const playback = new Playback(ui, options);
+  const observer = watchClose(ui.panel, playback);
   ui.panel.hidden = false;
   ui.panel.ontoggle = playback.toggle;
   ui.panel.onkeydown = (event) => {
@@ -255,6 +310,7 @@ function bind(ui: Controls, options: Options) {
   window.addEventListener("beforeprint", playback.pause);
   playback.toggle();
   return () => {
+    observer.disconnect();
     playback.close();
     ui.panel.ontoggle = ui.panel.onkeydown = null;
     ui.play.onclick = null;

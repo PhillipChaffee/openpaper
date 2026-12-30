@@ -60,6 +60,17 @@ export async function checkPaced({ page, body, text, expect, item, articles, reo
   await expect(previous).toHaveAttribute("aria-disabled", "true");
   await expect.poll(() => body.evaluate((node) => node.scrollTop)).toBe(0);
   await expect.poll(saved).toBe(0);
+  await rate.selectOption("100");
+  await body.evaluate((node) => { node.scrollTop = node.scrollHeight; });
+  await expect.poll(saved).toBeGreaterThan(100);
+  await play.click();
+  await expect(play).toHaveText("Pause");
+  await expect(word).not.toHaveText("Downloaded");
+  await play.click();
+  await panel.getByRole("button", { name: "Restart" }).click();
+  await expect(word).toHaveText("Downloaded");
+  await expect.poll(saved).toBe(0);
+  await rate.selectOption("600");
   await play.click();
   await expect(play).toHaveText("Pause");
   await expect(progress).not.toHaveText(`Word 1 of ${size}`);
@@ -75,6 +86,7 @@ export async function checkPaced({ page, body, text, expect, item, articles, reo
   }
   await expect(progress).toHaveText(held);
   await page.setViewportSize(original);
+  await checkCoalescedClose(page, panel, play, expect);
   await play.click();
   await expect(play).toHaveText("Pause");
   await page.evaluate(() => window.dispatchEvent(new Event("beforeprint")));
@@ -162,11 +174,38 @@ export async function checkPaced({ page, body, text, expect, item, articles, reo
   assert.equal(await body.evaluate((node) => node.childNodes.length), 1);
 }
 
+async function checkCoalescedClose(page, panel, play, expect) {
+  await play.click();
+  await expect(play).toHaveText("Pause");
+  await page.evaluate(() => {
+    const pace = document.querySelector(".article-pace");
+    pace.open = false;
+    pace.open = true;
+  });
+  await expect(panel).toHaveAttribute("open", "");
+  await expect(play).toHaveText("Play");
+  await play.click();
+  await expect(play).toHaveText("Pause");
+  await page.evaluate(() => {
+    document.querySelector(".article-find").open = true;
+    document.querySelector(".article-pace").open = true;
+  });
+  await expect(panel).toHaveAttribute("open", "");
+  await expect(page.locator(".article-find")).not.toHaveAttribute("open");
+  await expect(play).toHaveText("Play");
+}
+
 async function checkBounds(page, panel, width) {
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   for (const control of await panel.locator("summary, button, select").all()) {
     const box = await control.boundingBox();
-    assert.ok(box && box.x >= 0 && box.x + box.width <= width && box.height >= 44);
+    const target = await control.evaluate((node) => ({
+      name: node.tagName === "SELECT" ? "Words per minute" : node.textContent,
+      minHeight: getComputedStyle(node).minHeight,
+      fontSize: getComputedStyle(node).fontSize,
+    }));
+    assert.ok(box && box.x >= 0 && box.x + box.width <= width && box.height >= 44,
+      `Paced target at ${width}px: ${JSON.stringify({ target, box })}`);
   }
 }
 

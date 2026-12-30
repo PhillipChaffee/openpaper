@@ -6,6 +6,10 @@ import { readingControls } from "./reading-controls";
 
 await initializeStore({ module_or_path: browserStoreBinary() });
 
+const sample = "😀 “Café,” مرحبا 雪!";
+const panelClass = "article-pace";
+const wordClass = "article-pace-word";
+
 class Control {
   parent?: Control;
   children: Control[] = [];
@@ -63,17 +67,35 @@ function setup(text: string) {
   vi.stubGlobal("document", document);
   vi.stubGlobal("window", new EventTarget());
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: vi.fn() });
+  const callbacks: ((records: MutationRecord[]) => void)[] = [];
+  const disconnect = vi.fn();
+  vi.stubGlobal(
+    "MutationObserver",
+    class {
+      constructor(callback: (records: MutationRecord[]) => void) {
+        callbacks.push(callback);
+      }
+      observe = vi.fn();
+      disconnect = disconnect;
+    },
+  );
+  const changed = (...values: (string | null)[]) => {
+    const records = values.map((oldValue) => ({ oldValue }) as MutationRecord);
+    callbacks[0]?.(records);
+  };
   const root = new Control("root");
   const { tools } = readingControls();
   const find = tools.panel as unknown as Control;
   root.append(find);
-  const seek = vi.fn();
   const current = vi.fn(() => 3);
+  const seek = vi.fn((anchor: number) => {
+    current.mockReturnValue(anchor);
+  });
   const close = tools.bind(
     { text, current, seek, span: vi.fn() },
     article_word_ends(text),
   );
-  return { root, find, seek, current, close };
+  return { root, find, seek, current, close, changed, disconnect };
 }
 
 afterEach(() => {
@@ -82,9 +104,9 @@ afterEach(() => {
 });
 
 it("binds Folio's optional disclosure to the actual Unicode Wasm cursor", () => {
-  const f = setup("😀 “Café,” مرحبا 雪!");
-  const panel = f.root.get("article-pace");
-  const word = panel.get("article-pace-word");
+  const f = setup(sample);
+  const panel = f.root.get(panelClass);
+  const word = panel.get(wordClass);
   const play = panel.get("Play");
   expect(f.root.children).toEqual([f.find, panel]);
   expect(panel.name).toBe(f.find.name);
@@ -137,4 +159,90 @@ it("leaves Find available when the verified article has no supported words", () 
   expect(f.current).not.toHaveBeenCalled();
   f.close();
   expect(f.find.hidden).toBe(true);
+});
+
+it.each([1, 5])(
+  "restarts the whole article from scalar %s inside or before its first word",
+  (anchor) => {
+    const f = setup(sample);
+    f.current.mockReturnValue(anchor);
+    const panel = f.root.get(panelClass);
+    panel.open = true;
+    panel.ontoggle?.();
+    expect(panel.get(wordClass).textContent).toBe("“Café,”");
+    expect(f.seek).not.toHaveBeenCalled();
+    panel.get("Restart").onclick?.();
+    expect(f.seek).toHaveBeenCalledExactlyOnceWith(0);
+    f.close();
+  },
+);
+
+it("starts from the latest ordinary reading anchor and yields if it moves while playing", () => {
+  const f = setup(sample);
+  const panel = f.root.get(panelClass);
+  const word = panel.get(wordClass);
+  const play = panel.get("Play");
+  panel.open = true;
+  panel.ontoggle?.();
+  f.current.mockReturnValue(11);
+  play.onclick?.();
+  expect(word.textContent).toBe("مرحبا");
+  vi.advanceTimersByTime(200);
+  expect(word.textContent).toBe("雪!");
+  f.current.mockReturnValue(5);
+  vi.advanceTimersByTime(200);
+  expect(word.textContent).toBe("“Café,”");
+  expect(play.textContent).toBe("Play");
+  expect(f.seek).not.toHaveBeenCalled();
+  expect(vi.getTimerCount()).toBe(0);
+  f.close();
+});
+
+it("retires playback on a close even when the final disclosure state is open", () => {
+  const f = setup(sample);
+  const panel = f.root.get(panelClass);
+  const play = panel.get("Play");
+  const word = panel.get(wordClass);
+  panel.open = true;
+  panel.ontoggle?.();
+  f.changed(null);
+  play.onclick?.();
+  f.changed("");
+  expect(play.textContent).toBe("Pause");
+  vi.advanceTimersByTime(200);
+  expect(word.textContent).toBe("مرحبا");
+  f.changed("", null);
+  expect(play.textContent).toBe("Play");
+  expect(word.textContent).toBe("مرحبا");
+  expect(f.seek).toHaveBeenCalledExactlyOnceWith(11);
+  expect(vi.getTimerCount()).toBe(0);
+  play.onclick?.();
+  panel.open = false;
+  f.changed("");
+  expect(word.textContent).toBe("");
+  expect(vi.getTimerCount()).toBe(0);
+  f.close();
+  expect(f.disconnect).toHaveBeenCalledOnce();
+});
+
+it("preserves an intervening ordinary scroll on close and steps from its latest anchor", () => {
+  const f = setup(sample);
+  const panel = f.root.get(panelClass);
+  const word = panel.get(wordClass);
+  panel.open = true;
+  panel.ontoggle?.();
+  panel.get("Play").onclick?.();
+  vi.advanceTimersByTime(200);
+  f.current.mockReturnValue(17);
+  panel.open = false;
+  f.changed("");
+  expect(f.seek).not.toHaveBeenCalled();
+  panel.open = true;
+  panel.ontoggle?.();
+  expect(word.textContent).toBe("雪!");
+  f.current.mockReturnValue(3);
+  panel.get("Next word").onclick?.();
+  expect(word.textContent).toBe("مرحبا");
+  expect(f.seek).toHaveBeenCalledExactlyOnceWith(11);
+  f.close();
 });

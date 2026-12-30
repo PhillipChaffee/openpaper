@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { pacedReading, type Player } from "./paced-reading";
+import { observers } from "./reading-position-fixture";
 
 const key = "openpaper:browser:reading-pace:1";
 const words = ["First", "<literal>", "مرحبا", "Last"];
@@ -75,6 +76,7 @@ function setup(saved: string | null = null) {
   vi.stubGlobal("document", doc);
   vi.stubGlobal("window", win);
   vi.stubGlobal("localStorage", { getItem: read, setItem: write });
+  observers();
   const pace = pacedReading();
   const panel = pace.panel as unknown as Control;
   const [play, previous, next, restart] = panel.find("button");
@@ -86,7 +88,9 @@ function setup(saved: string | null = null) {
   const [progress] = fields.find("p");
   if (!word || !progress) throw Error("Missing speed reading display");
   const current = vi.fn(() => 7);
-  const seek = vi.fn();
+  const seek = vi.fn((anchor: number) => {
+    current.mockReturnValue(anchor);
+  });
   const players: ReturnType<typeof createPlayer>[] = [];
   const open = vi.fn((anchor: number) => {
     const player = createPlayer(anchor);
