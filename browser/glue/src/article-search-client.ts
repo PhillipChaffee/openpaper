@@ -16,7 +16,7 @@ export type SearchReply =
  * @param request - Selected database, replica and submitted query.
  * @param panel - The owning view; detaching it cancels the worker.
  * @param signal - Cancellation on a new submission or clear.
- * @returns Verified summaries and matched IDs from one checkpoint.
+ * @returns Verified summaries, folders and matched IDs from one checkpoint.
  */
 export function searchInWorker(
   request: SearchRequest,

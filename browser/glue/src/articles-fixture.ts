@@ -1,6 +1,7 @@
 import { afterEach, vi } from "vitest";
 import { showArticles } from "./articles";
 import type { Binding } from "./confirmed";
+import type { ArticleSnapshot, ArticleSummary } from "./resources";
 const { list, read, search, titleOrder } = vi.hoisted(() => ({
   list: vi.fn(),
   read: vi.fn(),
@@ -16,7 +17,7 @@ vi.mock("./reading-position", () => ({
   bindReadingPosition: position,
 }));
 vi.mock("./resources", () => ({
-  listResourceSummaries: list,
+  listResourceSnapshot: list,
   titleOrder,
   displayTitle: (title: string | null) => title ?? "Untitled article",
   readResources: read,
@@ -26,7 +27,7 @@ const db = {} as IDBDatabase;
 const binding = { local: "selected" } as Binding;
 const title = "雪 😀 e\u0301";
 const savedBody = "Saved body";
-const inbox = { lifecycle: "Inbox" as const, generation: 1 };
+const inbox = { lifecycle: "Inbox" as const, generation: 1, folder: null };
 const first = {
   id: "first",
   title,
@@ -35,6 +36,11 @@ const first = {
 };
 const second = { id: "second", title, url: null, ...inbox };
 const untitled = { id: "third", title: null, url: null, ...inbox };
+
+const librarySnapshot = (
+  summaries: ArticleSummary[],
+  folders: string[] = [],
+): ArticleSnapshot => ({ summaries, folders });
 
 class Control {
   children: Control[] = [];
@@ -102,6 +108,7 @@ export {
   db,
   first,
   list,
+  librarySnapshot,
   position,
   read,
   savedBody,

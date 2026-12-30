@@ -2,6 +2,7 @@ import { expect, it, vi } from "vitest";
 import {
   first,
   list,
+  librarySnapshot,
   read,
   savedBody,
   search,
@@ -15,7 +16,7 @@ it.each([true, false])(
   "brings the article into view only if the heading still owns focus (%s)",
   async (keepFocus) => {
     const { root, show } = setup();
-    list.mockResolvedValueOnce([first]);
+    list.mockResolvedValueOnce(librarySnapshot([first]));
     await show();
     read.mockResolvedValueOnce({ text: savedBody });
     const opening = root.at("li").at("button").onclick();
@@ -30,7 +31,7 @@ it.each([true, false])(
 
 it("orders existing rows, counts the library, and places new search summaries in the active order", async () => {
   const { root, show } = setup();
-  list.mockResolvedValueOnce([first, second, untitled]);
+  list.mockResolvedValueOnce(librarySnapshot([first, second, untitled]));
   const refresh = await show();
   const original = root.find("li");
   const select = root.at("select");
@@ -54,6 +55,7 @@ it("orders existing rows, counts the library, and places new search summaries in
   root.at("input").value = "alpha";
   search.mockResolvedValueOnce({
     summaries: [first, second, untitled, added],
+    folders: [],
     matches: [added.id],
   });
   await form.onsubmit({ preventDefault: vi.fn() });
@@ -64,6 +66,7 @@ it("orders existing rows, counts the library, and places new search summaries in
   expect(root.at("p").textContent).toBe("1 matching article.");
   search.mockResolvedValueOnce({
     summaries: [first, second, untitled, added],
+    folders: [],
     matches: [added.id],
   });
   await refresh();

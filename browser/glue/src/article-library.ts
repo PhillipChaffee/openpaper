@@ -1,4 +1,9 @@
-import { titleOrder, type ArticleSummary } from "./resources";
+import {
+  titleOrder,
+  type ArticleSummary,
+  type ArticleSnapshot,
+} from "./resources";
+import { folderFilter } from "./folder-filter";
 import type { searchInWorker } from "./article-search-client";
 
 export type LibraryRow = {
@@ -59,12 +64,17 @@ function orderRows(rows: HTMLElement, entries: LibraryRow[], order: string) {
  * @param criteria - Submitted search matches and selected lifecycle mode.
  * @param criteria.mode - Selected collection's option value.
  * @param criteria.matches - Search result IDs when a query is active.
+ * @param criteria.inFolder - Whether the article belongs in the selected folder.
  * @param input - Search field for fallback focus.
  * @returns Count of currently visible rows.
  */
 function filterRows(
   entries: Iterable<LibraryRow>,
-  criteria: { mode: string; matches: Set<string> | undefined },
+  criteria: {
+    mode: string;
+    matches: Set<string> | undefined;
+    inFolder: (folder: string | null) => boolean;
+  },
   input: HTMLInputElement,
 ) {
   let count = 0;
@@ -74,7 +84,9 @@ function filterRows(
       summary.lifecycle ===
         (criteria.mode === "archive" ? "Archived" : "Inbox");
     const hide =
-      !inMode || (!!criteria.matches && !criteria.matches.has(summary.id));
+      !inMode ||
+      !criteria.inFolder(summary.folder) ||
+      (!!criteria.matches && !criteria.matches.has(summary.id));
     if (
       hide &&
       !row.hidden &&
@@ -92,11 +104,13 @@ function filterRows(
 /** Own the lifecycle selector and apply it to the current confirmed rows.
  * @param displayed - Stable rows and their latest verified metadata.
  * @param input - Visible fallback if the selector or a row becomes hidden.
+ * @param folder - The independent folder selector.
  * @returns Collection selector and combined visibility callback.
  */
 function lifecycleControl(
   displayed: Map<string, LibraryRow>,
   input: HTMLInputElement,
+  folder: ReturnType<typeof folderFilter>,
 ) {
   const lifecycle = choiceControl("Show articles", [
     ["inbox", "Inbox"],
@@ -127,8 +141,12 @@ function lifecycleControl(
           ? "Inbox and Archive"
           : "Inbox";
     return {
-      count: filterRows(displayed.values(), { mode, matches }, input),
-      scope,
+      count: filterRows(
+        displayed.values(),
+        { mode, matches, inFolder: folder.includes },
+        input,
+      ),
+      scope: [scope, folder.scope()].filter(Boolean).join(", ") || undefined,
     };
   };
   return { ...lifecycle, filter };
@@ -150,7 +168,8 @@ export function articleLibraryRows(input: HTMLInputElement) {
     ["recent", "Most recently confirmed first"],
     ["title", "Title A–Z"],
   ]);
-  const lifecycle = lifecycleControl(displayed, input);
+  const folder = folderFilter(input);
+  const lifecycle = lifecycleControl(displayed, input, folder);
   const note = document.createElement("small");
   note.className = "article-order-note";
   note.textContent = "Row numbers show recorded order.";
@@ -175,11 +194,22 @@ export function articleLibraryRows(input: HTMLInputElement) {
   return {
     displayed,
     status,
-    elements: [status, order.caption, lifecycle.caption, note, count, rows],
+    elements: [
+      status,
+      order.caption,
+      lifecycle.caption,
+      folder.caption,
+      note,
+      count,
+      rows,
+    ],
     append,
     update,
     filter: lifecycle.filter,
     lifecycle: lifecycle.select,
+    folder: folder.select,
+    folders: folder.folders,
+    updateFolders: folder.update,
   };
 }
 
@@ -218,8 +248,8 @@ type SearchView = {
   panel: HTMLElement;
   library: ReturnType<typeof articleLibraryRows>;
   controls: SearchControls;
-  reconcile: (summaries: ArticleSummary[], hideNew: boolean) => void;
-  readList: () => Promise<ArticleSummary[]>;
+  reconcile: (snapshot: ArticleSnapshot, hideNew: boolean) => void;
+  readList: () => Promise<ArticleSnapshot>;
 };
 type Find = (
   query: string,
@@ -237,9 +267,9 @@ async function readUnfiltered(
   render: () => void,
 ) {
   try {
-    const summaries = await view.readList();
+    const snapshot = await view.readList();
     if (!current()) return;
-    view.reconcile(summaries, false);
+    view.reconcile(snapshot, false);
     render();
   } catch {
     if (current())
@@ -282,7 +312,7 @@ export function articleSearch(view: SearchView, find: Find) {
     try {
       const result = await find(query, pending.signal);
       if (!current()) return;
-      if (result) reconcile(result.summaries, true);
+      if (result) reconcile(result, true);
       matches = new Set(result?.matches);
       phase = result ? "results" : "invalid";
       render();
@@ -307,5 +337,6 @@ export function articleSearch(view: SearchView, find: Find) {
     return search();
   };
   library.lifecycle.onchange = render;
+  library.folder.onchange = render;
   return search;
 }

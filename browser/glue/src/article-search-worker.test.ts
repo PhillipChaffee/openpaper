@@ -45,6 +45,7 @@ it("opens the worker's own scoped store and returns only the matching metadata",
   const scope = await setup();
   const result = {
     matches: ["id"],
+    folders: [],
     summaries: [
       {
         id: "id",
@@ -52,6 +53,7 @@ it("opens the worker's own scoped store and returns only the matching metadata",
         url: null,
         lifecycle: "Archived",
         generation: 1,
+        folder: null,
       },
     ],
   };

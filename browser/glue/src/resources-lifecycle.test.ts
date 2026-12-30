@@ -6,6 +6,7 @@ import { initializeStore } from "./web";
 import {
   applyResourcePage,
   listResourceSummaries,
+  listResourceSnapshot,
   prepareResourcePoll,
   readResources,
   searchResources,
@@ -48,11 +49,10 @@ const encode = (value: unknown) =>
 
 /** Construct a confirmed outcome with the canonical command hash used by the verifier.
  * @param position - Typed change position in the selected stream.
- * @param lifecycle - Requested confirmed collection.
+ * @param effect - Accepted typed library command.
  * @returns A synthetic accepted resource event.
  */
-async function change(position: number, lifecycle: "Inbox" | "Archived") {
-  const effect = { command: "SetLifecycle", items: [item], lifecycle };
+async function change(position: number, effect: object) {
   const digest = await crypto.subtle.digest("SHA-256", encode(effect));
   const payload_hash = Array.from(new Uint8Array(digest), (byte) =>
     byte.toString(16).padStart(2, "0"),
@@ -108,6 +108,7 @@ it("carries verified lifecycle and generation through list and search without lo
     url: null,
     lifecycle: "Inbox",
     generation: 1,
+    folder: null,
   };
   try {
     await publish(db, "ready", [
@@ -122,23 +123,98 @@ it("carries verified lifecycle and generation through list and search without lo
       { position: 2, action: "typed", record: add },
     ]);
     expect(await listResourceSummaries(db, binding)).toEqual([inbox]);
-    await publish(db, "archive", [await change(2, "Archived")]);
+    await publish(db, "archive", [
+      await change(2, {
+        command: "SetLifecycle",
+        items: [item],
+        lifecycle: "Archived",
+      }),
+    ]);
     db.close();
     db = await openStore("resource-lifecycle", () => {});
     const archived = { ...inbox, lifecycle: "Archived" };
     expect(await listResourceSummaries(db, binding)).toEqual([archived]);
     expect(await searchResources(db, binding, "offline")).toEqual({
       matches: [item],
+      folders: [],
       summaries: [archived],
     });
     expect((await readResources(db, binding, item)).text).toBe(text);
-    await publish(db, "restored", [await change(3, "Inbox")]);
+    await publish(db, "restored", [
+      await change(3, {
+        command: "SetLifecycle",
+        items: [item],
+        lifecycle: "Inbox",
+      }),
+    ]);
     expect(await listResourceSummaries(db, binding)).toEqual([inbox]);
     expect(await searchResources(db, binding, "offline")).toEqual({
       matches: [item],
+      folders: [],
       summaries: [inbox],
     });
     expect((await readResources(db, binding, item)).text).toBe(text);
+  } finally {
+    db.close();
+  }
+});
+
+it("reads confirmed empty folders and current article membership from the same list and search snapshots", async () => {
+  const db = await openStore("resource-folders", () => {});
+  const folder = "folder:550e8400-e29b-41d4-a716-000000000002";
+  const spare = "folder:550e8400-e29b-41d4-a716-000000000001";
+  try {
+    expect(await listResourceSnapshot(db, binding)).toEqual({
+      summaries: [],
+      folders: [],
+    });
+    await publish(db, "ready", [
+      {
+        position: 1,
+        action: "put",
+        kind: "items",
+        generation: 1,
+        id: item,
+        body: { id: item, title, text },
+      },
+      { position: 2, action: "typed", record: add },
+      await change(2, { command: "CreateFolder", folder }),
+      await change(3, { command: "CreateFolder", folder: spare }),
+      await change(4, { command: "Move", items: [item], folder }),
+    ]);
+    const snapshot = {
+      folders: [folder, spare],
+      summaries: [
+        {
+          id: item,
+          title,
+          url: null,
+          lifecycle: "Inbox",
+          generation: 1,
+          folder,
+        },
+      ],
+    };
+    expect(await listResourceSnapshot(db, binding)).toEqual(snapshot);
+    expect(await searchResources(db, binding, "offline")).toEqual({
+      ...snapshot,
+      matches: [item],
+    });
+    await publish(db, "root", [
+      await change(5, { command: "Move", items: [item], folder: null }),
+    ]);
+    const atRoot = {
+      ...snapshot,
+      summaries: snapshot.summaries.map((summary) => ({
+        ...summary,
+        folder: null,
+      })),
+    };
+    expect(await listResourceSnapshot(db, binding)).toEqual(atRoot);
+    expect(await searchResources(db, binding, "missing")).toEqual({
+      ...atRoot,
+      matches: [],
+    });
   } finally {
     db.close();
   }
