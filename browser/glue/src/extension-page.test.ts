@@ -29,6 +29,7 @@ it("reads visible prose and maps UTF-16 selections to Unicode scalar offsets", (
   vi.stubGlobal("NodeFilter", { SHOW_TEXT: 4 });
   vi.stubGlobal("location", new URL("https://example.org/"));
   vi.stubGlobal("document", {
+    title: "   A reading guide   ",
     querySelector: () => null,
     body: {},
     createRange: () => ({
@@ -38,6 +39,7 @@ it("reads visible prose and maps UTF-16 selections to Unicode scalar offsets", (
     createTreeWalker: () => ({ nextNode: () => nodes.shift() }),
   });
   expect(readActivePage()).toEqual({
+    title: "A reading guide",
     url: location.href,
     text: "A😀\nBC",
     selections: [{ quote: "😀\nB", range: ["1", "4"] }],

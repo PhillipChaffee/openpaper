@@ -1,17 +1,16 @@
 import { commitRows, readCheckpoint } from "./storage";
-import {
-  csrfFor,
-  currentSession,
-  SessionRejected,
-  type SessionIdentity,
-} from "./session";
+import type { SessionIdentity } from "./session";
 import { CapturePlan } from "../../../target/browser-store/openpaper_browser";
+import { liveDelivery, type ConnectedCaptureView } from "./connected-delivery";
+export {
+  receiveLinkedCapture,
+  type ConnectedCaptureView,
+} from "./connected-delivery";
 import {
   destination,
   requestBody,
   inspect,
   freeze,
-  readReceipt,
   receiptItem,
   type ConnectedArticle,
   type FrozenCapture,
@@ -21,21 +20,54 @@ export type {
   ConnectedPendingCapture,
 } from "./connected-capture-wire";
 
-export type ConnectedCaptureView = {
-  identity: SessionIdentity;
-  check: () => void;
-};
+export type LinkedCaptureView = ConnectedCaptureView & { linkedOrigin: string };
 type SavedReceipt = { begin: Uint8Array; receipt: Uint8Array };
-const unauthorized = 401;
-const accepted = 200;
 const pendingChanged = "The selected pending save has changed.";
+type CaptureAction = {
+  id: string;
+  deliver: (body: string) => Promise<Uint8Array>;
+};
+
+/**
+ * Detect the queue selected by the caller, including through structural typing.
+ * @param view - Reader or linked extension selection.
+ * @returns Whether the view names an independent linked-reader origin.
+ */
+function isLinked(view: ConnectedCaptureView): view is LinkedCaptureView {
+  return "linkedOrigin" in view;
+}
+
+/**
+ * Choose the only acquisition kind accepted by the selected queue.
+ * @param view - Independent current selection.
+ * @returns Fixed capture acquisition kind.
+ */
+function kind(view: ConnectedCaptureView) {
+  return isLinked(view) ? "BrowserSnapshot" : "PlainText";
+}
 
 /** Isolate pending plaintext from other epochs and intake queues.
- * @param identity - Independently selected signed-in destination.
+ * @param view - Independently selected destination and optional linked origin.
  * @returns Ordered database scope excluding transient login-device grants.
  */
-function scope(identity: SessionIdentity) {
-  const { server, account, library, epoch } = identity;
+function scope(view: ConnectedCaptureView) {
+  const { server, account, library, epoch } = view.identity;
+  if (isLinked(view)) {
+    const origin = new URL(view.linkedOrigin);
+    if (
+      !["http:", "https:"].includes(origin.protocol) ||
+      origin.origin !== view.linkedOrigin
+    )
+      throw Error("Invalid linked reader origin.");
+    return [
+      "linked-connected-plaintext",
+      view.linkedOrigin,
+      server,
+      account,
+      library,
+      epoch,
+    ];
+  }
   return ["connected-plaintext", server, account, library, epoch];
 }
 
@@ -46,15 +78,24 @@ function scope(identity: SessionIdentity) {
  */
 async function checkpoint(db: IDBDatabase, view: ConnectedCaptureView) {
   view.check();
-  const { generation, values } = await readCheckpoint(
-    db,
-    scope(view.identity),
-    ["pending", "saved"],
-  );
-  view.check();
+  const key = scope(view);
+  const device = view.identity.device;
+  const guard = () => {
+    view.check();
+    if (
+      JSON.stringify(scope(view)) !== JSON.stringify(key) ||
+      view.identity.device !== device
+    )
+      throw Error(pendingChanged);
+  };
+  const { generation, values } = await readCheckpoint(db, key, [
+    "pending",
+    "saved",
+  ]);
+  guard();
   const pending = values[0] as FrozenCapture | null | undefined;
   const saved = values[1] as SavedReceipt | undefined;
-  return { generation, pending, saved };
+  return { generation, pending, saved, key, guard };
 }
 
 /** Recover the current draft after a reader reload without sending it.
@@ -64,7 +105,7 @@ async function checkpoint(db: IDBDatabase, view: ConnectedCaptureView) {
  */
 export async function readPendingCapture(
   db: IDBDatabase,
-  view: ConnectedCaptureView,
+  view: ConnectedCaptureView | LinkedCaptureView,
 ) {
   const { pending } = await checkpoint(db, view);
   if (!pending) return undefined;
@@ -73,7 +114,7 @@ export async function readPendingCapture(
     JSON.stringify(destination(view.identity)),
   );
   try {
-    return inspect(plan, pending);
+    return inspect(plan, pending, kind(view));
   } finally {
     plan.free();
   }
@@ -87,53 +128,29 @@ export async function readPendingCapture(
  */
 export async function stageConnectedCapture(
   db: IDBDatabase,
-  view: ConnectedCaptureView,
+  view: ConnectedCaptureView | LinkedCaptureView,
   article: ConnectedArticle,
 ) {
-  const { generation, pending } = await checkpoint(db, view);
+  const { generation, pending, key, guard } = await checkpoint(db, view);
   if (pending) throw Error("Retry or discard the existing pending save first.");
-  const frozen = freeze(view.identity, article);
+  const frozen = freeze(view.identity, article, kind(view));
   const plan = new CapturePlan(
     frozen.begin,
     JSON.stringify(destination(view.identity)),
   );
   try {
-    const selected = inspect(plan, frozen);
+    const selected = inspect(plan, frozen, kind(view));
     requestBody(view.identity, frozen);
-    await commitRows(db, scope(view.identity), {
+    await commitRows(db, key, {
       expected: generation,
       rows: [["pending", frozen]],
-      guard: view.check,
+      guard,
     });
-    view.check();
+    guard();
     return selected;
   } finally {
     plan.free();
   }
-}
-
-/** Verify the cookie against every field of the independently selected identity.
- * @param identity - Current connected reader selection.
- * @returns The live device's locally held CSRF grant.
- */
-async function liveCsrf(identity: SessionIdentity) {
-  const live = await currentSession();
-  if (live === undefined) throw Error("Could not verify the server session.");
-  if (
-    !live ||
-    live.server !== identity.server ||
-    live.account !== identity.account ||
-    live.library !== identity.library ||
-    live.epoch !== identity.epoch ||
-    live.device !== identity.device
-  )
-    throw new SessionRejected(
-      "Sign in again to save articles to this library.",
-    );
-  const csrf = csrfFor(live);
-  if (typeof csrf !== "string" || !csrf)
-    throw Error("Sign in again to save articles to this library.");
-  return csrf;
 }
 
 /** Recover a committed acknowledgement for a concurrent delivery of the selected ID.
@@ -170,14 +187,56 @@ export async function sendConnectedCapture(
   view: ConnectedCaptureView,
   id: string,
 ) {
-  view.check();
-  const csrf = await liveCsrf(view.identity);
-  const guard = () => {
-    view.check();
-    if (csrfFor(view.identity) !== csrf) throw Error("Session changed.");
-  };
-  const { generation, pending, saved } = await checkpoint(db, view);
+  const transport = await liveDelivery(view);
+  return sendPending(db, view, { id, ...transport });
+}
+
+/**
+ * Deliver a linked snapshot only through the already-authorized reader transport.
+ * @param db - Extension-owned authoritative store.
+ * @param view - Selected linked reader and independently named account epoch.
+ * @param action - Exact pending capture and document-bound delivery callback.
+ * @param action.id - Selected pending capture identifier.
+ * @param action.deliver - Sends immutable request bytes to that linked reader.
+ * @returns Verified item identifier after durable acknowledgement.
+ */
+export async function sendLinkedCapture(
+  db: IDBDatabase,
+  view: LinkedCaptureView,
+  action: CaptureAction,
+): Promise<string> {
+  if (!isLinked(view)) throw Error("Expected linked capture view.");
+  return sendPending(db, view, { ...action, guard: view.check });
+}
+
+/**
+ * Replay a frozen capture through the selected transport and commit its receipt once.
+ * @param db - Authoritative capture store.
+ * @param view - Independently selected capture queue.
+ * @param action - Delivery capability and caller-owned liveness fence.
+ * @param action.id - Pending identifier explicitly chosen for delivery.
+ * @param action.deliver - Transport of the canonical saved request.
+ * @param action.guard - Transport liveness check.
+ * @returns Verified item ID stored atomically with pending removal.
+ */
+async function sendPending(
+  db: IDBDatabase,
+  view: ConnectedCaptureView,
+  action: CaptureAction & { guard: () => void },
+) {
+  const {
+    generation,
+    pending,
+    saved,
+    key,
+    guard: selected,
+  } = await checkpoint(db, view);
+  const { id } = action;
   const prior = savedItem(view.identity, saved, id);
+  const guard = () => {
+    selected();
+    action.guard();
+  };
   guard();
   if (prior) return prior;
   if (!pending) throw Error(pendingChanged);
@@ -186,25 +245,14 @@ export async function sendConnectedCapture(
     JSON.stringify(destination(view.identity)),
   );
   try {
-    if (inspect(plan, pending).id !== id) throw Error(pendingChanged);
-    const response = await fetch("/v1/captures", {
-      method: "POST",
-      credentials: "same-origin",
-      cache: "no-store",
-      redirect: "error",
-      headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
-      body: requestBody(view.identity, pending),
-    });
+    if (inspect(plan, pending, kind(view)).id !== id)
+      throw Error(pendingChanged);
+    const receipt = await action.deliver(requestBody(view.identity, pending));
     guard();
-    if (response.status === unauthorized)
-      throw new SessionRejected("The server rejected this session.");
-    if (response.status !== accepted)
-      throw Error("Article save failed (" + String(response.status) + ").");
-    const receipt = await readReceipt(response);
     const item = receiptItem(plan, receipt);
     guard();
     try {
-      await commitRows(db, scope(view.identity), {
+      await commitRows(db, key, {
         expected: generation,
         rows: [
           ["pending", null],
@@ -231,10 +279,10 @@ export async function sendConnectedCapture(
  */
 export async function discardConnectedCapture(
   db: IDBDatabase,
-  view: ConnectedCaptureView,
+  view: ConnectedCaptureView | LinkedCaptureView,
   id: string,
 ) {
-  const { generation, pending } = await checkpoint(db, view);
+  const { generation, pending, key, guard } = await checkpoint(db, view);
   if (!pending) throw Error(pendingChanged);
   const plan = new CapturePlan(
     pending.begin,
@@ -242,12 +290,12 @@ export async function discardConnectedCapture(
   );
   try {
     if (plan.capture() !== id) throw Error(pendingChanged);
-    await commitRows(db, scope(view.identity), {
+    await commitRows(db, key, {
       expected: generation,
       rows: [["pending", null]],
-      guard: view.check,
+      guard,
     });
-    view.check();
+    guard();
   } finally {
     plan.free();
   }

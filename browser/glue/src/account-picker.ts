@@ -11,6 +11,7 @@ import { csrfFor, SessionRejected, type SessionIdentity } from "./session";
 import { confirmedScope, type Binding } from "./confirmed";
 import { readRow } from "./storage";
 import { mountCaptureForm } from "./capture-form";
+import { mountReceiver, retireReceiver } from "./reader-receiver";
 
 export type Controls = {
   picker: HTMLSelectElement;
@@ -21,6 +22,7 @@ export type Controls = {
   download: HTMLButtonElement;
   downloadStatus: HTMLOutputElement;
   capture?: HTMLDetailsElement | null;
+  receiver?: HTMLElement | null;
 };
 type Choice = Parameters<typeof selectReplica>[1];
 type ActiveChoice = Choice &
@@ -169,13 +171,9 @@ function enableDownload(
   if (!csrf) return;
   const active = () =>
     current() && download.isConnected && csrfFor(identity) === csrf;
-  if (controls.capture)
-    void mountCaptureForm(db, controls.capture, {
-      identity,
-      current: active,
-      recheck,
-      download,
-    });
+  const view = { identity, current: active, recheck, download };
+  if (controls.capture) void mountCaptureForm(db, controls.capture, view);
+  if (controls.receiver) mountReceiver(controls.receiver, view);
   download.disabled = false;
   download.onclick = async () => {
     download.disabled = true;
@@ -246,6 +244,7 @@ async function createFolder(
 function resetActions(controls: Controls) {
   const { create, download, downloadStatus, status, items } = controls;
   if (controls.capture) controls.capture.hidden = true;
+  if (controls.receiver) retireReceiver(controls.receiver);
   status.value = "";
   items.textContent = "";
   create.disabled = download.disabled = true;

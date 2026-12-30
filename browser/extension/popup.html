@@ -1,8 +1,39 @@
 <!doctype html>
 <html lang="en">
   <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Openpaper capture</title>
-  <h1>Openpaper capture</h1>
+  <link rel="stylesheet" href="./popup.css" />
+  <h1>Openpaper</h1>
+  <section id="reader-actions" hidden aria-labelledby="reader-heading">
+    <h2 id="reader-heading">Web reader</h2>
+    <p id="reader-target"></p>
+    <p>
+      Sending shares the page title, visible text and URL with the linked
+      reader. URL queries and fragments are omitted.
+    </p>
+    <button id="reader-send" hidden disabled>Send page text to reader</button>
+    <p id="reader-message" role="status"></p>
+    <div class="options">
+      <button id="reader-link" class="secondary" disabled>
+        Link this reader
+      </button>
+      <button id="reader-unlink" class="secondary" hidden disabled>
+        Disconnect
+      </button>
+    </div>
+    <details id="reader-stop" hidden>
+      <summary>Stop retrying</summary>
+      <p>
+        Removing the pending copy leaves any article already saved on the server
+        in place.
+      </p>
+      <button id="reader-remove" type="button" class="secondary" disabled>
+        Remove pending copy
+      </button>
+    </details>
+  </section>
+  <h2>Browser or desktop</h2>
   <button id="page" disabled>Save visible page text</button>
   <form>
     <label>Page URL <input type="url" required /></label
@@ -13,7 +44,10 @@
     >Desktop library ID (leave blank for extension storage)
     <input id="desktop" type="text"
   /></label>
-  <p>Only the top frame is captured. URL queries and fragments are omitted.</p>
+  <p>
+    Captures the top frame only. Entering a desktop library ID sends the capture
+    and any attachment to the desktop app.
+  </p>
   <button id="retry" hidden>Retry</button>
   <output aria-live="polite"></output>
   <details>

@@ -34,16 +34,31 @@ function call(path: string, options: RequestInit = {}) {
 
 /**
  * Resolve the active identity exclusively from its HttpOnly cookie.
+ * @param signal - Optional cancellation shared with the enclosing service operation.
  * @returns Authenticated session, signed-out state, or absent service.
  */
-export async function currentSession() {
-  const response = await call("session");
+export async function currentSession(signal?: AbortSignal) {
+  const response = await call("session", signal ? { signal } : undefined);
   if (response.status === unauthorized) return null;
   if (response.status === unconfigured) return undefined;
   if (!response.ok) throw Error("Could not verify the server session.");
-  const identity = (await response.json()) as SessionIdentity;
-  const local = identity.library;
-  if (!valid_replica(local, JSON.stringify(makeBinding(local, identity))))
+  return verifiedIdentity(await response.json());
+}
+
+/** Keep only the five public identity fields checked by the Rust replica decoder.
+ * @param value - Service session response or reader invitation.
+ * @returns The service, library, account, device and epoch identifiers.
+ */
+export function verifiedIdentity(value: unknown): SessionIdentity {
+  if (!value || typeof value !== "object")
+    throw Error("Invalid session identity.");
+  const { server, account, library, device, epoch } = value as SessionIdentity;
+  const identity = { server, account, library, device, epoch };
+  if (
+    typeof device !== "string" ||
+    typeof library !== "string" ||
+    !valid_replica(library, JSON.stringify(makeBinding(library, identity)))
+  )
     throw Error("Invalid session identity.");
   return identity;
 }

@@ -8,6 +8,7 @@ import { capture, initializeStore } from "./web";
 
 await initializeStore({ module_or_path: browserStoreBinary() });
 const library = "library:11111111-1111-4111-8111-111111111111";
+const outbox = "extension-outbox";
 const storeError = "store-error";
 const other = "library:22222222-2222-4222-8222-222222222222";
 const db = await openStore("desktop-tests", () => {});
@@ -20,7 +21,7 @@ const id = await stagePage(
     file: new Blob(["attachment"]),
   },
 );
-const draft = (await readRow(db, ["extension-outbox", id], "pending")) as Draft;
+const draft = (await readRow(db, [outbox, id], "pending")) as Draft;
 const intake = await capture(db, draft);
 const receipt = JSON.parse(new TextDecoder().decode(intake.receipt)) as {
   version: string;
@@ -144,9 +145,9 @@ it("retains the frozen native draft on a missing sender, errors and mismatched a
       ),
     ).rejects.toThrow(status);
   }
-  expect(
-    ((await readRow(db, ["extension-outbox", id], "pending")) as Draft).begin,
-  ).toEqual(draft.begin);
+  expect(((await readRow(db, [outbox, id], "pending")) as Draft).begin).toEqual(
+    draft.begin,
+  );
 });
 it("disconnects silent and throwing ports and removes their listeners", async () => {
   vi.useFakeTimers();
@@ -193,4 +194,32 @@ it("rejects a damaged body and an unexpected commit status without acknowledging
       host(() => ({ version: "v2" })),
     ),
   ).rejects.toThrow("invalid response");
+});
+
+it("disconnects without sending the next chunk or committing after native consent is revoked", async () => {
+  const frames: unknown[] = [];
+  const port = host((frame) => {
+    frames.push(frame);
+    return frames.length === 1 ? { version: "v1", status: "unknown" } : pending;
+  });
+  const guard = vi
+    .fn<() => Promise<void>>()
+    .mockResolvedValueOnce(undefined)
+    .mockResolvedValueOnce(undefined)
+    .mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce(Error("Consent revoked"));
+  const failed = vi.fn();
+  expect(
+    await resumePages(db, failed, (value) => sendNative(value, port, guard)),
+  ).toEqual([]);
+  expect(failed).toHaveBeenCalledWith(
+    id,
+    expect.objectContaining({ message: "Consent revoked" }),
+  );
+  expect(frames).toHaveLength(3);
+  expect(frames[2]).toMatchObject({
+    payload: { Capture: { Chunk: { index: 0 } } },
+  });
+  expect(port.disconnect).toHaveBeenCalledOnce();
+  expect(await readRow(db, [outbox, id], "pending")).toEqual(draft);
 });

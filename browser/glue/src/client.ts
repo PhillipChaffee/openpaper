@@ -5,6 +5,10 @@ import { initializeStore } from "./web";
 
 import { sendNative, type NativePort } from "./native";
 import { resumePages } from "./extension-capture";
+import {
+  requireCaptureConsent,
+  type CapturePermission,
+} from "./capture-consent";
 
 /**
  * Serialize popup and startup replay while opening a fresh port for native drafts.
@@ -17,34 +21,39 @@ export function replay(
   failed?: (id: string, error: unknown) => void,
 ) {
   return navigator.locks.request("openpaper-extension-replay", () =>
-    resumePages(db, failed, (draft) =>
-      sendNative(draft, api.runtime.connectNative("org.openpaper.capture")),
-    ),
+    resumePages(db, failed, async (draft) => {
+      const guard = () => requireCaptureConsent(api, "desktop");
+      await guard();
+      return sendNative(
+        draft,
+        api.runtime.connectNative("org.openpaper.capture"),
+        guard,
+      );
+    }),
   );
 }
 
-type NativePermission = { permissions: string[] };
 type ExtensionApi = {
   permissions: {
-    contains(permission: NativePermission): Promise<boolean>;
-    request(permission: NativePermission): Promise<boolean>;
+    contains(permission: CapturePermission): Promise<boolean>;
+    request(permission: CapturePermission): Promise<boolean>;
+    getAll(): Promise<CapturePermission>;
     onRemoved?: {
-      addListener(
-        listener: (removed: { permissions?: string[] }) => void,
-      ): void;
+      addListener(listener: (removed: CapturePermission) => void): void;
     };
   };
   tabs: {
     query(query: {
       active: true;
       currentWindow: true;
-    }): Promise<{ id?: number }[]>;
+    }): Promise<{ id?: number; incognito?: boolean }[]>;
   };
   scripting: {
-    executeScript<T>(injection: {
-      target: { tabId: number };
-      func: () => T;
-    }): Promise<{ result?: T }[]>;
+    executeScript<T, Args extends unknown[] = []>(injection: {
+      target: { tabId: number; documentIds?: string[] };
+      func: (...args: Args) => T;
+      args?: Args;
+    }): Promise<{ result?: Awaited<T>; documentId?: string }[]>;
   };
   runtime: {
     connectNative(name: string): NativePort;

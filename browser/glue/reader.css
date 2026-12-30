@@ -171,6 +171,20 @@ output {
   flex-basis: 100%;
   margin: 0;
 }
+#extension-receiver {
+  flex-basis: 100%;
+}
+#extension-receiver button {
+  background: var(--reader-surface);
+  color: var(--reader-accent);
+}
+#extension-receiver p {
+  color: var(--reader-muted);
+  margin: 0.5rem 0 0;
+}
+#extension-receiver p:empty {
+  margin: 0;
+}
 #article-capture summary {
   cursor: pointer;
   font-weight: 600;

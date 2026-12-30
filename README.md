@@ -4,10 +4,14 @@ Openpaper is a read-later app in development. The browser reader can save
 plain-text articles to a self-hosted library, download them on another device,
 search them offline, remember your place and export articles as EPUB or JSON.
 
-The Chrome and Firefox extensions can save visible page text or a URL with
-an optional attachment. A save stays in the extension's own library by default. You can
-also send it to a [registered Linux desktop library](packaging/native-host/README.md).
-Neither destination automatically uploads the save to the web reader.
+To save a page to your self-hosted library, [link a signed-in reader
+tab](docs/self-hosting.md#send-a-page-from-the-extension) and send visible
+text from the extension toolbar. This path has been tested in Chromium.
+Leave the linked tab open while sending.
+
+The separate **Browser or desktop** controls save visible text or a URL
+with an optional attachment. Those saves stay in the extension by default.
+You can also choose a [registered Linux desktop library](packaging/native-host/README.md).
 
 ## Build the reader and extensions
 

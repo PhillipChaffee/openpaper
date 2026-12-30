@@ -4,16 +4,11 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import process from "node:process";
-import { URL, fileURLToPath } from "node:url";
-import { chromium } from "../../../browser/glue/node_modules/playwright/index.mjs";
+import { launchExtension, extensionWorker } from "./extension-browser.mjs";
 import { openToolbarPopup } from "./toolbar-popup.mjs";
-import { browserTimeout, withinBrowserTimeout } from "./browser-timeout.mjs";
+import { withinBrowserTimeout } from "./browser-timeout.mjs";
 import { readStoredCaptures } from "./stored-state.mjs";
 
-const extension = fileURLToPath(
-  new URL("../../../target/extension/chrome/", import.meta.url),
-);
 const profile = await mkdtemp(join(tmpdir(), "openpaper-toolbar-extension-"));
 const text = "Synthetic toolbar article 😀";
 const fixture = `<article><p>${text}</p><p hidden>Synthetic hidden text</p></article>`;
@@ -26,32 +21,8 @@ await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const url = `http://127.0.0.1:${server.address().port}/article`;
 let context;
 try {
-  context = await chromium.launchPersistentContext(profile, {
-    timeout: browserTimeout,
-    channel: "chromium",
-    headless: true,
-    executablePath: process.env.OPENPAPER_CHROMIUM,
-    args: [
-      `--disable-extensions-except=${extension}`,
-      `--load-extension=${extension}`,
-      "--disable-dev-shm-usage",
-    ],
-  });
-  context.setDefaultTimeout(browserTimeout);
-  context.setDefaultNavigationTimeout(browserTimeout);
-  await context.route(/^https?:\/\//, (route) =>
-    new URL(route.request().url()).origin === new URL(url).origin
-      ? route.continue()
-      : route.abort(),
-  );
-  const isExtension = (worker) =>
-    worker.url().startsWith("chrome-extension://");
-  const worker =
-    context.serviceWorkers().find(isExtension) ??
-    (await context.waitForEvent("serviceworker", {
-      predicate: isExtension,
-      timeout: browserTimeout,
-    }));
+  context = await launchExtension(profile, [new URL(url).origin]);
+  const worker = await extensionWorker(context);
   const extensionId = await withinBrowserTimeout(
     worker.evaluate(() => chrome.runtime.id),
     "extension service worker",

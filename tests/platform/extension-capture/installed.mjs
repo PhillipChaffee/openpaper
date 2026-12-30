@@ -3,34 +3,13 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import process from "node:process";
-import { URL, fileURLToPath } from "node:url";
-import { chromium } from "../../../browser/glue/node_modules/playwright/index.mjs";
+import { launchExtension, extensionWorker } from "./extension-browser.mjs";
 import { browserTimeout, withinBrowserTimeout } from "./browser-timeout.mjs";
 import { readStoredCaptures } from "./stored-state.mjs";
 
-const extension = fileURLToPath(
-  new URL("../../../target/extension/chrome/", import.meta.url),
-);
 const profile = await mkdtemp(join(tmpdir(), "openpaper-installed-extension-"));
 const source = "https://example.org/openpaper-installed-capture";
-const launch = async () => {
-  const context = await chromium.launchPersistentContext(profile, {
-    timeout: browserTimeout,
-    channel: "chromium",
-    headless: true,
-    offline: true,
-    executablePath: process.env.OPENPAPER_CHROMIUM,
-    args: [
-      `--disable-extensions-except=${extension}`,
-      `--load-extension=${extension}`,
-      "--disable-dev-shm-usage",
-    ],
-  });
-  context.setDefaultTimeout(browserTimeout);
-  context.setDefaultNavigationTimeout(browserTimeout);
-  return context;
-};
+const launch = () => launchExtension(profile);
 
 function assertPermissions(grants) {
   assert.deepEqual(grants.permissions.sort(), ["activeTab", "scripting"]);
@@ -38,14 +17,7 @@ function assertPermissions(grants) {
 }
 
 async function openPopup(context) {
-  const isExtension = (worker) =>
-    worker.url().startsWith("chrome-extension://");
-  const worker =
-    context.serviceWorkers().find(isExtension) ??
-    (await context.waitForEvent("serviceworker", {
-      predicate: isExtension,
-      timeout: browserTimeout,
-    }));
+  const worker = await extensionWorker(context);
   const runtime = await withinBrowserTimeout(
     worker.evaluate(async () => ({
       id: chrome.runtime.id,

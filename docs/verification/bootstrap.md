@@ -46,7 +46,11 @@ cargo build --locked -p openpaper-server
 node tests/platform/web-offline/reader-service.mjs
 node tests/platform/web-offline/reader-service.mjs --capture
 node tests/platform/web-offline/reader-service.mjs --form
-OPENPAPER_CHROMIUM="$CHROMIUM_PATH" npm --prefix browser/glue run test:extension-capture
+export OPENPAPER_CHROMIUM="$CHROMIUM_PATH"
+npm --prefix browser/glue run test:extension-capture
+node tests/platform/extension-capture/installed.mjs
+node tests/platform/extension-capture/toolbar.mjs
+node tests/platform/web-offline/reader-service.mjs --extension
 ```
 
 The quote tests compare a selection against its original article after
@@ -59,6 +63,14 @@ request, the same receipt and exactly one article on a second device. It
 also checks how two tabs recover from competing saves and a discarded retry.
 The extension test checks both packages and runs their shared capture code
 in Chromium on a local test page.
+
+Use the full pinned Chromium build for the [installed extension
+tests](../../tests/platform/extension-capture/README.md). The `--extension`
+case links a signed-in tab using the toolbar, captures a separate loopback
+page and loses the first successful response. A retry from another tab must
+send the same bytes and receive the original receipt. The second browser
+profile downloads one copy, then reopens it offline. Stopping the reader
+must prevent the next send from reaching the server.
 
 ## Verify the Full Lint revision
 

@@ -1,6 +1,13 @@
 /// <reference lib="dom" />
 import { api, openLibrary, replay } from "./client";
 import { readActivePage } from "./extension-page";
+import {
+  nativePermission,
+  requestCaptureConsent,
+  requireNormalTab,
+  usesFirefoxConsent,
+} from "./capture-consent";
+import { mountReaderPopup } from "./reader-popup";
 import { readRow } from "./storage";
 import { stagePage, type Draft } from "./extension-capture";
 import type { Wire } from "./generated/wire";
@@ -17,7 +24,6 @@ const retry = document.querySelector("#retry") as HTMLButtonElement;
 let staged: string | undefined;
 let desktopDestination: string | undefined;
 let needsNativeGrant = false;
-const nativePermission = { permissions: ["nativeMessaging"] };
 // The loopback proof also loads the popup without extension privileges.
 const exposedApi = api as Partial<typeof api> | undefined;
 exposedApi?.permissions?.onRemoved?.addListener(({ permissions }) => {
@@ -171,8 +177,8 @@ async function recover(userInitiated = false) {
       userInitiated &&
       staged &&
       desktopDestination &&
-      needsNativeGrant &&
-      !(await api.permissions.request(nativePermission))
+      (needsNativeGrant || usesFirefoxConsent()) &&
+      !(await requestCaptureConsent(api, "desktop"))
     ) {
       throw new Error(
         "Desktop host access was declined for " +
@@ -228,7 +234,7 @@ async function save(collect: () => Page | Promise<Page>) {
       document.querySelector("#desktop") as HTMLInputElement
     ).value.trim();
     desktopDestination = desktop;
-    if (desktop && !(await api.permissions.request(nativePermission)))
+    if (desktop && !(await requestCaptureConsent(api, "desktop")))
       throw new Error(
         "Desktop host access was declined. Allow it to save to the desktop, or clear the desktop library ID to save in the extension.",
       );
@@ -257,13 +263,17 @@ async function save(collect: () => Page | Promise<Page>) {
 }
 
 /** Read only the active page using its temporary toolbar-granted access.
+ * @param readerTab - Destination tab excluded from its own source capture.
  * @returns Isolated page snapshot and selections.
  */
-async function collectPage() {
+async function collectPage(readerTab?: number) {
   const [tab] = await api.tabs.query({ active: true, currentWindow: true });
   const unavailable =
     "Page unavailable. Use Save URL for an HTTP or HTTPS address.";
   if (tab?.id === undefined) throw new Error(unavailable);
+  requireNormalTab(tab);
+  if (tab.id === readerTab)
+    throw Error("Open an article in another tab to send it to this reader.");
   const [frame] = await api.scripting
     .executeScript({
       target: { tabId: tab.id },
@@ -285,6 +295,9 @@ async function collectPage() {
 }
 
 try {
+  const reader = document.querySelector<HTMLElement>("#reader-actions");
+  if (reader && exposedApi?.scripting)
+    void mountReaderPopup(reader, collectPage);
   retry.onclick = () => recover(true);
   (document.querySelector("#page") as HTMLButtonElement).onclick = () =>
     save(collectPage);
