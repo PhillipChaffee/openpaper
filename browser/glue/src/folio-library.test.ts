@@ -12,6 +12,7 @@ import {
 } from "./articles-fixture";
 import type { Binding } from "./confirmed";
 
+const archiveShelf = "Archive";
 const pressed = "aria-pressed";
 
 const binding: Binding = {
@@ -133,7 +134,7 @@ it("uses confirmed shelf membership, device reading progress and stable row focu
   await show();
   await button("Favorites").onclick();
   expect(visibility()).toEqual([true, false, false]);
-  await button("Archive").onclick();
+  await button(archiveShelf).onclick();
   expect(visibility()).toEqual([false, true, false]);
   await button("Trash").onclick();
   expect(visibility()).toEqual([false, false, true]);
@@ -218,4 +219,26 @@ it("repaints the open toggle and Favorites shelf on another tab’s storage chan
   expect(visibility()).toEqual([false, false, false]);
   change("true");
   expect(visibility()).toEqual([true, false, false]);
+});
+
+it("intersects native lifecycle, folder and reading filters", async () => {
+  const { show, root, button, visibility } = installed();
+  await show();
+  const [, lifecycle, folder] = root.find("select");
+  if (!lifecycle || !folder) throw Error("Missing filters");
+  lifecycle.value = "trash";
+  lifecycle.onchange();
+  expect(visibility()).toEqual([false, false, true]);
+  expect(button("Trash").setAttribute).toHaveBeenLastCalledWith(
+    pressed,
+    "true",
+  );
+  folder.value = "root";
+  await button("Unread").onclick();
+  expect(folder.value).toBe("root");
+  await button(archiveShelf).onclick();
+  expect(lifecycle.value).toBe("archive");
+  lifecycle.value = "all";
+  lifecycle.onchange();
+  expect(visibility()).toEqual([true, true, false]);
 });

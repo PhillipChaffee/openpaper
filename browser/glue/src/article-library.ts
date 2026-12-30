@@ -169,8 +169,8 @@ function lifecycleControl(
       ({ summary }) => summary.lifecycle === "Trashed",
     ).length;
     const inTrash = mode === "trash";
-    if (folio) folder.caption.hidden = folio.shelf !== "folders";
-    const scope = folio?.scope ?? legacyScope(mode, entries, trashed);
+    const scope = legacyScope(mode, entries, trashed);
+    lifecycle.select.value = mode;
     const total = inTrash ? trashed : displayed.size - trashed;
     const text = `${String(total)} confirmed ${total === 1 ? "article" : "articles"}${inTrash ? " in Trash" : ""}.`;
     if (count.textContent !== text) count.textContent = text;
@@ -178,12 +178,17 @@ function lifecycleControl(
       count: filterRows(
         displayed.values(),
         { mode, folio, matches, inFolder: folder.includes },
-        folio?.group ?? input,
+        folio && !input.getClientRects().length ? folio.group : input,
       ),
-      scope: [scope, folder.scope()].filter(Boolean).join(", ") || undefined,
+      scope:
+        [scope, folder.scope(), folio?.scope].filter(Boolean).join(", ") ||
+        undefined,
     };
   };
-  return { ...lifecycle, filter, count };
+  const sync = () => {
+    folio?.setLifecycle(lifecycle.select.value);
+  };
+  return { ...lifecycle, filter, count, sync };
 }
 
 /** Reorder stable rows and give the first visible article lead typography.
@@ -272,6 +277,7 @@ export function articleLibraryRows(
       markLead();
       return result;
     },
+    syncLifecycle: lifecycle.sync,
     lifecycle: lifecycle.select,
     folder: folder.select,
     folderAnchor: folder.caption,

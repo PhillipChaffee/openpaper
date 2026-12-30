@@ -69,12 +69,15 @@ function shelfElements() {
  * @returns Controls, their current predicates and a callback for repainting the list.
  */
 export function folioControls() {
-  const { nav, group, trash } = shelfElements();
+  const elements = shelfElements();
+  const { nav, group, trash } = elements;
   let shelf: keyof typeof shelves = "inbox";
+  let mode = "inbox";
   let filter: keyof typeof filters = "all";
   let change = () => {};
   const selectShelf = (next: keyof typeof shelves) => {
     shelf = next;
+    mode = next === "folders" || next === "favorites" ? "all" : next;
     filter = "all";
     repaint();
     change();
@@ -98,19 +101,18 @@ export function folioControls() {
   group.append(...tabs.buttons);
   repaint();
   return {
-    nav,
-    group,
-    trash,
-    get shelf() {
-      return shelf;
-    },
+    ...elements,
     get mode() {
-      return shelf === "favorites" || shelf === "folders" ? "all" : shelf;
+      return mode;
     },
     get scope() {
-      return filter === "all"
-        ? shelves[shelf]
-        : shelves[shelf] + ", " + filters[filter];
+      if (filter !== "all") return filters[filter];
+      return shelf === "favorites" ? shelves.favorites : undefined;
+    },
+    setLifecycle(value: string) {
+      mode = value;
+      shelf = value === "archive" || value === "trash" ? value : "inbox";
+      repaint();
     },
     bind(update: () => void) {
       change = update;

@@ -125,6 +125,9 @@ export function articleSearch(view: SearchView, find: Find) {
     input.focus();
     return search();
   };
-  library.lifecycle.onchange = render;
+  library.lifecycle.onchange = () => {
+    library.syncLifecycle();
+    render();
+  };
   return { search, render };
 }
