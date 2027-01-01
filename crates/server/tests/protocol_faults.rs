@@ -737,6 +737,9 @@ mod reseed_ack;
 #[path = "protocol_faults/plaintext.rs"]
 mod plaintext;
 
+#[path = "protocol_faults/archive.rs"]
+mod archive;
+
 #[path = "protocol_faults/resource_integrity.rs"]
 mod resource_integrity;
 

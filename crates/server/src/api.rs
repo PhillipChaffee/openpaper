@@ -420,6 +420,30 @@ mod tests {
     use sha2::{Digest as _, Sha256};
 
     #[test]
+    fn duplicate_filing_cannot_hide_an_invalid_choice() -> rusqlite::Result<()> {
+        let db = Connection::open_in_memory()?;
+        let raw = br#"{"epoch":"e","frame":"f","data":"d","filing":"inbox","filing":"archive"}"#;
+        let req = Request {
+            method: "POST",
+            path: "/v2/captures",
+            credential: "",
+            cookie: false,
+            csrf: "",
+            peer: "local",
+            version: "1",
+            schema: "1",
+            body: json!({"epoch":"e","frame":"f","data":"d","filing":"archive"}),
+        };
+        assert!(matches!(
+            Prepared::new(&db, &req, 1, Some(raw)),
+            Err(Failure(400))
+        ));
+        let valid = req.body.to_string();
+        assert!(Prepared::new(&db, &req, 1, Some(valid.as_bytes())).is_ok());
+        Ok(())
+    }
+
+    #[test]
     fn revocation_after_validated_stage_prevents_commit() -> rusqlite::Result<()> {
         let mut db = Connection::open_in_memory()?;
         crate::initialize(&db)?;
