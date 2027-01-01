@@ -11,6 +11,7 @@ import { setup } from "./article-highlights-fixture";
 const first = { start: 2, end: 8, quote: "repeat" };
 const second = { start: 12, end: 18, quote: "repeat" };
 const emoji = { start: 0, end: 1, quote: "😀" };
+const disclosure = "article-highlights";
 const saveNote = "Save note";
 const refresh = "Refresh highlights";
 const status = "article-highlights-status";
@@ -88,10 +89,16 @@ it("keeps a fresh note local across refresh and cancel, then commits it with the
   await ready(f);
   const before = await checkpoint();
   await f.stop.save(second, "note");
-  expect(f.host.get("article-highlights").open).toBe(true);
+  expect(f.host.get(disclosure).open).toBe(true);
   expect(f.host.get("blockquote").textContent).toBe(second.quote);
   expect(f.document.activeElement).toBe(f.host.get("textarea"));
   typeNote(f, draft);
+  f.host.get(disclosure).open = false;
+  f.body.focus();
+  await f.stop.save(second, "note");
+  expect(f.host.get(disclosure).open).toBe(true);
+  expect(f.document.activeElement).toBe(f.host.get("textarea"));
+  expect(f.host.get("textarea").value).toBe(draft);
   expect(await f.stop.save(first, "note")).toMatch(/draft|finish/i);
   f.host.get(refresh).click();
   await vi.waitFor(() => {
@@ -134,6 +141,24 @@ it("opens a saved note from another tab and retains its original revision throug
   f.stop();
 });
 
+it("keeps the fresh draft's passage unsaved through selection and summary highlight actions", async () => {
+  const f = setup();
+  await ready(f);
+  await f.stop.save(first, "note");
+  typeNote(f, draft);
+  const before = await checkpoint();
+  expect(await f.stop.save(first, "highlight")).toMatch(/draft|finish/i);
+  f.host.get("Highlight selection").click();
+  await vi.waitFor(() => {
+    expect(
+      f.host.get("article-highlight-context").get("p").textContent,
+    ).toMatch(/draft|finish/i);
+  });
+  expect(f.host.get("textarea").value).toBe(draft);
+  expect(await checkpoint()).toEqual(before);
+  f.stop();
+});
+
 it("keeps a fresh draft when another tab saves the span so explicit refresh can show the saved note", async () => {
   const f = setup();
   await ready(f);
@@ -159,13 +184,36 @@ it("keeps a fresh draft when another tab saves the span so explicit refresh can 
   f.stop();
 });
 
-it.each(["body", "scope", "stop"])(
+it("requires explicit review when a passive list update finds a duplicate of the draft", async () => {
+  const f = setup();
+  await ready(f);
+  await f.stop.save(first, "note");
+  typeNote(f, draft);
+  await store.change(add);
+  expect(await f.stop.save(second, "highlight")).toContain("saved");
+  expect(f.host.get(saveNote).disabled).toBe(true);
+  expect(f.host.get("textarea").value).toBe(draft);
+  const before = await checkpoint();
+  f.host.get(saveNote).click();
+  expect(await checkpoint()).toEqual(before);
+  f.host.get(refresh).click();
+  await vi.waitFor(() => {
+    expect(f.host.get(saveNote).disabled).toBe(false);
+  });
+  expect(f.host.get(row.note)).toBeDefined();
+  expect(f.host.get("textarea").value).toBe(draft);
+  expect(await checkpoint()).toEqual(before);
+  f.stop();
+});
+
+it.each(["body", "scope", "navigation", "stop"])(
   "rejects retained summary actions after retiring the %s",
   async (retirement) => {
     const f = setup();
     await ready(f);
     const before = await checkpoint();
     if (retirement === "body") f.body.firstChild = {};
+    if (retirement === "navigation") f.navigation.text = "another article";
     if (retirement === "scope") f.current.mockReturnValue(false);
     if (retirement === "stop") f.stop();
     expect(await f.stop.save(first, "note")).toMatch(/article|passage/i);
