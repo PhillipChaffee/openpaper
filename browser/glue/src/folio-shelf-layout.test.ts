@@ -116,3 +116,53 @@ it("retains the installed Settings link after the last button and returns it on 
   removed();
   expect(actions.append).toHaveBeenCalledExactlyOnceWith(settings);
 });
+
+it("keeps the same filters in reading order across shelf, folder and width changes", async () => {
+  const { root, show, media, doc, button, removed } = installed();
+  media.matches = true;
+  await show();
+  const rows = root.at("ol");
+  const lifecycle = root.at("select", 1);
+  const folder = root.at("select", 2);
+  const list = rows.parent;
+  if (!list) throw Error("Missing list");
+  const order = () =>
+    list.children.flatMap((node) => {
+      if (node === rows) return ["stories"];
+      if (node.contains(lifecycle)) return ["lifecycle"];
+      if (node.contains(folder)) return ["folder"];
+      return [];
+    });
+  const neutral = ["stories", "lifecycle", "folder"];
+  const active = ["folder", "stories", "lifecycle"];
+  const standard = ["lifecycle", "folder", "stories"];
+  expect(order()).toEqual(neutral);
+  doc.activeElement = folder;
+  folder.value = "root";
+  folder.onchange();
+  expect(order()).toEqual(active);
+  expect(folder.focus).toHaveBeenCalledWith({ preventScroll: true });
+  folder.onchange();
+  expect(folder.focus).toHaveBeenCalledTimes(1);
+  await button("Archive").onclick();
+  expect(order()).toEqual(standard);
+  await root.at("nav").at("button").onclick();
+  expect(order()).toEqual(active);
+  folder.value = "all";
+  folder.onchange();
+  expect(order()).toEqual(neutral);
+  doc.activeElement = lifecycle;
+  const resize = (matches: boolean) => {
+    media.matches = matches;
+    media.dispatchEvent(new Event("change"));
+  };
+  resize(false);
+  expect(order()).toEqual(standard);
+  expect(lifecycle.focus).toHaveBeenCalledWith({ preventScroll: true });
+  resize(true);
+  expect(order()).toEqual(neutral);
+  root.replaceChildren();
+  removed();
+  resize(false);
+  expect(order()).toEqual(neutral);
+});

@@ -1,3 +1,4 @@
+import { checkTabOrder } from "./list-tab-order.mjs";
 import assert from "node:assert/strict";
 import { expect } from "../../../browser/glue/node_modules/playwright/test.mjs";
 
@@ -67,6 +68,8 @@ export async function checkPopulatedToolbar(page, id, newest) {
       }
     }
     if (width === 390) {
+      const story = page.locator(".folio-stories .folio-open:visible");
+      await checkTabOrder(page, story, order, tag, select);
       for (const picker of [tag, order])
         assert.ok((await picker.boundingBox()).height >= 44);
     }

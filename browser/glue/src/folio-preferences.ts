@@ -4,7 +4,7 @@ import type { ArticleSummary } from "./resources";
 export const completedPercent = 100;
 
 /** Mirror one local scalar and retain changes when storage is blocked.
- * @param key - Exact namespace for a confirmed generation.
+ * @param key - Exact namespace for this device-local value.
  * @returns Read, write and external-change operations.
  */
 function scalar(key: string) {
@@ -39,6 +39,40 @@ function scalar(key: string) {
       }
     },
   };
+}
+
+const densityKey = "openpaper:browser:condensed-list:1";
+const densitySelector = "#condensed-list";
+let density: ReturnType<typeof scalar> | undefined;
+
+/** Bind a fresh Library settings checkbox to this browser's presentation choice.
+ * @param view - Session library containing the newly installed controls.
+ */
+export function mountListDensity(view: HTMLElement) {
+  const control = view.querySelector<HTMLInputElement>(densitySelector);
+  if (!control) return;
+  const state = (density ??= scalar(densityKey));
+  control.checked = state.latest() === "true";
+  control.disabled = false;
+  control.onchange = () => {
+    if (control.isConnected) state.set(String(control.checked));
+  };
+}
+
+/** Update the currently mounted checkbox after a sibling tab edits local storage.
+ * @param view - Session library that owns the current settings.
+ * @param event - Browser notification for an individual key or a storage clear.
+ */
+export function syncListDensity(view: HTMLElement, event: StorageEvent) {
+  if (!density || (event.key !== null && event.key !== densityKey)) return;
+  try {
+    if (event.storageArea !== localStorage) return;
+  } catch {
+    return;
+  }
+  density.reload();
+  const control = view.querySelector<HTMLInputElement>(densitySelector);
+  if (control) control.checked = density.value === "true";
 }
 
 /** Interpret a recorded percentage only when storage has a canonical number.
@@ -77,6 +111,8 @@ export function folioPreferences(
   let synchronized = false;
   return {
     favoriteReady: true,
+    // Local-only rows can be counted immediately. Enrolled readers first check the durable store.
+    favoriteCountKnown: true,
     get favoriteName() {
       return synchronized ? "Favorite" : "Favorite on this device";
     },

@@ -62,6 +62,18 @@
     color: inherit;
     padding: 0;
   }
+  #offline-articles .folio-nav .folio-shelf-total,
+  #offline-articles .folio-trash-shortcut .folio-shelf-total {
+    margin-inline-start: auto;
+    color: var(--reader-muted);
+    font: 500 0.75rem/1 var(--font-sans);
+    font-variant-numeric: tabular-nums;
+  }
+  #offline-articles
+    :is([aria-pressed="true"], button:hover)
+    .folio-shelf-total {
+    color: inherit;
+  }
   #offline-articles .folio-nav [data-shelf]:is(:hover, [aria-pressed="true"]) {
     background: var(--reader-active);
     color: var(--reader-accent);
@@ -108,6 +120,20 @@
     margin: 0;
     max-width: 100%;
     min-width: 0;
+  }
+  #offline-articles
+    .folio-list
+    :is(#article-lifecycle-filter, #article-folder-filter) {
+    appearance: none;
+    padding-right: 30px;
+    background-image:
+      linear-gradient(45deg, transparent 50%, currentColor 50%),
+      linear-gradient(135deg, currentColor 50%, transparent 50%);
+    background-position:
+      right 16px center,
+      right 12px center;
+    background-size: 4px 4px;
+    background-repeat: no-repeat;
   }
   #offline-articles .folio-list .folio-order-tools {
     display: flex;
@@ -546,6 +572,7 @@
     border-top: 1px solid var(--reader-border);
   }
   #offline-articles .folio-list .folio-nav [data-shelf] {
+    position: relative;
     flex-direction: column;
     justify-content: center;
     gap: 4px;
@@ -558,6 +585,21 @@
   #offline-articles .folio-nav [data-shelf]::before {
     transform: none;
   }
+  #offline-articles .folio-nav .folio-shelf-total {
+    position: absolute;
+    inset-block-end: 3px;
+    margin: 0;
+    font-size: 0.6875rem;
+  }
+  body:has(#session-login:not([hidden]))
+    #offline-articles
+    .folio-nav
+    .folio-shelf-total {
+    position: static;
+  }
+  #offline-articles .folio-trash-shortcut .folio-shelf-total:not(:empty) {
+    margin-inline-start: 0.4em;
+  }
   #offline-articles .folio-list .folio-nav .folio-long {
     display: none;
   }
@@ -566,6 +608,12 @@
     .folio-nav:has([data-shelf="trash"][aria-pressed="true"])
     [data-shelf="archive"] {
     color: var(--reader-accent);
+  }
+  #offline-articles
+    .folio-nav:has([data-shelf="trash"][aria-pressed="true"])
+    [data-shelf="archive"]
+    .folio-shelf-total {
+    color: inherit;
   }
   #offline-articles .folio-list .folio-nav .folio-short,
   #offline-articles .folio-list .folio-trash-shortcut:not([hidden]) {
@@ -649,19 +697,17 @@
     grid-column: 1;
   }
   #offline-articles
+    .folio-list:has([data-shelf="inbox"][aria-pressed="true"])
+    > .article-order:has(
+      > #article-lifecycle-filter,
+      > #article-folder-filter > option[value="all"]:checked
+    ) {
+    order: 2;
+  }
+  #offline-articles
     .folio-list
     :is(#article-lifecycle-filter, #article-folder-filter) {
-    appearance: none;
     min-height: 44px;
-    padding-right: 30px;
-    background-image:
-      linear-gradient(45deg, transparent 50%, currentColor 50%),
-      linear-gradient(135deg, currentColor 50%, transparent 50%);
-    background-position:
-      right 16px center,
-      right 12px center;
-    background-size: 4px 4px;
-    background-repeat: no-repeat;
   }
   #offline-articles .folio-list .folio-order-tools {
     grid-row: auto;
@@ -744,5 +790,60 @@
     grid-row: auto;
     width: 100%;
     height: auto;
+  }
+}
+
+@media screen {
+  #session-library:has(#condensed-list:checked)
+    #offline-articles
+    .folio-stories {
+    .folio-row {
+      padding-block: 6px;
+    }
+    .folio-open {
+      position: relative;
+      min-height: 44px;
+      align-content: center;
+      padding-inline-end: 0;
+    }
+    .folio-open.folio-starred {
+      padding-inline-end: 2rem;
+    }
+    .folio-open.folio-starred::after {
+      position: absolute;
+      inset-inline: auto 4px;
+      top: 50%;
+      margin: 0;
+      transform: translateY(-50%) scale(0.8);
+    }
+    .folio-title {
+      order: 0;
+      margin: 0 0 2px;
+      font: 500 1.25rem/1.17 var(--font-serif);
+      letter-spacing: -0.015em;
+    }
+    .folio-excerpt {
+      display: none;
+    }
+    :is(.folio-source, .folio-duration, .article-lifecycle) {
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .folio-source {
+      color: var(--reader-muted);
+      font: 450 0.8125rem/1.45 var(--font-sans);
+      letter-spacing: normal;
+      text-transform: none;
+    }
+    .folio-source ~ .folio-duration {
+      margin-inline-start: 0;
+    }
+    .folio-source ~ .folio-duration::before {
+      content: "·";
+    }
+    .folio-progress {
+      width: 100%;
+      margin: 4px 0 0;
+    }
   }
 }

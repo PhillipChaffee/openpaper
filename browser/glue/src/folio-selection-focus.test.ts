@@ -13,8 +13,41 @@ import {
   type Interactive,
 } from "./folio-selection-fixture";
 import { librarySnapshot, list, type Control } from "./articles-fixture";
+import { mountListDensity } from "./folio-preferences";
 
 beforeEach(() => vi.resetAllMocks());
+
+it("keeps focused selected stories and their accessible names intact across list density choices", async () => {
+  const { story, root, doc, events } = await editable();
+  const row = story();
+  await row.onclick({});
+  row.focus();
+  const rows = root.at("ol").children.slice();
+  expect(row.setAttribute).toHaveBeenCalledWith("aria-pressed", "true");
+  expect(row.setAttribute).toHaveBeenCalledWith(
+    "aria-label",
+    expect.any(String),
+  );
+  const writes = row.setAttribute.mock.calls.length;
+  const checkbox = { checked: false, isConnected: true, onchange: () => {} };
+  const settings = { querySelector: () => checkbox };
+  mountListDensity(settings as unknown as HTMLElement);
+  for (const choice of [true, false]) {
+    checkbox.checked = choice;
+    checkbox.onchange();
+    events.dispatchEvent(
+      Object.assign(new Event("storage"), {
+        key: "openpaper:browser:condensed-list:1",
+        storageArea: localStorage,
+      }),
+    );
+    expect(story()).toBe(row);
+    expect(root.at("ol").children).toEqual(rows);
+    expect(doc.activeElement).toBe(row);
+    expect(row.setAttribute).toHaveBeenCalledTimes(writes);
+  }
+  expect(deliver).not.toHaveBeenCalled();
+});
 
 it.each([archiveName, "Destination folder", move, confirmTrash])(
   "keeps keyboard context on %s across routine checks",
@@ -168,7 +201,13 @@ it("keeps Search before filters and places Select beside the menus in reading or
   );
   const search = root.at("input");
   const controls = [search, ...filters.map(button), select, order, tag];
+  const rows = root.at("ol");
+  const lifecycle = root.at("select", 2);
+  const picker = root.at("select", 3);
   const sequence = (node: Control): string[] => {
+    if (node === rows) return ["Stories"];
+    if (node === lifecycle) return ["Lifecycle"];
+    if (node === picker) return ["Folder"];
     if (node === search) return ["Search"];
     if (node === order) return ["Order"];
     if (node === tag) return ["Tag"];
@@ -176,15 +215,28 @@ it("keeps Search before filters and places Select beside the menus in reading or
       ? [node.textContent]
       : node.children.flatMap(sequence);
   };
-  const desktop = ["Search", ...filters, start, "Order", "Tag"];
+  const header = ["Search", ...filters];
+  const menus = ["Order", "Tag"];
+  const scopes = ["Lifecycle", "Folder"];
+  const desktop = [...header, start, ...menus, ...scopes, "Stories"];
   expect(sequence(root)).toEqual(desktop);
   select.focus();
   media.matches = true;
   media.dispatchEvent(new Event("change"));
-  expect(sequence(root)).toEqual(["Search", ...filters, "Order", "Tag", start]);
+  const compact = [...header, "Stories", ...menus, start, ...scopes];
+  expect(sequence(root)).toEqual(compact);
   expect(doc.activeElement).toBe(select);
   media.matches = false;
   media.dispatchEvent(new Event("change"));
   expect(sequence(root)).toEqual(desktop);
   expect(doc.activeElement).toBe(select);
+  tag.focus();
+  media.matches = true;
+  media.dispatchEvent(new Event("change"));
+  expect(sequence(root)).toEqual(compact);
+  expect(tag.focus).toHaveBeenCalledWith({ preventScroll: true });
+  order.focus();
+  media.matches = false;
+  media.dispatchEvent(new Event("change"));
+  expect(order.focus).toHaveBeenCalledWith({ preventScroll: true });
 });

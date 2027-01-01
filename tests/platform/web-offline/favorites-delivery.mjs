@@ -9,10 +9,12 @@ const preferences = "/v2/favorites/";
 export function holdFavoriteReply() {
   let count = 0;
   let active = 0;
+  let nonReadRequests = 0;
   let waiting;
   return {
     observe(req, res) {
       active++;
+      if (!["GET", "HEAD", "OPTIONS"].includes(req.method)) nonReadRequests++;
       res.once("close", () => {
         active--;
       });
@@ -24,6 +26,7 @@ export function holdFavoriteReply() {
     },
     count: () => count,
     idle: () => active === 0,
+    nonReadRequests: () => nonReadRequests,
     hold() {
       assert.equal(waiting, undefined);
       let release;
@@ -64,15 +67,43 @@ export function holdFavoriteReply() {
   };
 }
 
+async function shelfCount(button, count) {
+  const badge = button.locator(".folio-shelf-total");
+  await expect(badge).toBeVisible();
+  await expect(badge).toHaveText(String(count));
+  await expect(button).toHaveAccessibleDescription(
+    count === 1 ? "1 downloaded article" : "0 downloaded articles",
+  );
+}
+
 function library(page, article) {
   const articles = page.locator("#offline-articles");
   return {
+    condensed: page.getByRole("checkbox", {
+      name: "Condensed list",
+      exact: true,
+    }),
+    back: articles.getByRole("button", { name: /Back to articles/u }),
+    inbox: articles.getByRole("button", { name: "Reading list", exact: true }),
     sync: page.getByRole("checkbox", { name: "Sync favorites", exact: true }),
     status: page.locator("#favorites-status"),
     refresh: page.getByRole("button", { name: "Download articles" }),
     toggle: articles.locator(".folio-favorite"),
     shelf: articles.getByRole("button", { name: "Favorites", exact: true }),
     row: articles.getByRole("button", { name: new RegExp(article.title, "u") }),
+    async listDensity(condensed) {
+      await expect(this.condensed).toBeChecked({ checked: condensed });
+      await expect(
+        this.row.getByText(article.title, { exact: true }),
+      ).toBeVisible();
+      const excerpt = this.row.locator(".folio-excerpt");
+      if (condensed) await expect(excerpt).toBeHidden();
+      else await expect(excerpt).toBeVisible();
+    },
+    async counts(favorite) {
+      await shelfCount(this.inbox, 1);
+      await shelfCount(this.shelf, Number(favorite));
+    },
     async open() {
       await this.row.click();
       await this.reading();
@@ -92,14 +123,15 @@ function library(page, article) {
       await this.reading();
     },
     async checkShelf(value) {
-      await articles.getByRole("button", { name: /Back to articles/u }).click();
+      await this.back.click();
+      await this.counts(value);
       await this.shelf.click();
       if (value) {
         await expect(this.row).toBeVisible();
         await this.open();
       } else {
         await expect(this.row).toBeHidden();
-        await articles.locator('[data-shelf="inbox"]').click();
+        await this.inbox.click();
         await this.open();
       }
     },
@@ -188,6 +220,8 @@ async function secondReplica(browser, proof) {
     await expect(view.sync).not.toBeChecked();
     await expect(page.locator("#automatic-downloads")).not.toBeChecked();
     await download(page, view, origin);
+    await view.listDensity(false);
+    await view.counts(false);
     await view.open();
     await view.pressed(false);
     await optIn(page, view, [origin + preferences + "changes"]);
@@ -212,6 +246,8 @@ async function confirmWithoutSync(page, view, proof, value, count) {
   await view.pressed(value);
   await view.checkShelf(value);
   await reloadSignedIn(page);
+  await view.listDensity(true);
+  await view.counts(value);
   await expect(view.sync).not.toBeChecked();
   await view.open();
   await view.pressed(value);
@@ -291,6 +327,26 @@ async function optimisticRemoval(remote, proof) {
   await view.checkShelf(false);
 }
 
+async function changeDensity(page, view, favoriteReply, condensed, favorite) {
+  await view.back.click();
+  await view.listDensity(!condensed);
+  await view.counts(favorite);
+  const requests = await idleCount(page, favoriteReply);
+  const writes = favoriteReply.nonReadRequests();
+  await view.condensed.setChecked(condensed);
+  await page.clock.fastForward(90_000);
+  await view.listDensity(condensed);
+  await view.counts(favorite);
+  await expect(view.sync).not.toBeChecked();
+  await view.open();
+  assert.equal(await idleCount(page, favoriteReply), requests);
+  assert.equal(
+    favoriteReply.nonReadRequests(),
+    writes,
+    "List density stays local",
+  );
+}
+
 export async function checkFavoritesDelivery(page, proof) {
   const { origin, favoriteReply, article } = proof;
   const view = library(page, article);
@@ -307,6 +363,7 @@ export async function checkFavoritesDelivery(page, proof) {
     0,
     "Signed-in local readers must not negotiate favorites",
   );
+  await changeDensity(page, view, favoriteReply, true, false);
   await confirmWithoutSync(page, view, proof, true, initial);
   await optIn(page, view, [
     origin + assignment,
@@ -324,6 +381,11 @@ export async function checkFavoritesDelivery(page, proof) {
     await offlineChoice(page, view, origin);
     await download(remote.page, remote.view, origin);
     await remote.view.pressed(true);
+    await remote.view.back.click();
+    await remote.view.listDensity(false);
+    await remote.view.counts(true);
+    await remote.view.shelf.click();
+    await remote.view.open();
   } finally {
     await remote.other.close();
   }
@@ -333,6 +395,7 @@ export async function checkFavoritesDelivery(page, proof) {
   await expect(view.toggle).toHaveAccessibleName("Favorite on this device");
   await view.pressed(true);
   await confirmWithoutSync(page, view, proof, false, count);
+  await changeDensity(page, view, favoriteReply, false, false);
   console.log(
     "Isolated readers voluntarily synchronized stars, reconciled an offline choice and stopped requests on opt-out.",
   );

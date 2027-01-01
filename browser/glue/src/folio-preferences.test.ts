@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import type { Binding } from "./confirmed";
-import { folioPreferences } from "./folio-preferences";
+import { folioPreferences, mountListDensity } from "./folio-preferences";
 
 const binding: Binding = {
   local: "local",
@@ -11,6 +11,24 @@ const binding: Binding = {
   last_sequence: 0,
 };
 afterEach(() => vi.unstubAllGlobals());
+it("keeps the list choice usable across settings replacements when storage is inaccessible", () => {
+  vi.stubGlobal("localStorage", undefined);
+  const control = () => ({
+    checked: false,
+    isConnected: true,
+    onchange: () => {},
+  });
+  let checkbox = control();
+  const view = { querySelector: () => checkbox } as unknown as HTMLElement;
+  mountListDensity(view);
+  expect(checkbox.checked).toBe(false);
+  checkbox.checked = true;
+  checkbox.onchange();
+  checkbox = control();
+  mountListDensity(view);
+  expect(checkbox.checked).toBe(true);
+});
+
 it("remembers progress and favorites independently for one confirmed item generation", () => {
   const values = new Map<string, string>();
   vi.stubGlobal("localStorage", {
