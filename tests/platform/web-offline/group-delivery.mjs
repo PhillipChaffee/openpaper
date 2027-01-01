@@ -44,8 +44,27 @@ async function checkShelves(page, selected, remaining) {
       `Expected visible Inbox controls at ${width}px`,
     );
     assert.ok(
-      Math.abs(row.y - toolbar.y - toolbar.height) <= 1,
+      toolbar.y + toolbar.height <= row.y,
       `Story follows the toolbar at ${width}px`,
+    );
+    const list = page.locator(".folio-list");
+    const between = await list
+      .getByRole("button")
+      .or(list.getByRole("combobox"))
+      .evaluateAll(
+        (controls, gap) =>
+          controls
+            .filter((control) => {
+              const box = control.getBoundingClientRect();
+              return box.height && box.top < gap.end && box.bottom > gap.start;
+            })
+            .map((control) => control.textContent),
+        { start: toolbar.y + toolbar.height, end: row.y },
+      );
+    assert.deepEqual(
+      between,
+      [],
+      `No controls separate the toolbar and story at ${width}px`,
     );
     assert.ok(
       picker.y >= row.y + row.height && picker.height >= 44,
