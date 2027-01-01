@@ -7,11 +7,17 @@ mod export;
 mod input;
 mod record;
 mod state;
+mod wire;
+
+pub use wire::{
+    article_annotations_request, supports_article_annotations, verify_article_annotations_reply,
+};
 
 use state::{Action, State};
 
 const INVALID: &str = "Invalid article highlights";
 const SCOPE_LIMIT: usize = 4096;
+
 // Each UTF-8 byte can expand to six JSON bytes. Allow ample space for all
 // fixed record fields and scope metadata, including their enclosing objects.
 const IMAGE_LIMIT: usize = 6 * MAX_TOTAL_BYTES + 160 * MAX_RECORDS + SCOPE_LIMIT;
