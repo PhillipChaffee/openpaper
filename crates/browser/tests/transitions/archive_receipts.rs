@@ -1,5 +1,5 @@
 use super::{CapturePlan, Result, Value, frame, json};
-use openpaper_core::wire::WireMessage;
+use openpaper_core::ids::PayloadHash;
 
 fn snapshot_receipt() -> Result<(CapturePlan, Value)> {
     let (begin, _) = frame("/payload/Capture/Begin")?;
@@ -11,14 +11,13 @@ fn snapshot_receipt() -> Result<(CapturePlan, Value)> {
     manifest["kind"] = json!("BrowserSnapshot");
     manifest["observed_url"] = json!("https://example.org/article");
     manifest["selections"] = json!([]);
-    let plan = CapturePlan::new(
-        &serde_json::to_vec_pretty(&request)?,
-        &destination.to_string(),
-    )?;
+    let begin_bytes = serde_json::to_vec_pretty(&request)?;
+    let plan = CapturePlan::new(&begin_bytes, &destination.to_string())?;
     let (encoded, _) = frame("/payload/Receipt")?;
     let mut receipt: Value = serde_json::from_str(&encoded)?;
     receipt["payload"]["Receipt"]["destination"] = destination;
-    receipt["payload"]["Receipt"]["payload_hash"] = json!(plan.hash());
+    receipt["payload"]["Receipt"]["payload_hash"] =
+        json!(PayloadHash::of(&begin_bytes).to_string());
     Ok((plan, receipt))
 }
 
@@ -28,7 +27,7 @@ fn archive_acknowledges_only_the_wrapped_connected_capture() -> Result {
     let (plan, receipt) = snapshot_receipt()?;
     let archive = json!({"receipt":receipt,"filing":"archive"});
     let mut bytes = serde_json::to_vec_pretty(&archive)?;
-    bytes.resize(WireMessage::MAX_BYTES, b' ');
+    bytes.resize(1_048_576, b' ');
     assert_eq!(
         plan.verify_archive_receipt(&bytes)?,
         receipt["payload"]["Receipt"]["item"]
@@ -36,7 +35,20 @@ fn archive_acknowledges_only_the_wrapped_connected_capture() -> Result {
     bytes.push(b' ');
     assert!(plan.verify_archive_receipt(&bytes).is_err());
     assert!(plan.verify_receipt(&serde_json::to_vec(&archive)?).is_err());
+    let (mutation, _) = frame("/payload/Mutation")?;
+    let non_receipt: Value = serde_json::from_str(&mutation)?;
+    let mut missing_item = receipt.clone();
+    missing_item["payload"]["Receipt"]
+        .as_object_mut()
+        .ok_or("receipt object")?
+        .remove("item")
+        .ok_or("receipt item")?;
+    let mut unsupported_frame = receipt.clone();
+    unsupported_frame["version"] = json!("v2");
     for bad in [
+        json!({"filing":"archive","receipt":non_receipt}),
+        json!({"filing":"archive","receipt":missing_item}),
+        json!({"filing":"archive","receipt":unsupported_frame}),
         receipt.clone(),
         json!({"filing":"archive"}),
         json!({"receipt":receipt}),
@@ -91,11 +103,22 @@ fn archive_rejects_duplicate_fields_and_foreign_receipts() -> Result {
             "destination",
             json!({"Local":"library:22222222-2222-4222-8222-222222222222"}),
         ),
+        ("version", json!("v2")),
         ("payload_hash", json!("0".repeat(64))),
         ("item", json!("invalid")),
     ] {
         let mut other = archive.clone();
         other["receipt"]["payload"]["Receipt"][field] = replacement;
+        assert!(
+            plan.verify_archive_receipt(&serde_json::to_vec(&other)?)
+                .is_err(),
+            "{field}"
+        );
+    }
+    for field in ["server", "account", "library"] {
+        let mut other = archive.clone();
+        other["receipt"]["payload"]["Receipt"]["destination"]["Connected"][field] =
+            json!(format!("{field}:22222222-2222-4222-8222-222222222222"));
         assert!(
             plan.verify_archive_receipt(&serde_json::to_vec(&other)?)
                 .is_err(),
