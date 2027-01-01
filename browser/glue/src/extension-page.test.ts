@@ -195,6 +195,28 @@ it("saves the visible passage when a named form shadows the document title", () 
   expect(form.trim).not.toHaveBeenCalled();
 });
 
+it.each([
+  ["ul", ""],
+  ["section", undefined],
+] as const)(
+  "checks the immediate %s parent before certifying a literal line feed under a slot marker",
+  (tag, expected) => {
+    const { paragraph, last } = source("pay\nnow");
+    const parent = Object.assign(element([]), {
+      matches: (selector: string) => selector.split(",").includes(tag),
+    });
+    Object.assign(paragraph, {
+      parentElement: parent,
+      matches: (selector: string) => selector === "[slot]",
+    });
+    vi.stubGlobal("HTMLElement", FixtureElement);
+    const saved = select({ node: last, offset: 0 }, { node: last, offset: 7 });
+    if (saved === "reader") throw new Error("Expected a captured page");
+    expect(saved.selections[0]?.quote).toBe("pay\nnow");
+    expect(saved.passageJoins).toBe(expected);
+  },
+);
+
 it("bounds the quote by Unicode scalars", () => {
   const passage = "😀".repeat(4096);
   const { last } = source(passage + "x");

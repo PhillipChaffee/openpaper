@@ -29,10 +29,12 @@ export function readActivePage() {
   /** Require a selectable light-DOM path with no detectable slot distribution.
    * Closed default slots on otherwise ordinary built-in hosts have no public light-DOM signal.
    * @param node - Visible text participating in the native selection.
-   * @param crossing - Whether the native selection must establish a gap between nodes.
    * @returns Whether the projected path can establish native privacy and spacing.
    */
-  function selectable(node: Node, crossing: boolean) {
+  function selectable(node: Node) {
+    // Standard HTML shadow hosts; autonomous custom elements are rejected along the ancestor path.
+    const shadowHosts =
+      "article,aside,blockquote,body,div,footer,h1,h2,h3,h4,h5,h6,header,main,nav,p,section,span";
     const parent = node.parentElement;
     if (!parent || !selectableStyle(parent) || (node as Text).assignedSlot)
       return false;
@@ -40,8 +42,11 @@ export function readActivePage() {
       if (
         el.assignedSlot ||
         el.shadowRoot ||
-        (crossing &&
-          (el.matches("slot,[slot],[is]") || el.localName.includes("-")))
+        el.localName.includes("-") ||
+        el.matches("slot,[is]") ||
+        (el.matches("[slot]") &&
+          (!(el.parentElement instanceof HTMLElement) ||
+            el.parentElement.matches(shadowHosts)))
       )
         return false;
     }
@@ -204,7 +209,7 @@ export function readActivePage() {
     let joins = "";
     let prior: Node | undefined;
     for (const node of nodesSelected) {
-      if (!selectable(node, first !== last)) return {};
+      if (!selectable(node)) return {};
       if (prior) {
         const join = passageJoin(prior, node);
         if (!join) return {};

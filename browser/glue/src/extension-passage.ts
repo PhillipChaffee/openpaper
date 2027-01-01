@@ -42,23 +42,22 @@ function passagePart(node: Node) {
     "form,input,textarea,select,button,[contenteditable],script,style,noscript,template,[hidden],[inert],[aria-hidden=true],svg,canvas";
   const parent = node.parentElement;
   if (!parent || parent.closest(excluded)) return null;
+  const visibility = { visibilityProperty: true, opacityProperty: true };
+  if (!parent.checkVisibility(visibility)) return null;
   const box = document.createRange();
   box.selectNodeContents(node);
-  if (
-    !box.getClientRects().length ||
-    !parent.checkVisibility({ visibilityProperty: true, opacityProperty: true })
-  )
-    return null;
-  const value = node.textContent;
+  const value = box.getClientRects().length ? node.textContent : null;
   return value?.trim() ? value : null;
 }
 /** Require a selectable light-DOM path with no detectable slot distribution.
  * Closed default slots on otherwise ordinary built-in hosts have no public light-DOM signal.
  * @param node - Visible text participating in the native selection.
- * @param crossing - Whether the native selection must establish a gap between nodes.
  * @returns Whether the projected path can establish native privacy and spacing.
  */
-function selectable(node: Node, crossing: boolean) {
+function selectable(node: Node) {
+  // Standard HTML shadow hosts; autonomous custom elements are rejected along the ancestor path.
+  const shadowHosts =
+    "article,aside,blockquote,body,div,footer,h1,h2,h3,h4,h5,h6,header,main,nav,p,section,span";
   const parent = node.parentElement;
   if (!parent || !selectableStyle(parent) || (node as Text).assignedSlot)
     return false;
@@ -66,8 +65,11 @@ function selectable(node: Node, crossing: boolean) {
     if (
       el.assignedSlot ||
       el.shadowRoot ||
-      (crossing &&
-        (el.matches("slot,[slot],[is]") || el.localName.includes("-")))
+      el.localName.includes("-") ||
+      el.matches("slot,[is]") ||
+      (el.matches("[slot]") &&
+        (!(el.parentElement instanceof HTMLElement) ||
+          el.parentElement.matches(shadowHosts)))
     )
       return false;
   }
@@ -188,8 +190,7 @@ function projectPassage(root: Element, target: Passage) {
   const append = (node: Node, value: string) => {
     const limit = base + value.length;
     if (target.start < limit && target.end > base) {
-      if (!selectable(node, target.start < base || target.end > limit))
-        return false;
+      if (!selectable(node)) return false;
       if (previous) {
         const join = passageJoin(previous, node);
         if (!join) return false;

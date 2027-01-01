@@ -411,13 +411,27 @@ test("serialized adapters on a synthetic HTTPS document in Chromium's isolated w
         ),
         true,
       );
-      await run(`{const item = document.querySelector("li"), host = document.createElement("div");
-        item.replaceWith(host); host.append(item);
-        host.attachShadow({mode:"open"}).innerHTML = '<button><slot name="unused"></slot></button>';
-        getSelection().removeAllRanges();}`);
-      assert.equal((await capture()).text, saved.text);
-      assert.equal(await restore(passage), false);
-      assert.equal(await run("getSelection().rangeCount"), 0);
+      for (const mode of ["open", "closed"]) {
+        await run(`{const item = document.querySelector("li"), host = document.createElement("div");
+          document.querySelector("ul").replaceChildren(host); host.append(item);
+          host.attachShadow({mode:${JSON.stringify(mode)}}).innerHTML = '<button><slot name="unused"></slot></button>';
+          getSelection().removeAllRanges();}`);
+        assert.equal((await capture()).text, saved.text);
+        assert.equal(await restore(passage), false, mode);
+        assert.equal(await run("getSelection().rangeCount"), 0);
+      }
+      for (const markup of [
+        '<div><span slot="unresolved">pay now</span></div>',
+        '<div is="article-part">pay now</div>',
+        "<article-part>pay now</article-part>",
+        '<slot style="display:inline">pay now</slot>',
+      ]) {
+        await run(
+          `document.querySelector("article").innerHTML = ${JSON.stringify(markup)}`,
+        );
+        assert.equal((await capture()).text, saved.text);
+        assert.equal(await restore(passage), false);
+      }
     },
   );
   await t.test(
