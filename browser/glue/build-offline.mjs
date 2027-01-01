@@ -114,6 +114,7 @@ const sources = await packageModules(app, [
   "web",
   "session-ui",
   "article-search-worker",
+  "notes-library-worker",
   ...(proof ? [] : ["appearance"]),
 ]);
 const generated = ["openpaper_browser.js", "openpaper_browser_bg.wasm"];
