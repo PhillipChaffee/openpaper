@@ -53,6 +53,48 @@ it("reopens after staging, publication, and acknowledgement across 100 captures"
   }
 });
 
+it("retains only a bounded, usable title on local attachment-free snapshots", async () => {
+  const db = await open("page-titles");
+  const record = async (
+    page: { title: string; text?: string; file?: Blob },
+    destination: Parameters<typeof stagePage>[1] = library,
+  ) => {
+    const id = await stagePage(db, destination, { url: address, ...page });
+    const draft = (await readRow(
+      db,
+      ["extension-outbox", id],
+      "pending",
+    )) as Parameters<typeof capture>[1];
+    return (
+      JSON.parse(new TextDecoder().decode(draft.begin)) as {
+        payload: { Capture: { Begin: { title?: string } } };
+      }
+    ).payload.Capture.Begin;
+  };
+  const title = "😀".repeat(1024);
+  const snapshot = { text: "Page body", title: "  " + title + "\n" };
+  expect(await record(snapshot)).toHaveProperty("title", title);
+  for (const unusable of [
+    "",
+    "  \t",
+    "\u0085",
+    "\ud800x",
+    "x\udc00",
+    title + "x",
+  ])
+    expect(await record({ ...snapshot, title: unusable })).not.toHaveProperty(
+      "title",
+    );
+  expect(await record(snapshot, { desktop: library })).not.toHaveProperty(
+    "title",
+  );
+  expect(
+    await record({ ...snapshot, file: new Blob(["file"]) }),
+  ).not.toHaveProperty("title");
+  expect(await record({ title })).not.toHaveProperty("title");
+  db.close();
+});
+
 it("rejects restricted URLs, credentials, malformed destinations and failed staging", async () => {
   const db = await open("failures");
   for (const url of ["about:blank", "https://user:secret@example.org/"])

@@ -2,51 +2,145 @@ import { afterEach, expect, it, vi } from "vitest";
 import { readActivePage } from "./extension-page";
 
 afterEach(() => vi.unstubAllGlobals());
-it("reads visible prose and maps UTF-16 selections to Unicode scalar offsets", () => {
-  const parent = (excluded: boolean, visible = true) => ({
-    closest: () => (excluded ? {} : null),
-    checkVisibility: () => visible,
-  });
-  const first = { textContent: "A😀", parentElement: parent(false) };
-  const last = { textContent: "BC", parentElement: parent(false) };
-  const secret = { textContent: "secret", parentElement: parent(true) };
-  let nodes = [
-    first,
-    secret,
-    { textContent: " ", parentElement: parent(false) },
-    { textContent: "hidden", parentElement: parent(false, false) },
-    last,
-  ];
-  const selected = {
-    startContainer: first,
-    startOffset: 1,
-    endContainer: last,
-    endOffset: 1,
-  };
-  vi.stubGlobal("window", {
-    getSelection: () => ({ rangeCount: 1, getRangeAt: () => selected }),
-  });
+type Point = {
+  node: ReturnType<typeof element> | ReturnType<typeof text>;
+  offset: number;
+};
+
+const element = (positions: number[], excluded = false, visible = true) => ({
+  nodeType: 1,
+  positions,
+  closest: () => (excluded ? {} : null),
+  checkVisibility: () => visible,
+});
+const text = (
+  textContent: string,
+  first: number,
+  parentElement: ReturnType<typeof element>,
+) => ({
+  textContent,
+  nodeType: 3,
+  parentElement,
+  positions: Array.from(
+    { length: textContent.length + 1 },
+    (_, i) => first + i,
+  ),
+});
+
+const source = (passage = "again ") => {
+  const root = element([0, 15, 30, 10000]);
+  const paragraph = element([31, 50, 70, 9999]);
+  const excluded = element([51, 60], true);
+  const outside = element([-10, -1]);
+  const first = text("😀again", 1, root);
+  const hidden = text("hidden", 16, element([], false, false));
+  const pad = text(" ", 25, root);
+  const middle = text("and ", 32, paragraph);
+  const secret = text("secret", 52, excluded);
+  const last = text(passage, 71, paragraph);
+  const nodes = [first, hidden, pad, middle, secret, last];
+  Object.assign(root, { contains: (node: unknown) => node !== outside });
+  vi.stubGlobal("Node", { TEXT_NODE: 3, ELEMENT_NODE: 1 });
   vi.stubGlobal("NodeFilter", { SHOW_TEXT: 4 });
   vi.stubGlobal("location", new URL("https://example.org/"));
   vi.stubGlobal("document", {
     title: "   A reading guide   ",
     querySelector: () => null,
-    body: {},
+    body: root,
     createRange: () => ({
       selectNodeContents: () => {},
       getClientRects: () => [1],
     }),
-    createTreeWalker: () => ({ nextNode: () => nodes.shift() }),
+    createTreeWalker: () => {
+      const iterator = nodes.values();
+      return { nextNode: () => iterator.next().value };
+    },
   });
-  expect(readActivePage()).toEqual({
+  return { first, middle, last, paragraph, outside, secret, excluded };
+};
+
+const select = (anchor: Point, focus: Point, rangeCount = 1) => {
+  const position = ({ node, offset }: Point) => node.positions[offset]!;
+  const [start, end] =
+    position(anchor) <= position(focus) ? [anchor, focus] : [focus, anchor];
+  const range = {
+    collapsed: position(start) === position(end),
+    startContainer: start.node,
+    startOffset: start.offset,
+    endContainer: end.node,
+    endOffset: end.offset,
+    comparePoint: (node: Point["node"], offset: number) => {
+      const p = position({ node, offset });
+      if (p < position(start)) return -1;
+      return Number(p > position(end));
+    },
+  };
+  vi.stubGlobal("window", {
+    getSelection: () => ({
+      anchorNode: anchor.node,
+      focusNode: focus.node,
+      rangeCount,
+      getRangeAt: () => range,
+    }),
+  });
+  return readActivePage();
+};
+
+it("preserves the selected occurrence, Unicode offsets and emitted node separators", () => {
+  const { first, middle, last, paragraph } = source();
+  expect(select({ node: last, offset: 5 }, { node: last, offset: 0 })).toEqual({
     title: "A reading guide",
     url: location.href,
-    text: "A😀\nBC",
-    selections: [{ quote: "😀\nB", range: ["1", "4"] }],
+    text: "😀again\nand \nagain ",
+    selections: [{ quote: "again", range: ["12", "17"] }],
   });
-  nodes = [secret];
+  expect(
+    select({ node: first, offset: 0 }, { node: middle, offset: 2 }),
+  ).toMatchObject({
+    selections: [{ quote: "😀again\nan", range: ["0", "9"] }],
+  });
+  expect(
+    select({ node: paragraph, offset: 3 }, { node: paragraph, offset: 0 }),
+  ).toMatchObject({
+    selections: [{ quote: "and \nagain ", range: ["7", "18"] }],
+  });
+  expect(
+    select({ node: paragraph, offset: 2 }, { node: last, offset: 3 }),
+  ).toMatchObject({
+    selections: [{ quote: "aga", range: ["12", "15"] }],
+  });
+});
+
+it("omits ambiguous, private, empty or split-scalar extents while saving the page", () => {
+  const { first, last, outside, secret, excluded } = source();
+  const start = { node: first, offset: 0 };
+  const end = { node: last, offset: 5 };
+  const unselected = { text: "😀again\nand \nagain ", selections: [] };
+  for (const point of [
+    { node: first, offset: 1 },
+    { node: outside, offset: 0 },
+    { node: secret, offset: 1 },
+    { node: excluded, offset: 0 },
+  ])
+    expect(select(point, end)).toMatchObject(unselected);
+  expect(select(start, { node: first, offset: 1 })).toMatchObject(unselected);
+  expect(select(start, end, 2)).toMatchObject(unselected);
+  expect(select(end, end)).toMatchObject(unselected);
+  expect(select(end, { node: last, offset: 6 })).toMatchObject(unselected);
   vi.stubGlobal("window", { getSelection: () => null });
-  expect(readActivePage()).toMatchObject({ selections: [] });
+  expect(readActivePage()).toMatchObject(unselected);
+});
+
+it("bounds the quote by Unicode scalars", () => {
+  const passage = "😀".repeat(4096);
+  const { last } = source(passage + "x");
+  const start = { node: last, offset: 0 };
+  expect(select(start, { node: last, offset: passage.length })).toMatchObject({
+    selections: [{ quote: passage, range: ["12", "4108"] }],
+  });
+  expect(
+    select(start, { node: last, offset: passage.length + 1 }),
+  ).toMatchObject({ selections: [] });
 });
 
 it("rejects document-wide editing before traversing text or its selection", () => {
