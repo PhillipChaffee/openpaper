@@ -45,6 +45,7 @@ export async function verifySavedPage(
   const resultLink = "#capture-result a#read-saved-page";
   let receipt;
   let viewerUrl;
+  let savedState;
   const first = await openFromToolbar(
     context,
     source,
@@ -56,7 +57,8 @@ export async function verifySavedPage(
           .querySelector("output")
           .textContent.startsWith("Saved in extension library."),
       );
-      const { published } = await popup.evaluate(readStoredCaptures);
+      savedState = await popup.evaluate(readStoredCaptures);
+      const { published } = savedState;
       assert.equal(published.length, 2);
       const saved = published.find(
         ({ manifest }) => manifest.observed_url === sourceUrl,
@@ -98,6 +100,16 @@ export async function verifySavedPage(
   assert.equal(first.url(), viewerUrl);
 
   await first.close();
+  await source.reload();
+  await verifyLivePassage(
+    context,
+    source,
+    extensionId,
+    receipt,
+    viewerUrl,
+    sourceUrl,
+    savedState,
+  );
   const changedUrl = articleUrl + "?changed";
   await source.goto(changedUrl);
   assert.notEqual(await source.title(), title);
@@ -106,24 +118,8 @@ export async function verifySavedPage(
     source,
     extensionId,
     async (popup) => {
-      await popup.click("#receipt-details summary");
-      await popup.waitFor(
-        () =>
-          document.querySelectorAll("#receipt-details > #receipts > li")
-            .length === 2,
-      );
-      const row = await popup.evaluate(
-        (id) =>
-          Array.from(
-            document.querySelectorAll("#receipt-details > #receipts > li"),
-          ).findIndex(
-            (entry) =>
-              entry.querySelector("span.receipt-id")?.textContent === id,
-          ),
-        receipt.item + " · " + receipt.destination.Local,
-      );
-      assert.ok(row >= 0, "Missing saved receipt ID and library");
-      const selector = `#receipt-details > #receipts > li:nth-child(${row + 1}) a`;
+      const row = await openReceiptRow(popup, receipt);
+      const selector = row + " a";
       await verifyLink(popup, selector, viewerUrl, title, false);
       return { selector, viewerUrl };
     },
@@ -141,6 +137,190 @@ export async function verifySavedPage(
   );
   assert.deepEqual(grants.permissions.sort(), ["activeTab", "scripting"]);
   assert.deepEqual(grants.origins ?? [], []);
+}
+
+async function openReceiptRow(popup, receipt) {
+  await popup.click("#receipt-details summary");
+  await popup.waitFor(
+    () =>
+      document.querySelectorAll("#receipt-details > #receipts > li").length ===
+      2,
+  );
+  const row = await popup.evaluate(
+    (id) =>
+      Array.from(
+        document.querySelectorAll("#receipt-details > #receipts > li"),
+      ).findIndex(
+        (entry) => entry.querySelector("span.receipt-id")?.textContent === id,
+      ),
+    receipt.item + " · " + receipt.destination.Local,
+  );
+  assert.ok(row >= 0, "Missing saved receipt ID and library");
+  return `#receipt-details > #receipts > li:nth-child(${row + 1})`;
+}
+
+async function verifyLivePassage(
+  context,
+  source,
+  extensionId,
+  receipt,
+  viewerUrl,
+  sourceUrl,
+  savedState,
+) {
+  const original = await source.evaluate(pageState);
+  assert.equal(original.selection.rangeCount, 0, "Reload must clear selection");
+  const requests = [];
+  const navigations = [];
+  const request = (event) => {
+    if (/^https?:/u.test(event.url())) requests.push(event.url());
+  };
+  const navigation = (frame) => navigations.push(frame.url());
+  context.on("request", request);
+  source.on("framenavigated", navigation);
+  let viewer;
+  try {
+    viewer = await openFromToolbar(
+      context,
+      source,
+      extensionId,
+      async (popup) => {
+        const row = await openReceiptRow(popup, receipt);
+        const link = row + " a";
+        await verifyLink(popup, link, viewerUrl, title, false);
+        assert.deepEqual(await popup.evaluate(readStoredCaptures), savedState);
+        const button = row + " button";
+        await popup.waitFor(function selectOnThisPage(selector) {
+          const action = document.querySelector(selector);
+          return (
+            action?.checkVisibility() &&
+            action.innerText.trim() === "Select on this page"
+          );
+        }, button);
+        const disclosure = await popup.evaluate((selector) => {
+          const action = document.querySelector(selector);
+          return (action.getAttribute("aria-describedby") ?? "")
+            .split(/\s+/u)
+            .map((id) => document.getElementById(id)?.textContent ?? "")
+            .join(" ");
+        }, button);
+        assert.match(disclosure, /site|page/iu);
+        assert.match(disclosure, /select/iu);
+        assert.match(disclosure, /see|read|detect|access|observe/iu);
+        const control = await popup.accessibleControl(button, {
+          description: true,
+        });
+        assert.equal(control.role, "button");
+        assert.equal(control.name, "Select on this page");
+        assert.match(control.description, /site|page/iu);
+        assert.match(control.description, /select/iu);
+        assert.match(control.description, /see|read|detect|access|observe/iu);
+        const status = row + " :is([role=status], output)";
+        const previousStatus = await popup.evaluate(
+          (selector) => document.querySelector(selector)?.textContent ?? "",
+          status,
+        );
+
+        assert.deepEqual(await source.evaluate(pageState), original);
+        await popup.click(button);
+        const restored = await popup.waitFor(
+          function selectionResult({ status, previousStatus }) {
+            const result = document.querySelector(status)?.textContent.trim();
+            return (
+              result &&
+              result !== previousStatus &&
+              /selected|selection restored/iu.test(result) &&
+              result
+            );
+          },
+          { status, previousStatus: previousStatus.trim() },
+        );
+        assert.equal((await popup.accessibleControl(status)).role, "status");
+        const expected = {
+          ...original,
+          selection: {
+            rangeCount: 1,
+            text: "orbit 😀<b>ember</b>",
+            startElement: "SPAN",
+            startParent: "later",
+            startOffset: "Later: ".length,
+            startIsText: true,
+            endElement: "EM",
+            endParent: "later",
+            endOffset: "<b>ember</b>".length,
+            endIsText: true,
+          },
+        };
+        assert.deepEqual(await source.evaluate(pageState), expected);
+        await source.evaluate(() => getSelection().removeAllRanges());
+        await popup.click(button);
+        await source.waitForFunction(() => getSelection().rangeCount === 1);
+        assert.deepEqual(await source.evaluate(pageState), expected);
+
+        // Change the second occurrence while leaving the first intact.
+        await source.evaluate(() => {
+          document.querySelector("#later em").firstChild.data = "revised text.";
+          const text = document.querySelector("article p").firstChild;
+          getSelection().setBaseAndExtent(text, 0, text, 4);
+        });
+        const stale = await source.evaluate(pageState);
+        await popup.click(button);
+        const failed = await popup.waitFor(
+          function staleResult({ status, restored }) {
+            const result = document.querySelector(status)?.textContent.trim();
+            return (
+              result &&
+              result !== restored &&
+              /changed|no longer|match|could not|couldn['’]t|cannot|unable|not found/iu.test(
+                result,
+              ) &&
+              result
+            );
+          },
+          { status, restored },
+        );
+        assert.notEqual(failed, restored);
+        assert.deepEqual(await source.evaluate(pageState), stale);
+        assert.equal((await popup.accessibleControl(status)).role, "status");
+        assert.deepEqual(await popup.evaluate(readStoredCaptures), savedState);
+        const grants = await popup.evaluate(() => chrome.permissions.getAll());
+        assert.deepEqual(grants.permissions.sort(), ["activeTab", "scripting"]);
+        assert.deepEqual(grants.origins ?? [], []);
+        await verifyLink(popup, link, viewerUrl, title, false);
+        return { selector: link, viewerUrl };
+      },
+    );
+    assert.deepEqual(requests, [], "Live passage must make no HTTP requests");
+    assert.deepEqual(navigations, [], "Live passage must not navigate");
+    await verifyCopy(viewer, viewerUrl, sourceUrl);
+  } finally {
+    context.off("request", request);
+    source.off("framenavigated", navigation);
+    await viewer?.close();
+  }
+}
+
+function pageState() {
+  const selection = getSelection();
+  const range = selection.rangeCount ? selection.getRangeAt(0) : null;
+  return {
+    url: location.href,
+    markup: document.documentElement.outerHTML,
+    selection: range
+      ? {
+          rangeCount: selection.rangeCount,
+          text: selection.toString(),
+          startElement: range.startContainer.parentElement.tagName,
+          startParent: range.startContainer.parentElement.parentElement.id,
+          startOffset: range.startOffset,
+          startIsText: range.startContainer.nodeType === Node.TEXT_NODE,
+          endElement: range.endContainer.parentElement.tagName,
+          endParent: range.endContainer.parentElement.parentElement.id,
+          endOffset: range.endOffset,
+          endIsText: range.endContainer.nodeType === Node.TEXT_NODE,
+        }
+      : { rangeCount: 0 },
+  };
 }
 
 async function verifyLink(popup, selector, viewerUrl, label, exact) {
