@@ -11,6 +11,7 @@ import {
   orderChoice,
   orderKey,
   type OrderSelection,
+  type OrderWitness,
   type PendingOrder,
 } from "./order-intent";
 
@@ -54,7 +55,7 @@ const matches = (a: readonly string[], b: readonly string[]) =>
 export async function stageOrder(
   db: IDBDatabase,
   binding: Binding,
-  action: OrderAction & { guard: () => void },
+  action: OrderAction & OrderWitness & { guard: () => void },
 ): Promise<PendingOrder> {
   if (
     !Object.hasOwn(action, "items") ||
@@ -80,6 +81,7 @@ export async function stageOrder(
   const saved = await reserveEdit(db, binding, {
     choice: { items, expected },
     displayed: undefined,
+    projection: action.projection,
     guard,
   });
   if (!("expected" in saved)) throw Error(changed);

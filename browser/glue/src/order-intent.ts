@@ -1,5 +1,24 @@
 import { validate_order_choice } from "../../../target/browser-store/openpaper_browser";
 import type { Binding } from "./confirmed";
+import type { ArticleSnapshot } from "./resources";
+
+/** Identify the complete verified list, including membership of hidden rows.
+ * @param snapshot - Bounded Wasm projection in feed order.
+ * @returns Local comparison key, independent of cursor-only refreshes.
+ */
+export function orderProjection(snapshot: ArticleSnapshot) {
+  return JSON.stringify([
+    snapshot.summaries.map(({ id, generation, lifecycle, folder }) => [
+      id,
+      generation,
+      lifecycle,
+      folder,
+    ]),
+    snapshot.organization,
+  ]);
+}
+
+export type OrderWitness = { projection?: string | undefined };
 
 export const orderKey = "pending-order";
 type Items = readonly string[];

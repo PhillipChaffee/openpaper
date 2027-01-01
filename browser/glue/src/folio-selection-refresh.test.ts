@@ -269,3 +269,21 @@ it("discards a failed search selection even if the Notes source refresh succeeds
   await stale();
   expect(deliver).not.toHaveBeenCalled();
 });
+
+it.each([{ lifecycle: "Trashed" as const }, { folder }])(
+  "keeps an Inbox selection when a hidden archived row changes by %o",
+  async (change) => {
+    const { button, refresh, story, control } = await editable();
+    await story().onclick({});
+    const next = snapshot();
+    const hidden = next.summaries.find((s) => s.lifecycle === "Archived");
+    if (!hidden) throw Error("Missing hidden article");
+    Object.assign(hidden, change);
+    list.mockResolvedValueOnce(next);
+    await refresh();
+    expect(button(start).hidden).toBe(true);
+    expect(story().setAttribute).toHaveBeenLastCalledWith(selected, "true");
+    await control(archiveName).onclick();
+    expect(deliver.mock.calls[0]?.[2].item).toBe(untitled.id);
+  },
+);

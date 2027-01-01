@@ -1,4 +1,5 @@
 import { articleTransport, type ArticleSession } from "./article-transport";
+import type { OrderWitness } from "./order-intent";
 import { pinSession } from "./delivery-session";
 import {
   confirmOrder,
@@ -70,17 +71,22 @@ function pinOrder(raw: OrderAction): OrderAction {
  */
 export async function deliverOrder(
   db: IDBDatabase,
-  session: ArticleSession,
+  session: ArticleSession & OrderWitness,
   action: OrderAction,
 ): Promise<OrderOutcome> {
   const choice = pinOrder(action);
+  const { projection } = session;
   const selected = pinSession(session, "Invalid order session.");
   const { guard, send } = await articleTransport(
     selected,
     "Manual order timed out.",
   );
   guard();
-  const pending = await stageOrder(db, selected.binding, { ...choice, guard });
+  const pending = await stageOrder(db, selected.binding, {
+    ...choice,
+    guard,
+    projection,
+  });
   guard();
   const replyBytes = await send("/v2/mutations", pending.bytes, () => {
     guard();
