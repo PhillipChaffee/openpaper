@@ -1,20 +1,11 @@
 //! Author and recover one article mutation using the same local revision and sequence as other edits.
-use super::Intent;
+use super::{Generations, Intent, selection, wrap};
 use crate::{PreparedEdit, error_text};
 use openpaper_core::{
     library::{CommandReceipt, LibraryState},
     wire::{EncodedRequest, ReplicaBinding},
 };
 use wasm_bindgen::prelude::*;
-
-fn selection(metadata: &str) -> Result<(ReplicaBinding, Intent), String> {
-    if metadata.len() > 4096 {
-        return Err("Oversized article selection".into());
-    }
-    let (binding, item, target, operation, sequence): (ReplicaBinding, &str, &str, &str, u32) =
-        serde_json::from_str(metadata).map_err(error_text)?;
-    Ok((binding, Intent::new(item, target, operation, sequence)?))
-}
 
 fn reserve(
     state: &mut LibraryState,
@@ -23,20 +14,26 @@ fn reserve(
     prior: Option<&CommandReceipt>,
 ) -> Result<CommandReceipt, String> {
     state
-        .reserve_downloaded_article(intent.item, intent.target, intent.identity(binding)?, prior)
+        .reserve_downloaded_selection(
+            &intent.selection,
+            intent.target,
+            intent.identity(binding)?,
+            prior,
+        )
         .map_err(error_text)
 }
 
-fn body(intent: &Intent, receipt: &CommandReceipt, generation: u32) -> Result<Vec<u8>, String> {
+fn body(receipt: &CommandReceipt, generations: &Generations) -> Result<Vec<u8>, String> {
     let inner = receipt
         .encoded_request()
         .ok_or("Missing article mutation frame")?;
-    intent.wrap(inner.bytes(), generation)
+    wrap(inner.bytes(), generations)
 }
 
 /// Prepare one atomic library write set from a verified download checkpoint.
 ///
-/// The metadata tuple is `[current binding, item, target, operation, next sequence]`.
+/// The metadata tuple is `[current binding, item or ordered items, target, operation, next sequence]`.
+/// Supply an item string or an array of 2–256 distinct item strings.
 /// The caller compares the library and download generations, verifies that the
 /// operation receipt and earlier outbox entries are absent, then commits all rows
 /// together. The receipt retains the inner frame; request and hash cover the V2 POST.
@@ -53,20 +50,20 @@ pub fn reserve_article_edit(
     state_image: &[u8],
 ) -> Result<PreparedEdit, String> {
     let (binding, intent) = selection(intent_json)?;
-    let generation = intent.confirmed_generation(&binding, cursor, image)?;
+    let generations = intent.confirmed_generations(&binding, cursor, image)?;
     if state_image.is_empty() && binding.last_sequence != 0 {
         return Err("Missing existing authoring state".into());
     }
     let mut state =
         PreparedEdit::restore_state(binding.local, Some(&binding), revision, state_image)?;
     let receipt = reserve(&mut state, &binding, &intent, None)?;
-    let request = EncodedRequest::new(body(&intent, &receipt, generation)?);
+    let request = EncodedRequest::new(body(&receipt, &generations)?);
     PreparedEdit::from_receipt(&state, &receipt, Some(&request), false)
 }
 
 /// Verify stored V2 bytes before sending a recovered article edit.
 ///
-/// Supply the current library binding and original item, target, operation and
+/// Supply the current library binding and original item or ordered group, target, operation and
 /// reserved sequence. Later edits may have increased the library revision and
 /// device sequence. Only the original stored request is eligible for transmission.
 ///
@@ -103,8 +100,7 @@ pub fn verify_article_retry(
     )
     .map_err(error_text)?;
     let receipt = reserve(&mut state, &binding, &intent, Some(&prior))?;
-    // The receiver only confirms immutable first-generation plaintext.
-    if body(&intent, &receipt, 1)? != request {
+    if body(&receipt, &intent.original_generations())? != request {
         return Err("Pending bytes disagree with article receipt".into());
     }
     Ok(())

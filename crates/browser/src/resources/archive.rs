@@ -2,18 +2,20 @@
 mod reserve;
 pub use reserve::{reserve_article_edit, verify_article_retry};
 
-use super::{decode, project};
+use super::{ARTICLE_LIMIT, decode, project};
 use crate::error_text;
 use openpaper_core::{
     ids::{ItemId, OperationId, PayloadHash},
-    library::DownloadedTarget,
-    policy::SchemaVersion,
+    library::{DownloadedSelection, DownloadedTarget},
+    policy::{BoundedList, SchemaVersion},
     resource_feed::ResourceChange,
     wire::{
         MutationEnvelopeV1, MutationIdentity, MutationOutcomeV1, Rejection, ReplicaBinding,
         TerminalResult, WireMessage, WirePayload,
     },
 };
+use serde_json::Value;
+use std::collections::{BTreeMap, HashMap};
 use wasm_bindgen::prelude::*;
 
 fn read_binding(value: &str) -> Result<ReplicaBinding, String> {
@@ -23,17 +25,48 @@ fn read_binding(value: &str) -> Result<ReplicaBinding, String> {
     serde_json::from_str(value).map_err(error_text)
 }
 
+type Generations = BTreeMap<String, u32>;
+
 struct Intent {
-    item: ItemId,
+    selection: DownloadedSelection,
     target: DownloadedTarget,
     operation: OperationId,
     sequence: u32,
 }
 
+fn selection(metadata: &str) -> Result<(ReplicaBinding, Intent), String> {
+    // Allow room for 256 canonical item IDs plus their JSON delimiters.
+    if metadata.len() > 4096 + ARTICLE_LIMIT * 48 {
+        return Err("Oversized article selection".into());
+    }
+    let (binding, ids, target, operation, sequence): (ReplicaBinding, Value, &str, &str, u32) =
+        serde_json::from_str(metadata).map_err(error_text)?;
+    let selection = match ids {
+        Value::String(_) if metadata.len() > 4096 => {
+            return Err("Oversized article selection".into());
+        }
+        Value::String(item) => DownloadedSelection::single(item.parse().map_err(error_text)?),
+        ids => {
+            let items: BoundedList<ItemId, ARTICLE_LIMIT> =
+                serde_json::from_value(ids).map_err(error_text)?;
+            DownloadedSelection::group(items.into()).map_err(error_text)?
+        }
+    };
+    Ok((
+        binding,
+        Intent::new(selection, target, operation, sequence)?,
+    ))
+}
+
 impl Intent {
-    fn new(item: &str, target: &str, operation: &str, sequence: u32) -> Result<Self, String> {
+    fn new(
+        selection: DownloadedSelection,
+        target: &str,
+        operation: &str,
+        sequence: u32,
+    ) -> Result<Self, String> {
         Ok(Self {
-            item: item.parse().map_err(error_text)?,
+            selection,
             target: match target {
                 "Inbox" => DownloadedTarget::Inbox,
                 "Archived" => DownloadedTarget::Archived,
@@ -61,10 +94,10 @@ impl Intent {
     fn encode(
         &self,
         binding: &ReplicaBinding,
-        generation: u32,
+        generations: &Generations,
     ) -> Result<(Vec<u8>, PayloadHash), String> {
         let identity = self.identity(binding)?;
-        let command = self.target.command(self.item);
+        let command = self.selection.command(self.target);
         let envelope =
             MutationEnvelopeV1::new(&binding.remote, identity, &command).map_err(error_text)?;
         let hash = envelope.payload_hash;
@@ -74,23 +107,24 @@ impl Intent {
         }
         .encode()
         .map_err(error_text)?;
-        Ok((self.wrap(frame.bytes(), generation)?, hash))
+        Ok((wrap(frame.bytes(), generations)?, hash))
     }
 
-    fn wrap(&self, frame: &[u8], generation: u32) -> Result<Vec<u8>, String> {
-        let frame = std::str::from_utf8(frame).map_err(error_text)?;
-        serde_json::to_vec(
-            &serde_json::json!({"frame":frame,"generations":{(self.item.to_string()):generation}}),
-        )
-        .map_err(error_text)
+    // The plaintext receiver only accepts immutable, generation-one Put/Add captures.
+    fn original_generations(&self) -> Generations {
+        self.selection
+            .items()
+            .iter()
+            .map(|id| (id.to_string(), 1))
+            .collect()
     }
 
-    fn confirmed_generation(
+    fn confirmed_generations(
         &self,
         binding: &ReplicaBinding,
         cursor: &str,
         image: &[u8],
-    ) -> Result<u32, String> {
+    ) -> Result<Generations, String> {
         if binding.last_sequence.checked_add(1) != Some(self.sequence) {
             return Err("Expected next shared device sequence".into());
         }
@@ -106,21 +140,32 @@ impl Intent {
         {
             return Err("Destination folder is not confirmed".into());
         }
-        let article = confirmed
+        let summaries: HashMap<_, _> = confirmed
             .summaries
-            .into_iter()
-            .find(|summary| summary.id == self.item)
-            .ok_or("Article is not confirmed")?;
-        if article.lifecycle == "Trashed"
-            && matches!(
-                self.target,
-                DownloadedTarget::Archived | DownloadedTarget::Folder(_)
-            )
-        {
-            return Err("Restore the trashed article before filing it".into());
+            .iter()
+            .map(|summary| (summary.id, summary))
+            .collect();
+        let mut generations = Generations::new();
+        for id in self.selection.items() {
+            let article = summaries.get(id).ok_or("Article is not confirmed")?;
+            if article.lifecycle == "Trashed"
+                && matches!(
+                    self.target,
+                    DownloadedTarget::Archived | DownloadedTarget::Folder(_)
+                )
+            {
+                return Err("Restore the trashed article before filing it".into());
+            }
+            generations.insert(id.to_string(), article.generation);
         }
-        Ok(article.generation)
+        Ok(generations)
     }
+}
+
+fn wrap(frame: &[u8], generations: &Generations) -> Result<Vec<u8>, String> {
+    let frame = std::str::from_utf8(frame).map_err(error_text)?;
+    serde_json::to_vec(&serde_json::json!({"frame":frame,"generations":generations}))
+        .map_err(error_text)
 }
 
 /// Verify a saved plaintext checkpoint and prepare the exact POST /v2/mutations body.
@@ -145,9 +190,14 @@ pub fn prepare_article_request(
     next_sequence: u32,
 ) -> Result<Vec<u8>, String> {
     let binding = read_binding(binding_json)?;
-    let intent = Intent::new(item, target, operation, next_sequence)?;
-    let generation = intent.confirmed_generation(&binding, cursor, image)?;
-    Ok(intent.encode(&binding, generation)?.0)
+    let intent = Intent::new(
+        DownloadedSelection::single(item.parse().map_err(error_text)?),
+        target,
+        operation,
+        next_sequence,
+    )?;
+    let generations = intent.confirmed_generations(&binding, cursor, image)?;
+    Ok(intent.encode(&binding, &generations)?.0)
 }
 
 /// Verify an HTTP 200 outcome against the reserved intent and original POST bytes.
@@ -171,12 +221,44 @@ pub fn validate_article_outcome(
     reply: &[u8],
 ) -> Result<String, String> {
     let binding = read_binding(binding_json)?;
-    if sequence == 0 || sequence > binding.last_sequence || reply.len() > 4096 {
+    let intent = Intent::new(
+        DownloadedSelection::single(item.parse().map_err(error_text)?),
+        target,
+        operation,
+        sequence,
+    )?;
+    validate_outcome(&binding, &intent, request, reply)
+}
+
+/// Verify a terminal outcome for one reserved group and its exact V2 request.
+/// Supply the tuple used for reservation, with the current binding and original ordered IDs.
+/// Returns the same terminal result strings as [`validate_article_outcome`].
+///
+/// # Errors
+/// Rejects invalid groups, unreserved sequences, changed intent or bytes, and mismatched outcomes.
+#[wasm_bindgen]
+pub fn validate_article_group_outcome(
+    intent_json: &str,
+    request: &[u8],
+    reply: &[u8],
+) -> Result<String, String> {
+    let (binding, intent) = selection(intent_json)?;
+    if intent.selection.items().len() < 2 {
+        return Err("Expected a group of articles".into());
+    }
+    validate_outcome(&binding, &intent, request, reply)
+}
+
+fn validate_outcome(
+    binding: &ReplicaBinding,
+    intent: &Intent,
+    request: &[u8],
+    reply: &[u8],
+) -> Result<String, String> {
+    if intent.sequence == 0 || intent.sequence > binding.last_sequence || reply.len() > 4096 {
         return Err("Unreserved sequence or oversized mutation outcome".into());
     }
-    let intent = Intent::new(item, target, operation, sequence)?;
-    // The plaintext verifier accepts only initial generation-one Put/Add captures.
-    let (original, hash) = intent.encode(&binding, 1)?;
+    let (original, hash) = intent.encode(binding, &intent.original_generations())?;
     if request != original {
         return Err("Saved request differs from the selected article intent".into());
     }
