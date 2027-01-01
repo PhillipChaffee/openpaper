@@ -40,6 +40,8 @@ it("starts only on a deliberate show and groups literal text by exact article re
       .find("p")
       .filter((node) => node.textContent === first.highlight.note),
   ).toHaveLength(2);
+  expect(element.find("img")).toEqual([]);
+  expect(element.find("script")).toEqual([]);
   expect(hits()).toHaveLength(3);
   expect(status()).toContain("3");
 });

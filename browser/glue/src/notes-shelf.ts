@@ -44,12 +44,13 @@ function pageNotice(page: NotePage, offset: number, query: string) {
   let notice = query.trim()
     ? "No matching notes."
     : "No saved highlights or notes.";
+  if (page.partial) notice = "No available passages.";
   if (count) {
     const range =
       count === 1
         ? String(offset + 1)
         : String(offset + 1) + "–" + String(offset + count);
-    notice = "Passages " + range + ".";
+    notice = (count === 1 ? "Passage " : "Passages ") + range + ".";
   }
   return page.partial
     ? notice + " Some articles could not be checked."
@@ -62,6 +63,19 @@ function pageNotice(page: NotePage, offset: number, query: string) {
 function focusPassage(button: HTMLElement) {
   button.focus({ preventScroll: true });
   button.scrollIntoView({ block: "nearest" });
+}
+
+/** Fence a retired account even if its ownership predicate cannot be evaluated.
+ * @param element - DOM scope retained by the selected library.
+ * @param current - Synchronous proof that the selected binding is still active.
+ * @returns Whether a new action or result can use this scope.
+ */
+function scopeCurrent(element: HTMLElement, current: () => boolean) {
+  try {
+    return element.isConnected && current();
+  } catch {
+    return false;
+  }
 }
 
 class NotesSession {
@@ -84,7 +98,11 @@ class NotesSession {
   }
 
   private owns() {
-    return this.active && this.element.isConnected && this.options.current();
+    return (
+      this.active &&
+      !this.element.hidden &&
+      scopeCurrent(this.element, this.options.current)
+    );
   }
 
   private bind() {
@@ -130,6 +148,7 @@ class NotesSession {
     ++this.opening;
     this.pending?.abort();
     this.pending = undefined;
+    this.loading = false;
     this.query = "";
     this.offset = 0;
     const { form, input, clear, status, retry, previous, next } = this.controls;
@@ -305,7 +324,7 @@ export function notesShelf(options: Options) {
   return {
     element,
     show() {
-      if (session || !element.isConnected || !options.current()) return;
+      if (session || !scopeCurrent(element, options.current)) return;
       element.hidden = false;
       session = new NotesSession(element, options);
       return session.refresh();
