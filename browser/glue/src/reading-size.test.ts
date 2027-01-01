@@ -135,3 +135,27 @@ it("changes empty articles with denied storage and ignores detached controls", (
   expect(view.button.setAttribute).toHaveBeenLastCalledWith(pressed, "false");
   close();
 });
+
+it("keeps scalar 20 visible across every adjacent size without saving progress", () => {
+  const { view, choose, peer, close } = setup("small");
+  expect(view.body.scrollTop).toBe(8);
+  for (const [size, top] of [
+    ["standard", 20],
+    ["larger", 45],
+    ["large", 80],
+    [extraLarge, 88],
+  ] as const) {
+    choose(size);
+    expect(view.body.scrollTop).toBe(top);
+    view.body.dispatchEvent(new Event("scroll"));
+    expect(peer.controls().current()).toBe(20);
+  }
+  close();
+  expect(peer.move).not.toHaveBeenCalled();
+  expect(view.write.mock.calls).toEqual([
+    [sizeKey, "false"],
+    [sizeKey, "larger"],
+    [sizeKey, "true"],
+    [sizeKey, extraLarge],
+  ]);
+});

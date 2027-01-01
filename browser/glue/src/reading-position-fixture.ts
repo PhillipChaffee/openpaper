@@ -10,6 +10,13 @@ export const sizeKey = "openpaper:browser:large-type:1";
 const lines = 30;
 const normalGlyph = 10;
 const largeGlyph = 20;
+const glyphWidths: Record<string, number> = {
+  small: 8,
+  standard: normalGlyph,
+  larger: 15,
+  large: largeGlyph,
+  "extra-large": 22,
+};
 const measuredWords = 10;
 const firstWordEnd = 3;
 const wordStride = 4;
@@ -45,10 +52,12 @@ export class Plaintext {
 }
 
 class ScrollPane extends EventTarget {
-  large = false;
+  get large() {
+    return this.glyphSize >= largeGlyph;
+  }
   setAttribute = vi.fn((name: string, value: string) => {
     if (name === "data-reading-size")
-      this.large = value === "large" || value === "extra-large";
+      this.glyphSize = glyphWidths[value] ?? normalGlyph;
   });
   glyphSize = normalGlyph;
   private top = 0;
@@ -94,7 +103,7 @@ function mockRange(body: ScrollPane, node: Plaintext) {
     setEnd: vi.fn(),
     getBoundingClientRect: () => {
       const scalar = Array.from(node.data.slice(0, start)).length;
-      const glyph = body.large ? largeGlyph : body.glyphSize;
+      const glyph = body.glyphSize;
       const line = Math.floor(scalar / (body.clientWidth / glyph));
       const top = line * glyph - body.scrollTop;
       return { top, bottom: top + glyph };
