@@ -5,6 +5,7 @@ class ElementStub {
   children: ElementStub[] = [];
   textContent = "";
   isConnected = true;
+  inReader = true;
   dir = "";
   focus = vi.fn();
   remove = vi.fn();
@@ -32,6 +33,7 @@ function printBrowser() {
   });
   vi.stubGlobal("document", doc);
   vi.stubGlobal("window", win);
+  vi.stubGlobal("HTMLElement", ElementStub);
   return { media, focus, doc, win };
 }
 
@@ -46,13 +48,15 @@ function opening(withSource = true) {
   const url = { textContent: "https://example.invalid/", dir: "ltr" };
   const target = Object.assign(new ElementStub("div"), {
     requestFullscreen: vi.fn(),
-    contains: (node: ElementStub) => node === focus && focus.isConnected,
+    contains: (node: ElementStub) =>
+      node === focus && focus.inReader && focus.isConnected,
     after: (node: ElementStub) => copies.push(node),
     querySelector: (selector: string) =>
       new Map<string, object | null>([
         [":scope > h2", heading],
         [":scope > small.folio-url", withSource ? url : null],
-        [":focus", doc.activeElement === focus ? focus : null],
+        // Native preview can take window focus while the document remembers its active control.
+        [":focus", null],
       ]).get(selector),
   });
   const active = vi.fn(() => true);
@@ -90,6 +94,18 @@ function opening(withSource = true) {
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("does not capture a control that joins the reader after printing starts", () => {
+  const ui = opening();
+  ui.switchTo(ui.target);
+  ui.focus.inReader = false;
+  ui.signal("beforeprint");
+  ui.focus.inReader = true;
+  ui.doc.activeElement = ui.doc.body;
+  ui.signal("afterprint");
+  expect(ui.focus.focus).not.toHaveBeenCalled();
+  ui.stop?.();
+});
 
 it.each(["lost", "moved", "retired", "detached", "inactive"])(
   "restores only the original focus after preview, when %s",

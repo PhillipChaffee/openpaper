@@ -114,7 +114,9 @@ class ArticleFullscreen {
     }
     if (this.printCopy) return;
     const { target } = this.article;
-    this.printFocus = target.querySelector<HTMLElement>(":focus");
+    const active = document.activeElement;
+    this.printFocus =
+      active instanceof HTMLElement && target.contains(active) ? active : null;
     this.printCopy = fullscreenPrintCopy(target, this.surface.body);
     this.printMedia.addEventListener("change", this.finishPrint);
   };

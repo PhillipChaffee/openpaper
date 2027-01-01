@@ -154,6 +154,8 @@ async function checkFullscreen(page, body, { key, anchor }, text, expect) {
   await checkFullscreenPrintLayout(page, text, bounds.height);
   await expect(body).toBeFocused();
   await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
+  // Let a deferred bookmark write from the screen transition settle.
+  await page.waitForTimeout(350);
   assert.equal(await page.evaluate((key) => Number(localStorage.getItem(key)), key), anchor);
   assert.ok(await body.evaluate((node, original) => node.firstChild === original, original));
   await original.dispose();
