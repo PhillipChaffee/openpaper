@@ -2,7 +2,7 @@
 use super::{PreparedResources, decode, project_with_state};
 use crate::{PreparedEdit, error_text};
 use openpaper_core::{
-    ids::OperationId,
+    ids::{OperationId, PayloadHash},
     library::{CommandReceipt, ConfirmedProjection, LibraryCommand, LibraryState},
     policy::SchemaVersion,
     resource_feed::ResourceChange,
@@ -71,6 +71,51 @@ pub(super) fn prepared(
     let inner = receipt.encoded_request().ok_or("Missing mutation frame")?;
     let request = EncodedRequest::new(wrap(inner.bytes(), generations)?);
     PreparedEdit::from_receipt(state, receipt, Some(&request), false)
+}
+
+// A plain connected edit also has a command receipt. Prefix downloaded tag and
+// order receipts with a distinct local version and the 64-byte hex POST digest.
+// Existing article edits retain the original unprefixed representation.
+const RECEIPT_LIMIT: usize = 3 << 20;
+
+#[derive(Clone, Copy)]
+pub(super) enum PostReceipt {
+    Tag,
+    Order,
+}
+
+impl PostReceipt {
+    const fn format(self) -> (&'static str, &'static [u8]) {
+        match self {
+            Self::Tag => ("tag", b"OPT1"),
+            Self::Order => ("order", b"OPO1"),
+        }
+    }
+
+    pub(super) fn bind(self, mut edit: PreparedEdit) -> Result<PreparedEdit, String> {
+        let (kind, prefix) = self.format();
+        let digest = edit
+            .hash
+            .as_deref()
+            .ok_or_else(|| format!("Missing {kind} POST digest"))?;
+        if prefix.len() + digest.len() + edit.receipt.len() > RECEIPT_LIMIT {
+            return Err(format!("Oversized {kind} receipt"));
+        }
+        edit.receipt = [prefix, digest.as_bytes(), &edit.receipt].concat();
+        Ok(edit)
+    }
+
+    pub(super) fn inner<'a>(self, image: &'a [u8], request: &[u8]) -> Result<&'a [u8], String> {
+        let (kind, prefix) = self.format();
+        if image.len() > RECEIPT_LIMIT || request.len() > WireMessage::MAX_BYTES {
+            return Err(format!("Oversized {kind} receipt or POST"));
+        }
+        let digest = PayloadHash::of(request).to_string();
+        image
+            .strip_prefix(prefix)
+            .and_then(|bytes| bytes.strip_prefix(digest.as_bytes()))
+            .ok_or_else(|| format!("Missing {kind} reservation or changed POST"))
+    }
 }
 
 fn wrap(frame: &[u8], generations: &Generations) -> Result<Vec<u8>, String> {
@@ -164,15 +209,18 @@ pub(super) fn validate_outcome(
     }
     // The service sends an object with three fields and, for rejections, a
     // one-field result object. Serde also accepts positional or null variants.
-    if matches!(
-        envelope.command,
+    let strict = match envelope.command {
         LibraryCommand::CreateTag { .. }
-            | LibraryCommand::AddTag { .. }
-            | LibraryCommand::RemoveTag { .. }
-    ) && crate::members(reply)
-        != crate::members(&serde_json::to_vec(&outcome).map_err(error_text)?)
+        | LibraryCommand::AddTag { .. }
+        | LibraryCommand::RemoveTag { .. } => Some("tag"),
+        LibraryCommand::Reorder { .. } => Some("order"),
+        _ => None,
+    };
+    if let Some(kind) = strict
+        && crate::members(reply)
+            != crate::members(&serde_json::to_vec(&outcome).map_err(error_text)?)
     {
-        return Err("Invalid tag outcome fields".into());
+        return Err(format!("Invalid {kind} outcome fields"));
     }
     // Tag creation has no item generation to lose. Once both entities are
     // confirmed, removal can be redundant but cannot spend a duplicate ID.
