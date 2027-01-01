@@ -215,7 +215,7 @@ export async function stageConnectedCapture<View extends ConnectedCaptureView>(
 /** Recover a committed acknowledgement for a concurrent delivery of the selected ID.
  * @param view - Independently selected queue and destination.
  * @param queue - Consistent pending and saved records from this destination.
- * @param selection - Chosen ID, filing and Begin digest for folders and in-flight recovery.
+ * @param selection - Chosen ID, filing and Begin digest for named captures and in-flight recovery.
  * @returns Verified item ID if this receipt is for the selected capture.
  */
 function savedItem(
@@ -262,8 +262,8 @@ export async function sendConnectedCapture(
  * @param view - Selected linked reader and independently named account epoch.
  * @param action - Exact pending capture and document-bound delivery callback.
  * @param action.id - Selected pending capture identifier.
- * @param action.filing - Must match the durable Archive or folder selection, absent for ordinary saves.
- * @param action.beginHash - Required digest from a selected folder draft.
+ * @param action.filing - Exact durable Archive, folder or tagged Inbox selection, absent for ordinary saves.
+ * @param action.beginHash - Required digest from the selected folder or tagged draft.
  * @param action.deliver - Sends immutable request bytes to that linked reader.
  * @returns Verified item identifier after durable acknowledgement.
  */
@@ -283,7 +283,7 @@ export async function sendLinkedCapture<Filing extends CaptureFiling>(
  * @param action - Delivery capability and caller-owned liveness fence.
  * @param action.id - Pending identifier explicitly chosen for delivery.
  * @param action.filing - Expected filing of the selected snapshot.
- * @param action.beginHash - Required digest from a selected folder draft.
+ * @param action.beginHash - Required digest from the selected folder or tagged draft.
  * @param action.deliver - Transport of the canonical saved request.
  * @param action.guard - Transport liveness check.
  * @returns Verified item ID stored atomically with pending removal.
@@ -352,7 +352,7 @@ async function sendPending(
 /** Abandon retry of exactly the selected capture using its read generation.
  * @param db - Authoritative reader store.
  * @param view - Current view and its independently selected identity.
- * @param selection - Pending ID, matching filing and original Begin digest for folder drafts.
+ * @param selection - Pending ID, matching filing and original Begin digest for folder or tagged drafts.
  */
 export async function discardConnectedCapture<
   View extends ConnectedCaptureView,

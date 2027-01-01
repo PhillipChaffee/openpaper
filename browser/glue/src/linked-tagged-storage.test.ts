@@ -20,6 +20,7 @@ import {
   type Envelope,
 } from "./linked-archive-test-fixture";
 import {
+  first,
   filing,
   other,
   stage,
@@ -58,6 +59,16 @@ it("rejects local, mismatched, sparse and mixed staging input", async () => {
       filing,
       tagTitles,
     ),
+  ).rejects.toBeDefined();
+  await expect(
+    Reflect.apply(stageConnectedCapture, undefined, [
+      db,
+      linked,
+      source,
+      filing,
+      tagTitles,
+      "extra",
+    ]),
   ).rejects.toBeDefined();
   await expect(
     stageConnectedCapture(
@@ -138,32 +149,67 @@ it("rejects edited markers, labels, binding and mixed rows before delivery", asy
   expect(deliver).not.toHaveBeenCalled();
 });
 
-it("rejects a different saved Begin during timeout recovery and on subsequent retry", async () => {
+it.each(["changed Begin", "changed tags"])(
+  "rejects %s during timeout recovery and on subsequent retry",
+  async (change) => {
+    const draft = await stage(db);
+    const changedTags = change === "changed tags";
+    const deliver = vi.fn(async (body: string) => {
+      const changed =
+        change === "changed Begin"
+          ? body.replace(source.title, "replacement")
+          : body;
+      const { frame } = JSON.parse(changed) as Envelope;
+      const tagged = {
+        begin: encoder.encode(frame),
+        receipt: await taggedReceipt(
+          changed,
+          changedTags ? [first] : undefined,
+        ),
+      };
+      const { generation } = await readCheckpoint(db, scope, []);
+      await commitRows(db, scope, {
+        expected: generation,
+        rows: [
+          ["pending", null],
+          ["saved", { filing: changedTags ? other : filing, tagged }],
+        ],
+      });
+      throw new LinkedReplyTimeout("timed out");
+    });
+    await expect(
+      sendLinkedCapture(db, linked, { ...draft, deliver }),
+    ).rejects.toThrow("timed out");
+    await expect(
+      sendLinkedCapture(db, linked, { ...draft, deliver }),
+    ).rejects.toThrow("changed");
+    expect(deliver).toHaveBeenCalledOnce();
+  },
+);
+
+it("rejects saved rows with display labels, a downgraded marker or a receipt for different tags", async () => {
   const draft = await stage(db);
-  const deliver = vi.fn(async (body: string) => {
-    const changed = body.replace(source.title, "replacement");
-    const { frame } = JSON.parse(changed) as Envelope;
-    const tagged = {
-      begin: encoder.encode(frame),
-      receipt: await taggedReceipt(changed),
-    };
+  await sendLinkedCapture(db, linked, { ...draft, deliver: taggedReceipt });
+  const row = (await readRow(db, scope, "saved")) as object;
+  const deliver = vi.fn(taggedReceipt);
+  for (const change of [
+    { tagTitles },
+    { filing: folder },
+    { filing: "archive" },
+    { filing: undefined },
+    { filing: other },
+  ]) {
     const { generation } = await readCheckpoint(db, scope, []);
     await commitRows(db, scope, {
       expected: generation,
-      rows: [
-        ["pending", null],
-        ["saved", { filing, tagged }],
-      ],
+      rows: [["saved", { ...row, ...change }]],
     });
-    throw new LinkedReplyTimeout("timed out");
-  });
-  await expect(
-    sendLinkedCapture(db, linked, { ...draft, deliver }),
-  ).rejects.toThrow("timed out");
-  await expect(
-    sendLinkedCapture(db, linked, { ...draft, deliver }),
-  ).rejects.toThrow("changed");
-  expect(deliver).toHaveBeenCalledOnce();
+    const target = change.filing === other ? other : filing;
+    await expect(
+      sendLinkedCapture(db, linked, { ...draft, filing: target, deliver }),
+    ).rejects.toBeDefined();
+  }
+  expect(deliver).not.toHaveBeenCalled();
 });
 
 it("recovers only the same tagged receipt committed by a concurrent send after a timeout", async () => {
