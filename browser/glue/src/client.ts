@@ -46,7 +46,7 @@ type ExtensionApi = {
     query(query: {
       active: true;
       currentWindow: true;
-    }): Promise<{ id?: number; incognito?: boolean }[]>;
+    }): Promise<{ id?: number; incognito?: boolean; url?: string }[]>;
   };
   scripting: {
     executeScript<T, Args extends unknown[] = []>(injection: {

@@ -1,0 +1,178 @@
+import { beforeEach, expect, it, vi } from "vitest";
+import {
+  executeScript,
+  fixture,
+  query,
+  receipt,
+  replay,
+} from "./popup-test-fixture";
+import type { readSavedPassage } from "./saved-page-store";
+
+const { read, active } = vi.hoisted(() => ({
+  read: vi.fn<typeof readSavedPassage>(),
+  active: vi.fn<() => boolean>(),
+}));
+vi.mock("./saved-page-library", () => ({
+  withSavedLibrary: (
+    work: (db: IDBDatabase, live: () => boolean) => Promise<unknown>,
+  ) => work({} as IDBDatabase, active).catch(() => null),
+}));
+vi.mock("./saved-page-store", () => ({
+  savedPageSummary: () =>
+    Promise.resolve({ label: "Article", hasPassage: true }),
+  readSavedPassage: read,
+}));
+const source = "https://example.org/article";
+const tab = { id: 42, incognito: false, url: source + "?current#here" };
+const target = {
+  url: source,
+  blob: "a".repeat(64),
+  length: 10,
+  start: 1,
+  end: 4,
+};
+const selected = "Passage selected on this page.";
+const refused =
+  "Couldn’t select this passage. Open the original article or read the saved copy above.";
+
+beforeEach(() => {
+  active.mockReturnValue(true);
+  read.mockResolvedValue(target);
+  query.mockResolvedValue([tab]);
+  executeScript.mockResolvedValue([{ result: true }]);
+});
+
+/** Expand the local receipt disclosure after replay.
+ * @returns Controls created by the expanded rows.
+ */
+async function history() {
+  const view = fixture();
+  replay.mockResolvedValueOnce([receipt(), receipt()]);
+  await import("./popup");
+  const details = view["#receipt-details"];
+  details.open = true;
+  details.ontoggle();
+  const row = view.receipts.entries[0];
+  if (!row) throw Error("Receipt row missing");
+  await vi.waitFor(() => {
+    expect(row.entries.length).toBeGreaterThan(2);
+  });
+  const [, , button, note, status] = row.entries;
+  if (!button || !note || !status) throw Error("Selection controls missing");
+  return { details, button, note, status, view };
+}
+
+it("discloses the selection before use, keeps its saved link, and sends only the verified target on a click", async () => {
+  const { button, note, status, view } = await history();
+  expect(view.receipts.entries[0]?.entries[0]?.href).toContain(
+    "saved-page.html#",
+  );
+  expect(button.textContent).toBe("Select on this page");
+  expect(note.textContent).toBe("This site can see your selection.");
+  expect(note.id).toBeTruthy();
+  expect(button.attributes.get("aria-describedby")).toBe(note.id);
+  expect(view.receipts.entries[1]?.entries[3]?.id).not.toBe(note.id);
+  expect(status.tag).toBe("output");
+  expect(query).not.toHaveBeenCalled();
+  expect(read).not.toHaveBeenCalled();
+  expect(executeScript).not.toHaveBeenCalled();
+  const verified = { ...target, title: "Private saved title" };
+  read.mockResolvedValueOnce(verified);
+  await button.onclick();
+  expect(query).toHaveBeenCalledWith({ active: true, currentWindow: true });
+  expect(executeScript).toHaveBeenCalledExactlyOnceWith({
+    target: { tabId: tab.id },
+    func: (await import("./extension-passage")).selectSavedPassage,
+    args: [target],
+  });
+  expect(status.textContent).toBe(selected);
+});
+
+it.each(
+  [
+    [],
+    [{ ...tab, incognito: true }],
+    [{ id: tab.id, incognito: false }],
+    [{ url: source, incognito: false }],
+    [{ ...tab, url: "about:blank" }],
+    [{ ...tab, url: "https://u@example.org/article" }],
+    [{ ...tab, url: source + "/other" }],
+  ].map((tabs) => ({ tabs })),
+)("refuses unavailable or mismatched sources", async ({ tabs }) => {
+  const { button, status } = await history();
+  query.mockResolvedValue(tabs);
+  await button.onclick();
+  expect(executeScript).not.toHaveBeenCalled();
+  expect(status.textContent).toBe(refused);
+});
+
+it("rejects a changed tab or URL after verification", async () => {
+  const { button, status } = await history();
+  for (const changed of [
+    { ...tab, id: 43 },
+    { ...tab, url: source + "?drift" },
+  ]) {
+    query.mockResolvedValueOnce([tab]).mockResolvedValueOnce([changed]);
+    await button.onclick();
+    expect(status.textContent).toBe(refused);
+  }
+  expect(executeScript).not.toHaveBeenCalled();
+});
+
+it("recovers after a missing passage, denied access, and a false adapter result", async () => {
+  const { button, status } = await history();
+  read.mockResolvedValueOnce(null);
+  executeScript
+    .mockRejectedValueOnce(Error("private detail"))
+    .mockResolvedValueOnce([{ result: false }]);
+  for (const result of [refused, refused, refused, selected]) {
+    await button.onclick();
+    expect(status.textContent).toBe(result);
+  }
+});
+
+it.each(["collapse", "replacement", "closed", "detached", "library"])(
+  "discards pending selection work after %s",
+  async (reason) => {
+    const { button, details, status, view } = await history();
+    let release!: (value: typeof target) => void;
+    read.mockReturnValueOnce(
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+    );
+    const selecting = button.onclick();
+    await vi.waitFor(() => {
+      expect(read).toHaveBeenCalledOnce();
+    });
+    expect(button.disabled).toBe(true);
+    await button.onclick();
+    if (reason === "collapse") {
+      details.open = false;
+      details.ontoggle();
+    }
+    if (reason === "replacement") {
+      (await import("./popup-saved-page")).renderReceipts([]);
+    }
+    const row = view.receipts.entries[0];
+    if (reason === "detached" && row) row.isConnected = false;
+    if (reason === "closed") vi.stubGlobal("closed", true);
+    if (reason === "library") active.mockReturnValue(false);
+    release(target);
+    await selecting;
+    expect(executeScript).not.toHaveBeenCalled();
+    expect(read).toHaveBeenCalledOnce();
+    expect(status.textContent).toBe(reason === "library" ? refused : "");
+  },
+);
+
+it("withholds success if the active tab changes before the adapter returns", async () => {
+  const { button, status } = await history();
+  executeScript.mockImplementationOnce(() => {
+    query.mockResolvedValue([{ ...tab, id: tab.id + 1 }]);
+    return Promise.resolve([{ result: true }]);
+  });
+  await button.onclick();
+  expect(executeScript).toHaveBeenCalledOnce();
+  expect(status.textContent).toBe(refused);
+});

@@ -23,8 +23,11 @@ const {
   replay: vi.fn<typeof resume>(),
   stagePage: vi.fn<typeof stage>(),
   readRow: vi.fn<typeof read>(),
-  query: vi.fn<() => Promise<{ id?: number; incognito?: boolean }[]>>(),
-  executeScript: vi.fn<() => Promise<{ result?: Snapshot }[]>>(),
+  query:
+    vi.fn<
+      () => Promise<{ id?: number; incognito?: boolean; url?: string }[]>
+    >(),
+  executeScript: vi.fn<() => Promise<{ result?: Snapshot | boolean }[]>>(),
   contains: vi.fn<() => Promise<boolean>>(),
   request: vi.fn<() => Promise<boolean>>(),
   getAll: vi.fn<() => Promise<CapturePermission>>(),
@@ -115,6 +118,14 @@ class ReceiptNode {
   rel = "";
   dir = "";
   entries: ReceiptNode[] = [];
+  isConnected = true;
+  id = "";
+  disabled = false;
+  onclick = () => Promise.resolve();
+  attributes = new Map<string, string>();
+  setAttribute(name: string, value: string) {
+    this.attributes.set(name, value);
+  }
   constructor(readonly tag: string) {}
   removeAttribute(name: string) {
     if (name === "href") this.href = "";
