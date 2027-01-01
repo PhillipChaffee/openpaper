@@ -44,11 +44,11 @@ fn long_page_preserves_exact_second_quote_across_blocks() -> Result {
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
 fn invalid_blocks_poison_the_reader() -> Result {
-    let (plan, ack) = bound(&page(b"a")?)?;
-    for bad in [b"".as_slice(), &[0xf0, 0x9f], &[0xff], b"ab"] {
+    let (plan, ack) = bound(&page(b"abc")?)?;
+    for bad in [b"".as_slice(), &[0xf0, 0x9f], &[0xff], b"abcd"] {
         let mut reader = plan.local_page_reader(&ack, ITEM)?;
         assert!(reader.update(bad).is_err());
-        assert!(reader.update(b"a").is_err());
+        assert!(reader.update(b"abc").is_err());
         assert!(reader.finish().is_err());
     }
     let body = vec![b'x'; BLOCK + 1];
