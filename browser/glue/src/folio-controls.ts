@@ -163,6 +163,7 @@ function matchesProgress(
 
 type Filter = { caption: HTMLElement; select: HTMLSelectElement };
 type ListFilters = {
+  menus: HTMLElement;
   status: HTMLElement;
   rows: HTMLElement;
   lifecycle: Filter;
@@ -171,17 +172,34 @@ type ListFilters = {
 
 /** Keep selectors in reading order without detaching the stories or folder editor.
  * @param controls - Native selectors and stable anchors above and below the stories.
+ * @param group - Reading status buttons preceding desktop tools.
  * @returns Reconcile filter positions when the shelf, width or folder changes.
  */
-function filterLayout(controls: ListFilters) {
-  const { lifecycle, folder, rows, status } = controls;
+function filterLayout(controls: ListFilters, group: HTMLElement) {
+  const { lifecycle, folder, rows, status, menus } = controls;
+  let toolsBelow = false;
   let lifecycleBelow = false;
   let folderBelow = false;
-  return (inbox: boolean) => {
+  const moveTools = (compact: boolean, start?: HTMLButtonElement) => {
+    const focused = document.activeElement;
+    const selection = start ? [start] : [];
+    if (compact) rows.after(menus, ...selection);
+    else group.after(...selection, menus);
+    toolsBelow = compact;
+    if (focused && (focused === start || menus.contains(focused)))
+      (focused as HTMLElement).focus({ preventScroll: true });
+  };
+  return (
+    compact: boolean,
+    readingList: boolean,
+    start?: HTMLButtonElement,
+  ) => {
+    const inbox = compact && readingList;
     const neutral = inbox && folder.select.value === "all";
     const focused = document.activeElement;
+    if (compact !== toolsBelow) moveTools(compact, start);
     if (inbox !== lifecycleBelow) {
-      (inbox ? rows : status).after(lifecycle.caption);
+      (inbox ? (start ?? menus) : status).after(lifecycle.caption);
       lifecycleBelow = inbox;
       if (focused === lifecycle.select)
         lifecycle.select.focus({ preventScroll: true });
@@ -199,6 +217,7 @@ function filterLayout(controls: ListFilters) {
  * @param panel - Retained account-scoped reader root.
  * @param layout - Shelf navigation and original home of the settings link.
  * @param layout.nav - Navigation retained while reading an article.
+ * @param layout.group - Reading status buttons in the toolbar.
  * @param layout.inbox - Whether the Inbox shelf is selected.
  * @param layout.actions - Library toolbar outside the selected reader.
  * @param buttons - The existing shelf buttons, with no replacement controls.
@@ -206,7 +225,12 @@ function filterLayout(controls: ListFilters) {
  */
 function responsiveShelves(
   panel: HTMLElement,
-  layout: { nav: HTMLElement; actions: Element | null; inbox: () => boolean },
+  layout: {
+    group: HTMLElement;
+    nav: HTMLElement;
+    actions: Element | null;
+    inbox: () => boolean;
+  },
   buttons: Record<keyof typeof shelves, HTMLButtonElement>,
 ) {
   const { folders, favorites, archive, trash } = buttons;
@@ -216,7 +240,7 @@ function responsiveShelves(
   nav.append(...Object.values(buttons));
   if (settings) nav.append(settings);
   const media = window.matchMedia("screen and (max-width: 760px)");
-  let arrangeSelection = () => {};
+  let selection: HTMLButtonElement | undefined;
   let arrangeFilters = () => {};
   const arrange = () => {
     const focused = document.activeElement;
@@ -225,7 +249,6 @@ function responsiveShelves(
     trash.hidden = media.matches;
     nav.insertBefore(folders, media.matches ? favorites : settings);
     if (focused === folders) folders.focus({ preventScroll: true });
-    arrangeSelection();
     arrangeFilters();
   };
   arrange();
@@ -241,22 +264,17 @@ function responsiveShelves(
   });
   observer.observe(document.body, { childList: true, subtree: true });
   const placeSelection = (start: HTMLButtonElement, menus: HTMLElement) => {
-    arrangeSelection = () => {
-      const focused = document.activeElement === start;
-      if (media.matches) menus.after(start);
-      else menus.before(start);
-      if (focused) start.focus({ preventScroll: true });
-    };
-    arrangeSelection();
+    selection = start;
+    menus.before(start);
   };
-  const placeFilters = (controls: ListFilters) => {
-    const place = filterLayout(controls);
+  const placeList = (controls: ListFilters) => {
+    const place = filterLayout(controls, layout.group);
     arrangeFilters = () => {
-      place(media.matches && layout.inbox());
+      place(media.matches, layout.inbox(), selection);
     };
     return arrangeFilters;
   };
-  return { placeSelection, placeFilters };
+  return { placeSelection, placeList };
 }
 
 /** Build the shelves and progress filters for one confirmed installed reader.
@@ -292,7 +310,7 @@ export function folioControls(panel: HTMLElement, actions: Element | null) {
     if (shelf === "notes") void notes?.show();
     else notes?.hide();
   };
-  const layout = { nav: elements.nav, actions, inbox: () => shelf === "inbox" };
+  const layout = { ...elements, actions, inbox: () => shelf === "inbox" };
   const placement = responsiveShelves(panel, layout, buttons);
   repaint();
   return {

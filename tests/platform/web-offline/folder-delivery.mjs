@@ -1,3 +1,4 @@
+import { checkTabOrder } from "./list-tab-order.mjs";
 import { checkArticleMoves } from "./article-move.mjs";
 import assert from "node:assert/strict";
 import { expect } from "../../../browser/glue/node_modules/playwright/test.mjs";
@@ -111,14 +112,6 @@ async function changeLifecycle(
   await expect(action).toHaveText(archived ? "Move to Inbox" : "Archive");
 }
 
-async function checkTabOrder(page, first, second) {
-  await first.focus();
-  await page.keyboard.press("Tab");
-  await expect(second).toBeFocused();
-  await page.keyboard.press("Shift+Tab");
-  await expect(first).toBeFocused();
-}
-
 export async function checkFolderDelivery(page, proof) {
   const { origin, destination, device, csrf, epoch, article, loss } = proof;
   const url = origin + "/v1/mutations";
@@ -216,6 +209,11 @@ export async function checkFolderDelivery(page, proof) {
       .locator("#offline-articles")
       .getByRole("button", { name: article.title });
     const picker = page.locator("#article-folder-filter");
+    const order = page.getByRole("combobox", { name: "Order articles" });
+    const select = page.getByRole("button", {
+      name: "Select articles",
+      exact: true,
+    });
     await expect(picker).toHaveValue("all");
     const viewport = page.viewportSize();
     for (const width of [320, 390, 761]) {
@@ -228,7 +226,7 @@ export async function checkFolderDelivery(page, proof) {
           folder.y >= row.y + row.height && folder.height >= 44,
           `Neutral folder picker below story at ${width}px`,
         );
-        await checkTabOrder(page, story, picker);
+        await checkTabOrder(page, story, order, select, picker);
         await picker.focus();
         await picker.selectOption("root");
         await expect(picker).toBeFocused();
@@ -238,7 +236,7 @@ export async function checkFolderDelivery(page, proof) {
           active && filtered && active.y + active.height <= filtered.y,
           `Active folder picker above story at ${width}px`,
         );
-        await checkTabOrder(page, picker, story);
+        await checkTabOrder(page, picker, story, order, select);
         await picker.selectOption("all");
         await expect(picker).toBeFocused();
       } else {
