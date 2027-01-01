@@ -1,6 +1,9 @@
 //! Owner-scoped combined history and resource generations.
 use crate::{Failure, Reply, Result, auth::Principal, ok};
-use openpaper_core::resource_feed::{ResourceChange, ResourceEvent, ResourcePageV2};
+use openpaper_core::{
+    resource_feed::{ResourceChange, ResourceEvent, ResourcePageV2},
+    wire::WireMessage,
+};
 use rusqlite::{Connection, OptionalExtension as _, params};
 use serde_json::{Value, json};
 
@@ -148,17 +151,86 @@ pub(crate) fn recovery(error: &str, cursor: &Value) -> Reply {
     }
 }
 
+fn event_limit(value: &Value) -> Result<u64> {
+    value
+        .as_u64()
+        .filter(|n| (1..=256).contains(n))
+        .ok_or(Failure(400))
+}
+
+fn decode_event(row: &rusqlite::Row<'_>) -> Result<ResourceEvent> {
+    let change = match row.get::<_, String>(1)?.as_str() {
+        "typed" => ResourceChange::Typed {
+            record: serde_json::from_str(&row.get::<_, String>(6)?).map_err(|_| Failure(500))?,
+        },
+        "delete" => ResourceChange::Delete {
+            kind: row.get(2)?,
+            id: row.get(3)?,
+            generation: row.get(4)?,
+        },
+        "put" => ResourceChange::Put {
+            kind: row.get(2)?,
+            id: row.get(3)?,
+            generation: row.get(4)?,
+            body: serde_json::from_str(&row.get::<_, String>(5)?).map_err(|_| Failure(500))?,
+        },
+        _ => return Err(Failure(500)),
+    };
+    Ok(ResourceEvent {
+        position: row.get(0)?,
+        change,
+    })
+}
+
+fn read_events(
+    rows: &mut rusqlite::Rows<'_>,
+    page: &mut ResourcePageV2,
+    bounded: bool,
+) -> Result<u32> {
+    // The empty page already includes both brackets and a fixed-width cursor.
+    // Each extra event adds just its JSON bytes and, after the first, a comma.
+    let (mut size, maximum) = if bounded {
+        (
+            serde_json::to_vec(&page).map_err(|_| Failure(500))?.len(),
+            WireMessage::MAX_BYTES,
+        )
+    } else {
+        (0, crate::http::MAX_BODY)
+    };
+    let mut next = page.start;
+    while let Some(row) = rows.next()? {
+        let event = decode_event(row)?;
+        size += serde_json::to_vec(&event).map_err(|_| Failure(500))?.len();
+        size += usize::from(bounded && !page.events.is_empty());
+        if size > maximum {
+            if !page.events.is_empty() {
+                break;
+            }
+            if bounded {
+                return Err(Failure(413));
+            }
+        }
+        if bounded && next.checked_add(1) != Some(event.position) {
+            return Err(Failure(500));
+        }
+        next = event.position;
+        page.events.push(event);
+    }
+    if bounded && page.events.is_empty() && next < page.high_water {
+        return Err(Failure(500));
+    }
+    Ok(next)
+}
+
 pub(crate) fn pull(db: &Connection, p: &Principal, req: &Value, now: i64) -> Result<Reply> {
     p.require("read")?;
     let (server, epoch, library) = crate::protocol::identity(db, p)?;
     if req["epoch"].as_str() != Some(&epoch) {
         return Err(Failure(409));
     }
-    let limit = req
-        .get("limit")
-        .map_or(Some(64), Value::as_u64)
-        .filter(|n| (1..=256).contains(n))
-        .ok_or(Failure(400))?;
+    let fallback = req.get("limit").map(event_limit).transpose()?.unwrap_or(64);
+    let bounded = req.get("bounded_limit").map(event_limit).transpose()?;
+    let limit = bounded.unwrap_or(fallback);
     ensure(db, &p.owner, &epoch)?;
     crate::projection::ensure(
         db,
@@ -201,52 +273,26 @@ pub(crate) fn pull(db: &Connection, p: &Principal, req: &Value, now: i64) -> Res
         i64::try_from(limit).map_err(|_| Failure(400))?,
         stream
     ])?;
-    let mut events = Vec::new();
-    let mut size = 0;
-    while let Some(row) = rows.next()? {
-        let change = match row.get::<_, String>(1)?.as_str() {
-            "typed" => ResourceChange::Typed {
-                record: serde_json::from_str(&row.get::<_, String>(6)?)
-                    .map_err(|_| Failure(500))?,
-            },
-            "delete" => ResourceChange::Delete {
-                kind: row.get(2)?,
-                id: row.get(3)?,
-                generation: row.get(4)?,
-            },
-            "put" => ResourceChange::Put {
-                kind: row.get(2)?,
-                id: row.get(3)?,
-                generation: row.get(4)?,
-                body: serde_json::from_str(&row.get::<_, String>(5)?).map_err(|_| Failure(500))?,
-            },
-            _ => return Err(Failure(500)),
-        };
-        let event = ResourceEvent {
-            position: row.get(0)?,
-            change,
-        };
-        size += serde_json::to_vec(&event).map_err(|_| Failure(500))?.len();
-        if size > crate::http::MAX_BODY && !events.is_empty() {
-            break;
-        }
-        events.push(event);
-    }
-    let next = events.last().map_or(start, |e| e.position);
-    let cursor:String=db.query_row("INSERT INTO resource_cursors VALUES (?1,?2,?3,?4,?5,?6) ON CONFLICT(owner,epoch,stream,position,high_water) DO UPDATE SET position=excluded.position RETURNING token",params![p.owner,epoch,stream,next,boundary,crate::identifier("cursor")],|r|r.get(0))?;
     let destination =
         serde_json::from_value(json!({"server":server,"account":p.owner,"library":library}))
             .map_err(|_| Failure(500))?;
-    let page = ResourcePageV2 {
+    let mut page = ResourcePageV2 {
         version: 2,
         destination,
         epoch: epoch.parse().map_err(|_| Failure(500))?,
         stream,
         start,
         high_water: boundary,
-        cursor,
-        events,
+        cursor: crate::identifier("cursor"),
+        events: Vec::new(),
     };
+    let next = read_events(&mut rows, &mut page, bounded.is_some())?;
+    page.cursor=db.query_row("INSERT INTO resource_cursors VALUES (?1,?2,?3,?4,?5,?6) ON CONFLICT(owner,epoch,stream,position,high_water) DO UPDATE SET position=excluded.position RETURNING token",params![p.owner,epoch,page.stream,next,boundary,page.cursor],|r|r.get(0))?;
+    // Check the actual response, including a token reused on a cursor retry.
+    let body = json!(page);
+    if bounded.is_some() && body.to_string().len() > WireMessage::MAX_BYTES {
+        return Err(Failure(413));
+    }
     crate::lease::contact(db, p, &epoch, now)?;
-    Ok(ok(json!(page)))
+    Ok(ok(body))
 }
