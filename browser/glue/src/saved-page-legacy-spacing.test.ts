@@ -6,7 +6,12 @@ import initializeStore, {
 } from "../../../target/browser-store/openpaper_browser";
 import { resumePages, stagePage, type Draft } from "./extension-capture";
 import type { Wire } from "./generated/wire";
-import { readSavedPage, savedPageLabel } from "./saved-page-store";
+import {
+  readSavedPage,
+  readSavedPassage,
+  savedPageLabel,
+  savedPageSummary,
+} from "./saved-page-store";
 import { showSavedPage } from "./saved-page-view";
 import { savedReader } from "./saved-page-view-fixture";
 import { commitRows, openStore, readRow } from "./storage";
@@ -87,6 +92,11 @@ it.each(["   ", "\u0085\u2003\t\r\n"])(
     expect(intake).toMatchObject({ begin: draft.begin, receipt: ack });
     const transactions = vi.spyOn(db, "transaction");
     expect(await savedPageLabel(db, receipt)).toBe(title);
+    expect(await savedPageSummary(db, receipt)).toEqual({
+      label: title,
+      hasPassage: false,
+    });
+    expect(await readSavedPassage(db, receipt)).toBeNull();
     const page = await readSavedPage(db, capture);
     expect(page).toEqual({ title, url, text, selection: null });
     expectArticle(page);
@@ -118,6 +128,46 @@ it("opens the first part of an unmarked multipart article and preserves every so
   expect(pages.every((p) => p.parts?.passage === null)).toBe(true);
 });
 
+it("returns only the original range and byte identity for the second emoji passage", async () => {
+  const prefix = "\ufeff🌕A\n";
+  const quote = "🌕A";
+  const { receipt } = await publish(prefix + quote, select(prefix, quote));
+  const read = vi.spyOn(IDBObjectStore.prototype, "getAll");
+  expect(await savedPageSummary(db, receipt)).toEqual({
+    label: title,
+    hasPassage: true,
+  });
+  expect(read.mock.calls.flat().flat()).not.toContainEqual(
+    expect.stringMatching(/^blob\//u),
+  );
+  expect(await readSavedPassage(db, receipt)).toEqual({
+    url,
+    blob: "d9e2d869d35996e7688d8e6f9cea2ec44018acdfa584960a9b5d2d70061a6bac",
+    length: 14,
+    start: 5,
+    end: 8,
+  });
+});
+
+it.each([
+  { item: "item:33333333-3333-4333-8333-333333333333" },
+  { capture: "capture:" + crypto.randomUUID() },
+  { payload_hash: "0".repeat(64) },
+  { destination: { Local: "library:22222222-2222-4222-8222-222222222222" } },
+  { destination: { Local: library, Connected: {} } },
+  { version: "v2" },
+])(
+  "declines a forged passage receipt %j before reading bytes",
+  async (change) => {
+    const { receipt } = await publish("a b", select("a ", "b"));
+    const forged = { ...receipt, ...change };
+    const bytes = vi.spyOn(Blob.prototype, "arrayBuffer");
+    expect(await savedPageSummary(db, forged)).toBeNull();
+    expect(await readSavedPassage(db, forged)).toBeNull();
+    expect(bytes).not.toHaveBeenCalled();
+  },
+);
+
 it.each(["\ufeff", " \ufeff ", " a "])(
   "keeps a visible exact selection %j",
   async (quote) => {
@@ -144,6 +194,15 @@ it.each([
     expect(await readSavedPage(db, capture)).toBeNull();
   },
 );
+
+it("withholds a target when the recorded nonblank quote differs at the claimed range", async () => {
+  const { receipt } = await publish("a b", select("a ", "a"));
+  expect(await savedPageSummary(db, receipt)).toEqual({
+    label: title,
+    hasPassage: true,
+  });
+  expect(await readSavedPassage(db, receipt)).toBeNull();
+});
 
 it("rejects an unexpected missing nonblank selection, even if its metadata shape is otherwise valid", async () => {
   const { capture } = await publish("a b", select("a ", "b"));
@@ -181,4 +240,23 @@ it("rejects a nonnull selection returned for an exact legacy blank quote", async
     JSON.stringify({ title, url, selection: { start: 1, end: 4 } }),
   );
   expect(await readSavedPage(db, capture)).toBeNull();
+});
+
+it("rejects a receipt replaced while the active tab is being rechecked", async () => {
+  const saved = await publish("A lantern", select("A ", "lantern"));
+  let resume!: (value: boolean) => void;
+  const gate = new Promise<boolean>((resolve) => {
+    resume = resolve;
+  });
+  const current = vi.fn(() => gate);
+  const reading = readSavedPassage(db, saved.receipt, current);
+  await vi.waitFor(() => {
+    expect(current).toHaveBeenCalledOnce();
+  });
+  await commitRows(db, saved.outbox, {
+    expected: 2,
+    rows: [[pending, new Uint8Array([...saved.ack, 32])]],
+  });
+  resume(true);
+  expect(await reading).toBeNull();
 });

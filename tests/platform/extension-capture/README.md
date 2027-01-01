@@ -27,8 +27,17 @@ to open the actual toolbar popup on a synthetic loopback tab. The test checks
 that the browser withholds the tab's address before the action. It clicks
 **Save visible page text** with browser mouse input and checks the stored text,
 receipt and permissions. In a second article, it selects the later of two
-occurrences of `orbit 😀` followed on the next line by `<b>ember</b>`. It opens
+occurrences of `orbit 😀` directly adjoining `<b>ember</b>` in separate inline
+elements. The saved text separates those elements with a line feed. It opens
 **Read saved page** and checks that the copy marks and focuses that occurrence.
+It reloads the original article and checks that opening **Saved receipts**
+leaves the selection empty. It checks the privacy notice, then clicks
+**Select on this page** and verifies the selection spans the later occurrence.
+The test adds a rendered space between those elements and selects `Lead` elsewhere
+on the page. It checks that the action reports failure and preserves `Lead`, then
+removes the space and verifies that the action selects the saved passage again.
+It also changes the words in the later occurrence and verifies that the action
+preserves the current selection even though the earlier occurrence still matches.
 After navigating the source tab away, it reopens the copy by title under
 **Saved receipts**. It then closes the source tab, reloads the copy offline
 and checks the text, passage focus and permissions again. This requires the

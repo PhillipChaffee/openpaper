@@ -7,7 +7,11 @@ import initializeStore, {
 import type { Intake } from "./capture-integrity";
 import { stagePage, resumePages, type Draft } from "./extension-capture";
 import type { Wire } from "./generated/wire";
-import { savedPageLabel, readSavedPage } from "./saved-page-store";
+import {
+  readSavedPage,
+  readSavedPassage,
+  savedPageLabel,
+} from "./saved-page-store";
 import { commitRows, openStore, readRow } from "./storage";
 
 await initializeStore({ module_or_path: browserStoreBinary() });
@@ -20,6 +24,10 @@ const hostname = "example.test";
 const url = "https://example.test/story";
 const text = "\ufeff🌕A\n🌕A";
 const page = { url, text };
+const selected = {
+  ...page,
+  selections: [{ quote: "🌕A", range: ["4", "6"] as [string, string] }],
+};
 const pending = "pending";
 let db: IDBDatabase;
 
@@ -90,10 +98,7 @@ async function publish(
 }
 
 it("accepts a titleless original with a literal BOM and selects only the second emoji passage", async () => {
-  const { capture, receipt } = await publish({
-    ...page,
-    selections: [{ quote: "🌕A", range: ["4", "6"] }],
-  });
+  const { capture, receipt } = await publish(selected);
   const read = vi.spyOn(IDBObjectStore.prototype, "getAll");
   const bytes = vi.spyOn(Blob.prototype, "arrayBuffer");
   const transactions = vi.spyOn(db, "transaction");
@@ -212,18 +217,19 @@ it.each([new Blob(), new Blob([new Uint8Array(262145)]), text])(
 );
 
 it("checks the exact stored bytes even after popup eligibility succeeds", async () => {
-  const { capture, receipt, blobKey } = await publish();
+  const { capture, receipt, blobKey } = await publish(selected);
   replace(blobKey, new Blob([text.replace("A", "B")]));
   expect(await savedPageLabel(db, receipt)).toBe(hostname);
   const free = vi.spyOn(CapturePlan.prototype, "free");
   expect(await readSavedPage(db, capture)).toBeNull();
-  expect(free).toHaveBeenCalledOnce();
+  expect(await readSavedPassage(db, receipt)).toBeNull();
+  expect(free).toHaveBeenCalledTimes(2);
 });
 
-it.each(["item", "library", "draft", "revision"])(
+it.each(["item", "library", "draft", "revision", "manifest"])(
   "rejects a changed %s during byte materialization",
   async (name) => {
-    const saved = await publish();
+    const saved = await publish(selected);
     const original = await new Blob([text]).arrayBuffer();
     vi.spyOn(Blob.prototype, "arrayBuffer").mockImplementationOnce(async () => {
       if (name === "revision")
@@ -231,7 +237,11 @@ it.each(["item", "library", "draft", "revision"])(
       else corrupt[name]?.(saved);
       return original;
     });
-    expect(await readSavedPage(db, saved.capture)).toBeNull();
+    const result =
+      name === "manifest"
+        ? await readSavedPassage(db, saved.receipt)
+        : await readSavedPage(db, saved.capture);
+    expect(result).toBeNull();
   },
 );
 

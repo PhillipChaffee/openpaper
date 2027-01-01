@@ -2,11 +2,33 @@ import { afterEach, beforeEach, vi } from "vitest";
 import { browserStoreBinary } from "../../../tests/platform/web-offline/wasm.mjs";
 import type { openLibrary as open, replay as resume } from "./client";
 import type { stagePage as stage } from "./extension-capture";
-import type { readActivePage, PageSnapshot } from "./extension-page";
+import type { PageSnapshot } from "./extension-page";
 import type { readRow as read } from "./storage";
 import type { CapturePermission } from "./capture-consent";
 
-type Snapshot = ReturnType<typeof readActivePage>;
+/** Model synchronous browser listener registration and delivery.
+ * @returns An observable listener set and its event dispatcher.
+ */
+function tabEvent<Args extends unknown[]>() {
+  const listeners = new Set<(...args: Args) => void>();
+  return {
+    listeners,
+    addListener: (fn: (...args: Args) => void) => {
+      listeners.add(fn);
+    },
+    removeListener: (fn: (...args: Args) => void) => {
+      listeners.delete(fn);
+    },
+    emit: (...args: Args) => {
+      for (const fn of listeners) fn(...args);
+    },
+  };
+}
+export const tabEvents = {
+  onActivated: tabEvent<[{ tabId: number; windowId: number }]>(),
+  onUpdated: tabEvent<[number, { url?: string; status?: string }]>(),
+  onRemoved: tabEvent<[number]>(),
+};
 const {
   openLibrary,
   replay,
@@ -23,8 +45,17 @@ const {
   replay: vi.fn<typeof resume>(),
   stagePage: vi.fn<typeof stage>(),
   readRow: vi.fn<typeof read>(),
-  query: vi.fn<() => Promise<{ id?: number; incognito?: boolean }[]>>(),
-  executeScript: vi.fn<() => Promise<{ result?: Snapshot }[]>>(),
+  query:
+    vi.fn<
+      () => Promise<{ id?: number; incognito?: boolean; url?: string }[]>
+    >(),
+  executeScript:
+    vi.fn<
+      (call: {
+        func: (...args: never[]) => unknown;
+        args?: unknown[];
+      }) => Promise<{ result?: unknown; documentId?: string }[]>
+    >(),
   contains: vi.fn<() => Promise<boolean>>(),
   request: vi.fn<() => Promise<boolean>>(),
   getAll: vi.fn<() => Promise<CapturePermission>>(),
@@ -33,7 +64,7 @@ const {
 }));
 vi.mock("./client", () => ({
   api: {
-    tabs: { query },
+    tabs: { query, ...tabEvents },
     scripting: { executeScript },
     permissions: { contains, request, getAll, onRemoved: { addListener } },
   },
@@ -115,6 +146,14 @@ class ReceiptNode {
   rel = "";
   dir = "";
   entries: ReceiptNode[] = [];
+  isConnected = true;
+  id = "";
+  disabled = false;
+  onclick = () => Promise.resolve();
+  attributes = new Map<string, string>();
+  setAttribute(name: string, value: string) {
+    this.attributes.set(name, value);
+  }
   constructor(readonly tag: string) {}
   removeAttribute(name: string) {
     if (name === "href") this.href = "";
@@ -126,6 +165,18 @@ class ReceiptNode {
     this.entries = nodes;
   }
 }
+
+const receiptList = () => ({
+  entries: [] as ReceiptNode[],
+  replaceChildren(fragment: ReceiptNode) {
+    this.entries = fragment.entries;
+  },
+});
+
+const selectionControls = (rows: ReceiptNode[]) =>
+  rows.flatMap((row) =>
+    row.entries.filter((control) => control.className === "select-passage"),
+  );
 
 /** Install the static popup DOM and controlled capture services.
  * @param reader - Optional connected reader panel in the same popup.
@@ -148,12 +199,7 @@ export function fixture(reader?: object) {
   const target = { value: "", oninput: vi.fn() };
   const destination = { textContent: "" };
   const attachment = { textContent: "" };
-  const receipts = {
-    entries: [] as ReceiptNode[],
-    replaceChildren(fragment: ReceiptNode) {
-      this.entries = fragment.entries;
-    },
-  };
+  const receipts = receiptList();
   const controls = {
     output,
     "#page": page,
@@ -182,7 +228,10 @@ export function fixture(reader?: object) {
     },
     body: focus.body,
     querySelector: (selector: keyof typeof controls) => controls[selector],
-    querySelectorAll: () => [page, save],
+    querySelectorAll: (selector: string) =>
+      selector === ".select-passage"
+        ? selectionControls(receipts.entries)
+        : [page, save],
     createDocumentFragment: () => new ReceiptNode("fragment"),
     createElement: (tag: string) => new ReceiptNode(tag),
   });

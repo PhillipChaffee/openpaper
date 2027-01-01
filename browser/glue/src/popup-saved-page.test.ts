@@ -11,10 +11,16 @@ import {
   snapshot,
 } from "./popup-test-fixture";
 import { readerPopupFixture, readerExample } from "./reader-popup-test-fixture";
-import type { savedPageLabel } from "./saved-page-store";
+import type { savedPageSummary, savedPageLabel } from "./saved-page-store";
 
-const { label } = vi.hoisted(() => ({ label: vi.fn<typeof savedPageLabel>() }));
-vi.mock("./saved-page-store", () => ({ savedPageLabel: label }));
+const { label, summary } = vi.hoisted(() => ({
+  label: vi.fn<typeof savedPageLabel>(),
+  summary: vi.fn<typeof savedPageSummary>(),
+}));
+vi.mock("./saved-page-store", () => ({
+  savedPageLabel: label,
+  savedPageSummary: summary,
+}));
 
 const capture = "capture:" + crypto.randomUUID();
 const title = "א <b>Literal</b>";
@@ -138,14 +144,16 @@ async function historyFixture() {
 
 it("loads only expanded history, isolates a literal title, preserves both IDs and drops unavailable links on reopen", async () => {
   const { view, toggle, close } = await historyFixture();
-  expect(label).not.toHaveBeenCalled();
+  expect(summary).not.toHaveBeenCalled();
   expect(view[primary]).toMatchObject(closed);
-  label.mockResolvedValueOnce(title).mockResolvedValue(null);
+  summary
+    .mockResolvedValueOnce({ label: title, hasPassage: false })
+    .mockResolvedValue(null);
   toggle(true);
   await vi.waitFor(() => {
     expect(close).toHaveBeenCalledOnce();
   });
-  expect(label).toHaveBeenNthCalledWith(
+  expect(summary).toHaveBeenNthCalledWith(
     1,
     expect.not.objectContaining({ close: view.close }),
     receipt,
@@ -173,24 +181,24 @@ it("loads only expanded history, isolates a literal title, preserves both IDs an
 it("serializes history lookups and discards stale results without delaying a new capture", async () => {
   const { view, toggle, close } = await historyFixture();
   let release!: () => void;
-  label.mockImplementationOnce(
+  summary.mockImplementationOnce(
     () =>
       new Promise((resolve) => {
         release = () => {
-          resolve(title);
+          resolve({ label: title, hasPassage: false });
         };
       }),
   );
   toggle(true);
   await vi.waitFor(() => {
-    expect(label).toHaveBeenCalledOnce();
+    expect(summary).toHaveBeenCalledOnce();
   });
   const old = view.receipts.entries[0];
   replay.mockResolvedValueOnce([encode()]);
   await view.page.onclick();
   expect(view[primary]).toMatchObject({ ...expectedLink, hidden: false });
-  expect(label).toHaveBeenCalledTimes(2);
-  label.mockResolvedValueOnce("example.test");
+  expect(summary).toHaveBeenCalledOnce();
+  summary.mockResolvedValueOnce({ label: "example.test", hasPassage: false });
   release();
   await vi.waitFor(() => {
     expect(close).toHaveBeenCalledTimes(2);
@@ -205,20 +213,20 @@ it("serializes history lookups and discards stale results without delaying a new
 it("discards a title resolved after a version change and stops reading the retired library", async () => {
   const { view, toggle, close } = await historyFixture();
   const deleted = vi.fn();
-  label.mockImplementationOnce(async (db) => {
+  summary.mockImplementationOnce(async (db) => {
     await new Promise<void>((resolve) => {
       indexedDB.deleteDatabase(db.name).onsuccess = () => {
         deleted();
         resolve();
       };
     });
-    return title;
+    return { label: title, hasPassage: false };
   });
   toggle(true);
   await vi.waitFor(() => {
     expect(deleted).toHaveBeenCalledOnce();
   });
-  expect(label).toHaveBeenCalledOnce();
+  expect(summary).toHaveBeenCalledOnce();
   expect(close).toHaveBeenCalledOnce();
   expect(view.receipts.entries[0]?.entries).toHaveLength(1);
   expect(view.receipts.entries[0]?.entries[0]?.className).toBe("receipt-id");

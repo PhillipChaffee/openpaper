@@ -129,7 +129,8 @@ button {
   border: 1px solid var(--control-edge);
   font-weight: 600;
 }
-button:disabled {
+button:disabled,
+.select-passage[aria-disabled="true"] {
   opacity: 0.65;
   cursor: default;
 }

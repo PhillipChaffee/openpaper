@@ -7,10 +7,16 @@ import {
   replay,
   stagePage,
 } from "./popup-test-fixture";
-import type { savedPageLabel } from "./saved-page-store";
+import type { savedPageLabel, savedPageSummary } from "./saved-page-store";
 
-const { label } = vi.hoisted(() => ({ label: vi.fn<typeof savedPageLabel>() }));
-vi.mock("./saved-page-store", () => ({ savedPageLabel: label }));
+const { label, summary } = vi.hoisted(() => ({
+  label: vi.fn<typeof savedPageLabel>(),
+  summary: vi.fn<typeof savedPageSummary>(),
+}));
+vi.mock("./saved-page-store", () => ({
+  savedPageLabel: label,
+  savedPageSummary: summary,
+}));
 
 const capture = "capture:" + crypto.randomUUID();
 const title = "א <b>Literal</b>";
@@ -38,6 +44,7 @@ const success = "Saved in extension library.";
 beforeEach(() => {
   stagePage.mockResolvedValue(capture);
   label.mockResolvedValue(title);
+  summary.mockResolvedValue({ label: title, hasPassage: false });
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -121,13 +128,14 @@ it("keeps verified local links available alongside damaged acknowledgements duri
     { entries: [{ textContent: receipt.item + " · " + library }] },
     { textContent: "Some saved receipts could not be read." },
   ]);
-  expect(label).not.toHaveBeenCalled();
+  expect(summary).not.toHaveBeenCalled();
   view["#receipt-details"].open = true;
   view["#receipt-details"].ontoggle();
   await vi.waitFor(() => {
     expect(close).toHaveBeenCalledOnce();
   });
-  expect(label).toHaveBeenCalledTimes(2);
+  expect(summary).toHaveBeenCalledTimes(2);
+  expect(label).not.toHaveBeenCalled();
   expect(view.receipts.entries[0]?.entries[0]).toMatchObject({
     ...expectedLink,
     href: "./saved-page.html#" + other.capture,

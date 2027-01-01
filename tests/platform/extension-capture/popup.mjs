@@ -34,7 +34,7 @@ export async function verifyPopup(page, url, previous) {
   await page.getByText("Other save options", { exact: true }).click();
   await page.getByText("Saved receipts", { exact: true }).click();
   assert.equal(await save.isEnabled(), true);
-  assert.match(await page.locator("output").textContent(), /Queued for retry/);
+  assert.match(await page.locator("#capture-result output").textContent(), /Queued for retry/);
   assert.match(await history.first().textContent(), new RegExp(previous.item));
   await attachment.setInputFiles({
     name: "explicit.txt",
@@ -64,7 +64,7 @@ export async function verifyPopup(page, url, previous) {
   await save.click();
   await page.waitForFunction(() =>
     document
-      .querySelector("output")
+      .querySelector("#capture-result output")
       .textContent.includes("without credentials"),
   );
   assert.equal(await attachment.evaluate((input) => input.files.length), 1);
@@ -82,7 +82,7 @@ export async function verifyPopup(page, url, previous) {
     assert.equal(await attachment.evaluate((input) => input.files.length), 0);
     assert.equal(await page.locator("#capture-attachment").textContent(), "");
     assert.match(
-      await page.locator("output").textContent(),
+      await page.locator("#capture-result output").textContent(),
       /Saved in extension library/,
     );
   }
@@ -91,7 +91,7 @@ export async function verifyPopup(page, url, previous) {
   await page.getByText("Saved receipts", { exact: true }).click();
   await page.getByText("Other save options", { exact: true }).click();
   assert.equal(await history.count(), 3);
-  assert.match(await page.locator("output").textContent(), /^Queued for retry/);
+  assert.match(await page.locator("#capture-result output").textContent(), /^Queued for retry/);
   const lengths = await page.evaluate(async () => {
     const { openLibrary, replay } = await import("./client.js");
     const { readRow } = await import("./storage.js");
