@@ -62,6 +62,7 @@ export function readRow(
  * @param scope - Independently selected storage namespace.
  * @param change - Atomic write set and input generation.
  * @param change.expected - Generation read before proposing this edit.
+ * @param change.conflict - Optional caller-owned error identifying this write losing its comparison.
  * @param change.rows - Verified records to publish together.
  * @param change.remove - Scoped keys to delete in the same commit.
  * @param change.claim - Identity that must be unique across destination namespaces.
@@ -76,6 +77,7 @@ export function commitRows(
   scope: readonly string[],
   change: {
     expected: number;
+    conflict?: Error;
     rows: ReadonlyArray<readonly [string, unknown]>;
     remove?: readonly string[];
     claim?: string;
@@ -105,7 +107,7 @@ export function commitRows(
           (request.result ?? 0) !== expected ||
           (witness && (witness.result ?? 0) !== change.witness?.generation)
         ) {
-          throw new Error("Storage generation changed");
+          throw change.conflict ?? new Error("Storage generation changed");
         }
         const store = tx.objectStore("rows");
         if (change.claim) store.add(true, ["claim", change.claim]);
@@ -129,9 +131,33 @@ export function commitRows(
   });
 }
 
+/** Retain the distinction between absent rows and invalid stored values for strict readers.
+ * @param store - Store participating in the shared read transaction.
+ * @param key - Exact compound key within that store.
+ * @param strict - Reject an explicitly stored undefined.
+ * @returns Accessor for use after transaction completion.
+ */
+function checkpointValue(
+  store: IDBObjectStore,
+  key: string[],
+  strict: boolean,
+) {
+  if (!strict) {
+    const request = store.get(key);
+    return () => request.result as unknown;
+  }
+  const request = store.getAll(key, 1);
+  return () => {
+    const values = request.result as unknown[];
+    if (values.length && values[0] === undefined)
+      throw Error("Invalid stored checkpoint");
+    return values[0];
+  };
+}
+
 /**
  * Read a consistent generation and selected rows before starting Wasm work.
- * @param args - Database, namespace, row names and an optional shared read transaction on the same database.
+ * @param args - Database, namespace, row names and an optional shared read transaction on the same database, and strict validation of stored values.
  * @returns Records read at one database generation.
  */
 export function readCheckpoint(
@@ -140,24 +166,46 @@ export function readCheckpoint(
     scope: readonly string[],
     keys: readonly string[],
     transaction?: IDBTransaction | undefined,
+    strict?: boolean,
   ]
 ): Promise<{ generation: number; values: unknown[] }> {
   return new Promise((resolve, reject) => {
-    const [db, scope, keys, transaction] = args;
+    const [db, scope, keys, transaction, strict = false] = args;
     if (transaction && transaction.db !== db)
       throw Error("Checkpoint database changed");
     const tx = transaction ?? db.transaction(["rows", "revisions"]);
-    const revision = tx.objectStore("revisions").get([...scope]);
+    const revision = checkpointValue(
+      tx.objectStore("revisions"),
+      [...scope],
+      strict,
+    );
     const rows = tx.objectStore("rows");
-    const reads = keys.map((key) => rows.get([...scope, key]));
+    const reads = keys.map((key) =>
+      checkpointValue(rows, [...scope, key], strict),
+    );
     tx.addEventListener("abort", () => {
       reject(tx.error ?? new Error(aborted));
     });
     tx.addEventListener("complete", () => {
-      resolve({
-        generation: (revision.result as number | undefined) ?? 0,
-        values: reads.map((read) => read.result as unknown),
-      });
+      try {
+        const generation = revision() as number | undefined;
+        if (
+          strict &&
+          generation !== undefined &&
+          (!Number.isSafeInteger(generation) || generation < 0)
+        )
+          throw Error("Invalid storage generation");
+        resolve({
+          generation: generation ?? 0,
+          values: reads.map((read) => read()),
+        });
+      } catch (error) {
+        reject(
+          error instanceof Error
+            ? error
+            : new Error("Invalid stored checkpoint"),
+        );
+      }
     });
   });
 }
