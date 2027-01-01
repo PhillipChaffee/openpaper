@@ -75,6 +75,7 @@ The builds replace the contents of these generated directories.
   device. [Find a phrase](docs/self-hosting.md#find-a-phrase-in-an-article)
   without leaving the article. Open **Export and print** for a printable
   copy, EPUB or JSON.
+- [Read key sentences from an article offline](docs/self-hosting.md#read-an-article-summary).
 - [Highlight passages, add notes and download them](docs/self-hosting.md#highlights-and-notes)
   in the local reader.
 - [Sync highlights and notes](docs/self-hosting.md#sync-highlights-and-notes)
