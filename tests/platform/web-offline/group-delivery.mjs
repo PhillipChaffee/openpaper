@@ -1,0 +1,232 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { expect } from "../../../browser/glue/node_modules/playwright/test.mjs";
+
+const button = (scope, name) =>
+  scope.getByRole("button", { name, exact: true });
+const titles = (page) => page.locator(".folio-stories .folio-title:visible");
+const story = (page, article) =>
+  page.locator(".folio-stories").getByRole("button", { name: article.title });
+const shelf = (page, name) =>
+  button(page.getByRole("navigation", { name: "Library" }), name);
+
+async function download(page) {
+  const [feed] = await Promise.all([
+    page.waitForResponse(
+      (response) => new URL(response.url()).pathname === "/v2/changes",
+    ),
+    button(page, "Download articles").click(),
+  ]);
+  assert.equal(feed.status(), 200);
+  await expect(page.locator("#download-status")).toHaveText(
+    "Available articles downloaded.",
+  );
+}
+
+async function checkShelves(page, selected, remaining) {
+  await shelf(page, "Reading list").click();
+  await expect(titles(page)).toHaveText([remaining.title]);
+  await shelf(page, "Archive").click();
+  await expect(titles(page)).toHaveCount(selected.length);
+  for (const article of selected) {
+    await story(page, article).click();
+    await expect(
+      page.getByRole("heading", { name: article.title, exact: true }),
+    ).toBeVisible();
+    const body = page.locator(".article-text");
+    await expect(body).toBeVisible();
+    assert.equal(await body.textContent(), article.text);
+    await page.getByRole("button", { name: /Back to articles/u }).click();
+  }
+}
+
+async function verifyOtherDevice(page, proof, selected) {
+  const context = await page.context().browser().newContext();
+  try {
+    const other = await context.newPage();
+    other.setDefaultTimeout(10_000);
+    other.setDefaultNavigationTimeout(15_000);
+    await other.goto(proof.origin);
+    await expect(other.locator("#session-status")).toHaveText("Signed out.");
+    await expect
+      .poll(() =>
+        other.evaluate(
+          async () =>
+            (await navigator.serviceWorker.getRegistration())?.active?.state,
+        ),
+      )
+      .toBe("activated");
+    await other.reload();
+    await expect
+      .poll(() => other.evaluate(() => !!navigator.serviceWorker.controller))
+      .toBe(true);
+    await other.getByLabel("Username").fill(proof.credentials.username);
+    await other.getByLabel("Password").fill(proof.credentials.password);
+    const [login] = await Promise.all([
+      other.waitForResponse(proof.origin + "/v1/login"),
+      button(other, "Sign in").click(),
+    ]);
+    assert.equal(login.status(), 200);
+    const { device } = await login.json();
+    assert.ok(device && device !== proof.device, "A second device signed in");
+    await expect(other.locator("#session-status")).toHaveText(
+      "Signed in as " + proof.owner,
+    );
+    await download(other);
+    await checkShelves(other, selected, proof.article);
+    await context.setOffline(true);
+    const offline = await other.reload();
+    assert.ok(
+      offline.fromServiceWorker(),
+      "Second device reopened its installed shell",
+    );
+    await expect(other.locator("#session-status")).toHaveText(
+      "Offline saved account " + proof.owner,
+    );
+    await checkShelves(other, selected, proof.article);
+  } finally {
+    await context.close();
+  }
+}
+
+export async function checkGroupDelivery(page, proof) {
+  const selected = [];
+  for (const word of ["Zulu", "Alpha"]) {
+    const article = {
+      id: "item:" + randomUUID(),
+      title: word + " field notes",
+      url: "https://example.invalid/" + word,
+      text: word + " notes from the field.\n",
+    };
+    const created = await page.request.put(
+      proof.origin + "/v1/items/" + article.id,
+      {
+        data: article,
+        headers: { "X-CSRF-Token": proof.csrf },
+      },
+    );
+    assert.equal(created.status(), 200);
+    selected.push(article);
+  }
+  const writes = [];
+  const requests = [];
+  const readOnlyPosts = new Set([
+    "/v2/changes",
+    "/v2/folders/names",
+    "/v2/favorites/changes",
+    "/v2/reading-position/get",
+  ]);
+  page.on("request", (request) => {
+    requests.push(request.method());
+    if (
+      !["GET", "HEAD", "OPTIONS"].includes(request.method()) &&
+      !readOnlyPosts.has(new URL(request.url()).pathname)
+    )
+      writes.push(request);
+  });
+  await download(page);
+  await page.getByLabel("Order articles").selectOption("title");
+  // The displayed order differs from both publication order and click order.
+  selected.reverse();
+  const [first, last] = selected;
+  await expect(titles(page)).toHaveText([
+    first.title,
+    proof.article.title,
+    last.title,
+  ]);
+  assert.equal(writes.length, 0, "Fixture download and sorting did not write");
+  const beforeSelection = requests.length;
+  const select = button(page, "Select articles");
+  await expect(select).toBeVisible();
+  await select.click();
+  await button(page, "Select all shown").click();
+  const status = page.getByRole("status", { name: "Selection status" });
+  await expect(status).toContainText(/\b3\b/u);
+  await button(page, "Clear selection").click();
+  for (const article of [first, proof.article, last])
+    await expect(story(page, article)).toHaveAttribute("aria-pressed", "false");
+  // Pick in reverse so click order cannot accidentally satisfy visible order.
+  for (const article of [last, first]) {
+    await story(page, article).click();
+    await expect(story(page, article)).toHaveAttribute("aria-pressed", "true");
+  }
+  await expect(status).toContainText(/\b2\b/u);
+  assert.equal(
+    requests.length,
+    beforeSelection,
+    "Selection used only the downloaded library",
+  );
+  const endpoint = proof.origin + "/v2/mutations";
+  const send = async (action) => {
+    const [reply] = await Promise.all([
+      page.waitForResponse(
+        (r) => r.url() === endpoint && r.request().method() === "POST",
+      ),
+      action.click(),
+    ]);
+    return reply;
+  };
+  const archive = button(page.getByRole("toolbar"), "Archive");
+  const lost = await send(archive);
+  assert.equal(lost.status(), 502);
+  assert.equal(writes.length, 1);
+  const original = lost.request().postDataBuffer();
+  const envelope = JSON.parse(original);
+  const mutation = JSON.parse(envelope.frame).payload.Mutation;
+  const ids = selected.map((article) => article.id);
+  assert.deepEqual(mutation.command, {
+    command: "SetLifecycle",
+    items: ids,
+    lifecycle: "Archived",
+  });
+  assert.deepEqual(
+    envelope.generations,
+    Object.fromEntries(ids.map((id) => [id, 1])),
+  );
+  assert.equal(mutation.identity.device, proof.device);
+  assert.equal(mutation.identity.sequence, 1);
+  const receipt = JSON.parse(proof.loss.first());
+  assert.equal(receipt.result, "Accepted");
+  assert.equal(receipt.operation, mutation.identity.operation);
+  const retry = button(page, "Retry");
+  await expect(retry).toBeEnabled();
+  await page.reload();
+  await expect(retry).toBeEnabled();
+  assert.equal(
+    writes.length,
+    1,
+    "Reload retained the pending group without sending it",
+  );
+  await download(page);
+  await expect(titles(page)).toHaveText([proof.article.title]);
+  await shelf(page, "Archive").click();
+  await expect(titles(page)).toHaveCount(2);
+  for (const article of selected)
+    await expect(story(page, article)).toBeVisible();
+  await shelf(page, "Reading list").click();
+  await expect(retry).toBeEnabled();
+  const review = page.getByText("Review articles", { exact: true });
+  await review.click();
+  const details = page.locator("details").filter({ has: review });
+  for (const article of selected)
+    await expect(details).toContainText(article.title);
+  await expect(details).not.toContainText(proof.article.title);
+  assert.equal(
+    writes.length,
+    1,
+    "Download and review left the pending request alone",
+  );
+  const replay = await send(retry);
+  assert.equal(replay.status(), 200);
+  assert.ok(
+    original.equals(replay.request().postDataBuffer()),
+    "Replayed the original POST bytes",
+  );
+  assert.deepEqual(await replay.json(), receipt);
+  await expect(retry).toBeHidden();
+  await verifyOtherDevice(page, proof, selected);
+  assert.equal(writes.length, 2);
+  console.log(
+    "One ordered Archive group accepted, explicitly retried, and reopened offline on a second device.",
+  );
+}

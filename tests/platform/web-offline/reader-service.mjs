@@ -4,6 +4,7 @@
 // CHROMIUM_PATH=/path/to/chromium node tests/platform/web-offline/reader-service.mjs
 // Add --hosted for direct Rust hosting and signup, or --multi for signup on a multi-user server.
 // Add --archive or --trash for lifecycle acknowledgement loss, retry and cross-device restore.
+// Add --groups to verify a selected group through receipt loss and offline reopening.
 // Add --folders to recover two ordered folder creations and then archive and restore.
 // Add --capture to publish twice from a separate device and check replay.
 // Add --form to lose the first reply and retry in the signed-in reader.
@@ -13,6 +14,7 @@
 // Add --positions to synchronize deliberately shared reading positions.
 // Add --highlights to verify local highlights and the Notes shelf across offline visits.
 import { checkArchiveRoundTrip, checkTrashRoundTrip } from "./archive-delivery.mjs";
+import { checkGroupDelivery } from "./group-delivery.mjs";
 import { checkFolderDelivery } from "./folder-delivery.mjs";
 import { checkFavoritesDelivery, holdFavoriteReply } from "./favorites-delivery.mjs";
 import {
@@ -62,8 +64,9 @@ const bundle = join(root, "target/offline-reader");
 const loopback = "127.0.0.1";
 const archive = process.argv.includes("--archive");
 const trash = process.argv.includes("--trash");
-const archiveLoss = archive || trash ? loseFirstReply("/v2/mutations") : null;
-let interceptLifecycle = archive;
+const groups = process.argv.includes("--groups");
+const archiveLoss = archive || trash || groups ? loseFirstReply("/v2/mutations") : null;
+let interceptLifecycle = archive || groups;
 if (archive && trash) throw new Error("Run --archive and --trash separately.");
 const folderLoss = process.argv.includes("--folders")
   ? loseFirstReply("/v1/mutations")
@@ -166,7 +169,7 @@ function servePackage(apiPort) {
 // it to the isolated child, and fail if the child cannot bind that address.
 const reservation = createServer();
 let service, proxy, context;
-try {
+readerJourney: try {
   if (automatic || hosted) await checkInventory(bundle);
   const apiPort = await listen(reservation);
   await close(reservation);
@@ -334,6 +337,11 @@ try {
   assert.equal(stored.status(), 200);
   assert.deepEqual(await stored.json(), article);
   await expect(articles).toContainText("0 confirmed articles.");
+
+  if (groups) {
+    await checkGroupDelivery(page, { origin, credentials, device, csrf, owner, article, loss: archiveLoss });
+    break readerJourney;
+  }
 
   const feeds = [];
   page.on("response", (response) => {
