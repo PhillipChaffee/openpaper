@@ -13,7 +13,6 @@ import {
   sessionKey,
   sessionReplica,
   signIn,
-  signOut,
 } from "./session";
 await initializeStore({ module_or_path: browserStoreBinary() });
 const u = "11111111-1111-4111-8111-111111111111";
@@ -50,7 +49,7 @@ it.each([sessionKey, cacheKey])(
       removeItem,
     });
     fetcher.mockResolvedValueOnce(new Response(null, { status: 401 }));
-    await expect(readerSession()(() => true, false)).rejects.toThrow(
+    await expect(readerSession().resolve(() => true, false)).rejects.toThrow(
       "storage is unavailable",
     );
     expect(values.get(key)).toBe("replacement");
@@ -132,6 +131,7 @@ it("releases a failed session response without exposing its contents", async () 
   expect(cancel).toHaveBeenCalledOnce();
 });
 it("keeps the cookie in the browser and binds logout CSRF to its device", async () => {
+  const { signOut } = readerSession();
   expect(knownService()).toBe(false);
   fetcher.mockResolvedValueOnce(new Response(null, { status: 401 }));
   await expect(signIn("user", "test")).rejects.toThrow("failed");
