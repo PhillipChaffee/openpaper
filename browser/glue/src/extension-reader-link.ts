@@ -1,4 +1,5 @@
 import { api } from "./client";
+import { LinkedReplyTimeout } from "./connected-delivery";
 import { requireCaptureConsent, requireNormalTab } from "./capture-consent";
 import { verifiedIdentity, type SessionIdentity } from "./session";
 import { commitRows, readCheckpoint } from "./storage";
@@ -131,26 +132,29 @@ export async function setReaderLink(
  * The extension never reads the reader's session store or any response headers.
  * @param link - Independently captured origin and invitation.
  * @param body - Frozen request, already verified before leaving the extension.
- * @returns Server receipt text, or an empty response on rejection or timeout.
+ * @returns Receipt text, an empty rejection or the isolated timer’s timeout signal.
  */
 function deliverToFrame(link: Address, body: string) {
-  const panel = document.getElementById("extension-receiver");
-  if (
-    location.origin !== link.origin ||
-    !panel ||
-    panel.dataset["openpaperReceiver"] !== link.marker
-  )
-    return "";
+  const panelId = "extension-receiver";
+  const panel = document.getElementById(panelId);
+  const current = () =>
+    location.origin === link.origin &&
+    document.getElementById(panelId) === panel &&
+    panel?.dataset["openpaperReceiver"] === link.marker;
+  if (!panel || !current()) return "";
   const ticket = crypto.randomUUID();
   const { nonce } = JSON.parse(link.marker) as { nonce: string };
-  return new Promise<string>((resolve) => {
+  return new Promise<string | { timedOut: true }>((resolve) => {
     const response = "openpaper-receipt-" + ticket;
     const timeoutMs = 20_000;
     const done = (event?: Event) => {
       clearTimeout(timer);
       panel.removeEventListener(response, done);
-      const value: unknown = (event as CustomEvent<unknown> | undefined)
-        ?.detail;
+      if (!event) {
+        resolve(current() ? { timedOut: true } : "");
+        return;
+      }
+      const value: unknown = (event as CustomEvent<unknown>).detail;
       resolve(typeof value === "string" ? value : "");
     };
     const timer = setTimeout(done, timeoutMs);
@@ -189,7 +193,15 @@ export async function deliverToReader(link: ReaderLink, body: string) {
     func: deliverToFrame,
     args: [link, body],
   });
-  if (!answer?.result || typeof answer.result !== "string")
-    throw Error("No receipt from the reader.");
-  return new TextEncoder().encode(answer.result);
+  const result: unknown = answer?.result;
+  const missingReply = "No receipt from the reader.";
+  if (
+    result &&
+    typeof result === "object" &&
+    "timedOut" in result &&
+    result.timedOut === true
+  )
+    throw new LinkedReplyTimeout(missingReply);
+  if (!result || typeof result !== "string") throw Error(missingReply);
+  return new TextEncoder().encode(result);
 }
