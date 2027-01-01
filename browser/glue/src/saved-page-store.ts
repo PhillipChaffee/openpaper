@@ -97,24 +97,24 @@ async function snapshot(db: IDBDatabase, address: Address) {
 
 type Evidence = NonNullable<Awaited<ReturnType<typeof snapshot>>>;
 type Verified = Address &
-  Evidence & { plan: CapturePlan; blob: string; url: string };
+  Evidence & { plan: CapturePlan; blob: string; url: string; label: string };
 
-/** Inspect the observed address only after Wasm verifies the exact Begin and its receipt.
+/** Read the observed address and title only after Wasm verifies the exact Begin and its receipt.
  * @param begin - Frozen page frame.
- * @returns Original canonical HTTP(S) URL, or null when redaction or rewriting would be necessary.
+ * @returns Canonical HTTP(S) address and popup label, or null when redaction or rewriting would be necessary.
  */
-function observedUrl(begin: Uint8Array) {
+function pageMetadata(begin: Uint8Array) {
   const frame = JSON.parse(decoder.decode(begin)) as {
     payload: { Capture: { Begin: Wire["CaptureEnvelopeV1"] } };
   };
-  const value = frame.payload.Capture.Begin.observed_url;
+  const { observed_url: value, title } = frame.payload.Capture.Begin;
   if (!value || /[?#\p{Cc}]/u.test(value)) return null;
   const url = new URL(value);
   return ["https:", "http:"].includes(url.protocol) &&
     !url.username &&
     !url.password &&
     url.href === value
-    ? value
+    ? { url: value, label: title?.trim() || url.hostname }
     : null;
 }
 
@@ -146,9 +146,16 @@ async function verified<T>(
     try {
       if (plan.capture() !== capture || plan.hash() !== saved.hash) return null;
       const blob = plan.local_page_blob(saved.receipt, saved.item);
-      const url = observedUrl(saved.begin);
-      if (!url) return null;
-      return await read({ ...saved, library, capture, plan, blob, url });
+      const metadata = pageMetadata(saved.begin);
+      if (!metadata) return null;
+      return await read({
+        ...saved,
+        library,
+        capture,
+        plan,
+        blob,
+        ...metadata,
+      });
     } finally {
       plan.free();
     }
@@ -157,15 +164,15 @@ async function verified<T>(
   }
 }
 
-/** Check whether an acknowledgement names a locally committed plaintext page.
+/** Label a locally committed plaintext page without reading its body.
  * @param db - Caller-owned extension database with Wasm already initialized.
  * @param receipt - Popup receipt including the frozen Begin digest in payload_hash.
- * @returns False when metadata verification fails. Eligibility never reads the body.
+ * @returns Trimmed title or source hostname, or null if metadata verification fails.
  */
-export async function canReadSavedPage(
+export async function savedPageLabel(
   db: IDBDatabase,
   receipt: Receipt,
-): Promise<boolean> {
+): Promise<string | null> {
   try {
     const version = "version" in receipt;
     if (
@@ -180,25 +187,22 @@ export async function canReadSavedPage(
       ) ||
       !hasFields(receipt.destination, "Local")
     )
-      return false;
+      return null;
     const {
       capture,
       item,
       payload_hash,
       destination: { Local },
     } = receipt;
-    return (
-      (await verified(
-        db,
-        capture,
-        (saved) =>
-          item === saved.item &&
-          payload_hash === saved.hash &&
-          Local === saved.library,
-      )) === true
+    return await verified(db, capture, (saved) =>
+      item === saved.item &&
+      payload_hash === saved.hash &&
+      Local === saved.library
+        ? saved.label
+        : null,
     );
   } catch {
-    return false;
+    return null;
   }
 }
 

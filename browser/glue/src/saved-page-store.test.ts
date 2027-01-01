@@ -7,7 +7,7 @@ import initializeStore, {
 import type { Intake } from "./capture-integrity";
 import { stagePage, resumePages, type Draft } from "./extension-capture";
 import type { Wire } from "./generated/wire";
-import { canReadSavedPage, readSavedPage } from "./saved-page-store";
+import { savedPageLabel, readSavedPage } from "./saved-page-store";
 import { commitRows, openStore, readRow } from "./storage";
 
 await initializeStore({ module_or_path: browserStoreBinary() });
@@ -16,6 +16,7 @@ const otherLibrary = "library:22222222-2222-4222-8222-222222222222";
 const otherItem = "item:33333333-3333-4333-8333-333333333333";
 const configuration = ["extension-configuration"];
 const scope = ["library", library];
+const hostname = "example.test";
 const url = "https://example.test/story";
 const text = "\ufeff🌕A\n🌕A";
 const page = { url, text };
@@ -57,8 +58,9 @@ async function publish(
     draft.begin = new TextEncoder().encode(JSON.stringify(frame));
     replace([...outbox, pending], draft);
   }
-  const [ack] = await resumePages(db);
-  if (!ack) throw Error("Expected a committed receipt");
+  await resumePages(db);
+  const ack = await readRow(db, outbox, pending);
+  if (!(ack instanceof Uint8Array)) throw Error("Expected a committed receipt");
   const receipt = (
     JSON.parse(new TextDecoder().decode(ack)) as {
       payload: {
@@ -96,7 +98,7 @@ it("accepts a titleless original with a literal BOM and selects only the second 
   const bytes = vi.spyOn(Blob.prototype, "arrayBuffer");
   const transactions = vi.spyOn(db, "transaction");
   const free = vi.spyOn(CapturePlan.prototype, "free");
-  expect(await canReadSavedPage(db, receipt)).toBe(true);
+  expect(await savedPageLabel(db, receipt)).toBe(hostname);
   expect(read.mock.calls.flat().flat()).not.toContainEqual(
     expect.stringMatching(/^blob\//u),
   );
@@ -117,7 +119,7 @@ it("accepts a titleless original with a literal BOM and selects only the second 
 it("returns a titled page at the byte limit with no selection", async () => {
   const full = { url: "http://example.test/", text: "a".repeat(262144) };
   const { capture, receipt } = await publish(full, { title: "Paper" });
-  expect(await canReadSavedPage(db, receipt)).toBe(true);
+  expect(await savedPageLabel(db, receipt)).toBe("Paper");
   expect(await readSavedPage(db, capture)).toEqual({
     ...full,
     title: "Paper",
@@ -129,7 +131,7 @@ it.each([{ url }, { ...page, file: new Blob(["attachment"]) }])(
   "declines URL and attachment captures",
   async (source) => {
     const { capture, receipt } = await publish(source);
-    expect(await canReadSavedPage(db, receipt)).toBe(false);
+    expect(await savedPageLabel(db, receipt)).toBeNull();
     expect(await readSavedPage(db, capture)).toBeNull();
   },
 );
@@ -147,7 +149,7 @@ it.each([
   "invalid",
 ])("declines unsafe or noncanonical observed URL %s", async (observed_url) => {
   const { capture, receipt } = await publish(page, { observed_url });
-  expect(await canReadSavedPage(db, receipt)).toBe(false);
+  expect(await savedPageLabel(db, receipt)).toBeNull();
   expect(await readSavedPage(db, capture)).toBeNull();
 });
 
@@ -160,50 +162,31 @@ it.each([
   { version: "v2" },
 ])("requires the exact popup identity %j", async (change) => {
   const { receipt } = await publish();
-  expect(await canReadSavedPage(db, { ...receipt, ...change })).toBe(false);
+  expect(await savedPageLabel(db, { ...receipt, ...change })).toBeNull();
 });
 
 type Publication = Awaited<ReturnType<typeof publish>>;
 const corrupt: Record<string, (saved: Publication) => void> = {
-  library: () => {
-    replace([...configuration, "library"], otherLibrary);
-  },
-  draft: ({ pendingKey, draft }) => {
-    replace(pendingKey, draft);
-  },
-  outbox: ({ pendingKey, ack }) => {
-    replace(pendingKey, ack.slice(1));
-  },
-  receipt: ({ intakeKey, intake }) => {
-    replace(intakeKey, { ...intake, receipt: new Uint8Array() });
-  },
-  item: ({ itemKey }) => {
-    replace(itemKey, otherItem);
-  },
+  library: () => replace([...configuration, "library"], otherLibrary),
+  draft: ({ pendingKey, draft }) => replace(pendingKey, draft),
+  outbox: ({ pendingKey, ack }) => replace(pendingKey, ack.slice(1)),
+  receipt: ({ intakeKey, intake }) =>
+    replace(intakeKey, { ...intake, receipt: new Uint8Array() }),
+  item: ({ itemKey }) => replace(itemKey, otherItem),
   unbound: ({ itemKey }) => {
     db.transaction("rows", "readwrite").objectStore("rows").delete(itemKey);
   },
-  queued: ({ intakeKey, intake }) => {
-    replace(intakeKey, { ...intake, status: "queued" });
-  },
-  hash: ({ intakeKey, intake }) => {
-    replace(intakeKey, { ...intake, hash: "a".repeat(64) });
-  },
-  manifest: ({ intakeKey, intake }) => {
-    replace(intakeKey, { ...intake, begin: intake.begin.slice(1) });
-  },
-  unknown: ({ intakeKey, intake }) => {
-    replace(intakeKey, { ...intake, native: true });
-  },
-  malformed: () => {
-    replace(scope, "1", "revisions");
-  },
-  missing: () => {
-    replace(scope, 0, "revisions");
-  },
-  uncommitted: ({ outbox }) => {
-    replace(outbox, 1, "revisions");
-  },
+  queued: ({ intakeKey, intake }) =>
+    replace(intakeKey, { ...intake, status: "queued" }),
+  hash: ({ intakeKey, intake }) =>
+    replace(intakeKey, { ...intake, hash: "a".repeat(64) }),
+  manifest: ({ intakeKey, intake }) =>
+    replace(intakeKey, { ...intake, begin: intake.begin.slice(1) }),
+  unknown: ({ intakeKey, intake }) =>
+    replace(intakeKey, { ...intake, native: true }),
+  malformed: () => replace(scope, "1", "revisions"),
+  missing: () => replace(scope, 0, "revisions"),
+  uncommitted: ({ outbox }) => replace(outbox, 1, "revisions"),
 };
 it.each(Object.entries(corrupt))(
   "declines damaged %s evidence without reading bytes",
@@ -211,7 +194,7 @@ it.each(Object.entries(corrupt))(
     const saved = await publish();
     damage(saved);
     const bytes = vi.spyOn(Blob.prototype, "arrayBuffer");
-    expect(await canReadSavedPage(db, saved.receipt)).toBe(false);
+    expect(await savedPageLabel(db, saved.receipt)).toBeNull();
     expect(await readSavedPage(db, saved.capture)).toBeNull();
     expect(bytes).not.toHaveBeenCalled();
   },
@@ -231,7 +214,7 @@ it.each([new Blob(), new Blob([new Uint8Array(262145)]), text])(
 it("checks the exact stored bytes even after popup eligibility succeeds", async () => {
   const { capture, receipt, blobKey } = await publish();
   replace(blobKey, new Blob([text.replace("A", "B")]));
-  expect(await canReadSavedPage(db, receipt)).toBe(true);
+  expect(await savedPageLabel(db, receipt)).toBe(hostname);
   const free = vi.spyOn(CapturePlan.prototype, "free");
   expect(await readSavedPage(db, capture)).toBeNull();
   expect(free).toHaveBeenCalledOnce();
@@ -255,7 +238,7 @@ it.each(["item", "library", "draft", "revision"])(
 it("fails closed on a closed connection", async () => {
   const { capture, receipt } = await publish();
   db.close();
-  expect(await canReadSavedPage(db, receipt)).toBe(false);
+  expect(await savedPageLabel(db, receipt)).toBeNull();
   expect(await readSavedPage(db, capture)).toBeNull();
 });
 
@@ -263,11 +246,11 @@ it("accepts the popup fields without an explicit version and rejects invalid ide
   const { receipt } = await publish();
   const { capture, item, destination, payload_hash } = receipt;
   expect(
-    await canReadSavedPage(db, { capture, item, destination, payload_hash }),
-  ).toBe(true);
-  expect(await canReadSavedPage(db, null as unknown as typeof receipt)).toBe(
-    false,
-  );
+    await savedPageLabel(db, { capture, item, destination, payload_hash }),
+  ).toBe(hostname);
+  expect(
+    await savedPageLabel(db, null as unknown as typeof receipt),
+  ).toBeNull();
   expect(await readSavedPage(db, capture.toUpperCase())).toBeNull();
   replace([...configuration, "library"], null);
   expect(await readSavedPage(db, capture)).toBeNull();
@@ -301,17 +284,29 @@ it("rejects a publication copied into a different library", async () => {
     ],
   });
   expect(
-    await canReadSavedPage(db, {
+    await savedPageLabel(db, {
       ...receipt,
       destination: { Local: otherLibrary },
     }),
-  ).toBe(false);
+  ).toBeNull();
   expect(await readSavedPage(db, capture)).toBeNull();
 });
 
 it("requires the original receipt bytes even for an equivalent wire message", async () => {
   const { capture, receipt, ack, pendingKey } = await publish();
   replace(pendingKey, new Uint8Array([...ack, 32]));
-  expect(await canReadSavedPage(db, receipt)).toBe(false);
+  expect(await savedPageLabel(db, receipt)).toBeNull();
   expect(await readSavedPage(db, capture)).toBeNull();
+});
+
+it("labels copies from their own bound titles and falls back to only the hostname", async () => {
+  const first = await publish(page, { title: "  First page  " });
+  const second = await publish(
+    { url: "https://second.test:8443/path", text },
+    { title: "  " },
+  );
+  const bytes = vi.spyOn(Blob.prototype, "arrayBuffer");
+  expect(await savedPageLabel(db, first.receipt)).toBe("First page");
+  expect(await savedPageLabel(db, second.receipt)).toBe("second.test");
+  expect(bytes).not.toHaveBeenCalled();
 });
