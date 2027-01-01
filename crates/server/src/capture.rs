@@ -2,7 +2,7 @@
 use crate::{Failure, Reply, Request, Result, api, auth, ok, protocol};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use openpaper_core::{
-    ids::{BlobId, FolderId, PayloadHash},
+    ids::{BlobId, FolderId, PayloadHash, TagId},
     wire::{
         AcquisitionKind, AttachmentStatus, CaptureEnvelopeV1, CaptureMessageV1, CaptureReceiptV1,
         Destination, WireMessage, WirePayload,
@@ -63,9 +63,9 @@ struct Delivery<'a> {
     filing: Filing,
 }
 
-#[derive(Clone, Copy)]
 enum Filing {
     Inbox,
+    TaggedInbox(Vec<TagId>),
     Archive,
     Folder(FolderId),
 }
@@ -76,6 +76,25 @@ impl Filing {
         let count = body.as_object().ok_or(Failure(400))?.len();
         match (request.path, count, body["filing"].as_str()) {
             ("/v1/captures", 3, None) => Ok(Self::Inbox),
+            ("/v2/captures", 5, Some("inbox")) => {
+                let tags = body["tags"]
+                    .as_array()
+                    .filter(|values| (1..=crate::COLLECTION_BATCH_LIMIT).contains(&values.len()))
+                    .ok_or(Failure(400))?;
+                let mut ids = Vec::with_capacity(tags.len());
+                for value in tags {
+                    let id = value
+                        .as_str()
+                        .ok_or(Failure(400))?
+                        .parse::<TagId>()
+                        .map_err(|_| Failure(400))?;
+                    if ids.last().is_some_and(|previous| *previous >= id) {
+                        return Err(Failure(400));
+                    }
+                    ids.push(id);
+                }
+                Ok(Self::TaggedInbox(ids))
+            }
             ("/v2/captures", 4, Some("archive")) => Ok(Self::Archive),
             ("/v2/captures", 5, Some("folder")) => {
                 let value = crate::field(body, "folder")?;
@@ -86,16 +105,24 @@ impl Filing {
     }
 
     // Older servers compare the entire digest against the bare Begin hash.
-    fn key(self, hash: PayloadHash) -> String {
+    fn key(&self, hash: PayloadHash) -> String {
         match self {
             Self::Inbox => hash.to_string(),
+            Self::TaggedInbox(tags) => {
+                let ids = tags
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(",");
+                format!("inbox-tags:v1:{ids}:{hash}")
+            }
             Self::Archive => format!("archive:v1:{hash}"),
             Self::Folder(folder) => format!("folder:v1:{folder}:{hash}"),
         }
     }
 
     fn apply(
-        self,
+        &self,
         tx: &Connection,
         owner: &str,
         epoch: &str,
@@ -107,10 +134,10 @@ impl Filing {
         let library = remote.library;
         let item = receipt.item;
         match self {
-            Self::Inbox => Ok(()),
+            Self::Inbox | Self::TaggedInbox(_) => Ok(()),
             Self::Archive => crate::projection::archive(tx, owner, epoch, library, item),
             Self::Folder(folder) => {
-                crate::projection::move_to_folder(tx, owner, epoch, library, item, folder)
+                crate::projection::move_to_folder(tx, owner, epoch, library, item, *folder)
             }
         }
     }
@@ -163,7 +190,7 @@ fn publish(
         epoch,
         begin,
         body,
-        filing,
+        ref filing,
     } = *delivery;
     let manifest = validate(tx, principal, epoch, begin)?;
     let text = verify_body(&manifest, body)?;
@@ -189,7 +216,19 @@ fn publish(
         if put.body.to_string().len() > crate::http::METADATA_BYTES {
             return Err(Failure(413));
         }
-        let reply = api::write_resource(tx, &put, principal, now, incarnation, "items", &item)?;
+        let tags = match filing {
+            Filing::TaggedInbox(tags) => tags.as_slice(),
+            _ => &[],
+        };
+        let reply = api::write_resource(
+            tx,
+            &put,
+            principal,
+            now,
+            incarnation,
+            ("items", &item),
+            tags,
+        )?;
         if reply.status != 200 {
             return Ok(reply);
         }
@@ -213,6 +252,7 @@ fn publish(
     let receipt = serde_json::to_value(frame).map_err(|_| Failure(500))?;
     Ok(ok(match filing {
         Filing::Inbox => receipt,
+        Filing::TaggedInbox(tags) => json!({"filing":"inbox","tags":tags,"receipt":receipt}),
         Filing::Archive => json!({"filing":"archive","receipt":receipt}),
         Filing::Folder(folder) => json!({"filing":"folder","folder":folder,"receipt":receipt}),
     }))

@@ -3607,7 +3607,7 @@
     },
     "/v2/captures": {
       "post": {
-        "description": "Requires capture_archive_v1 for Archive or capture_folder_v1 for a confirmed folder in the active library. Maximum envelope size is 4194304 bytes. Retry the same filing, folder if present, epoch, exact Begin and source bytes on this route only. Verify the original filing, folder and V1 receipt even after a move or deletion. Never fall back to another filing.",
+        "description": "Requires capture_archive_v1 for Archive, capture_folder_v1 for folder filing, or capture_tags_v1 for tagged Inbox. Folders and tags must be confirmed in the active library. Maximum envelope size is 4194304 bytes. Retry the identical envelope on this route. Verify the original filing, folder or tag IDs if present, and V1 receipt even after edits or deletion. Keep the request pending if confirmation is missing or mismatched.",
         "parameters": [
           {
             "in": "header",
@@ -3705,6 +3705,47 @@
                       "folder"
                     ],
                     "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "data": {
+                        "contentEncoding": "base64",
+                        "description": "Standard padded base64 of up to 262144 UTF-8 bytes. The resulting item must also fit the metadata limit.",
+                        "maxLength": 349528,
+                        "type": "string"
+                      },
+                      "epoch": {
+                        "description": "Current server epoch from capabilities.",
+                        "type": "string"
+                      },
+                      "filing": {
+                        "const": "inbox",
+                        "type": "string"
+                      },
+                      "frame": {
+                        "description": "Exact UTF-8 V1 Capture Begin frame, at most 1048576 bytes. One required text/plain source of kind PlainText or BrowserSnapshot, no selections or attachments.",
+                        "type": "string"
+                      },
+                      "tags": {
+                        "description": "Canonical tag IDs in strictly increasing ASCII order. The acknowledgement echoes the original selection.",
+                        "items": {
+                          "$ref": "#/x-wire-definitions/TagId"
+                        },
+                        "maxItems": 64,
+                        "minItems": 1,
+                        "type": "array",
+                        "uniqueItems": true
+                      }
+                    },
+                    "required": [
+                      "epoch",
+                      "frame",
+                      "data",
+                      "filing",
+                      "tags"
+                    ],
+                    "type": "object"
                   }
                 ]
               }
@@ -3795,8 +3836,58 @@
                       },
                       "required": [
                         "filing",
-                        "folder",
-                        "receipt"
+                        "receipt",
+                        "folder"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "filing": {
+                          "const": "inbox",
+                          "type": "string"
+                        },
+                        "receipt": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "payload": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "Receipt": {
+                                  "$ref": "#/components/schemas/CaptureReceiptV1"
+                                }
+                              },
+                              "required": [
+                                "Receipt"
+                              ],
+                              "type": "object"
+                            },
+                            "version": {
+                              "const": "v1"
+                            }
+                          },
+                          "required": [
+                            "version",
+                            "payload"
+                          ],
+                          "type": "object"
+                        },
+                        "tags": {
+                          "description": "Canonical tag IDs in strictly increasing ASCII order. The acknowledgement echoes the original selection.",
+                          "items": {
+                            "$ref": "#/x-wire-definitions/TagId"
+                          },
+                          "maxItems": 64,
+                          "minItems": 1,
+                          "type": "array",
+                          "uniqueItems": true
+                        }
+                      },
+                      "required": [
+                        "filing",
+                        "receipt",
+                        "tags"
                       ],
                       "type": "object"
                     }
@@ -3807,10 +3898,10 @@
             "description": "Success"
           },
           "400": {
-            "description": "Malformed envelope, duplicate or mixed fields, or invalid folder ID."
+            "description": "Malformed envelope, duplicate or mixed fields, or invalid folder ID or tag selection."
           },
           "409": {
-            "description": "Epoch, capture, filing or folder conflict, or unconfirmed folder on a new capture."
+            "description": "Conflicting epoch, capture, filing or selection, or an unconfirmed folder or tag on a new capture."
           },
           "413": {
             "$ref": "#/components/responses/Quota"
@@ -3940,7 +4031,7 @@
             "$ref": "#/components/responses/Error"
           }
         },
-        "summary": "File a capture in Archive or an existing folder, or replay its receipt",
+        "summary": "Save a capture to Archive, a folder or Inbox with tags, or replay its receipt",
         "x-required-scope": "write"
       }
     },

@@ -168,6 +168,33 @@ anything or emitting changes. The stored digest is
 `folder:` prefix of the ID. Reusing a capture ID with a different filing,
 target or Begin returns HTTP 409 in every direction.
 
+### Save in Inbox with existing tags
+
+When capabilities include `capture_tags_v1`, send `POST /v2/captures` with
+the same headers, authentication, write scope, CSRF protection, replica
+checks and size limits as folder filing. Keep the original `epoch`, `frame`
+and `data` strings. Add `"filing":"inbox"` and a `tags` array of 1 to 64
+canonical IDs, each including its `tag:` prefix, in strictly increasing
+ASCII order. Duplicate IDs, malformed IDs, labels, ordinals, mixed filings
+and extra fields return HTTP 400.
+
+All selected tags must exist in the confirmed projection for the owner's
+current epoch and library. An unconfirmed tag on a new capture returns
+HTTP 409. A successful save commits the item, typed `Add`, one typed
+`AddTag` per selection, the projection snapshot and the receipt in a
+single transaction under the account quota. The V2 feed reports the item
+and then these effects in order. Each addition has a fresh membership ID.
+
+HTTP 200 returns exactly `{"filing":"inbox","tags":[...],"receipt":<frame>}`.
+Verify the same ordered IDs and the existing V1 Receipt frame with the
+original Begin hash. Keep the original request pending if the capability,
+selection or receipt is missing or mismatched. Retry the identical
+envelope on the same route. The server returns its saved confirmation
+before checking current tags or memberships, including after the item
+was moved or deleted. A changed filing, selection or Begin for the same
+capture ID returns HTTP 409. The stored digest is
+`inbox-tags:v1:<comma-separated canonical TagIds>:<original Begin digest>`.
+
 ## Ordered synchronization
 
 Submit the original outbox frame to `POST /v1/mutations` with write scope.

@@ -16,6 +16,8 @@ use rusqlite::{Connection, Transaction, TransactionBehavior};
 use serde_json::{Value, json};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+const COLLECTION_BATCH_LIMIT: usize = 64;
+
 /// Installs the identity and owned resource tables, enabling durable foreign keys.
 ///
 /// # Errors
