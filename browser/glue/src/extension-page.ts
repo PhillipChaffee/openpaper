@@ -14,17 +14,26 @@ export function readActivePage() {
   const root = document.querySelector("article, main") ?? document.body;
   const excluded =
     "form,input,textarea,select,button,[contenteditable],script,style,noscript,template,[hidden],[inert],[aria-hidden=true],svg,canvas";
+  const visibility = { visibilityProperty: true, opacityProperty: true };
+  const visible = (node: Node) => {
+    const parent = node.parentElement;
+    if (!parent || parent.closest(excluded)) return false;
+    const box = document.createRange();
+    box.selectNodeContents(node);
+    return box.getClientRects().length && parent.checkVisibility(visibility);
+  };
   const selection = window.getSelection();
   const range =
     selection?.rangeCount === 1 ? selection.getRangeAt(0) : undefined;
   const boundary = (container: Node, offset: number) => {
-    const element =
-      container instanceof Element &&
+    const project =
       root.contains(container) &&
-      !container.closest(excluded);
+      (container instanceof Element
+        ? !container.closest(excluded)
+        : visible(container) && !container.textContent?.trim());
     return (node: Node, base: number, edge: number) => {
       if (node === container) return base + offset;
-      if (element && range?.comparePoint(node, edge) === 0) return base + edge;
+      if (project && range?.comparePoint(node, edge) === 0) return base + edge;
       return undefined;
     };
   };
@@ -33,18 +42,11 @@ export function readActivePage() {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const parts: string[] = [];
   let base = 0;
-  const visibility = { visibilityProperty: true, opacityProperty: true };
   let start: number | undefined;
   let end: number | undefined;
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const parent = node.parentElement;
-    if (!parent || parent.closest(excluded)) continue;
-    const box = document.createRange();
-    box.selectNodeContents(node);
-    if (!box.getClientRects().length || !parent.checkVisibility(visibility))
-      continue;
-    const value = node.textContent ?? "";
-    if (!value.trim()) continue;
+    const value = visible(node) ? node.textContent : null;
+    if (!value?.trim()) continue;
     start ??= from?.(node, base, 0);
     end = to?.(node, base, value.length) ?? end;
     parts.push(value);
@@ -52,8 +54,8 @@ export function readActivePage() {
   }
   const text = parts.join("\n");
   const selections: { quote: string; range: [string, string] }[] = [];
-  const quote =
-    start === undefined || end === undefined ? "" : text.slice(start, end);
+  // An unmapped boundary makes the slice empty.
+  const quote = text.slice(start ?? text.length, end ?? 0);
   // In Unicode mode a surrogate pair is one scalar and an unpaired surrogate is invalid.
   const bounded = /^[^\uD800-\uDFFF]{1,4096}$/u;
   if (bounded.test(quote) && /[^\s\p{White_Space}]/u.test(quote)) {

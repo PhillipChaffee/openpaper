@@ -44,7 +44,8 @@ const source = (passage = "again ") => {
   const secret = text("secret", 52, excluded);
   const last = text(passage, 71, paragraph);
   const nodes = [first, hidden, pad, middle, secret, last];
-  Object.assign(root, { contains: (node: unknown) => node !== outside });
+  const members = new Set<unknown>([root, paragraph, excluded, ...nodes]);
+  Object.assign(root, { contains: (node: unknown) => members.has(node) });
   vi.stubGlobal("Element", FixtureElement);
   vi.stubGlobal("NodeFilter", { SHOW_TEXT: 4 });
   vi.stubGlobal("location", new URL("https://example.org/"));
@@ -61,7 +62,17 @@ const source = (passage = "again ") => {
       return { nextNode: () => iterator.next().value };
     },
   });
-  return { first, middle, last, paragraph, outside, secret, excluded };
+  return {
+    first,
+    pad,
+    hidden,
+    middle,
+    last,
+    paragraph,
+    outside,
+    secret,
+    excluded,
+  };
 };
 
 const select = (anchor: Point, focus: Point, rangeCount = 1) => {
@@ -134,6 +145,29 @@ it("omits ambiguous, private, empty or split-scalar extents while saving the pag
   expect(select(end, { node: last, offset: 6 })).toMatchObject(unselected);
   vi.stubGlobal("window", { getSelection: () => null });
   expect(readActivePage()).toMatchObject(unselected);
+});
+
+it("maps either endpoint on a visible omitted space to the nearest selected text", () => {
+  const { first, pad, hidden, middle, secret, outside } = source();
+  expect(
+    select({ node: pad, offset: 1 }, { node: middle, offset: 3 }),
+  ).toMatchObject({
+    selections: [{ quote: "and", range: ["7", "10"] }],
+  });
+  expect(
+    select({ node: first, offset: 2 }, { node: pad, offset: 0 }),
+  ).toMatchObject({
+    selections: [{ quote: "again", range: ["1", "6"] }],
+  });
+  expect(
+    select({ node: pad, offset: 0 }, { node: pad, offset: 1 }),
+  ).toMatchObject({ selections: [] });
+  for (const omitted of [hidden, secret, text(" ", -5, outside)]) {
+    omitted.textContent = " ";
+    expect(
+      select({ node: omitted, offset: 1 }, { node: middle, offset: 3 }),
+    ).toMatchObject({ selections: [] });
+  }
 });
 
 it("bounds the quote by Unicode scalars", () => {
