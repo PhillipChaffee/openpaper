@@ -35,6 +35,11 @@ const draft = "Only on this page";
 const empty = "No highlights yet.";
 const download = "highlight-download";
 
+/** Simulate the sibling storage signal that prompts a checked lookup. */
+function signal() {
+  window.dispatchEvent(Object.assign(new Event("storage"), { key: null }));
+}
+
 /** Attach the real reader to the Wasm-backed store with an independent delivery scope.
  * @param decorate - Optional delay or failure of the local view's reads or changes.
  * @returns Mounted notes and a wait for a visible label in this opening.
@@ -61,6 +66,7 @@ it("places one closed consent disclosure after hydration, retires it on exit and
     },
   }));
   expect(() => f.host.get(disclosure)).toThrow();
+  window.dispatchEvent(new Event("pageshow"));
   delay.finish();
   await f.see(off);
   const controls = f.host.get(panel);
@@ -138,6 +144,87 @@ it("keeps notes usable if the browser cannot construct a sync connection", async
   f.host.get(highlight).click();
   await f.see("Add note");
   expect(await store.read()).toHaveLength(1);
+  f.stop();
+});
+
+it("sees a sibling commit between the initial local read and sync startup", async () => {
+  browser();
+  const delayed = pause();
+  const captured = pause();
+  const f = reader((local) => ({
+    ...local,
+    read: async () => {
+      const rows = await local.read();
+      captured.finish();
+      await delayed.pending;
+      return rows;
+    },
+  }));
+  await captured.pending;
+  await store.change(add);
+  signal();
+  delayed.finish();
+  await f.see(off);
+  await f.see(add.note);
+  expect(f.host.get(download).hidden).toBe(false);
+  f.stop();
+});
+
+it("defers mounting through page suspension and discards a retired opening", async () => {
+  browser();
+  const f = reader();
+  const restore = () =>
+    window.dispatchEvent(
+      Object.assign(new Event("pageshow"), { persisted: true }),
+    );
+  window.dispatchEvent(new Event("pagehide"));
+  restore();
+  expect(() => f.host.get(disclosure)).toThrow();
+  window.dispatchEvent(new Event("pagehide"));
+  await f.see(empty);
+  expect(() => f.host.get(disclosure)).toThrow();
+  restore();
+  await f.see(off);
+  f.current.mockReturnValue(false);
+  f.notify();
+  restore();
+  expect(() => f.host.get(disclosure)).toThrow();
+  expect(f.host.get(panel).hidden).toBe(true);
+  f.stop();
+});
+
+it("queues a checked repaint when another browser saves while a stale edit is being committed", async () => {
+  const { memory } = browser();
+  const notify = vi.spyOn(memory, "setItem");
+  await store.change(add);
+  const held = pause();
+  const f = reader((local) => ({
+    ...local,
+    change: async (action) => {
+      await held.pending;
+      return local.change(action);
+    },
+  }));
+  await f.see(off);
+  f.host.get(editNote).click();
+  const field = f.host.get(editor);
+  field.value = draft;
+  field.dispatchEvent(new Event("input"));
+  f.host.get(save).click();
+  expect(field.readOnly).toBe(true);
+  await store.change(edit);
+  signal();
+  await f.see("Checking note sync…");
+  await vi.waitFor(() => {
+    expect(() => f.host.get("Checking note sync…")).toThrow();
+  });
+  expect(field.readOnly).toBe(true);
+  held.finish();
+  await f.see(edit.note);
+  expect(f.host.get(editor).value).toBe(draft);
+  expect(f.host.get(save).disabled).toBe(true);
+  expect(notify).not.toHaveBeenCalled();
+  expect((await store.read())[0]?.note).toBe(edit.note);
   f.stop();
 });
 

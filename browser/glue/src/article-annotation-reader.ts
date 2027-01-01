@@ -24,6 +24,10 @@ function annotationReader(source: Source | undefined, view: View) {
   const { status, text, current, refresh } = view;
   let suspended = false;
   let hydrated = false;
+  let stale = false;
+  const invalidate = () => {
+    stale = true;
+  };
   let connection: ReturnType<typeof articleAnnotationConnection> | undefined;
   const start = () => {
     hydrated = true;
@@ -37,9 +41,12 @@ function annotationReader(source: Source | undefined, view: View) {
     });
     status.after(connection.panel);
     connection.start();
+    window.removeEventListener("storage", invalidate);
+    if (stale) refresh();
   };
   const suspend = () => {
     suspended = true;
+    stale = true;
     connection?.stop();
     connection?.panel.remove();
     connection = undefined;
@@ -47,17 +54,17 @@ function annotationReader(source: Source | undefined, view: View) {
   const restore = (event: PageTransitionEvent) => {
     if (!event.persisted) return;
     suspended = false;
-    if (hydrated && current()) {
-      start();
-      refresh();
-    }
+    if (hydrated) start();
   };
+  // Bridge the first local read until the exact article subscription takes over.
+  window.addEventListener("storage", invalidate);
   window.addEventListener("pagehide", suspend);
   window.addEventListener("pageshow", restore);
   return {
     start,
     changed: () => connection?.changed(),
     stop() {
+      window.removeEventListener("storage", invalidate);
       window.removeEventListener("pagehide", suspend);
       window.removeEventListener("pageshow", restore);
       suspend();
