@@ -63,4 +63,18 @@ export async function checkFieldSearch(page, search, titles, manual, compact) {
   await submit(search, 'title:notebook body:"literal markup"');
   await expect(noMatches).toBeVisible();
   await expect(titles).toHaveCount(0);
+
+  for (const [correctField, wrongField] of [
+    ["body:field", 'title:field body:"synthetic article"'],
+    [
+      'title:"organization notebook"',
+      'title:notebook body:"organization notebook"',
+    ],
+  ]) {
+    await submit(search, correctField);
+    await expect(titles).toHaveText([manual[0]]);
+    await submit(search, wrongField);
+    await expect(noMatches).toBeVisible();
+    await expect(titles).toHaveCount(0);
+  }
 }
