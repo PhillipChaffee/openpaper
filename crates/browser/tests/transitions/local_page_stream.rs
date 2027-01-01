@@ -107,3 +107,36 @@ fn quote_must_match_at_its_declared_range() -> Result {
     }
     Ok(())
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn one_shot_length_mismatch_precedes_utf8_validation() -> Result {
+    let (plan, ack) = bound(&page(b"abc")?)?;
+    let rejection = |bytes: &[u8]| plan.local_page_details(&ack, ITEM, bytes).err();
+    let length_error = rejection(b"ab").ok_or("accepted short body")?;
+    let text_error = rejection(&[0xff; 3]).ok_or("accepted invalid UTF-8")?;
+    assert_ne!(length_error, text_error);
+    for bytes in [&[0xff; 2][..], &[0xff; 4]] {
+        assert_eq!(rejection(bytes).as_deref(), Some(length_error.as_str()));
+    }
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn one_shot_block_boundary_within_emoji_keeps_exact_range() -> Result {
+    let start = BLOCK - 2;
+    let body = format!("{}😀!", "x".repeat(start));
+    let mut manifest = page(body.as_bytes())?;
+    manifest["selections"] =
+        json!([{"range":[start.to_string(),(start+1).to_string()],"quote":"😀"}]);
+    let (plan, ack) = bound(&manifest)?;
+    let details = plan.local_page_details(&ack, ITEM, body.as_bytes())?;
+    assert_eq!(
+        serde_json::from_str::<Value>(&details)?,
+        json!({
+            "title":"Clay kiln", "url":URL, "selection":{"start":start,"end":start+2}
+        })
+    );
+    Ok(())
+}

@@ -79,7 +79,11 @@ impl CapturePlan {
         item: &str,
         source: &[u8],
     ) -> Result<String, String> {
-        let mut reader = self.local_page_reader(receipt, item)?;
+        let url = self.local_page_url(receipt, item)?;
+        if source.len() != self.manifest.payload.length as usize {
+            return Err("Page source does not match the manifest".into());
+        }
+        let mut reader = LocalPageReader::new(&self.manifest, url);
         let mut text = std::str::from_utf8(source).map_err(|_| "Invalid page text")?;
         while !text.is_empty() {
             let (block, rest) = text.split_at(text.floor_char_boundary(MAX_READ as usize));
