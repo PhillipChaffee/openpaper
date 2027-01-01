@@ -235,8 +235,7 @@ fn plaintext_poll_uses_only_the_verified_continuation() -> Result {
             &scope, cursor, image,
         )?)?)
     };
-    let mut expected =
-        json!({"epoch":binding["epoch"],"cursor":null,"limit":2,"bounded_limit":64});
+    let mut expected = json!({"epoch":binding["epoch"],"cursor":null,"limit":2,"bounded_limit":64});
     assert_eq!(poll("", &[])?, expected);
     assert!(poll("unbound", &[]).is_err());
     assert!(resource_poll("{}", "", &[]).is_err());
