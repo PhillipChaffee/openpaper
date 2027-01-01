@@ -141,22 +141,6 @@ fn filing_rolls_back_on_move_receipt_or_quota_failure() -> Result<(), Box<dyn Er
     Ok(())
 }
 
-fn edit(
-    db: &mut Connection,
-    mut frame: Value,
-    command: &LibraryCommand,
-    generations: &Value,
-) -> Result<(), Box<dyn Error>> {
-    let mutation: MutationEnvelopeV1 = serde_json::from_value(frame["payload"]["Mutation"].take())?;
-    let identity = mutation.identity.clone();
-    let next = MutationEnvelopeV1::new(&identity.destination.clone(), identity, command)?;
-    frame["payload"]["Mutation"] = json!(next);
-    let body = json!({"frame":frame.to_string(),"generations":generations});
-    let reply = send(db, "/v2/mutations", &body);
-    assert_eq!(reply.body["result"], "Accepted");
-    Ok(())
-}
-
 #[test]
 fn replay_preserves_a_later_move_and_survives_a_missing_folder() -> Result<(), Box<dyn Error>> {
     let mut db = Connection::open_in_memory()?;
@@ -170,7 +154,7 @@ fn replay_preserves_a_later_move_and_survives_a_missing_folder() -> Result<(), B
         items: vec![key.parse()?],
         folder: None,
     };
-    edit(&mut db, frames[2].clone(), &command, &json!({(key):1}))?;
+    edit_library(&mut db, frames[2].clone(), &command, &json!({(key):1}))?;
     let check = |db: &mut Connection| -> Result<(), Box<dyn Error>> {
         let before = protocol_rows(db)?;
         let retry = send(db, V2, &input);
@@ -191,7 +175,7 @@ fn replay_preserves_a_later_move_and_survives_a_missing_folder() -> Result<(), B
 }
 
 #[test]
-fn replay_binds_mode_folder_and_exact_begin_in_every_direction() -> Result<(), Box<dyn Error>> {
+fn replay_binds_mode_target_and_exact_begin_in_every_direction() -> Result<(), Box<dyn Error>> {
     let frame = begin()?.to_string();
     let inbox = envelope(&frame, BODY);
     let mut archive = inbox.clone();
@@ -199,14 +183,36 @@ fn replay_binds_mode_folder_and_exact_begin_in_every_direction() -> Result<(), B
     let folder = folder_request(&frame);
     let mut other = folder.clone();
     other["folder"] = json!(OTHER);
-    let modes = [(V1, inbox), (V2, archive), (V2, folder), (V2, other)];
+    let tag = format!("tag:{ID}").parse()?;
+    let second = "tag:550e8400-e29b-41d4-a716-446655440001".parse()?;
+    let mut tagged = inbox.clone();
+    tagged["filing"] = json!("inbox");
+    tagged["tags"] = json!([tag]);
+    let mut both = tagged.clone();
+    both["tags"] = json!([tag, second]);
+    let modes = [
+        (V1, inbox),
+        (V2, archive),
+        (V2, folder),
+        (V2, other),
+        (V2, tagged),
+        (V2, both),
+    ];
     for (path, first) in &modes {
         let mut db = Connection::open_in_memory()?;
         let frames = confirmed(&mut db)?;
         let create = LibraryCommand::CreateFolder {
             folder: OTHER.parse()?,
         };
-        edit(&mut db, frames[2].clone(), &create, &json!({}))?;
+        edit_library(&mut db, frames[2].clone(), &create, &json!({}))?;
+        for (frame, tag) in frames[3..5].iter().zip([tag, second]) {
+            edit_library(
+                &mut db,
+                frame.clone(),
+                &LibraryCommand::CreateTag { tag },
+                &json!({}),
+            )?;
+        }
         let saved = send(&mut db, path, first);
         assert_eq!(saved.status, 200);
         let before = protocol_rows(&db)?;

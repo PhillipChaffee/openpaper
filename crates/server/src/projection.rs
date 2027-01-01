@@ -1,7 +1,7 @@
 //! Durable mapping between typed item existence and direct resource rows.
 use crate::{Failure, Result};
 use openpaper_core::{
-    ids::{FolderId, ItemId, LibraryId, PayloadHash},
+    ids::{FolderId, ItemId, LibraryId, PayloadHash, TagId},
     library::{LibraryCommand, LibraryState, Lifecycle},
     wire::ChangeRecord,
 };
@@ -265,6 +265,7 @@ pub(crate) fn direct(
     library: LibraryId,
     item: ItemId,
     deleted: bool,
+    tags: &[TagId],
 ) -> Result<()> {
     if deleted {
         let mut current = state(db, owner, epoch, library)?;
@@ -278,8 +279,25 @@ pub(crate) fn direct(
         )?;
     } else {
         let current = state(db, owner, epoch, library)?;
+        if tags.iter().any(|tag| !current.contains_tag(*tag)) {
+            return Err(Failure(409));
+        }
         let revision = current.revision();
-        let next = introduce(db, owner, epoch, item, current)?;
+        let mut next = introduce(db, owner, epoch, item, current)?;
+        for &tag in tags {
+            let membership = crate::identifier("membership")
+                .parse()
+                .map_err(|_| Failure(500))?;
+            let command = LibraryCommand::AddTag {
+                item,
+                tag,
+                membership,
+            };
+            next = apply_direct(db, owner, epoch, next, &command)?;
+            if !next.tagged(item, tag) {
+                return Err(Failure(500));
+            }
+        }
         if next.revision() != revision {
             save(db, owner, epoch, &next)?;
         }

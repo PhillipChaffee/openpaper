@@ -260,6 +260,7 @@ fn archive_requires_exact_form_headers_and_write_scope() -> Result<(), Box<dyn E
         "plaintext_capture_v1",
         "capture_archive_v1",
         "capture_folder_v1",
+        "capture_tags_v1",
         "capture_request_bytes=4194304",
     ] {
         assert!(features.contains(&json!(name)));
