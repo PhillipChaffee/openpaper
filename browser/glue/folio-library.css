@@ -354,7 +354,7 @@
   #offline-articles
     .folio-list
     .article-search
-    + p:has(~ .folio-empty:not(:empty)),
+    + p:not(.article-search-invalid):has(~ .folio-empty:not(:empty)),
   #offline-articles .folio-list .folio-open :is(.folio-url, .folio-ordinal) {
     position: absolute;
     width: 1px;
