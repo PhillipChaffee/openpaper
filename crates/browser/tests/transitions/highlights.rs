@@ -329,7 +329,23 @@ fn count_and_combined_size_limits_hold_after_restore() -> Result {
     saved["records"] = json!(records);
     let full = step(&text, &saved.to_string(), &json!({"op":"show"}))?;
     assert_eq!(full["highlights"].as_array().map(Vec::len), Some(512));
-    assert!(step(&text, image(&full)?, &add(&annotation(513), 0, 1, "")).is_err());
+    assert_eq!(
+        run(
+            &text,
+            image(&full)?,
+            &add(&annotation(513), 0, 1, "").to_string()
+        ),
+        Err("Highlight count limit".into())
+    );
+    for duplicate in [
+        add(&annotation(1), 0, 1, ""),
+        add(&annotation(513), 1, 2, ""),
+    ] {
+        assert_eq!(
+            run(&text, image(&full)?, &duplicate.to_string()),
+            Err(INVALID.into())
+        );
+    }
     let smaller = step(&text, image(&full)?, &remove(&annotation(512), 1))?;
     assert!(step(&text, image(&smaller)?, &add(&annotation(513), 0, 1, "")).is_ok());
     let note = "n".repeat(16 * 1024);
@@ -337,24 +353,39 @@ fn count_and_combined_size_limits_hold_after_restore() -> Result {
         json!({"id":annotation(index),"revision":1,"start":0,"end":16384-index,"note":note})
     ).rev().collect::<Vec<_>>());
     let near_limit = step(&text, &saved.to_string(), &json!({"op":"show"}))?;
-    assert!(
-        step(
+    assert_eq!(
+        run(
             &text,
             image(&near_limit)?,
-            &add(&annotation(33), 0, 16384, "")
-        )
-        .is_err()
+            &add(&annotation(33), 0, 16384, "").to_string()
+        ),
+        Err("Highlight byte limit".into())
     );
     let almost = step(
         &text,
         image(&near_limit)?,
         &add(&annotation(33), 0, 528, ""),
     )?;
-    assert!(step(&text, image(&almost)?, &edit(&annotation(33), 1, "a")).is_err());
+    assert_eq!(
+        run(
+            &text,
+            image(&almost)?,
+            &edit(&annotation(33), 1, "a").to_string()
+        ),
+        Err("Highlight byte limit".into())
+    );
+    assert_eq!(
+        run(
+            &text,
+            image(&almost)?,
+            &edit(&annotation(33), 2, "a").to_string()
+        ),
+        Err(INVALID.into())
+    );
     saved["records"]
         .as_array_mut()
         .ok_or("records")?
         .push(json!({"id":annotation(33),"revision":1,"start":0,"end":16384,"note":""}));
-    assert!(run(&text, &saved.to_string(), SHOW).is_err());
+    assert_eq!(run(&text, &saved.to_string(), SHOW), Err(INVALID.into()));
     Ok(())
 }

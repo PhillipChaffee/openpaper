@@ -29,6 +29,18 @@ const selectionLimitMessage =
   "Select a shorter passage of 16,384 UTF-8 bytes or fewer.";
 const noteLimitMessage = "Shorten the note to 16,384 UTF-8 bytes or fewer.";
 
+/** Translate only the two recoverable transition errors emitted by Wasm.
+ * @param error - Rejection from a local operation.
+ * @returns Safe guidance when the stored image remains valid.
+ */
+function limitMessage(error: unknown) {
+  if (error === "Highlight count limit")
+    return "This article has reached its highlight limit. Remove a highlight to add another.";
+  if (error === "Highlight byte limit")
+    return "This article has no room for that change. Shorten a note or remove a highlight.";
+  return undefined;
+}
+
 /** Give immediate guidance for a known individual field limit before the Rust transition.
  * @param text - Literal note or selected passage.
  * @returns Whether the UTF-8 encoding exceeds the model's field size limit.
@@ -107,6 +119,7 @@ async function addPassage(
     end: passage.end,
     note: "",
   });
+  if (typeof result === "string") return result;
   if (!result)
     return "Could not save highlight. Refresh highlights before retrying.";
   update(result);
@@ -186,7 +199,7 @@ export function articleHighlights(
   const refresh = async (initial = false) => {
     const accept = view.prepareRefresh();
     const rows = await state.read(initial);
-    if (rows && active()) accept(rows);
+    if (Array.isArray(rows) && active()) accept(rows);
   };
   const stopSelection = highlightSelectionAction(body, {
     text: navigation.text,
@@ -253,12 +266,12 @@ class LocalHighlights {
       this.options.download.present(latest.length > 0);
       report(messages.success);
       return latest;
-    } catch {
-      if (active()) {
-        this.ready = false;
-        report(messages.failure);
-      }
-      return undefined;
+    } catch (error) {
+      if (!active()) return undefined;
+      const limit = limitMessage(error);
+      if (!limit) this.ready = false;
+      report(limit ?? messages.failure);
+      return limit;
     } finally {
       this.busy = false;
     }
@@ -303,7 +316,7 @@ class LocalHighlights {
     update: (rows: Highlight[]) => void,
   ) {
     const latest = await this.read(false);
-    if (!latest) return refreshMessage;
+    if (!Array.isArray(latest)) return refreshMessage;
     update(latest);
     return duplicate(latest, passage) ? duplicateMessage : "";
   }

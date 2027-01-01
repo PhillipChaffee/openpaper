@@ -4,7 +4,7 @@ import { readActivePage } from "./extension-page";
 afterEach(() => vi.unstubAllGlobals());
 it("reads visible prose and maps UTF-16 selections to Unicode scalar offsets", () => {
   const parent = (excluded: boolean, visible = true) => ({
-    closest: () => excluded,
+    closest: () => (excluded ? {} : null),
     checkVisibility: () => visible,
   });
   const first = { textContent: "A😀", parentElement: parent(false) };
@@ -46,10 +46,30 @@ it("reads visible prose and maps UTF-16 selections to Unicode scalar offsets", (
   });
   nodes = [secret];
   vi.stubGlobal("window", { getSelection: () => null });
-  expect(readActivePage().selections).toEqual([]);
+  expect(readActivePage()).toMatchObject({ selections: [] });
 });
 
 it("rejects document-wide editing before traversing text or its selection", () => {
   vi.stubGlobal("document", { designMode: "on" });
   expect(readActivePage).toThrow("Editable document");
+});
+
+it.each([
+  "html[data-openpaper-reader]",
+  "#session-library ~ template#library-controls",
+])("refuses a reader identified by %s before reading any content", (marker) => {
+  const getSelection = vi.fn();
+  const createTreeWalker = vi.fn(() => ({ nextNode: () => null }));
+  vi.stubGlobal("location", new URL("https://example.org/"));
+  vi.stubGlobal("NodeFilter", { SHOW_TEXT: 4 });
+  vi.stubGlobal("window", { getSelection });
+  vi.stubGlobal("document", {
+    querySelector: (selector: string) =>
+      selector.split(", ").includes(marker) ? {} : null,
+    title: "Reader",
+    createTreeWalker,
+  });
+  expect(readActivePage()).toBe("reader");
+  expect(getSelection).not.toHaveBeenCalled();
+  expect(createTreeWalker).not.toHaveBeenCalled();
 });

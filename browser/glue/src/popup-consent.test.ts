@@ -1,6 +1,8 @@
 import { expect, it, vi } from "vitest";
 import {
   fixture,
+  library,
+  snapshot,
   request,
   query,
   stagePage,
@@ -36,4 +38,20 @@ it("keeps initial Firefox desktop denial and private tabs out of the outbox whil
   await view.page.onclick();
   expect(view.output.textContent).toContain("Saved in extension library");
   expect(request).toHaveBeenCalledOnce();
+});
+
+it("keeps reader data out of local storage while allowing a manual URL", async () => {
+  const view = fixture();
+  await import("./popup");
+  executeScript.mockResolvedValueOnce([{ result: "reader" }]);
+  await view.page.onclick();
+  expect(view.output.textContent).toContain("Open the original article");
+  expect(stagePage).not.toHaveBeenCalled();
+  view.form.onsubmit({ preventDefault: vi.fn() });
+  await vi.waitFor(() => {
+    expect(stagePage).toHaveBeenCalledWith(view.db, library, {
+      url: snapshot.url,
+    });
+  });
+  expect(executeScript).toHaveBeenCalledOnce();
 });
