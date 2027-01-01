@@ -89,6 +89,9 @@ function controls() {
 const absent = { entries: [], editable: false, busy: false, message: "" };
 const invalid =
   "Use 1–128 UTF-8 bytes without leading or trailing spaces or control characters.";
+// A replacement node can reset the native click count during one pointer gesture.
+const repeatTimeMs = 600;
+const repeatDistancePx = 5;
 const retry =
   "Tag change could not be confirmed. Check the current tags and try again.";
 
@@ -103,12 +106,14 @@ class TagEditor {
   private pending = false;
   private readonly confirmed = new WeakSet<HTMLButtonElement>();
   private feedback = "";
+  private lastPointer: MouseEvent | undefined;
 
   private readonly callbacks: Callbacks;
   constructor(callbacks: Callbacks) {
     this.callbacks = callbacks;
     this.ui.editor.hidden = true;
     this.ui.picker.onchange = () => {
+      this.lastPointer = undefined;
       this.render(this.ui.picker.value);
     };
   }
@@ -153,10 +158,7 @@ class TagEditor {
     const id = entry?.id ?? "";
     const { summary, picker, editor, input, naming } = this.ui;
     const readOnly = !this.state.editable;
-    const reset =
-      this.selection !== id ||
-      editor.hidden !== readOnly ||
-      (entry?.named && !naming.hidden);
+    const reset = this.selection !== id || (entry?.named && !naming.hidden);
     if (reset) {
       this.draftVersion++;
       input.value = "";
@@ -228,7 +230,7 @@ class TagEditor {
   private button(title: string, choice: () => TagPanelChoice) {
     const button = literal("button", title);
     button.type = "button";
-    button.onclick = async () => {
+    button.onclick = async (event?: MouseEvent) => {
       if (
         !button.isConnected ||
         this.ui.panel.hidden ||
@@ -239,10 +241,30 @@ class TagEditor {
         this.state.busy
       )
         return;
-      await this.submit(choice(), button);
+      const edit = choice();
+      if (!("name" in edit) && this.repeatedPointer(event)) return;
+      await this.submit(edit, button);
     };
     this.buttons.push(button);
     return button;
+  }
+
+  private repeatedPointer(event?: MouseEvent) {
+    const last = this.lastPointer;
+    if (
+      event?.detail &&
+      (event.detail > 1 ||
+        (last &&
+          last.target !== event.target &&
+          event.timeStamp - last.timeStamp <= repeatTimeMs &&
+          Math.hypot(
+            event.clientX - last.clientX,
+            event.clientY - last.clientY,
+          ) <= repeatDistancePx))
+    )
+      return true;
+    this.lastPointer = event?.detail ? event : undefined;
+    return false;
   }
 
   private async confirm(choice: TagPanelChoice, button: HTMLButtonElement) {

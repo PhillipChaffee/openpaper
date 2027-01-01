@@ -247,3 +247,55 @@ it("keeps the open footer width and touch target rules scoped to article tags", 
   );
   expect(css).toMatch(/\.article-tags [^{]+\{[^}]*min-height: 44px/);
 });
+
+it.each(["keyboard", "later pointer"])(
+  "blocks a repeat on the replacement action and accepts a deliberate %s reversal",
+  async (mode) => {
+    const f = mount([other]);
+    const selected = state([{ ...other, observed: ["new-add"] }]);
+    f.choose.mockImplementationOnce(() => {
+      f.paint(selected);
+      return Promise.resolve(true);
+    });
+    const click = (title: string, detail: number, timeStamp: number) => {
+      const target = f.button(title);
+      const handle: (event: object) => Promise<void> | void = target.onclick;
+      return handle({ target, detail, timeStamp, clientX: 32, clientY: 64 });
+    };
+    await click(add, 1, 1000);
+    await click(remove, 1, 1050);
+    expect(f.choose).toHaveBeenCalledTimes(1);
+    if (mode === "keyboard") await click(remove, 0, 1060);
+    else await click(remove, 1, 2500);
+    expect(f.choose).toHaveBeenLastCalledWith({
+      kind: "remove",
+      tag: other.id,
+      observed: ["new-add"],
+    });
+  },
+);
+
+it.each([false, true])(
+  "preserves a pending same-tag draft across read-only until confirmation settles with %s",
+  async (confirmed) => {
+    const f = mount([unnamed]);
+    let release!: (confirmed: boolean) => void;
+    f.choose.mockReturnValueOnce(
+      new Promise<boolean>((done) => {
+        release = done;
+      }),
+    );
+    f.field.value = "Studio";
+    f.button(save).focus();
+    const pending = f.button(save).onclick();
+    f.paint({ ...state([unnamed]), editable: false, message: "Offline" });
+    expect(f.doc.activeElement).toBe(f.dom.at("summary"));
+    expect(f.status()).toBe("Offline");
+    expect(f.dom.find("button")).toHaveLength(0);
+    release(confirmed);
+    await pending;
+    f.paint(state([unnamed]));
+    expect(f.field.value).toBe(confirmed ? "" : "Studio");
+    expect(f.doc.activeElement).toBe(f.dom.at("summary"));
+  },
+);
