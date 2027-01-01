@@ -102,6 +102,21 @@ it("creates from an empty library only on explicit submission, validates and kee
   expect(f.dom.find("option")).toHaveLength(1);
 });
 
+it("shows retry guidance when a failed save only repaints stale status", async () => {
+  const f = mount([unnamed]);
+  const previous = { ...state([unnamed]), message: "Tag added." };
+  f.paint(previous);
+  f.field.value = "Studio";
+  f.choose.mockImplementationOnce(() => {
+    f.paint({ ...previous });
+    return Promise.resolve(false);
+  });
+  await f.button(save).onclick();
+  expect(f.status()).toBe(
+    "Tag change could not be confirmed. Check the current tags and try again.",
+  );
+});
+
 it("uses literal disambiguated titles and freezes the exact clicked observations without optimistic changes", async () => {
   const obs = [...attached.observed];
   const f = mount([{ ...attached, observed: obs }, other]);

@@ -452,11 +452,16 @@ so the service can verify the session. Sign in again if prompted.
 
 The current [reader](../crates/browser/src/resources.rs) accepts new
 plain-text items, moves between Inbox, Archive and Trash, folder creation and
-changes to an article's folder. It reads from the
-start of the library's change history. A checkpoint can hold up to 256
-articles and 4,096 article events within 4 MiB, including metadata and
-change records. Each item's serialized body must fit in 256 KiB. A
-download can reach the byte limit before the article count.
+changes to an article's folder. Downloads also include new tags, tags added
+to or removed from articles, and changes to article order. The installed
+Folio reader lets you edit tags. Its **Manual** sort displays a saved order,
+but the reader has no control for saving a new order.
+
+The reader downloads from the start of the library's change history. A
+checkpoint can hold up to 256 articles and 4,096 article events within
+4 MiB, including metadata and change records. Each item's serialized body
+must fit in 256 KiB. A download can reach the byte limit before the
+article count.
 
 The download stops if the change stream has been replaced, the checkpoint
 is full or the reader encounters an unsupported change such as a permanent deletion
@@ -737,6 +742,38 @@ If a reply is lost, open the article in the original browser. Select
 **Retry move to Trash** or **Retry move to Inbox** to confirm the original
 request. Download articles on your other devices to see the result.
 
+## Manage tags on an article
+
+In the installed Folio reader, open a downloaded article and expand **Tags**
+below the text. Offline or in a local-only library, you can see the tags
+from the last verified download. To edit tags, go online and sign in to
+the matching account and library. Restore an article from Trash before
+editing its tags.
+
+- To create a tag, select **New tag** under **Choose a tag**, enter a
+  **Tag name** and choose **Create and add**.
+- To reuse a tag, select it and choose **Add tag**. Repeat for each tag
+  you want on the article. Archiving the article keeps all its tags.
+- To give a numbered tag its first name, select it, enter the **Tag name**
+  and choose **Save tag name**. The first name saved for your account in
+  this library is permanent. You can add the tag with or without a name.
+- To remove a tag from this article, select it and choose **Remove tag**.
+  The tag stays in the library and on other articles that use it.
+
+If you lose confirmation, go online with the same account and library in
+the original browser or installation. Return to the article list. If a
+**Waiting for confirmation** notice appears above the articles, choose
+**Retry tag change**. This retries only the saved step. Tag changes,
+folder changes and article moves share a queue, so finish the pending
+change before starting another.
+
+If only the name was unconfirmed after creation, there may be no queued
+change. For an unconfirmed name or a stale view, open **Settings** and
+choose **Download articles**. Return to the article and check the existing
+numbered tag. After an interrupted **Create and add**, use that entry to
+avoid creating a duplicate. Choose **Save tag name** if it still needs a
+name, then **Add tag** if it is missing from the article.
+
 ## Browse by tag and choose article order
 
 In the installed Folio article list, the order menu starts at **Newest
@@ -747,8 +784,9 @@ find these menus.
 Choose one tag to see articles with that tag, or **Untagged** to see
 articles with no tags. Each tag has a numbered label such as **Tag 1**.
 When a name is available, you see it exactly as written, followed by the
-number, as in **Recipes · Tag 1**. The number alone identifies an unnamed
-tag or one whose name is unavailable on this device.
+number, as in **Recipes · Tag 1**. Use the numbers to tell tags with the
+same name apart. The number appears alone when the tag is unnamed or its
+name is unavailable on this device.
 
 Offline searches, folder choices and list filters all narrow the results
 within the selected tag. Choose **All tags** to clear the tag filter. If

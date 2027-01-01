@@ -15,10 +15,12 @@
 // Add --highlights to verify local highlights and the Notes shelf across offline visits.
 // Add --annotation-sync to synchronize explicitly shared notes across isolated readers.
 // Add --organization to download tag and manual-order changes from another device.
+// Add --article-tags to create a named tag and recover a lost removal receipt.
 import {
   downloadOrganization,
   checkOfflineOrganization,
 } from "./organization-delivery.mjs";
+import { checkArticleTagDelivery, isWritePost } from "./article-tag-delivery.mjs";
 import { checkArchiveRoundTrip, checkTrashRoundTrip } from "./archive-delivery.mjs";
 import { checkGroupDelivery } from "./group-delivery.mjs";
 import { checkFolderDelivery } from "./folder-delivery.mjs";
@@ -76,6 +78,11 @@ const archive = process.argv.includes("--archive");
 const trash = process.argv.includes("--trash");
 const groups = process.argv.includes("--groups");
 const organization = process.argv.includes("--organization");
+const articleTags = process.argv.includes("--article-tags");
+if (articleTags && process.argv.slice(2).length !== 1)
+  throw new Error("Run --article-tags separately.");
+let tagLoss;
+let tagWriteCount = 0;
 const archiveLoss = archive || trash || groups ? loseFirstReply("/v2/mutations") : null;
 let interceptLifecycle = archive || groups;
 if ([archive, trash, groups].filter(Boolean).length > 1)
@@ -129,6 +136,8 @@ async function close(server) {
 function servePackage(apiPort) {
   return createServer(async (req, res) => {
     if (/^\/v[12]\//u.test(req.url)) {
+      if (articleTags && isWritePost(req.method, req.url.split("?")[0]))
+        tagWriteCount++;
       favoriteReply?.observe(req, res);
       if (rejected?.intercept(req, res)) return true;
       // Preserve the real service's cookies, CSRF headers, status, and body.
@@ -145,6 +154,7 @@ function servePackage(apiPort) {
             loss?.intercept(req, res, reply) ||
             (interceptLifecycle && archiveLoss?.intercept(req, res, reply)) ||
             folderLoss?.intercept(req, res, reply) ||
+            tagLoss?.intercept(req, res, reply) ||
             favoriteReply?.intercept(req, res, reply)
           ) return;
           res.writeHead(reply.statusCode, reply.headers);
@@ -479,6 +489,20 @@ readerJourney: try {
     }
   }
   await openArticle();
+  if (articleTags) {
+    await checkArticleTagDelivery(page, {
+      article, origin, owner, device, openArticle, feeds,
+      destination: pages[0].destination,
+      epoch: pages[0].epoch,
+      generation: published.generation,
+      proxyWrites: () => tagWriteCount,
+      loseRemovalReply() {
+        tagLoss = loseFirstReply("/v2/mutations");
+        return tagLoss;
+      },
+    });
+    break readerJourney;
+  }
   if (highlights) await checkHighlightsOnline(page, article, openArticle);
   if (positions)
     await checkPositionDelivery(page, {

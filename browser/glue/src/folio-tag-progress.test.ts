@@ -78,6 +78,19 @@ it("reports accepted creation through a failed snapshot read without resuming th
   expect(submit).toHaveBeenCalledOnce();
 });
 
+it("keeps download guidance and the draft after consecutive first-name failures", async () => {
+  const { input, button, status } = await mount();
+  const message = "Name unconfirmed. Download again to check its current name.";
+  submit.mockResolvedValue({ confirmed: false, message });
+  input.value = label;
+  await button(save).onclick();
+  expect(status()).toBe(message);
+  await button(save).onclick();
+  expect(submit).toHaveBeenCalledTimes(2);
+  expect(status()).toBe(message);
+  expect(input.value).toBe(label);
+});
+
 it("keeps filing unavailable while the name cache is checked", async () => {
   const { input, button, control, status } = await mount();
   input.value = label;

@@ -101,6 +101,7 @@ class TagEditor {
   private state: TagPanelState = absent;
   private selection: string | undefined;
   private draftVersion = 0;
+  private messageVersion = 0;
   private optionsKey = "";
   private attachedKey = "";
   private actionsKey = "";
@@ -120,7 +121,10 @@ class TagEditor {
   }
 
   paint(next: TagPanelState) {
-    if (next.message !== this.state.message) this.feedback = "";
+    if (next.message !== this.state.message) {
+      this.messageVersion++;
+      this.feedback = "";
+    }
     if (next.revision !== this.state.revision) {
       this.actionsKey = "";
       this.draftVersion++;
@@ -183,13 +187,10 @@ class TagEditor {
       this.actionsKey = key;
       this.actions(entry);
     }
-    if (this.ui.status.textContent !== this.message())
-      this.ui.status.textContent = this.message();
+    const message = this.feedback || this.state.message;
+    if (this.ui.status.textContent !== message)
+      this.ui.status.textContent = message;
     this.availability();
-  }
-
-  private message() {
-    return this.feedback || this.state.message;
   }
 
   private availability() {
@@ -295,19 +296,16 @@ class TagEditor {
       return;
     }
     const version = this.draftVersion;
-    const previousMessage = this.state.message;
+    const messageVersion = this.messageVersion;
     this.feedback = "";
     status.textContent = this.state.message;
     const confirmed = await this.confirm(choice, button);
     if (!panel.isConnected || version !== this.draftVersion) return;
     if (confirmed && "name" in choice && input.value === choice.name)
       input.value = "";
-    if (
-      !confirmed &&
-      (!this.state.message || this.state.message === previousMessage)
-    )
-      this.feedback = retry;
-    status.textContent = this.message();
+    const fresh = this.messageVersion !== messageVersion && this.state.message;
+    if (!confirmed && !fresh) this.feedback = retry;
+    status.textContent = this.feedback || this.state.message;
     if (panel.open && document.activeElement === button) {
       if (!confirmed && "name" in choice) input.focus();
       else picker.focus();
