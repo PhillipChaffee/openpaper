@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { browserTimeout, withinBrowserTimeout } from "./browser-timeout.mjs";
 import { readStoredCaptures } from "./stored-state.mjs";
+import { verifyToolbarLayout } from "./toolbar-layout.mjs";
 import { openToolbarPopup } from "./toolbar-popup.mjs";
 
 const title = "Oriole notes <em>field copy</em>";
@@ -181,6 +182,9 @@ async function openFromToolbar(context, source, extensionId, chooseLink) {
   let opened = false;
   let inputError;
   try {
+    // Startup can move the receipt summary after Chromium first exposes the target.
+    await popup.waitFor(() => document.visibilityState === "visible");
+    await verifyToolbarLayout(popup);
     const { selector, viewerUrl } = await chooseLink(popup);
     // A real tab switch can destroy the popup before its mouse-up acknowledgement.
     const [viewer] = await Promise.all([
