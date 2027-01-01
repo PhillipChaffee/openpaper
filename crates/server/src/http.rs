@@ -43,6 +43,8 @@ fn body_limit(path: &str) -> usize {
     match path {
         "/v2/folders/name"
         | "/v2/folders/names"
+        | "/v2/tags/name"
+        | "/v2/tags/names"
         | "/v2/favorites/set"
         | "/v2/favorites/changes"
         | "/v2/reading-position/get"

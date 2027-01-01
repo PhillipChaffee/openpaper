@@ -1,10 +1,10 @@
 //! Emits the public `OpenAPI` contract.
 #[path = "openapi/article_annotations.rs"]
 pub mod article_annotations;
+#[path = "openapi/collection_names.rs"]
+pub mod collection_names;
 #[path = "openapi/favorites.rs"]
 pub mod favorites;
-#[path = "openapi/folder_names.rs"]
-pub mod folder_names;
 #[path = "openapi/reading_positions.rs"]
 pub mod reading_positions;
 #[path = "openapi/reseed.rs"]
@@ -120,7 +120,7 @@ fn document() -> io::Result<Value> {
     let mut spec = spec;
     error_contract(&mut spec);
     reseed::install(&mut spec);
-    folder_names::install(&mut spec);
+    collection_names::install(&mut spec);
     favorites::install(&mut spec);
     reading_positions::install(&mut spec);
     article_annotations::install(&mut spec);

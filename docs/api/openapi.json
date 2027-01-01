@@ -1182,7 +1182,7 @@
                       "type": "array"
                     },
                     "folder_names": {
-                      "description": "Present for accounts with named folders.",
+                      "description": "Present for accounts with named folders. Ordered by epoch and folder ID.",
                       "items": {
                         "properties": {
                           "epoch": {
@@ -1261,6 +1261,32 @@
                           "revision",
                           "offset",
                           "epoch"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "tag_names": {
+                      "description": "Present for accounts with named tags. Ordered by epoch and tag ID.",
+                      "items": {
+                        "properties": {
+                          "epoch": {
+                            "$ref": "#/x-wire-definitions/IncarnationId"
+                          },
+                          "name": {
+                            "description": "At most 128 UTF-8 bytes, without control characters or surrounding whitespace.",
+                            "maxLength": 128,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "tag": {
+                            "$ref": "#/x-wire-definitions/TagId"
+                          }
+                        },
+                        "required": [
+                          "epoch",
+                          "tag",
+                          "name"
                         ],
                         "type": "object"
                       },
@@ -1356,7 +1382,7 @@
                       "type": "array"
                     },
                     "folder_names": {
-                      "description": "Present for accounts with named folders.",
+                      "description": "Present for accounts with named folders. Ordered by epoch and folder ID.",
                       "items": {
                         "properties": {
                           "epoch": {
@@ -1442,6 +1468,32 @@
                     },
                     "receipt": {
                       "type": "string"
+                    },
+                    "tag_names": {
+                      "description": "Present for accounts with named tags. Ordered by epoch and tag ID.",
+                      "items": {
+                        "properties": {
+                          "epoch": {
+                            "$ref": "#/x-wire-definitions/IncarnationId"
+                          },
+                          "name": {
+                            "description": "At most 128 UTF-8 bytes, without control characters or surrounding whitespace.",
+                            "maxLength": 128,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "tag": {
+                            "$ref": "#/x-wire-definitions/TagId"
+                          }
+                        },
+                        "required": [
+                          "epoch",
+                          "tag",
+                          "name"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
                     }
                   },
                   "required": [
@@ -4062,6 +4114,7 @@
     },
     "/v2/folders/name": {
       "post": {
+        "description": "Requires the current destination and epoch. Cookie sessions require a CSRF token. Maximum request size is 32768 bytes.",
         "parameters": [
           {
             "$ref": "#/components/parameters/protocol"
@@ -4141,13 +4194,16 @@
                 }
               }
             },
-            "description": "Success"
+            "description": "Name assigned or the same literal name already stored. No change event is emitted."
           },
           "404": {
             "description": "A requested folder is unknown to the selected projection."
           },
           "409": {
             "description": "Epoch mismatch or a different name was already assigned."
+          },
+          "413": {
+            "$ref": "#/components/responses/Quota"
           },
           "426": {
             "description": "Unsupported version, expired lease or stale write incarnation."
@@ -4165,6 +4221,7 @@
     },
     "/v2/folders/names": {
       "post": {
+        "description": "Requires the current destination and epoch. Cookie sessions require a CSRF token. Maximum request size is 32768 bytes.",
         "parameters": [
           {
             "$ref": "#/components/parameters/protocol"
@@ -4267,7 +4324,10 @@
             "description": "A requested folder is unknown to the selected projection."
           },
           "409": {
-            "description": "Epoch mismatch or a different name was already assigned."
+            "description": "Epoch mismatch."
+          },
+          "413": {
+            "$ref": "#/components/responses/Quota"
           },
           "426": {
             "$ref": "#/components/responses/UnsupportedVersion"
@@ -4886,6 +4946,237 @@
         },
         "summary": "Read a sequential device-bound recovery baseline",
         "x-required-scope": "read write"
+      }
+    },
+    "/v2/tags/name": {
+      "post": {
+        "description": "Requires the current destination and epoch. Cookie sessions require a CSRF token. Maximum request size is 32768 bytes.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          },
+          {
+            "$ref": "#/components/parameters/csrf"
+          },
+          {
+            "$ref": "#/components/parameters/replica"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "destination": {
+                    "$ref": "#/x-wire-definitions/ConnectedDestination"
+                  },
+                  "epoch": {
+                    "$ref": "#/x-wire-definitions/IncarnationId"
+                  },
+                  "name": {
+                    "description": "At most 128 UTF-8 bytes, without control characters or surrounding whitespace.",
+                    "maxLength": 128,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "tag": {
+                    "$ref": "#/x-wire-definitions/TagId"
+                  }
+                },
+                "required": [
+                  "destination",
+                  "epoch",
+                  "tag",
+                  "name"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "destination": {
+                      "$ref": "#/x-wire-definitions/ConnectedDestination"
+                    },
+                    "epoch": {
+                      "$ref": "#/x-wire-definitions/IncarnationId"
+                    },
+                    "name": {
+                      "description": "At most 128 UTF-8 bytes, without control characters or surrounding whitespace.",
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "tag": {
+                      "$ref": "#/x-wire-definitions/TagId"
+                    }
+                  },
+                  "required": [
+                    "destination",
+                    "epoch",
+                    "tag",
+                    "name"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Name assigned or the same literal name already stored. No change event is emitted."
+          },
+          "404": {
+            "description": "A requested tag is unknown to the selected projection."
+          },
+          "409": {
+            "description": "Epoch mismatch or a different name was already assigned."
+          },
+          "413": {
+            "$ref": "#/components/responses/Quota"
+          },
+          "426": {
+            "description": "Unsupported version, expired lease or stale write incarnation."
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Assign the first private name to a confirmed tag",
+        "x-required-scope": "write"
+      }
+    },
+    "/v2/tags/names": {
+      "post": {
+        "description": "Requires the current destination and epoch. Cookie sessions require a CSRF token. Maximum request size is 32768 bytes.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/protocol"
+          },
+          {
+            "$ref": "#/components/parameters/schema"
+          },
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "destination": {
+                    "$ref": "#/x-wire-definitions/ConnectedDestination"
+                  },
+                  "epoch": {
+                    "$ref": "#/x-wire-definitions/IncarnationId"
+                  },
+                  "tags": {
+                    "items": {
+                      "$ref": "#/x-wire-definitions/TagId"
+                    },
+                    "maxItems": 64,
+                    "minItems": 1,
+                    "type": "array",
+                    "uniqueItems": true
+                  }
+                },
+                "required": [
+                  "destination",
+                  "epoch",
+                  "tags"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "destination": {
+                      "$ref": "#/x-wire-definitions/ConnectedDestination"
+                    },
+                    "epoch": {
+                      "$ref": "#/x-wire-definitions/IncarnationId"
+                    },
+                    "names": {
+                      "description": "Entries in request order. A confirmed anonymous tag has a null name.",
+                      "items": {
+                        "properties": {
+                          "name": {
+                            "anyOf": [
+                              {
+                                "description": "At most 128 UTF-8 bytes, without control characters or surrounding whitespace.",
+                                "maxLength": 128,
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "tag": {
+                            "$ref": "#/x-wire-definitions/TagId"
+                          }
+                        },
+                        "required": [
+                          "tag",
+                          "name"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 64,
+                      "minItems": 1,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "destination",
+                    "epoch",
+                    "names"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "404": {
+            "description": "A requested tag is unknown to the selected projection."
+          },
+          "409": {
+            "description": "Epoch mismatch."
+          },
+          "413": {
+            "$ref": "#/components/responses/Quota"
+          },
+          "426": {
+            "$ref": "#/components/responses/UnsupportedVersion"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Look up private names for confirmed tags",
+        "x-required-scope": "read"
       }
     }
   },
