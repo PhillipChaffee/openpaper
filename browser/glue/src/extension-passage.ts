@@ -183,15 +183,22 @@ export async function selectSavedPassage(target: Passage): Promise<boolean> {
     )
       return false;
     const doc = document;
+    const href = location.href;
+    const stillCurrent = () =>
+      document === doc &&
+      doc.visibilityState === "visible" &&
+      location.href === href;
+    if (!stillCurrent()) return false;
     const root = articleRoot(target.url);
     const first = root && projectPassage(root, target);
     if (!first || !(await verifiedText(first.text, target))) return false;
-    if (document !== doc || articleRoot(target.url) !== root) return false;
+    if (!stillCurrent() || articleRoot(target.url) !== root) return false;
     const fresh = projectPassage(root, target);
     const selection = window.getSelection();
     if (!fresh || fresh.text !== first.text || !selection) return false;
     const range = fresh.range;
     revealRange(range);
+    if (!stillCurrent()) return false;
     selection.setBaseAndExtent(
       range.startContainer,
       range.startOffset,

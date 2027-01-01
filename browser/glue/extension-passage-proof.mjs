@@ -258,6 +258,59 @@ test("serialized adapters on a synthetic HTTPS document in Chromium's isolated w
       await run('document.querySelector("span").removeAttribute("style")');
     },
   );
+  const hideDocument =
+    'Object.defineProperty(document, "visibilityState", { value:"hidden", configurable:true });';
+  for (const [label, atEntry, duringDigest, duringScroll] of [
+    [
+      "query change during hashing",
+      "",
+      'history.replaceState(null, "", "?changed")',
+      "",
+    ],
+    [
+      "fragment change during hashing",
+      "",
+      'history.replaceState(null, "", "#changed")',
+      "",
+    ],
+    ["simulated hidden document at entry", hideDocument, "", ""],
+    ["simulated tab hiding during hashing", "", hideDocument, ""],
+    ["simulated tab hiding immediately before selection", "", "", hideDocument],
+  ]) {
+    await t.test("preserves the native selection on " + label, async () => {
+      await run(`globalThis.originalScroll = Element.prototype.scrollIntoView;
+        globalThis.digestCalls = 0;
+        crypto.subtle.digest = async (...args) => {
+          digestCalls++; const result = await realDigest(...args); ${duringDigest}; return result;
+        };
+        Element.prototype.scrollIntoView = function(...args) { originalScroll.apply(this,args); ${duringScroll} };
+        ${atEntry}`);
+      try {
+        const result = await restore(target(0, 2));
+        const native = await run(`(() => {
+          const sel = getSelection(), original = document.querySelector("i").firstChild;
+          return [sel.anchorNode === original, sel.anchorOffset, sel.focusNode === original, sel.focusOffset, sel.toString()];
+        })()`);
+        assert.deepEqual(
+          [result, ...native],
+          [false, true, 0, true, "again 😀".length, "again 😀"],
+        );
+        assert.equal(await run("digestCalls"), atEntry ? 0 : 1);
+      } finally {
+        await run(
+          "delete document.visibilityState; Element.prototype.scrollIntoView = originalScroll; crypto.subtle.digest = realDigest",
+        );
+      }
+    });
+  }
+  await t.test(
+    "accepts the canonical target while the existing query and fragment stay fixed",
+    async () => {
+      await run('history.replaceState(null, "", "?stable#stable");');
+      assert.equal(await restore(target(0, 2)), true);
+      assert.equal(await selected(), "😀");
+    },
+  );
   await t.test(
     "rechecks the canonical URL, reader state, and visible projection after hashing",
     async () => {

@@ -21,7 +21,11 @@ it("declines a private reader before traversing its contents", async () => {
   vi.stubGlobal("location", new URL(target.url));
   const window = {};
   vi.stubGlobal("window", Object.assign(window, { top: window }));
-  vi.stubGlobal("document", { querySelector: () => ({}), createTreeWalker });
+  vi.stubGlobal("document", {
+    visibilityState: "visible",
+    querySelector: () => ({}),
+    createTreeWalker,
+  });
   await expect(selectSavedPassage(target)).resolves.toBe(false);
   expect(createTreeWalker).not.toHaveBeenCalled();
 });
@@ -71,6 +75,7 @@ const articleFixture = () => {
   vi.stubGlobal("NodeFilter", { SHOW_ELEMENT: 1, SHOW_TEXT: 4 });
   vi.stubGlobal("location", new URL(target.url + "?view=3#part"));
   const document = {
+    visibilityState: "visible",
     body: root,
     title: "A synthetic article",
     scrollingElement: root,
