@@ -21,7 +21,7 @@ use openpaper_core::{
     ids::{ItemId, LibraryId},
     library::ConfirmedProjection,
     policy::{BoundedText, SchemaVersion},
-    resource_feed::{ResourceChange, ResourcePageV2},
+    resource_feed::{ResourceChange, ResourceEvent, ResourcePageV2},
     wire::{ChangeBatch, ChangeBatchV1, ReplicaBinding, WireMessage},
 };
 use openpaper_search::LibraryQuery;
@@ -34,6 +34,7 @@ use wasm_bindgen::prelude::*;
 const IMAGE_LIMIT: usize = 4 * WireMessage::MAX_BYTES;
 const PAGE_LIMIT: usize = 256;
 const ARTICLE_LIMIT: usize = 256;
+const POLL_LIMIT: usize = 64;
 const EXCERPT_GRAPHEME_LIMIT: usize = 160;
 const EXCERPT_BYTE_LIMIT: usize = 768;
 const EXCERPT_WORD_TAIL_LIMIT: usize = 24;
@@ -251,6 +252,7 @@ pub struct PreparedResources {
     /// `observed` addition IDs. Empty collections are arrays.
     #[wasm_bindgen(readonly)]
     pub organization: String,
+    poll_limit: usize,
     text: HashMap<ItemId, String>,
     summaries: Vec<ConfirmedSummary>,
 }
@@ -333,6 +335,10 @@ fn token(value: &str) -> bool {
     !value.is_empty() && value.len() <= 512 && value.bytes().all(|b| b.is_ascii_graphic())
 }
 
+fn article_put(event: &ResourceEvent) -> bool {
+    matches!(&event.change, ResourceChange::Put { kind, .. } if kind == "items")
+}
+
 fn decode(scope: &ReplicaBinding, cursor: &str, image: &[u8]) -> Result<ResourcePageV2, String> {
     if image.len() > IMAGE_LIMIT {
         return Err("Oversized checkpoint".into());
@@ -345,6 +351,16 @@ fn decode(scope: &ReplicaBinding, cursor: &str, image: &[u8]) -> Result<Resource
         serde_json::from_slice(data).map_err(error_text)?;
     if &saved != scope || history.cursor != cursor {
         return Err("Stale or foreign checkpoint".into());
+    }
+    // Replayed input is bounded by a valid-size stored prefix plus one page.
+    if history
+        .events
+        .iter()
+        .filter(|event| article_put(event))
+        .nth(ARTICLE_LIMIT)
+        .is_some()
+    {
+        return Err("Invalid stored article count".into());
     }
     Ok(history)
 }
@@ -420,7 +436,8 @@ pub fn search_resources(
 /// Empty cursor and image start at the selected epoch with a null cursor.
 /// Subsequent polls use the verified checkpoint cursor, including mid-pair.
 /// Older servers use `limit` (2). Servers that support `bounded_limit` use
-/// that count (64) and cap the serialized frame, including metadata, at 1 MiB.
+/// up to 64 events within a 1 MiB frame. The verified history and remaining
+/// article slots bound each request. A full article list can still receive edits.
 /// A single event that cannot fit yields HTTP 413 without skipping its cursor.
 ///
 /// # Errors
@@ -429,14 +446,15 @@ pub fn search_resources(
 pub fn resource_poll(binding_json: &str, cursor: &str, image: &[u8]) -> Result<Vec<u8>, String> {
     let scope = binding(binding_json)?;
     let epoch = scope.epoch;
-    let continuation = if image.is_empty() && cursor.is_empty() {
-        None
+    let (continuation, limit) = if image.is_empty() && cursor.is_empty() {
+        (None, POLL_LIMIT)
     } else {
         let page = decode(&scope, cursor, image)?;
-        Some(project(scope, page)?.cursor)
+        let view = project(scope, page)?;
+        (Some(view.cursor), view.poll_limit)
     };
     serde_json::to_vec(&serde_json::json!({
-        "epoch":epoch, "cursor":continuation, "limit":2, "bounded_limit":64
+        "epoch":epoch, "cursor":continuation, "limit":2, "bounded_limit":limit
     }))
     .map_err(error_text)
 }
@@ -518,11 +536,6 @@ fn project_with_state(
         return Err("Incomplete or noncontiguous resource snapshot".into());
     }
     let data = serde_json::to_vec(&(&scope, &page)).map_err(error_text)?;
-    if data.len() + 32 > IMAGE_LIMIT {
-        return Err("Resource checkpoint full".into());
-    }
-    let mut state = Sha256::digest(&data).to_vec();
-    state.extend_from_slice(&data);
     let replay::Articles {
         changes,
         mut summaries,
@@ -547,8 +560,28 @@ fn project_with_state(
     confirmed
         .apply_effective_changes(&page.destination, &batch)
         .map_err(error_text)?;
+    // Capacity can be retried with a shorter server page only after its complete
+    // sequence and typed effects have been verified.
+    let slots = ARTICLE_LIMIT
+        .checked_sub(text.len())
+        .ok_or("Resource article slots full")?;
+    let pending = article_events.last().is_some_and(article_put);
+    let pair_events = (2 * slots)
+        .checked_sub(usize::from(pending))
+        .ok_or("Resource article slots full")?;
+    // A full article list can still accept a whole page of organization edits.
+    let count = if slots == 0 { POLL_LIMIT } else { pair_events };
+    let poll_limit = count
+        .min(HISTORY_LIMIT - article_events.len())
+        .clamp(1, POLL_LIMIT);
+    if data.len() + 32 > IMAGE_LIMIT {
+        return Err("Resource checkpoint full".into());
+    }
+    let mut state = Sha256::digest(&data).to_vec();
+    state.extend_from_slice(&data);
     let organization = organization::project(confirmed.state(), &tags, &mut summaries)?;
     let view = PreparedResources {
+        poll_limit,
         state,
         cursor: page.cursor,
         position,
