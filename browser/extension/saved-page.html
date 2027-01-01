@@ -12,7 +12,12 @@
     <main>
       <header class="copy-bar">
         <p id="saved-status" role="status" tabindex="-1">Opening saved copy…</p>
-        <a id="saved-jump" href="#saved-passage" hidden>Jump to passage</a>
+        <div class="passage-actions">
+          <a id="saved-jump" href="#saved-passage" hidden>Jump to passage</a>
+          <button id="saved-note" type="button" aria-haspopup="dialog" hidden>
+            Passage note
+          </button>
+        </div>
       </header>
       <article id="saved-article" aria-labelledby="saved-title" hidden>
         <h1 id="saved-title" dir="auto" tabindex="-1"></h1>
@@ -28,5 +33,45 @@
         </footer>
       </article>
     </main>
+    <dialog
+      id="saved-note-dialog"
+      aria-labelledby="saved-note-title"
+      aria-describedby="saved-note-notice"
+    >
+      <h2 id="saved-note-title">Passage note</h2>
+      <p id="saved-note-notice">Private to this browser on this device.</p>
+      <label for="saved-note-draft">Your note</label>
+      <textarea
+        id="saved-note-draft"
+        dir="auto"
+        rows="4"
+        autocomplete="off"
+        spellcheck="false"
+        writingsuggestions="false"
+        autofocus
+      ></textarea>
+      <div id="saved-note-comparison" hidden>
+        <label for="saved-note-latest">Latest saved note</label>
+        <textarea
+          id="saved-note-latest"
+          dir="auto"
+          rows="2"
+          readonly
+        ></textarea>
+      </div>
+      <p id="saved-note-status" role="status"></p>
+      <div class="note-actions">
+        <button id="saved-note-save" type="button">Save note</button>
+        <button id="saved-note-cancel" type="button">Cancel</button>
+        <button id="saved-note-remove" type="button" hidden>Remove note</button>
+        <button id="saved-note-review" type="button" hidden>
+          Review latest note
+        </button>
+        <button id="saved-note-keep" type="button" hidden>Keep note</button>
+        <button id="saved-note-confirm" type="button" hidden>
+          Remove permanently
+        </button>
+      </div>
+    </dialog>
   </body>
 </html>
