@@ -474,11 +474,42 @@ fn protocol_paths(paths: &mut Value) {
             op["requestBody"]["content"]["application/json"]["schema"] = json!({"type":"object","required":["frame","generations"],"properties":{"frame":{"type":"string"},"generations":{"type":"object","additionalProperties":{"type":"integer","minimum":0}},"recreate":{"type":"boolean","default":false,"description":"An Add explicitly targeting an observed deleted generation."}}});
         } else {
             op["summary"] = json!("Pull exact resources and typed outcomes at a fixed boundary");
+            let properties =
+                &mut op["requestBody"]["content"]["application/json"]["schema"]["properties"];
+            properties["bounded_limit"] = properties["limit"].clone();
+            properties["bounded_limit"]["description"] = json!(
+                "Maximum event count. Takes precedence over limit and caps the entire serialized response, including metadata, at 1 MiB (1048576 bytes). If omitted, or ignored by an older server, limit applies (default 64) without the 1 MiB cap."
+            );
+            op["responses"]["413"]["description"] = json!(
+                "With bounded_limit, the next event alone cannot fit in a page with its metadata."
+            );
             op["responses"]["200"]["content"]["application/json"]["schema"] =
                 json!({"$ref":"#/components/schemas/ResourcePageV2"});
         }
         paths[format!("/v2/{path}")]["post"] = op;
     }
+}
+
+#[test]
+fn bounded_limit_is_optional_and_specific_to_v2_changes() -> io::Result<()> {
+    let api = document()?;
+    let operation = |path: &str| &api["paths"][path]["post"];
+    let schema = |path| &operation(path)["requestBody"]["content"]["application/json"]["schema"];
+    for path in ["/v1/changes", "/v1/mutations", "/v2/mutations"] {
+        assert!(schema(path)["properties"].get("bounded_limit").is_none());
+    }
+    let v2 = schema("/v2/changes");
+    assert_eq!(v2["required"], json!(["epoch"]));
+    let bounded = &v2["properties"]["bounded_limit"];
+    assert_eq!(bounded["type"], "integer");
+    assert_eq!(bounded["minimum"], 1);
+    assert_eq!(bounded["maximum"], 256);
+    let v2_responses = &operation("/v2/changes")["responses"];
+    let v1_responses = &operation("/v1/changes")["responses"];
+    assert_eq!(v2_responses["426"], v1_responses["426"]);
+    assert_eq!(v2_responses["413"]["$ref"], v1_responses["413"]["$ref"]);
+    assert!(v2_responses["413"]["description"].is_string());
+    Ok(())
 }
 
 #[test]
