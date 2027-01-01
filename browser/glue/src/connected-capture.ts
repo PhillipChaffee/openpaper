@@ -1,5 +1,5 @@
 import { commitRows, readCheckpoint } from "./storage";
-import type { SessionIdentity } from "./session";
+import { captureRow, readCaptureRow } from "./connected-capture-rows";
 import { CapturePlan } from "../../../target/browser-store/openpaper_browser";
 import { liveDelivery, type ConnectedCaptureView } from "./connected-delivery";
 export {
@@ -13,7 +13,6 @@ import {
   freeze,
   receiptItem,
   type ConnectedArticle,
-  type FrozenCapture,
 } from "./connected-capture-wire";
 export type {
   ConnectedArticle,
@@ -21,10 +20,20 @@ export type {
 } from "./connected-capture-wire";
 
 export type LinkedCaptureView = ConnectedCaptureView & { linkedOrigin: string };
-type SavedReceipt = { begin: Uint8Array; receipt: Uint8Array };
+type Selection<View, T> = [
+  value: T,
+  filing?: View extends LinkedCaptureView ? "archive" : never,
+];
+type ExpectedCapture = { id: string; filing?: "archive"; hash?: string };
+type SavedReceipt = {
+  begin: Uint8Array;
+  receipt: Uint8Array;
+  filing?: "archive";
+};
 const pendingChanged = "The selected pending save has changed.";
 type CaptureAction = {
   id: string;
+  filing?: "archive";
   deliver: (body: string) => Promise<Uint8Array>;
 };
 
@@ -88,13 +97,19 @@ async function checkpoint(db: IDBDatabase, view: ConnectedCaptureView) {
     )
       throw Error(pendingChanged);
   };
-  const { generation, values } = await readCheckpoint(db, key, [
-    "pending",
-    "saved",
-  ]);
+  const { generation, values } = await readCheckpoint(
+    db,
+    key,
+    ["pending", "saved"],
+    undefined,
+    true,
+  );
   guard();
-  const pending = values[0] as FrozenCapture | null | undefined;
-  const saved = values[1] as SavedReceipt | undefined;
+  const pending =
+    values[0] === null
+      ? undefined
+      : readCaptureRow(values[0], "bytes", isLinked(view));
+  const saved = readCaptureRow(values[1], "receipt", isLinked(view));
   return { generation, pending, saved, key, guard };
 }
 
@@ -123,17 +138,22 @@ export async function readPendingCapture(
 /** Persist exactly one validated snapshot before it can be sent to the service.
  * @param db - Authoritative reader store.
  * @param view - Current view and its independently selected identity.
- * @param article - Plaintext form values to freeze.
+ * @param selection - Article data. Only linked snapshots may opt into archive with a fourth argument.
  * @returns The durable pending article and capture ID.
  */
-export async function stageConnectedCapture(
+export async function stageConnectedCapture<View extends ConnectedCaptureView>(
   db: IDBDatabase,
-  view: ConnectedCaptureView | LinkedCaptureView,
-  article: ConnectedArticle,
+  view: View,
+  ...selection: Selection<View, ConnectedArticle>
 ) {
+  const [article, filing] = selection;
+  const requested: unknown = filing;
+  if (requested !== undefined && (!isLinked(view) || requested !== "archive"))
+    throw Error("Invalid linked capture filing.");
   const { generation, pending, key, guard } = await checkpoint(db, view);
   if (pending) throw Error("Retry or discard the existing pending save first.");
   const frozen = freeze(view.identity, article, kind(view));
+  if (filing) frozen.filing = filing;
   const plan = new CapturePlan(
     frozen.begin,
     JSON.stringify(destination(view.identity)),
@@ -143,7 +163,7 @@ export async function stageConnectedCapture(
     requestBody(view.identity, frozen);
     await commitRows(db, key, {
       expected: generation,
-      rows: [["pending", frozen]],
+      rows: [["pending", captureRow(frozen)]],
       guard,
     });
     guard();
@@ -154,23 +174,29 @@ export async function stageConnectedCapture(
 }
 
 /** Recover a committed acknowledgement for a concurrent delivery of the selected ID.
- * @param identity - Independently selected destination.
+ * @param view - Independently selected queue and destination.
  * @param saved - Last acknowledged frozen Begin and exact receipt.
- * @param id - Capture ID requested by the current view.
+ * @param selection - Chosen ID and filing, plus the exact Begin digest during a race.
  * @returns Verified item ID if this receipt is for the selected capture.
  */
 function savedItem(
-  identity: SessionIdentity,
+  view: ConnectedCaptureView,
   saved: SavedReceipt | undefined,
-  id: string,
+  selection: ExpectedCapture,
 ) {
   if (!saved) return undefined;
   const plan = new CapturePlan(
     saved.begin,
-    JSON.stringify(destination(identity)),
+    JSON.stringify(destination(view.identity)),
   );
   try {
-    return plan.capture() === id ? receiptItem(plan, saved.receipt) : undefined;
+    if (plan.capture() !== selection.id) return undefined;
+    if (
+      saved.filing !== selection.filing ||
+      (selection.hash !== undefined && selection.hash !== plan.hash())
+    )
+      throw Error(pendingChanged);
+    return receiptItem(plan, saved.receipt, saved.filing);
   } finally {
     plan.free();
   }
@@ -197,6 +223,7 @@ export async function sendConnectedCapture(
  * @param view - Selected linked reader and independently named account epoch.
  * @param action - Exact pending capture and document-bound delivery callback.
  * @param action.id - Selected pending capture identifier.
+ * @param action.filing - Must match the durable archive opt-in, absent for ordinary saves.
  * @param action.deliver - Sends immutable request bytes to that linked reader.
  * @returns Verified item identifier after durable acknowledgement.
  */
@@ -215,6 +242,7 @@ export async function sendLinkedCapture(
  * @param view - Independently selected capture queue.
  * @param action - Delivery capability and caller-owned liveness fence.
  * @param action.id - Pending identifier explicitly chosen for delivery.
+ * @param action.filing - Expected filing of the selected snapshot.
  * @param action.deliver - Transport of the canonical saved request.
  * @param action.guard - Transport liveness check.
  * @returns Verified item ID stored atomically with pending removal.
@@ -232,14 +260,14 @@ async function sendPending(
     guard: selected,
   } = await checkpoint(db, view);
   const { id } = action;
-  const prior = savedItem(view.identity, saved, id);
+  const prior = savedItem(view, saved, action);
   const guard = () => {
     selected();
     action.guard();
   };
   guard();
   if (prior) return prior;
-  if (!pending) throw Error(pendingChanged);
+  if (!pending || pending.filing !== action.filing) throw Error(pendingChanged);
   const plan = new CapturePlan(
     pending.begin,
     JSON.stringify(destination(view.identity)),
@@ -249,21 +277,24 @@ async function sendPending(
       throw Error(pendingChanged);
     const receipt = await action.deliver(requestBody(view.identity, pending));
     guard();
-    const item = receiptItem(plan, receipt);
+    const item = receiptItem(plan, receipt, pending.filing);
     guard();
     try {
       await commitRows(db, key, {
         expected: generation,
         rows: [
           ["pending", null],
-          ["saved", { begin: pending.begin, receipt }],
+          ["saved", captureRow(pending, receipt)],
         ],
         guard,
       });
     } catch (error) {
       const latest = await checkpoint(db, view);
       guard();
-      if (savedItem(view.identity, latest.saved, id) !== item) throw error;
+      if (
+        savedItem(view, latest.saved, { ...action, hash: plan.hash() }) !== item
+      )
+        throw error;
     }
     guard();
     return item;
@@ -275,21 +306,21 @@ async function sendPending(
 /** Abandon retry of exactly the selected capture using its read generation.
  * @param db - Authoritative reader store.
  * @param view - Current view and its independently selected identity.
- * @param id - Pending ID whose retry the caller explicitly discards.
+ * @param selection - Pending ID and matching archive choice for linked snapshots.
  */
-export async function discardConnectedCapture(
-  db: IDBDatabase,
-  view: ConnectedCaptureView | LinkedCaptureView,
-  id: string,
-) {
+export async function discardConnectedCapture<
+  View extends ConnectedCaptureView,
+>(db: IDBDatabase, view: View, ...selection: Selection<View, string>) {
+  const [id, filing] = selection;
   const { generation, pending, key, guard } = await checkpoint(db, view);
-  if (!pending) throw Error(pendingChanged);
+  if (!pending || pending.filing !== filing) throw Error(pendingChanged);
   const plan = new CapturePlan(
     pending.begin,
     JSON.stringify(destination(view.identity)),
   );
   try {
     if (plan.capture() !== id) throw Error(pendingChanged);
+    if (isLinked(view)) inspect(plan, pending, kind(view));
     await commitRows(db, key, {
       expected: generation,
       rows: [["pending", null]],

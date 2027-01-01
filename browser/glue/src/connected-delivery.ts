@@ -60,12 +60,23 @@ async function liveCsrf(identity: SessionIdentity, signal?: AbortSignal) {
 /**
  * Bind one same-origin delivery operation to the live cookie and selected view.
  * @param view - Independently selected reader state.
+ * @returns A live V1 transport for ordinary reader form submissions.
+ */
+export function liveDelivery(view: ConnectedCaptureView) {
+  return delivery(view);
+}
+
+/**
+ * Select the same-origin endpoint after validating any linked envelope.
+ * @param view - Independently selected reader state.
  * @param signal - Cancellation covering the session lookup and complete response.
+ * @param filing - Validated archive opt-in from a linked request only.
  * @returns A guarded transport using only the authenticated same-origin route.
  */
-export async function liveDelivery(
+async function delivery(
   view: ConnectedCaptureView,
   signal?: AbortSignal,
+  filing?: "archive",
 ) {
   view.check();
   if ("linkedOrigin" in view)
@@ -83,12 +94,19 @@ export async function liveDelivery(
     guard,
     deliver: async (body: string) => {
       guard();
-      const response = await fetch("/v1/captures", {
+      const route = filing === "archive" ? "/v2/captures" : "/v1/captures";
+      const response = await fetch(route, {
         method: "POST",
         credentials: "same-origin",
         cache: "no-store",
         redirect: "error",
-        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRF-Token": csrf,
+          ...(filing === "archive"
+            ? { "Openpaper-Version": "1", "Openpaper-Schema": "1" }
+            : {}),
+        },
         ...(signal ? { signal } : {}),
         body,
       });
@@ -154,10 +172,10 @@ async function submitLinked(
   );
   try {
     inspect(plan, frozen, "BrowserSnapshot");
-    const transport = await liveDelivery(view, signal);
+    const transport = await delivery(view, signal, frozen.filing);
     transport.guard();
     const receipt = await transport.deliver(body);
-    receiptItem(plan, receipt);
+    receiptItem(plan, receipt, frozen.filing);
     transport.guard();
     return receipt;
   } finally {
