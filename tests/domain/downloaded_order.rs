@@ -1,9 +1,11 @@
 //! The proposed order must be a new permutation of the exact confirmed list.
-use super::{Command, ItemId, LibraryState, ReplicaBinding, Result, identity, item, local};
+use super::{
+    Command, ContractError, ItemId, LibraryState, ReplicaBinding, Result, identity, item, local,
+};
 use openpaper_core::{
     ids::PayloadHash,
     library::{ConfirmedProjection, DownloadedSelection},
-    wire::ChangeBatchV1,
+    wire::{ChangeBatchV1, Field, FieldRevision, FieldTarget},
 };
 use serde_json::json;
 
@@ -42,6 +44,62 @@ fn replica() -> std::result::Result<ReplicaBinding, Box<dyn std::error::Error>> 
         incarnation: id.incarnation,
         last_sequence: 0,
     })
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn rejected_order_reservations_leave_sequence_one_available_for_retry() -> Result {
+    let binding = replica()?;
+    let original = [item(1)?, item(2)?];
+    let projection = confirmed(&binding, &original)?;
+    let foreign = confirmed(
+        &ReplicaBinding {
+            local: "library:550e8400-e29b-41d4-a716-446655440003".parse()?,
+            ..binding.clone()
+        },
+        &original,
+    )?;
+    let valid = Command::Reorder {
+        items: vec![original[1], original[0]],
+    };
+    let singleton = Command::Reorder {
+        items: vec![original[1]],
+    };
+    let empty = Command::Reorder { items: vec![] };
+    let id = identity()?;
+    let mut with_base = id.clone();
+    with_base.base = vec![FieldRevision {
+        target: FieldTarget::Library(binding.remote.library),
+        field: Field::ManualOrder,
+        revision: 1,
+    }]
+    .try_into()?;
+    for (source, command, candidate, error) in [
+        (&foreign, &valid, &id, ContractError::ForeignLibrary),
+        (&projection, &valid, &with_base, ContractError::InvalidState),
+        (&projection, &singleton, &id, ContractError::InvalidState),
+        (&projection, &empty, &id, ContractError::InvalidState),
+    ] {
+        let mut state = LibraryState::new(binding.local);
+        state.bind(binding.clone())?;
+        let before = state.snapshot()?;
+        let source_before = source.snapshot()?;
+        assert_eq!(
+            state.reserve_downloaded_order(command, &original, candidate.clone(), source),
+            Err(error)
+        );
+        assert_eq!(state.snapshot()?, before);
+        assert_eq!(source.snapshot()?, source_before);
+        let receipt = state.reserve_downloaded_order(&valid, &original, id.clone(), &projection)?;
+        assert_eq!(
+            receipt
+                .mutation()
+                .map(|m| (&m.command, m.identity.sequence)),
+            Some((&valid, 1))
+        );
+        assert_eq!(state.binding().map(|b| b.last_sequence), Some(1));
+    }
+    Ok(())
 }
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
