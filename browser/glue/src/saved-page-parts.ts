@@ -51,12 +51,22 @@ const completeLength = (bytes: Uint8Array) => {
   return lead + width > bytes.length ? lead : bytes.length;
 };
 
-const scan = async (blob: Blob, reader: LocalPageReader) => {
+const checkCurrent = (current?: () => boolean) => {
+  if (current && !current()) throw Error("Saved page closed");
+};
+
+const scan = async (
+  blob: Blob,
+  reader: LocalPageReader,
+  current?: () => boolean,
+) => {
   const blocks: Block[] = [];
   let start = origin;
   while (start.byte < blob.size) {
+    checkCurrent(current);
     const limit = Math.min(blob.size, start.byte + blockLimit);
     const raw = await readSlice(blob, start.byte, limit);
+    checkCurrent(current);
     const bytes =
       limit === blob.size ? raw : raw.subarray(0, completeLength(raw));
     const units = reader.update(bytes);
@@ -140,19 +150,22 @@ const openPages = (blob: Blob, starts: Point[], details: Details) => {
 };
 
 /** Verify every block before indexing and opening an immutable part.
- * @param blob - Committed primary source with its declared byte length.
- * @param reader - Owned verifier, consumed by finish or freed on earlier failure.
- * @param parse - Validates the finished metadata against the frozen Begin and UTF-16 length.
+ * @param args - Committed blob, owned verifier, metadata parser and optional liveness check between blocks. The verifier is consumed by finish or freed when reading stops.
  * @returns The selected part, or the first part when there is no saved selection.
  */
 export async function readLongPage(
-  blob: Blob,
-  reader: LocalPageReader,
-  parse: (raw: string, units: number) => Details | null,
+  ...args: [
+    blob: Blob,
+    reader: LocalPageReader,
+    parse: (raw: string, units: number) => Details | null,
+    current?: (() => boolean) | undefined,
+  ]
 ) {
+  const [blob, reader, parse, current] = args;
   let blocks: Block[];
   try {
-    blocks = await scan(blob, reader);
+    blocks = await scan(blob, reader, current);
+    checkCurrent(current);
   } catch (error) {
     reader.free();
     throw error;

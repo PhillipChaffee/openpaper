@@ -1,4 +1,5 @@
 import type { CapturePlan } from "../../../target/browser-store/openpaper_browser";
+import { extensionOutbox } from "./capture-integrity";
 import type { NoteAccess, NoteReply } from "./saved-note-dialog";
 import { withSavedLibrary } from "./saved-page-library";
 import type { Page } from "./saved-page-parts";
@@ -20,10 +21,19 @@ type Verify<S> = <T>(
   lookup: { capture: string },
   read: (saved: S) => Promise<T>,
 ) => Promise<T | null>;
+export type BodyChecks = {
+  live?: () => boolean;
+  beforeSnapshot?:
+    ((selection: Page["selection"]) => Promise<boolean>) | undefined;
+};
+type Publication = {
+  configuration: readonly string[];
+  committedOutbox: number;
+};
 type ReadBody<S> = (
   db: IDBDatabase,
   saved: S,
-  current?: (selection: Page["selection"]) => Promise<boolean>,
+  checks?: BodyChecks,
 ) => Promise<{ page: Page; selection: Page["selection"] } | null>;
 type Copy = { page: Page; note: NoteAccess | null };
 type Request = { json: string; expected: number | null };
@@ -96,13 +106,11 @@ function request(action: unknown): Request | Extract<NoteReply, { ok: false }> {
  */
 async function checkpoint(db: IDBDatabase, saved: Identity): Promise<Stored> {
   const scope = ["saved-passage-note", saved.library, saved.capture];
-  const tx = db.transaction(["rows", "revisions"]);
-  const revision = tx.objectStore("revisions").getKey(scope);
   const {
     generation,
     values: [image],
-  } = await readCheckpoint(db, scope, [imageKey], tx, true);
-  if (generation === 0 && revision.result === undefined && image === undefined)
+  } = await readCheckpoint(db, scope, [imageKey], undefined, "positive");
+  if (generation === 0 && image === undefined)
     return { generation, image, scope };
   if (
     !generation ||
@@ -117,6 +125,7 @@ async function checkpoint(db: IDBDatabase, saved: Identity): Promise<Stored> {
 
 type Operation = {
   db: IDBDatabase;
+  publication: Publication;
   stored: Stored;
   request: Request;
   current: () => boolean;
@@ -129,7 +138,7 @@ type Projection = Pick<Extract<NoteReply, { ok: true }>, "note" | "revision">;
  * @returns Only the note and revision, or the reason the operation failed.
  */
 async function apply(saved: Source, operation: Operation): Promise<NoteReply> {
-  const { db, stored, request, current } = operation;
+  const { db, stored, request, current, publication } = operation;
   const run = (json: string) =>
     saved.plan.local_passage_note(
       saved.receipt,
@@ -157,7 +166,19 @@ async function apply(saved: Source, operation: Operation): Promise<NoteReply> {
     await commitRows(db, stored.scope, {
       expected: stored.generation,
       expectedRows: [[imageKey, stored.image]],
-      strict: true,
+      strict: "positive",
+      expectedSources: [
+        {
+          scope: publication.configuration,
+          generation: 1,
+          rows: [["library", saved.library]],
+        },
+        {
+          scope: [...extensionOutbox, saved.capture],
+          generation: publication.committedOutbox,
+          rows: [["pending", saved.receipt]],
+        },
+      ],
       conflict,
       witnessConflict: Error("Saved publication changed"),
       witness: {
@@ -178,11 +199,13 @@ async function apply(saved: Source, operation: Operation): Promise<NoteReply> {
 /** Bind optional note access to a publication whose body and original selection verify.
  * @param verify - Opens a Wasm plan for the capture's current publication.
  * @param readBody - Checks the entire original body and rechecks publication identity.
+ * @param publication - Configuration scope and outbox revision used by the verified reader.
  * @returns A reader that loads the page immediately and reopens storage for each explicit action.
  */
 export function savedCopyReader<S extends Source>(
   verify: Verify<S>,
   readBody: ReadBody<S>,
+  publication: Publication,
 ) {
   const bind =
     ({ capture, library, item, hash }: Identity): NoteAccess =>
@@ -203,13 +226,22 @@ export function savedCopyReader<S extends Source>(
             )
               return unavailable;
             let stored: Stored | undefined;
-            const body = await readBody(db, saved, async (selection) => {
-              if (!selection || !live()) return false;
-              stored = await checkpoint(db, saved);
-              return live();
+            const body = await readBody(db, saved, {
+              live,
+              beforeSnapshot: async (selection) => {
+                if (!selection || !live()) return false;
+                stored = await checkpoint(db, saved);
+                return live();
+              },
             });
             if (!body || !stored || !live()) return unavailable;
-            return apply(saved, { db, stored, request: pinned, current: live });
+            return apply(saved, {
+              db,
+              stored,
+              request: pinned,
+              current: live,
+              publication,
+            });
           });
         });
         return current() && result ? result : unavailable;

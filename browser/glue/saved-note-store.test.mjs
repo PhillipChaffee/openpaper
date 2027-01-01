@@ -141,4 +141,59 @@ test("two independent saved-copy tabs edit a long original passage in native Ind
   assert.deepEqual(await call(reopened, save(2)), ok(3, note));
   assert.deepEqual(await call(left, { op: "remove", revision: 1 }), stale);
   assert.deepEqual(await call(right, show), ok(3, note));
+
+  await t.test(
+    "a competing connection switches libraries just before the note write",
+    async () => {
+      const observed = await left.evaluate(async (capture) => {
+        const { openStore, readCheckpoint } = await import("/storage.js");
+        const competing = await openStore("openpaper-extension", () => {});
+        const original = globalThis.IDBDatabase.prototype.transaction;
+        const config = ["extension-configuration"];
+        const scope = [
+          "saved-passage-note",
+          "library:11111111-1111-4111-8111-111111111111",
+          capture,
+        ];
+        const before = await readCheckpoint(competing, scope, ["image"]);
+        try {
+          globalThis.IDBDatabase.prototype.transaction = function (...args) {
+            if (args[1] === "readwrite") {
+              globalThis.IDBDatabase.prototype.transaction = original;
+              const change = competing.transaction(
+                ["rows", "revisions"],
+                "readwrite",
+              );
+              change
+                .objectStore("rows")
+                .put("library:22222222-2222-4222-8222-222222222222", [
+                  ...config,
+                  "library",
+                ]);
+              change.objectStore("revisions").put(2, config);
+            }
+            return original.apply(this, args);
+          };
+          const reply = await globalThis.noteAccess(
+            { op: "remove", revision: 3 },
+            () => true,
+          );
+          const after = await readCheckpoint(competing, scope, ["image"]);
+          return {
+            reply,
+            revision: after.generation,
+            originalImage: before.values[0] === after.values[0],
+          };
+        } finally {
+          globalThis.IDBDatabase.prototype.transaction = original;
+          competing.close();
+        }
+      }, capture);
+      assert.deepEqual(observed, {
+        reply: { ok: false, reason: "unavailable" },
+        revision: 3,
+        originalImage: true,
+      });
+    },
+  );
 });

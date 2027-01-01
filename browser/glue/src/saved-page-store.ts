@@ -16,8 +16,8 @@ import {
   passageLayoutKeys,
   readJoins,
 } from "./passage-joins";
-import { savedCopyReader } from "./saved-note-store";
-import { readCheckpoint } from "./storage";
+import { savedCopyReader, type BodyChecks } from "./saved-note-store";
+import { readCheckpoint, sameBytes } from "./storage";
 
 type Receipt = Pick<
   Wire["CaptureReceiptV1"],
@@ -34,10 +34,6 @@ const committedOutbox = 2;
 const frameLimit = 1_048_576;
 const bodyLimit = 262_144;
 const capturePattern = /^capture:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
-const sameBytes = (original: Uint8Array, other: unknown) =>
-  other instanceof Uint8Array &&
-  original.length === other.length &&
-  original.every((byte, index) => byte === other[index]);
 
 /** Read only an existing configuration. The extension creates this identity once.
  * @param db - Caller-owned extension database.
@@ -261,13 +257,13 @@ type VerifiedBody = {
 /** Read only the named primary blob, then recheck the publication after asynchronous I/O.
  * @param db - Open extension database.
  * @param saved - Verified publication and live Wasm plan.
- * @param current - Optional check of the verified selection before the final publication snapshot.
+ * @param checks - Optional cancellation during body reads and a selection check before the final snapshot.
  * @returns Verified page, or null on missing, inconsistent or stale input.
  */
 async function readBody(
   db: IDBDatabase,
   saved: Verified,
-  current?: (selection: Details["selection"]) => Promise<boolean>,
+  checks?: BodyChecks,
 ): Promise<VerifiedBody | null> {
   const {
     generation,
@@ -280,6 +276,7 @@ async function readBody(
     true,
   );
   if (
+    checks?.live?.() === false ||
     generation !== saved.generation ||
     !(body instanceof Blob) ||
     !body.size ||
@@ -293,18 +290,17 @@ async function readBody(
     selection = details?.selection ?? null;
     return details;
   };
-  let page: Page | null;
-  if (body.size <= bodyLimit) {
-    page = await readSmallPage(body, (bytes, units) =>
-      parse(plan.local_page_details(receipt, item, bytes), units),
-    );
-  } else {
-    page = await readLongPage(
-      body,
-      plan.local_page_reader(receipt, item),
-      parse,
-    );
-  }
+  const page =
+    body.size <= bodyLimit
+      ? await readSmallPage(body, (bytes, units) =>
+          parse(plan.local_page_details(receipt, item, bytes), units),
+        )
+      : await readLongPage(
+          body,
+          plan.local_page_reader(receipt, item),
+          parse,
+          checks?.live,
+        );
   if (
     !page ||
     (page.selection &&
@@ -312,7 +308,8 @@ async function readBody(
         metadata.quote)
   )
     return null;
-  if (current && !(await current(selection))) return null;
+  if (checks?.beforeSnapshot && !(await checks.beforeSnapshot(selection)))
+    return null;
   const latest = await snapshot(db, saved);
   if (!latest || !samePublication(saved, latest)) return null;
   const joins = readJoins(latest.layout, saved.hash, metadata.quote);
@@ -323,7 +320,10 @@ async function readBody(
 /** Read the verified page and an optional action for its original passage.
  * The action reopens the extension database each time. Initial page reads omit all note data.
  */
-export const readSavedCopy = savedCopyReader(verified, readBody);
+export const readSavedCopy = savedCopyReader(verified, readBody, {
+  configuration,
+  committedOutbox,
+});
 
 /** Load a verified local page without replay, repair or external reads.
  * @param db - Caller-owned extension database with Wasm already initialized.
@@ -363,7 +363,7 @@ export async function readSavedPassage(
 ): Promise<SavedPassage | null> {
   return withReceipt(db, { receipt, includeLayout: true }, async (saved) => {
     if (!saved.metadata.quote) return null;
-    const body = await readBody(db, saved, current);
+    const body = await readBody(db, saved, { beforeSnapshot: current });
     if (!body?.selection || body.joins === null) return null;
     return {
       url: saved.metadata.url,
