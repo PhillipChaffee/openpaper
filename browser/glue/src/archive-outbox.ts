@@ -11,6 +11,8 @@ import { orderedHead } from "./folder-outbox";
 import { PendingLibraryEdit, withOrderNameLock } from "./order-name-lock";
 import {
   orderJson,
+  orderProjection,
+  type OrderWitness,
   expectedJson,
   orderKey,
   type OrderSelection,
@@ -113,7 +115,7 @@ export async function stageArchive(
 }
 
 const changed = "The pending library edit changed.";
-type Reservation = {
+type Reservation = OrderWitness & {
   choice: ArchiveChoice | { command: TagCommand } | OrderSelection;
   displayed: ArchiveSelection["displayed"];
   guard: () => void;
@@ -158,6 +160,11 @@ function prepareEdit(
       /[^!-~]/u.test(resources.cursor)
     )
       throw Error("Invalid order checkpoint.");
+    if (
+      action.projection !== undefined &&
+      action.projection !== orderProjection(resourceSnapshot(resources))
+    )
+      throw new StaleArticleSelection();
     const intent = { ...choice, ...identity };
     const edit = reserve_order_edit(
       orderJson(library.binding, intent),

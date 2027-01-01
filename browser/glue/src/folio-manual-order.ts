@@ -120,7 +120,11 @@ export function folioManualOrder(source: Source) {
   let revision = 0;
   let permission = 0;
   let draft: Draft | undefined;
-  const dispatch = async (action: OrderAction, valid: () => boolean) => {
+  const dispatch = async (
+    action: OrderAction,
+    valid: () => boolean,
+    projection?: string,
+  ) => {
     const version = revision;
     const grant = permission;
     const hash = location.hash;
@@ -132,7 +136,7 @@ export function folioManualOrder(source: Source) {
     notice.report("Saving the order change…");
     notice.status.focus();
     const result = await source
-      .perform({ action, current })
+      .perform({ action, current, projection })
       .catch(() => undefined);
     if (!mounted() || !notice.accepts(action, result?.downloaded !== undefined))
       return;
@@ -143,12 +147,12 @@ export function folioManualOrder(source: Source) {
   );
   const picker = folioPosition(async (action) => {
     const selected = draft;
-    if (!selected) return;
+    if (!selected?.projection) return;
     const valid = () =>
       source.ready() &&
       selected.snapshot === source.snapshot() &&
       selected.shown.every(({ button }) => button.isConnected);
-    await dispatch(action, valid);
+    await dispatch(action, valid, selected.projection);
   });
   return {
     connection: () => {

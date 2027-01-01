@@ -1,3 +1,4 @@
+import { orderProjection } from "./order-intent";
 import { option } from "./folder-filter";
 import type { ArticleOrganization, ArticleSnapshot } from "./resources";
 
@@ -90,20 +91,20 @@ export function folioOrganization(sort: {
   let revision = 0;
   let names: ReadonlyMap<string, string> = new Map();
   let order: readonly string[] = [];
-  const update = ({ organization: next, summaries }: ArticleSnapshot) => {
-    order = next?.order ?? summaries.map(({ id }) => id);
-    const key = JSON.stringify(next ?? order);
+  const update = (articles: ArticleSnapshot) => {
+    const key = orderProjection(articles);
     if (key === signature) return false;
     signature = key;
     revision++;
-    snapshot = next;
+    snapshot = articles.organization;
+    order = snapshot?.order ?? articles.summaries.map(({ id }) => id);
     members.clear();
-    for (const { item, tag, observed } of next?.memberships ?? []) {
+    for (const { item, tag, observed } of snapshot?.memberships ?? []) {
       const tags = members.get(item) ?? new Map<string, readonly string[]>();
       tags.set(tag, observed);
       members.set(item, tags);
     }
-    picker.update(next?.tags ?? [], names);
+    picker.update(snapshot?.tags ?? [], names);
     return true;
   };
   return {
@@ -117,6 +118,7 @@ export function folioOrganization(sort: {
       return snapshot?.tags ?? [];
     },
     update,
+    projection: () => signature,
     get revision() {
       return revision;
     },
