@@ -227,6 +227,7 @@
       .article-find,
       .article-pace,
       .article-highlights,
+      .article-tags,
       .article-trash,
       .article-placement
     ) {
@@ -235,7 +236,13 @@
   }
   #offline-articles
     .folio-reader
-    > :is(.article-export, .article-find, .article-pace, .article-highlights)
+    > :is(
+      .article-export,
+      .article-find,
+      .article-pace,
+      .article-highlights,
+      .article-tags
+    )
     summary {
     display: flex;
     align-items: center;
@@ -271,6 +278,59 @@
     )[open] {
     flex: 0 0 100%;
     margin-right: 0;
+  }
+  #offline-articles .folio-reader > .article-tags[open] {
+    flex: 0 0 100%;
+    margin-right: 0;
+  }
+  #offline-articles .folio-reader .article-tags :is(select, input, button) {
+    box-sizing: border-box;
+    min-height: 44px;
+    min-width: 44px;
+    max-width: 100%;
+    padding-inline: 0.625rem;
+    border: 1px solid var(--reader-control-border);
+    border-radius: 6px;
+    background: var(--reader-surface);
+    color: var(--reader-text);
+    font: inherit;
+  }
+  #offline-articles .folio-reader .article-tag-fields:not([hidden]),
+  #offline-articles
+    .folio-reader
+    .article-tag-fields
+    > div:last-child:not([hidden]) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 0.5rem;
+  }
+  #offline-articles .folio-reader .article-tag-fields :is(label, div) {
+    min-width: 0;
+    max-width: 100%;
+  }
+  #offline-articles .folio-reader .article-tag-fields label {
+    display: grid;
+    gap: 0.25rem;
+  }
+  #offline-articles
+    .folio-reader
+    .article-tag-fields
+    > div:last-child:not([hidden]) {
+    flex-basis: 100%;
+  }
+  #offline-articles .folio-reader .article-tags :is(p, ul) {
+    margin-block: 0.5rem;
+    overflow-wrap: anywhere;
+    font: 450 0.875rem/1.4 var(--font-sans);
+  }
+  #offline-articles .folio-reader .article-tags ul {
+    padding-inline-start: 1.5rem;
+    list-style: disc;
+  }
+  #offline-articles .folio-reader .article-tags [aria-disabled="true"] {
+    opacity: 0.6;
+    cursor: default;
   }
   #offline-articles .folio-reader > .article-find[open] {
     order: 3;
@@ -508,6 +568,7 @@
     color: var(--reader-accent);
     font: inherit;
   }
+  #offline-articles .folio-reader .article-tags select,
   #offline-articles .folio-reader .highlight-download select {
     appearance: menulist-button;
     height: 44px;

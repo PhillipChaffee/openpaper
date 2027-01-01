@@ -1,8 +1,17 @@
 import {
   reserve_article_edit,
+  reserve_tag_edit,
+  validate_tag_outcome,
   validate_article_outcome,
   validate_article_group_outcome,
 } from "../../../target/browser-store/openpaper_browser";
+import { orderedHead } from "./folder-outbox";
+import {
+  tagKey,
+  type PendingTag,
+  type TagCommand,
+  type TagIntent,
+} from "./tag-intent";
 import { commitRows } from "./storage";
 import { resourceCheckpoint, resourceSnapshot } from "./resources";
 import type { Binding } from "./confirmed";
@@ -11,7 +20,6 @@ import {
   archiveKey,
   archiveLibrary,
   hasPendingEdit,
-  readVerified,
   selection,
   intentJson,
   type ArchiveIntent,
@@ -29,7 +37,7 @@ export class PendingLibraryEdit extends Error {
   }
 }
 type StageAction = ArchiveSelection & { guard: () => void };
-type ConfirmAction = {
+export type ConfirmAction = {
   operation: string;
   replyBytes: Uint8Array;
   guard: () => void;
@@ -51,23 +59,21 @@ export async function readPendingArchive(
 ): Promise<PendingArchive | undefined> {
   const view = selection(binding, guard);
   const library = await archiveLibrary(db, view);
-  const pending = await readVerified(db, library);
+  const { edit } = await orderedHead(db, library);
   view.check();
-  return pending;
+  return edit && "target" in edit ? edit : undefined;
 }
 
 /** Match Folio choices against the exact image witnessed by the reservation.
- * @param choice - Copied item identities in their original display order.
+ * @param ids - Copied item identities in their original display order.
  * @param displayed - The same selection before session or storage checks.
  * @param resources - Confirmed image passed to the Rust request builder.
  */
 function checkSelection(
-  choice: ArchiveChoice,
+  ids: readonly string[],
   displayed: ArchiveSelection["displayed"],
   resources: Awaited<ReturnType<typeof resourceCheckpoint>>,
 ) {
-  if (!choice.items && displayed === undefined) return;
-  const ids = choice.items ?? [choice.item];
   if (displayed?.length !== ids.length) throw new StaleArticleSelection();
   const { summaries } = resourceSnapshot(resources);
   const confirmed = new Map(summaries.map((row) => [row.id, row]));
@@ -98,36 +104,101 @@ export async function stageArchive(
 ): Promise<PendingArchive> {
   const choice = archiveChoice(action);
   const displayed = structuredClone(action.displayed);
-  const view = selection(binding, action.guard);
-  const operation = "operation:" + crypto.randomUUID();
-  const library = await archiveLibrary(db, view, operation);
+  const saved = await reserveEdit(db, binding, {
+    choice,
+    displayed,
+    guard: action.guard,
+  });
+  if (!("target" in saved)) throw Error(changed);
+  return saved;
+}
+
+const changed = "The pending library edit changed.";
+type Reservation = {
+  choice: ArchiveChoice | { command: TagCommand };
+  displayed: ArchiveSelection["displayed"];
+  guard: () => void;
+};
+
+type Preparation = Reservation & { operation: string };
+/** Compare displayed identities and reserve against the same bounded resource image.
+ * @param library - Live device binding and optimistic state.
+ * @param resources - Confirmed image used for the commit witness.
+ * @param action - Detached selection and proposed operation.
+ * @returns Marker key, intent and caller-owned Wasm edit.
+ */
+function prepareEdit(
+  library: Awaited<ReturnType<typeof archiveLibrary>>,
+  resources: Awaited<ReturnType<typeof resourceCheckpoint>>,
+  action: Preparation,
+) {
+  const { choice, displayed } = action;
+  const maxImage = 4_194_304;
+  const maxCursor = 512;
   if (
-    library.pending !== undefined ||
-    library.collision !== undefined ||
-    (await hasPendingEdit(db, library.scope))
+    resources.state.length > maxImage ||
+    (resources.cursor?.length ?? 0) > maxCursor
   )
-    throw new PendingLibraryEdit();
-  const resources = await resourceCheckpoint(db, library.binding);
-  view.check();
-  checkSelection(choice, displayed, resources);
-  const intent: ArchiveIntent = {
+    throw Error("Oversized resource checkpoint.");
+  if ("command" in choice) {
+    if ("item" in choice.command)
+      checkSelection([choice.command.item], displayed, resources);
+    else if (displayed?.[0])
+      checkSelection([displayed[0].id], displayed, resources);
+  } else if (choice.items || displayed !== undefined)
+    checkSelection(choice.items ?? [choice.item], displayed, resources);
+  const intent: ArchiveIntent | TagIntent = {
     ...choice,
-    operation,
+    operation: action.operation,
     sequence: library.binding.last_sequence + 1,
   };
-  const edit = reserve_article_edit(
+  const tagged = "command" in intent;
+  const reserve = tagged ? reserve_tag_edit : reserve_article_edit;
+  const edit = reserve(
     intentJson(library.binding, intent),
     resources.cursor ?? "",
     resources.state,
     library.state.revision,
     library.state.bytes,
   );
+
+  return { edit, intent, key: tagged ? tagKey : archiveKey };
+}
+
+/** Allocate one V2 device sequence from the current binding and confirmed snapshot.
+ * @param db - Authoritative store.
+ * @param binding - Selected replica and device.
+ * @param action - Detached choice, displayed witnesses and active session guard.
+ * @returns Frozen request read back from the same library after commit.
+ */
+export async function reserveEdit(
+  db: IDBDatabase,
+  binding: Binding,
+  action: Reservation,
+): Promise<PendingArchive | PendingTag> {
+  const view = selection(binding, action.guard);
+  const operation = "operation:" + crypto.randomUUID();
+  const library = await archiveLibrary(db, view, operation);
+  if (
+    library.pending !== undefined ||
+    library.tag !== undefined ||
+    library.collision !== undefined ||
+    (await hasPendingEdit(db, library.scope))
+  )
+    throw new PendingLibraryEdit();
+  const resources = await resourceCheckpoint(db, library.binding);
+  view.check();
+  const { edit, intent, key } = prepareEdit(library, resources, {
+    ...action,
+    operation,
+  });
   try {
     const { request: bytes, hash } = edit;
-    if (!bytes || !hash) throw Error("Missing archive request.");
+    if (!bytes || !hash) throw Error("Missing library request.");
     await commitRows(db, library.scope, {
       expected: library.generation,
       witness: resources,
+      strict: true,
       guard: view.check,
       rows: [
         ["state", { revision: edit.revision, bytes: edit.state }],
@@ -140,15 +211,15 @@ export async function stageArchive(
           "outbox/" + operation,
           { destination: library.binding.remote, bytes, hash },
         ],
-        [archiveKey, intent],
+        [key, intent],
       ],
     });
   } finally {
     edit.free();
   }
-  const saved = await readPendingArchive(db, binding, view.check);
-  if (saved?.operation !== operation)
-    throw Error("The pending library edit changed.");
+  const { edit: saved } = await orderedHead(db, await archiveLibrary(db, view));
+  view.check();
+  if (saved?.operation !== operation) throw Error(changed);
   return saved;
 }
 
@@ -163,44 +234,68 @@ export async function confirmArchive(
   binding: Binding,
   action: ConfirmAction,
 ): Promise<ArchiveOutcome> {
-  const { operation, guard } = action;
-  const view = selection(binding, guard);
+  return confirmEdit(db, binding, { ...action, key: archiveKey });
+}
+
+/** Verify the frozen request again before consuming the selected marker.
+ * @param db - Authoritative browser store.
+ * @param binding - Selected replica with independent identity.
+ * @param action - Expected marker, operation, response body and guard.
+ * @returns Terminal outcome for the original reservation.
+ */
+export async function confirmEdit(
+  db: IDBDatabase,
+  binding: Binding,
+  action: ConfirmAction & { key: typeof archiveKey | typeof tagKey },
+): Promise<ArchiveOutcome> {
+  const { operation, guard, key } = action;
   const limit = 4096;
-  if (action.replyBytes.length > limit)
+  if (
+    !(action.replyBytes instanceof Uint8Array) ||
+    action.replyBytes.length > limit
+  )
     throw Error("Oversized mutation outcome.");
-  const reply = action.replyBytes.slice();
+  const reply = new Uint8Array(action.replyBytes);
+  const view = selection(binding, guard);
   const library = await archiveLibrary(db, view);
-  const pending = await readVerified(db, library);
-  if (!pending || pending.operation !== operation)
-    throw Error("The pending library edit changed.");
-  const outcome = pending.items
-    ? validate_article_group_outcome(
-        intentJson(library.binding, pending),
-        pending.bytes,
-        reply,
-      )
-    : validate_article_outcome(
-        JSON.stringify(library.binding),
-        pending.item,
-        pending.target,
-        operation,
-        pending.sequence,
-        pending.bytes,
-        reply,
-      );
+  const { edit: pending } = await orderedHead(db, library);
+  if (
+    !pending ||
+    pending.operation !== operation ||
+    ("command" in pending ? tagKey : archiveKey) !== key
+  )
+    throw Error(changed);
+  const validate =
+    "command" in pending
+      ? validate_tag_outcome
+      : validate_article_group_outcome;
+  const outcome =
+    "command" in pending || pending.items
+      ? validate(intentJson(library.binding, pending), pending.bytes, reply)
+      : validate_article_outcome(
+          JSON.stringify(library.binding),
+          pending.item,
+          pending.target,
+          operation,
+          pending.sequence,
+          pending.bytes,
+          reply,
+        );
   if (
     outcome !== "Accepted" &&
     outcome !== "NoOp" &&
     outcome !== "RejectedDeleted" &&
     outcome !== "RejectedInvalidState"
   )
-    throw Error("Unsupported archive outcome.");
+    throw Error("Unsupported mutation outcome.");
   await commitRows(db, library.scope, {
     expected: library.generation,
     rows: [],
-    remove: [archiveKey, "outbox/" + operation],
+    strict: true,
+    remove: [key, "outbox/" + operation],
     guard: view.check,
   });
-  view.check();
+  // The guarded commit has consumed the tag reservation and settled its outcome.
+  if (key === archiveKey) view.check();
   return outcome;
 }

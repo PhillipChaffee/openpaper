@@ -668,3 +668,6 @@ fn strict_projection_rolls_back_a_late_ineffective_order() -> Result {
     assert_eq!(confirmed.state().order(), &[first]);
     Ok(())
 }
+
+#[path = "downloaded_tags.rs"]
+mod downloaded_tags;

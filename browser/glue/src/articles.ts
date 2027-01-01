@@ -3,9 +3,9 @@ import {
   listResourceSnapshot,
   type ArticleSnapshot,
 } from "./resources";
-import { articleLibraryRows, type LibraryRow } from "./article-library";
-import { passageLibrary } from "./article-passage";
-import { articleSearch, searchControls } from "./article-library-search";
+import type { articleLibraryRows, LibraryRow } from "./article-library";
+import type { passageLibrary } from "./article-passage";
+import { articleSearch, type searchControls } from "./article-library-search";
 import { searchInWorker } from "./article-search-client";
 import type { Binding } from "./confirmed";
 import { loadArticle } from "./article-opening";
@@ -13,22 +13,15 @@ import type { PositionReader } from "./reading-position-prompt";
 import { label } from "./reading-controls";
 import { openArticle, lifecycleMarker, type Article } from "./article-reader";
 import { observePreferences } from "./folio-storage-events";
-import { folioNotes } from "./folio-notes";
-import { folioControls } from "./folio-controls";
-import { folioSelection } from "./folio-selection";
 import { folioRow } from "./folio-row";
 import {
   rowPreferences,
   mutableRow,
   type FolioView,
 } from "./article-row-state";
-import type { FavoriteControls } from "./favorite-controls";
-import { folioSearch } from "./folio-search";
-import { articleArchive } from "./article-archive";
 import { libraryPanels } from "./article-library-panels";
-import type { LibraryView } from "./article-transport";
 import { articleHighlightStore } from "./article-highlight-store";
-import type { AnnotationReader } from "./article-annotation-reader";
+import { librarySurface, type Selection } from "./article-library-surface";
 
 const ordinalDigits = 2;
 
@@ -96,6 +89,7 @@ function articleRow(
   const { row, button, paint } = elements;
   const current: Article = {
     archive: article.archive,
+    tags: article.tags,
     positions: article.positions,
     highlights: article.highlights,
     active: folio?.active,
@@ -147,6 +141,7 @@ function articleRow(
  * @param source.db - Authoritative reader database.
  * @param source.binding - Selected local replica.
  * @param source.folio - Optional local display preferences and shelf context.
+ * @param source.tags - Installed tag controls shared by row openings.
  * @param source.archive - Optional verified editing session.
  * @param source.positions - Optional reading position subscriber.
  * @param source.annotations - Selected session eligible for article consent.
@@ -165,6 +160,7 @@ function reconcileRows(
     db: IDBDatabase;
     binding: Binding;
     archive: Article["archive"];
+    tags: Article["tags"];
     positions?: PositionReader | undefined;
     annotations?: Selection["annotations"];
     current?: (() => boolean) | undefined;
@@ -185,6 +181,7 @@ function reconcileRows(
       }
       const entry = articleRow(panel, list, {
         passages: surface.passages,
+        tags: source.tags,
         archive,
         positions: source.positions,
         highlights: source.folio && {
@@ -207,84 +204,9 @@ function reconcileRows(
       append(entry);
     }
     update(previous, snapshot.organization);
+    source.tags?.verify(snapshot);
     void archive?.refresh();
   };
-}
-
-type Selection = {
-  binding: Binding;
-  archive?: LibraryView | undefined;
-  favorites?: FavoriteControls | undefined;
-  annotations?: Pick<AnnotationReader, "identity" | "verified"> | undefined;
-  positions?: PositionReader | undefined;
-  current?: (() => boolean) | undefined;
-};
-/** Install the selected library controls before reading its checkpoint.
- * @param host - Root cleared on account changes.
- * @param db - Authoritative local reader database.
- * @param selection - Confirmed replica and optional editing session.
- * @returns Mounted surface and its persistent controls.
- */
-function librarySurface(
-  host: HTMLElement,
-  db: IDBDatabase,
-  selection: Selection,
-) {
-  const panel = document.createElement("div");
-  const list = document.createElement("div");
-
-  const controls = searchControls();
-  const folio =
-    host.id === "offline-articles" && document.getElementById("appearance")
-      ? folioControls(panel, host.previousElementSibling)
-      : undefined;
-  const library = articleLibraryRows(controls.input, folio);
-  const { displayed, elements } = library;
-  const archive =
-    selection.archive &&
-    articleArchive(db, selection.archive, {
-      title: (id) => displayTitle(displayed.get(id)?.summary.title ?? null),
-      folders: library.folders,
-    });
-  const active = () =>
-    (!selection.archive || selection.archive.active()) &&
-    (!selection.favorites || selection.favorites.current());
-  const notes =
-    folio &&
-    folioNotes(panel, displayed, {
-      database: db.name,
-      binding: selection.binding,
-      active: () => active() && (selection.current?.() ?? true),
-    });
-  if (folio && notes) {
-    folio.toolbar.append(library.orderAnchor);
-    list.className = "folio-list";
-    list.append(
-      folio.nav,
-      folio.trash,
-      folioSearch(panel, controls, notes.element),
-    );
-  } else list.append(label("h2", "Offline articles"));
-  if (archive) list.append(archive.notice);
-  list.append(controls.form, controls.notice);
-  if (folio) list.append(folio.toolbar);
-  list.append(...elements);
-  if (notes) list.append(notes.element);
-  panel.append(list);
-  host.replaceChildren(panel);
-  const passages =
-    folio &&
-    passageLibrary(
-      { panel, list, displayed },
-      { db, binding: selection.binding },
-    );
-  const surface = { panel, list, controls, library, archive, folio, notes };
-  const choices = folioSelection(
-    surface,
-    () => active() && (selection.current?.() ?? true),
-    selection,
-  );
-  return { ...surface, choices, passages, active };
 }
 
 /**
@@ -305,12 +227,14 @@ export async function showArticles(
   selection: Selection,
 ) {
   const { binding } = selection;
-  const surface = librarySurface(host, db, selection);
+  const reloadTags: () => Promise<void> = () => panels.reloadTags();
+  const surface = librarySurface(host, db, { selection, reloadTags });
   const { panel, library, archive, folio, choices, notes } = surface;
   const rows = reconcileRows(surface, {
     db,
     binding,
     archive,
+    tags: surface.tags,
     positions: selection.positions,
     annotations: selection.annotations,
     current: selection.current,

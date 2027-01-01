@@ -95,6 +95,7 @@ it("pins a repeated passage by ID and scalar, focuses it and restores only its o
     .find("div")
     .find((element) => element.textContent === text);
   expect(body?.focus).toHaveBeenCalledOnce();
+  expect(f.root.find("summary").map((s) => s.textContent)).toContain("Tags");
   const prior = f.button(back).onclick;
   await prior();
   expect(f.visibility()).toEqual([false]);

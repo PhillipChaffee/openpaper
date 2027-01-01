@@ -1,12 +1,15 @@
-//! Read-only V2 plaintext captures and confirmed library organization. Replay the
+//! Verified V2 plaintext captures and confirmed library organization. Replay the
 //! bounded prefix on restore so only checked events supply visible reader state.
 mod archive;
+mod mutation;
 mod organization;
 mod replay;
+mod tags;
 pub use archive::{
     prepare_article_request, reserve_article_edit, validate_article_choice,
     validate_article_group_outcome, validate_article_outcome, verify_article_retry,
 };
+pub use tags::{reserve_tag_edit, validate_tag_choice, validate_tag_outcome, verify_tag_retry};
 
 use crate::{CAPTURE_BODY_LIMIT, error_text};
 use openpaper_core::{
@@ -472,6 +475,13 @@ pub fn prepare_resources(
 }
 
 fn project(scope: ReplicaBinding, page: ResourcePageV2) -> Result<PreparedResources, String> {
+    project_with_state(scope, page).map(|(view, _)| view)
+}
+
+fn project_with_state(
+    scope: ReplicaBinding,
+    page: ResourcePageV2,
+) -> Result<(PreparedResources, ConfirmedProjection), String> {
     let article_events = match page.events.split_first() {
         Some((event, rest)) if primary_library(&event.change, scope.remote.library) => rest,
         _ => &page.events,
@@ -527,7 +537,7 @@ fn project(scope: ReplicaBinding, page: ResourcePageV2) -> Result<PreparedResour
         .apply_effective_changes(&page.destination, &batch)
         .map_err(error_text)?;
     let organization = organization::project(confirmed.state(), &tags, &mut summaries)?;
-    Ok(PreparedResources {
+    let view = PreparedResources {
         state,
         cursor: page.cursor,
         position,
@@ -538,7 +548,8 @@ fn project(scope: ReplicaBinding, page: ResourcePageV2) -> Result<PreparedResour
         organization,
         summaries,
         text,
-    })
+    };
+    Ok((view, confirmed))
 }
 
 fn primary_library(change: &ResourceChange, library: LibraryId) -> bool {

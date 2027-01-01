@@ -51,6 +51,8 @@ function searchNotice(
 }
 
 type SearchView = {
+  tags?: { verify: () => void } | undefined;
+  archive?: { refresh: () => Promise<void> } | undefined;
   panel: HTMLElement;
   selection?:
     | {
@@ -94,6 +96,8 @@ async function readUnfiltered(
   } catch {
     if (!current()) return;
     view.selection?.verify("failed");
+    view.tags?.verify();
+    void view.archive?.refresh();
     view.library.unavailable();
   }
 }

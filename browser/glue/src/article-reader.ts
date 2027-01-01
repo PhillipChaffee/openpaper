@@ -4,6 +4,7 @@ import { prepareOpening, type ArticleSource } from "./article-opening";
 import { label, readingControls } from "./reading-controls";
 import { bindArticleEpub, bindArticleExport } from "./article-export";
 import { bindArticlePrint } from "./article-print";
+import type { folioArticleTags } from "./folio-article-tags";
 import type { articleArchive } from "./article-archive";
 import type { FolioPreferences } from "./folio-preferences";
 import { favoriteButton, folioSource } from "./folio-row";
@@ -22,6 +23,7 @@ export type Article = ArticleSource & {
   openFavorite?: HTMLButtonElement;
   openLifecycle?: HTMLElement;
   archive: ReturnType<typeof articleArchive> | undefined;
+  tags?: ReturnType<typeof folioArticleTags> | undefined;
   highlights?:
     | {
         current: () => boolean;
@@ -129,6 +131,7 @@ function returnToLibrary(
   delete article.leave;
   delete article.openFavorite;
   delete article.openLifecycle;
+  article.tags?.close();
   article.archive?.close();
   panel.className = "";
   panel.replaceChildren(list);
@@ -287,8 +290,6 @@ export function mountArticle(
     const { summary, result, connection } = opening;
     const { size, indicator, estimate, body, style } = controls;
     revealBody(controls, status, result);
-    const afterTools = state && controls.tools.panel;
-    void article.archive?.open(article, indicator, afterTools);
     close = bindReadingPosition(body, result.key, {
       button: size,
       indicator,
@@ -303,6 +304,9 @@ export function mountArticle(
       ...(connection && { connect: connection(panel, body) }),
       ...(passage && { initial: passage.initial }),
     });
+    const tags = article.tags?.open(article, result.generation);
+    const afterTools = tags ?? (state && controls.tools.panel);
+    void article.archive?.open(article, indicator, afterTools);
     if (passage) body.focus();
     else if (document.activeElement === heading)
       panel.scrollIntoView({ block: "start" });

@@ -6,6 +6,7 @@ import type { LibraryView } from "./article-transport";
 import { readTagNames, refreshTagNames } from "./tag-names";
 import { SessionRejected } from "./session";
 
+type LookupMode = "lookup" | "refresh" | "cache";
 type Selection = {
   binding: Binding;
   archive?: LibraryView | undefined;
@@ -41,9 +42,10 @@ function folioTagNames(
     (!archive ||
       (archive.active() &&
         scope === JSON.stringify(confirmedScope(archive.binding))));
-  return async (ids: readonly string[], refresh: boolean) => {
+  return async (ids: readonly string[], mode: LookupMode) => {
     const key = JSON.stringify(ids);
-    if (key === previous && (!refresh || pending)) return;
+    if (mode !== "cache" && key === previous && (mode === "lookup" || pending))
+      return;
     previous = key;
     const revision = ++version;
     const current = () => revision === version && active();
@@ -57,7 +59,8 @@ function folioTagNames(
       if (!current()) return;
       view.publish(local);
       const missing = ids.filter((id) => !local.has(id));
-      if (!archive || !missing.length || !navigator.onLine) return;
+      if (mode === "cache" || !archive || !missing.length || !navigator.onLine)
+        return;
       try {
         await refreshTagNames(
           db,
@@ -88,6 +91,7 @@ function folioTagNames(
  * @param view.library - Stable controls for the selected checkpoint.
  * @param view.render - Repaint counts, selection and visible stories.
  * @param view.beforeFilterChange - Retire any group operation draft.
+ * @param view.tags - Installed article and list tag painters.
  * @param view.archive - Optional editor with a pending operation to refresh.
  * @returns Snapshot reconciliation and explicit folder refresh callbacks.
  */
@@ -100,6 +104,7 @@ export function libraryPanels(
     render: () => void;
     beforeFilterChange?: (() => void) | undefined;
     archive?: { refresh: () => Promise<void> } | undefined;
+    tags?: { paint: () => void } | undefined;
   },
 ) {
   const { panel, library, render } = view;
@@ -116,7 +121,10 @@ export function libraryPanels(
     folioTagNames(db, selection, {
       panel,
       publish(names) {
-        if (tags.setNames(names)) render();
+        if (tags.setNames(names)) {
+          render();
+          view.tags?.paint();
+        }
       },
     });
   if (tags)
@@ -126,9 +134,13 @@ export function libraryPanels(
     };
   return {
     refresh: folders.refresh,
+    reloadTags: async () => lookup?.(tags?.ids ?? [], "cache"),
     update(snapshot: ArticleSnapshot, refreshNames: boolean) {
       folders.update(snapshot.folders);
-      void lookup?.(snapshot.organization?.tags ?? [], refreshNames);
+      void lookup?.(
+        snapshot.organization?.tags ?? [],
+        refreshNames ? "refresh" : "lookup",
+      );
     },
   };
 }
