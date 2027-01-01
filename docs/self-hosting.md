@@ -809,11 +809,13 @@ library.
    **Manual** from the order menu.
 2. Choose **Select** beside the order menu, then select just the article
    you want to move. On a narrow screen, scroll below the stories to find
-   **Select**. You can also press and hold a story to select it.
-3. In the selection controls above the stories, find **Position in this
-   list** beside **Move here**. Each option shows a position and the title
-   currently there. Pick a different position and choose **Move here** to
-   save. To leave without submitting the move, choose **Cancel**.
+   **Select**. On a touch screen, you can also press and hold a story to
+   select it.
+3. Above the stories, open the menu showing a number and an article title.
+   Look beside **Move here** or, on a narrow phone, just above it. The
+   menu's accessible name is **Position in this list**. Pick a different
+   position and choose **Move here** to save. To leave without submitting
+   the move, choose **Cancel**.
 
 For example, if a tag shows only the first and third articles, moving the
 third to the first visible position exchanges those two. Choose **All
@@ -826,8 +828,9 @@ choose **Download articles** in **Settings**, then view the list in
 same time, the later accepted order can replace the earlier one.
 
 If a move is interrupted, keep the original browser data and sign-in.
-When you're back online, use the same browser or installation and open
-the article list for the same account and library. If the list shows
+If you opened Folio offline, reload it after reconnecting so it can
+verify your sign-in. Once online, return to the article list for the same
+account and library in the original browser or installation. If the list shows
 **Manual order change · Waiting for confirmation**, choose **Retry order
 change** above the stories.
 This sends the original move even if the article is now hidden or already
