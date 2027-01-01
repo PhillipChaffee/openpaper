@@ -3,10 +3,17 @@ import {
   valid_replica,
   validate_article_choice,
   verify_article_retry,
+  verify_tag_retry,
 } from "../../../target/browser-store/openpaper_browser";
 import { confirmedScope, type Binding } from "./confirmed";
 import { readCheckpoint } from "./storage";
 import type { ArticleSummary } from "./resources";
+import {
+  tagKey,
+  tagIntent,
+  type TagIntent,
+  type PendingTag,
+} from "./tag-intent";
 
 export const archiveKey = "pending-archive";
 type MoveTarget = "Root" | `folder:${string}`;
@@ -49,7 +56,13 @@ export type ArchiveIntent = ArchiveChoice &
   }>;
 export type PendingArchive = ArchiveIntent & Readonly<{ bytes: Uint8Array }>;
 const firstRevision = 1n;
-const invalid = "Invalid pending archive or library checkpoint.";
+const revisionBits = 64;
+// Bound stored values before Wasm copies them, using the Rust wire and image limits.
+const maxBinding = 4096;
+const maxPost = 1_048_576;
+const maxReceipt = 3_145_728;
+const maxState = 67_108_864;
+const invalid = "Invalid pending edit or library checkpoint.";
 type Image = { revision: bigint; bytes: Uint8Array };
 
 /** Pin immutable identity while letting another operation advance the device sequence.
@@ -71,18 +84,23 @@ export function selection(binding: Binding, guard: () => void) {
 
 /** Read independently versioned state or receipt bytes.
  * @param value - IndexedDB row.
+ * @param limit - Maximum Rust image size before copying into Wasm.
+ * @param message - Context for invalid images.
  * @returns Image with its checked revision.
  */
-function image(value: unknown): Image {
+function image(value: unknown, limit: number, message = invalid): Image {
   const row = value as Partial<Image> | null;
   if (
     !row ||
     typeof row.revision !== "bigint" ||
     row.revision < firstRevision ||
     !(row.bytes instanceof Uint8Array) ||
+    row.bytes.length > limit ||
     !row.bytes.length
   )
-    throw Error(invalid);
+    throw Error(message);
+  if (BigInt.asUintN(revisionBits, row.revision) !== row.revision)
+    throw Error("Invalid stored revision.");
   return { revision: row.revision, bytes: row.bytes };
 }
 
@@ -97,14 +115,18 @@ export async function archiveLibrary(
   view: ReturnType<typeof selection>,
   operation?: string,
 ) {
-  const keys = ["binding", "state", archiveKey];
+  const keys = ["binding", "state", archiveKey, tagKey];
   if (operation) keys.push("receipt/" + operation);
   const {
     generation,
-    values: [raw, state, pending, collision],
-  } = await readCheckpoint(db, view.scope, keys);
+    values: [raw, state, pending, tag, collision],
+  } = await readCheckpoint(db, view.scope, keys, undefined, true);
   view.check();
-  if (typeof raw !== "string" || !valid_replica(view.scope[1] ?? "", raw))
+  if (
+    typeof raw !== "string" ||
+    raw.length > maxBinding ||
+    !valid_replica(view.scope[1] ?? "", raw)
+  )
     throw Error(invalid);
   const binding = JSON.parse(raw) as Binding;
   if (JSON.stringify(confirmedScope(binding)) !== view.identity)
@@ -115,11 +137,12 @@ export async function archiveLibrary(
     generation,
     binding,
     pending,
+    tag,
     collision,
     state:
       state === undefined
         ? { revision: 0n, bytes: new Uint8Array() }
-        : image(state),
+        : image(state, maxState),
   };
 }
 
@@ -152,10 +175,20 @@ export async function hasPendingEdit(db: IDBDatabase, scope: string[]) {
 
 /** Encode independently verified selection and immutable operation for Wasm.
  * @param binding - Live binding with its current shared sequence.
- * @param intent - Pending article and explicit lifecycle or folder destination.
+ * @param intent - Reserved tag or article action with its original operation and sequence.
  * @returns Bounded Wasm selection tuple.
  */
-export function intentJson(binding: Binding, intent: ArchiveIntent) {
+export function intentJson(
+  binding: Binding,
+  intent: ArchiveIntent | TagIntent,
+) {
+  if ("command" in intent)
+    return JSON.stringify([
+      binding,
+      intent.command,
+      intent.operation,
+      intent.sequence,
+    ]);
   return JSON.stringify([
     binding,
     intent.items ?? intent.item,
@@ -247,10 +280,16 @@ function intentOf(raw: unknown): ArchiveIntent {
 export async function readVerified(
   db: IDBDatabase,
   library: Awaited<ReturnType<typeof archiveLibrary>>,
-): Promise<PendingArchive | undefined> {
+): Promise<PendingArchive | PendingTag | undefined> {
   library.check();
-  if (library.pending === undefined) return undefined;
-  const intent = intentOf(library.pending);
+  if (library.tag !== undefined && library.pending !== undefined)
+    throw Error(invalid);
+  if (library.pending === undefined && library.tag === undefined)
+    return undefined;
+  const intent =
+    library.tag === undefined
+      ? intentOf(library.pending)
+      : tagIntent(library.tag);
   const {
     generation,
     values: [raw, saved],
@@ -260,32 +299,56 @@ export async function readVerified(
   ]);
   if (generation !== library.generation)
     throw Error("The pending library edit changed.");
-  const outbox = raw as {
-    bytes?: Uint8Array;
-    hash?: string;
-    destination?: Binding["remote"];
-  } | null;
-  const destination = outbox?.destination,
-    remote = library.binding.remote;
-  if (
-    !(outbox?.bytes instanceof Uint8Array) ||
-    destination?.server !== remote.server ||
-    destination.account !== remote.account ||
-    destination.library !== remote.library
-  )
-    throw Error(invalid);
-  const receipt = image(saved);
-  verify_article_retry(
+  const { bytes, receipt } = frozenRows(
+    library.binding,
+    { raw, receipt: saved },
+    invalid,
+  );
+  const verify = "command" in intent ? verify_tag_retry : verify_article_retry;
+  verify(
     intentJson(library.binding, intent),
     library.state.revision,
     library.state.bytes,
     receipt.revision,
     receipt.bytes,
-    outbox.bytes,
+    bytes,
   );
+  library.check();
+  return { ...intent, bytes };
+}
+
+type StoredRows = { raw: unknown; receipt: unknown };
+
+/** Check the destination, digest and bounded images before protocol verification.
+ * @param binding - Selected live device.
+ * @param stored - Outbox entry and local receipt for the same operation.
+ * @param message - Context for invalid stored values.
+ * @returns Detached bytes and receipt for the operation-specific Wasm verifier.
+ */
+export function frozenRows(
+  binding: Binding,
+  stored: StoredRows,
+  message: string,
+) {
+  const outbox = stored.raw as {
+    bytes?: Uint8Array;
+    hash?: string;
+    destination?: Binding["remote"];
+  } | null;
+  const destination = outbox?.destination,
+    remote = binding.remote;
+  if (
+    !(outbox?.bytes instanceof Uint8Array) ||
+    outbox.bytes.length > maxPost ||
+    destination?.server !== remote.server ||
+    destination.account !== remote.account ||
+    destination.library !== remote.library
+  )
+    throw Error(message);
+  const receipt = image(stored.receipt, maxReceipt, message);
+
   const digest = new SourceDigest();
   digest.update(outbox.bytes);
-  if (digest.finish() !== outbox.hash) throw Error(invalid);
-  library.check();
-  return { ...intent, bytes: outbox.bytes };
+  if (digest.finish() !== outbox.hash) throw Error(message);
+  return { bytes: outbox.bytes, receipt };
 }
