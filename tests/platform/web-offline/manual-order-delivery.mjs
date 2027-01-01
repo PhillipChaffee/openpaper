@@ -168,8 +168,10 @@ export async function checkManualOrderDelivery(page, proof) {
   await expect(titles).toHaveText(confirmed);
   await checkFeed(feeds.slice(checkpoint), accepted);
   await expect(retry).toBeEnabled();
+  await expect(download).toBeEnabled();
   checkWrites(1);
 
+  const beforeRetry = feeds.length;
   const replay = await send(retry);
   assert.equal(replay.status(), 200);
   assert.deepEqual(replay.request().postDataBuffer(), bytes);
@@ -179,6 +181,14 @@ export async function checkManualOrderDelivery(page, proof) {
     "Order saved.",
   );
   await expect(titles).toHaveText(confirmed);
+  assert.ok(
+    feeds.length > beforeRetry,
+    "Retry downloaded a fresh changes page",
+  );
+  assert.equal(
+    feeds[beforeRetry].request().postDataJSON().cursor,
+    (await feeds[beforeRetry - 1].json()).cursor,
+  );
   await checkFeed(feeds.slice(checkpoint), accepted);
   checkWrites(2);
 
