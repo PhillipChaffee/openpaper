@@ -1,4 +1,5 @@
-import { CaptureConsentError } from "./capture-consent";
+import { api } from "./client";
+import { CaptureConsentError, requireCaptureConsent } from "./capture-consent";
 import {
   discardConnectedCapture,
   sendLinkedCapture,
@@ -14,6 +15,13 @@ import { isCaptureFolderId } from "./connected-capture-filing";
 import { deliverToReader, type ReaderLink } from "./extension-reader-link";
 import type { PageSnapshot } from "./extension-page";
 import type { FolderChoice } from "./reader-popup-folders";
+type FilingAction =
+  | "archive"
+  | "send"
+  | "remove"
+  | FolderChoice
+  | ReturnType<typeof captureTagSelection>;
+
 /** Select a single delivery destination with a liveness fence owned by this popup.
  * @param panel - Extension popup root.
  * @param link - Confirmed origin and reader invitation.
@@ -81,12 +89,7 @@ export async function publish(
   operation: {
     panel: HTMLElement;
     collect: (tab: number) => Promise<PageSnapshot>;
-    action:
-      | "archive"
-      | "send"
-      | "remove"
-      | FolderChoice
-      | ReturnType<typeof captureTagSelection>;
+    action: FilingAction;
   },
 ) {
   const { link, pending } = snapshot;
@@ -101,6 +104,7 @@ export async function publish(
   let draft = pending;
   if (!draft) {
     const { text, url, title } = await operation.collect(link.tabId);
+    await requireCaptureConsent(api, "reader");
     const article = {
       title: title || new URL(url).hostname,
       text,
@@ -167,7 +171,7 @@ async function deliverDraft(
   } catch (error) {
     if (error instanceof CaptureConsentError) throw error;
     if (isCaptureTagFiling(draft.filing))
-      return "Tagged Inbox save pending. Keep the same reader open or link it again, then retry.";
+      return "Tagged Inbox save pending. Keep the same reader open or link it again, then retry. An older reader or server may need an update.";
     if (isCaptureFolderId(draft.filing))
       return "Folder save pending. Keep the same reader open or link it again, then retry.";
     if (draft.filing)
