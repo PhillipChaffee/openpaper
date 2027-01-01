@@ -91,13 +91,15 @@ export function selectionNavigation(
     reorder?.call(order, event);
   };
   let attached = true;
-  window.addEventListener("hashchange", leave);
+  for (const event of ["hashchange", "offline", "online"])
+    window.addEventListener(event, leave);
   const observer = new MutationObserver(() => {
     if (attached && !list.isConnected) leave();
     attached = list.isConnected;
     if (panel.isConnected) return;
     observer.disconnect();
-    window.removeEventListener("hashchange", leave);
+    for (const event of ["hashchange", "offline", "online"])
+      window.removeEventListener(event, leave);
   });
   observer.observe(document.body, { subtree: true, childList: true });
 }

@@ -21,6 +21,7 @@ export type Selection = {
   annotations?: Pick<AnnotationReader, "identity" | "verified"> | undefined;
   positions?: PositionReader | undefined;
   current?: (() => boolean) | undefined;
+  bindQueue?: (refresh: () => Promise<void>) => void;
 };
 /** Install the selected library controls before reading its checkpoint.
  * @param host - Root cleared on account changes.
@@ -38,6 +39,7 @@ export function librarySurface(
   const { selection, reloadTags } = options;
   const base = mountList(host, db, selection);
   const { panel, list, library, archive, title, notes, active } = base;
+  if (archive && base.folio) selection.bindQueue?.(archive.refresh);
   const tags =
     library.tags &&
     folioArticleTags(selection, {

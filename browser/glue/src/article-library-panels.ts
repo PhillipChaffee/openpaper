@@ -1,5 +1,6 @@
 import type { articleLibraryRows } from "./article-library";
 import { folderPanel } from "./folder-panel";
+import type { articleArchive } from "./article-archive";
 import type { ArticleSnapshot } from "./resources";
 import { confirmedScope, type Binding } from "./confirmed";
 import type { LibraryView } from "./article-transport";
@@ -103,13 +104,14 @@ export function libraryPanels(
     library: ReturnType<typeof articleLibraryRows>;
     render: () => void;
     beforeFilterChange?: (() => void) | undefined;
-    archive?: { refresh: () => Promise<void> } | undefined;
+    archive?: ReturnType<typeof articleArchive> | undefined;
     tags?: { paint: () => void } | undefined;
   },
 ) {
   const { panel, library, render } = view;
   const folders = folderPanel(db, selection, {
     ...view,
+    watch: library.tags && view.archive?.watch,
     repaint() {
       render();
       void view.archive?.refresh();

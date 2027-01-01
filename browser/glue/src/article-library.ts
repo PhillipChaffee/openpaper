@@ -1,6 +1,6 @@
 import type { folioControls } from "./folio-controls";
 import { folioOrganization } from "./folio-organization";
-import type { ArticleSummary, ArticleOrganization } from "./resources";
+import type { ArticleSummary, ArticleSnapshot } from "./resources";
 import { orderRows, type LibraryRow } from "./article-order";
 import { folderFilter, option } from "./folder-filter";
 
@@ -324,9 +324,9 @@ export function articleLibraryRows(
     count.className = "folio-count";
     status.className = "folio-empty";
   }
-  const update = (previous: number, organization?: ArticleOrganization) => {
+  const update = (previous: number, snapshot: ArticleSnapshot) => {
     count.hidden = false;
-    const changed = tags?.update(organization);
+    const changed = tags?.update(snapshot);
     if (
       previous !== displayed.size ||
       (changed && order.select.value === "manual")

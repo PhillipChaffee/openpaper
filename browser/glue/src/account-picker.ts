@@ -180,13 +180,9 @@ function resetActions(controls: Controls) {
   if (controls.folders) resetFolders(controls.folders);
   if (controls.receiver) retireReceiver(controls.receiver);
   if (controls.automatic) stopAutomaticDownloads(controls.automatic);
-  if (controls.favorites)
-    stopFavorites(controls.favorites.checkbox, controls.favorites.status);
-  if (controls.positions)
-    stopReadingPositions(
-      controls.positions.checkbox,
-      controls.positions.status,
-    );
+  const { favorites, positions } = controls;
+  if (favorites) stopFavorites(favorites.checkbox, favorites.status);
+  if (positions) stopReadingPositions(positions.checkbox, positions.status);
   status.value = "";
   items.textContent = "";
   create.disabled = download.disabled = true;
@@ -243,7 +239,7 @@ function syncSession(active: ActiveChoice | undefined) {
  * @param selection.binding - Verified browser replica.
  * @param selection.current - Liveness fence across account switches.
  * @param selection.refresh - Re-read the selected replica in place.
- * @returns A local refresh for queued folders, when supported by this reader.
+ * @returns Local queue refresh for Settings and the retained reader.
  */
 function mountReader(
   db: IDBDatabase,
@@ -257,18 +253,13 @@ function mountReader(
 ) {
   const { active, binding, current, refresh } = selection;
   const session = syncSession(active);
+  const sync = session && { binding, current, ...session };
   const favorites =
-    session && controls.favorites
-      ? mountFavorites(db, controls.favorites, { binding, current, ...session })
-      : undefined;
+    sync && controls.favorites && mountFavorites(db, controls.favorites, sync);
   const positions =
-    session && controls.positions
-      ? mountReadingPositions(db, controls.positions, {
-          binding,
-          current,
-          ...session,
-        })
-      : undefined;
+    sync &&
+    controls.positions &&
+    mountReadingPositions(db, controls.positions, sync);
   const archive =
     session && active?.identity
       ? enableDownload(db, controls, {
@@ -282,17 +273,24 @@ function mountReader(
           positions,
         })
       : undefined;
+  let refreshQueue: (() => Promise<void>) | undefined;
   const reader = showArticles(controls.articles, db, {
+    bindQueue: (check) => {
+      refreshQueue = check;
+    },
     binding,
     archive,
     current: () => current() && (controls.sessionCurrent?.() ?? true),
-    ...(favorites ? { favorites } : {}),
+    favorites,
     annotations: session,
     positions,
   });
-  if (archive && controls.folders)
-    return folderRecovery(db, controls.folders, archive);
-  return undefined;
+  const { folders } = controls;
+  const check = archive && folders && folderRecovery(db, folders, archive);
+  return (retained: boolean) => {
+    void check?.();
+    if (retained) void refreshQueue?.();
+  };
 }
 
 /**
@@ -309,7 +307,7 @@ function selectionRefresher(
 ) {
   const { status, items, create } = controls;
   const showDetails = mountLibraryDetails(controls.picker);
-  let folders: ReturnType<typeof mountReader>;
+  let refreshEdits: ReturnType<typeof mountReader>;
   let generation = 0;
   let latestRead = 0;
   const refresh = async (choice: Choice | undefined, reading?: Binding) => {
@@ -328,13 +326,13 @@ function selectionRefresher(
       const selected = !active || active.local === choice.local;
       const update = () => refresh(choice, binding);
       if (!reading)
-        folders = mountReader(db, controls, {
+        refreshEdits = mountReader(db, controls, {
           active: selected ? active : undefined,
           binding,
           current: () => current === generation,
           refresh: update,
         });
-      void folders?.();
+      refreshEdits(!!reading);
       items.textContent = confirmedLibraryItems(view.replica).join("\n");
       status.value = view.status;
       showDetails(view.complete ? choice : undefined);

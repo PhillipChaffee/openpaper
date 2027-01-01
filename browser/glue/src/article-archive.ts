@@ -1,69 +1,18 @@
-import { deliverArchive, type ArchiveAction } from "./archive-delivery";
-import { isMoveTarget, StaleArticleSelection } from "./archive-outbox-store";
+import type { ArchiveAction } from "./archive-delivery";
+import { isMoveTarget } from "./archive-outbox-store";
 import { articleMove } from "./article-move";
 import { armLifecycle, lifecycleChoice } from "./article-lifecycle";
-import { PendingLibraryEdit, readPendingArchive } from "./archive-outbox";
 import type { ArticleSummary } from "./resources";
-import { SessionRejected } from "./session";
-import { guardFor, type LibraryView } from "./article-transport";
-import { folioEditHead, checked, type ArchiveState } from "./folio-edit-head";
-import { submitArticleTag, type TagSubmission } from "./article-tag-action";
+import type { LibraryView } from "./article-transport";
+import type { ArchiveState } from "./folio-edit-head";
+import { actions, unavailable } from "./folio-edit-actions";
+
 type Article = { summary: ArticleSummary };
 type Names = {
   folio?: boolean;
   title: (id: string) => string;
   folders: () => readonly { id: string; title: string }[];
 };
-const unavailable =
-  "Could not verify saved article updates. Reopen the library to try again.";
-const unconfirmed =
-  "Could not confirm the change. Check your connection and download again.";
-const inProgress = "Saving the article change…";
-
-/** Update the retained reader only from verified resource data.
- * @param db - Browser store.
- * @param view - Selected account and the original view's callbacks.
- * @param request - Displayed action and its ownership check.
- * @param request.action - Exact intent from the clicked control.
- * @param request.current - Additional guard for a displayed selection.
- * @returns A status message independent of any untrusted service text.
- */
-async function submit(
-  db: IDBDatabase,
-  view: LibraryView,
-  request: { action: ArchiveAction; current: () => boolean },
-) {
-  const { identity, binding, active } = view;
-  const { action, current } = request;
-  let outcome;
-  try {
-    outcome = await deliverArchive(
-      db,
-      {
-        identity,
-        binding,
-        check: guardFor({ ...view, active: () => active() && current() }),
-      },
-      action,
-    );
-  } catch (error) {
-    if (error instanceof SessionRejected && active()) await view.recheck();
-    if (error instanceof StaleArticleSelection) return error.message;
-    if (error instanceof PendingLibraryEdit)
-      return "Another library edit is pending. Check the list and Library settings.";
-    return unconfirmed;
-  } finally {
-    if (active()) await view.refresh();
-  }
-  if (!active()) return "";
-  const updated = await view.download();
-  if (outcome === "RejectedDeleted" || outcome === "RejectedInvalidState")
-    return "The server declined this change. Check the latest copy of the article.";
-  return updated
-    ? ""
-    : "Change saved. Download again to see the latest library.";
-}
-
 /** Keep the current article open when a confirmation changes its library section.
  * @param article - Row whose summary is updated in place.
  * @param before - Insertion point in the article toolbar.
@@ -162,7 +111,9 @@ function editButtons(
     const focused = controls.find((node) => node === document.activeElement);
     const previous = focused ?? displaced;
     const filing =
-      state.tag || state.folder ? { ...state, unavailable: true } : state;
+      state.tag || state.folder || state.order
+        ? { ...state, unavailable: true }
+        : state;
     archive.paint(filing);
     move.paint(filing);
     displaced = state.busy ? previous : undefined;
@@ -230,12 +181,15 @@ function archiveStatus(names: Names) {
   const paint = (state: ArchiveState) => {
     for (const listener of listeners) listener(state);
     if (!state.busy) {
-      notice.hidden = !state.unavailable && !state.pending?.item;
+      notice.hidden =
+        !state.unavailable && !state.pending?.item && !state.folder;
       notice.textContent = state.unavailable
         ? unavailable
         : state.pending?.item
           ? pendingNotice(state.pending.item, names)
-          : "";
+          : state.folder
+            ? state.message
+            : "";
     }
   };
   return { watch, paint, notice };
@@ -260,7 +214,7 @@ export function articleArchive(
     show(state);
     render?.(state);
   };
-  const { refresh, performTag, perform } = actions(db, view, {
+  const edits = actions(db, view, {
     paint,
     owner: () => render,
     latest: () => last,
@@ -270,82 +224,16 @@ export function articleArchive(
     render = editButtons(article, before, {
       folders: names.folders,
       send: async (action) => {
-        await perform(action, () => true);
+        await edits.perform(action, () => true);
       },
       afterTools: tools,
     });
     if (last?.busy) render(last);
-    return refresh();
+    return edits.refresh();
   };
   const close = () => {
     render = undefined;
-    void refresh();
+    void edits.refresh();
   };
-  return { notice, refresh, open, close, watch, perform, performTag };
-}
-
-type Coordinator = {
-  paint: (state: ArchiveState) => void;
-  owner: () => ReturnType<typeof editButtons> | undefined;
-  latest: () => ArchiveState | undefined;
-  folio: boolean;
-};
-/** Serialize all explicit reader and list actions through one busy state.
- * @param db - Local store owning the ordered queue.
- * @param view - Live selection and delivery callbacks.
- * @param ui - Current presentation with its article lifetime.
- * @returns Passive queue check and explicit dispatchers.
- */
-function actions(db: IDBDatabase, view: LibraryView, ui: Coordinator) {
-  const { paint } = ui;
-  let version = 0;
-  let busy = false;
-  const refresh = async (message = "") => {
-    const revision = ++version;
-    if (busy || !view.active()) return;
-    try {
-      const read = ui.folio ? folioEditHead : readPendingArchive;
-      const head = await read(db, view.binding, guardFor(view));
-      if (revision !== version || !view.active()) return;
-      paint(checked(head, message));
-    } catch {
-      if (revision !== version || !view.active()) return;
-      paint({ message: unavailable, busy, unavailable: true });
-    }
-  };
-  const performTag = async (
-    request: TagSubmission,
-    reload?: () => Promise<boolean>,
-  ) => {
-    if (busy || !view.active() || !request.current()) return;
-    busy = true;
-    ++version;
-    const message = "Saving the tag change…";
-    paint({ ...ui.latest(), busy, unavailable: false, message });
-    try {
-      const result = await submitArticleTag(db, view, request);
-      if (result.confirmed && reload && !(await reload().catch(() => false)))
-        result.message += " Download again to see the saved name.";
-      return result;
-    } finally {
-      busy = false;
-      await refresh();
-    }
-  };
-  const perform = async (action: ArchiveAction, current: () => boolean) => {
-    const last = ui.latest();
-    if (busy || last?.tag || last?.folder || !view.active() || !current())
-      return;
-    busy = true;
-    ++version;
-    const owner = ui.owner();
-    paint({ message: inProgress, busy, unavailable: false });
-    const message = await submit(db, view, { action, current }).catch(
-      () => unconfirmed,
-    );
-    busy = false;
-    await refresh(ui.owner() === owner ? message : "");
-    return message;
-  };
-  return { refresh, performTag, perform };
+  return { notice, open, close, watch, ...edits };
 }

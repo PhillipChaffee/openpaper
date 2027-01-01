@@ -13,6 +13,7 @@ import {
   refreshFolderNames,
 } from "./folder-names";
 import { SessionRejected } from "./session";
+import type { articleArchive } from "./article-archive";
 
 type Selection = { binding: Binding; archive?: LibraryView | undefined };
 type View = {
@@ -23,6 +24,7 @@ type View = {
   >;
   beforeFilterChange?: (() => void) | undefined;
   repaint: () => void;
+  watch?: ReturnType<typeof articleArchive>["watch"] | undefined;
 };
 type Assignment = { id: string; name: string };
 
@@ -96,6 +98,35 @@ function online(binding: Binding, view: LibraryView) {
   };
 }
 
+/** Disable naming during a conflicting order without blocking folder navigation.
+ * @param view - Folder filter and observer for this retained Folio reader.
+ * @param binding - Selected folder namespace.
+ * @param actions - Current verification and explicit assignment callback.
+ * @returns Name form painter for confirmed labels and queue changes.
+ */
+function installEditor(
+  view: View,
+  binding: Binding,
+  actions: Pick<
+    Parameters<typeof folderNameForm>[1],
+    "active" | "eligible" | "save"
+  >,
+) {
+  const { library } = view;
+  let blocked = !!view.watch;
+  const editor = folderNameForm(library.folderAnchor, {
+    ...actions,
+    filter: library.folder,
+    eligible: (id) => !blocked && actions.eligible(id),
+    valid: (value) => valid(binding, value),
+  });
+  view.watch?.(({ order, busy, unavailable }) => {
+    blocked = !!order || busy || unavailable;
+    editor();
+  });
+  return editor;
+}
+
 /** Keep optional folder metadata independent of article download and search.
  * @param db - Authoritative reader database.
  * @param selection - Confirmed device binding and optional live web session.
@@ -110,8 +141,9 @@ export function folderPanel(db: IDBDatabase, selection: Selection, view: View) {
   let ids: readonly string[] = [];
   let checked = new Set<string>();
   const active = () => panel.isConnected && (!archive || archive.active());
-  const eligible = (id: string) =>
-    active() && checked.has(id) && !labels.has(id) && ids.includes(id);
+  const allowed = (id: string) =>
+    checked.has(id) && !labels.has(id) && ids.includes(id);
+  const eligible = (id: string) => active() && allowed(id);
   const render = () => {
     library.updateFolders(ids, labels);
     editor?.();
@@ -147,14 +179,7 @@ export function folderPanel(db: IDBDatabase, selection: Selection, view: View) {
     repaint();
   };
   const editor =
-    session &&
-    folderNameForm(library.folderAnchor, {
-      filter: library.folder,
-      active,
-      eligible,
-      valid: (value) => valid(binding, value),
-      save,
-    });
+    session && installEditor(view, binding, { active, eligible, save });
   library.folder.onchange = () => {
     view.beforeFilterChange?.();
     editor?.();
