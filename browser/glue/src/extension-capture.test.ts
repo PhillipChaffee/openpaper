@@ -7,6 +7,7 @@ import { capture, initializeStore } from "./web";
 
 await initializeStore({ module_or_path: browserStoreBinary() });
 const library = "library:11111111-1111-4111-8111-111111111111";
+const outbox = "extension-outbox";
 const address = "https://example.org";
 const open = (name: string) => openStore(name, () => {});
 
@@ -25,11 +26,9 @@ it("reopens after staging, publication, and acknowledgement across 100 captures"
             ],
           };
     const id = await stagePage(db, library, page);
-    const draft = (await readRow(
-      db,
-      ["extension-outbox", id],
-      "pending",
-    )) as Parameters<typeof capture>[1];
+    const draft = (await readRow(db, [outbox, id], "pending")) as Parameters<
+      typeof capture
+    >[1];
     expect(new TextDecoder().decode(draft.begin)).not.toContain("private");
     if (trial % 2) await capture(db, draft);
     db.close();
@@ -60,11 +59,9 @@ it("retains only a bounded, usable title on local attachment-free snapshots", as
     destination: Parameters<typeof stagePage>[1] = library,
   ) => {
     const id = await stagePage(db, destination, { url: address, ...page });
-    const draft = (await readRow(
-      db,
-      ["extension-outbox", id],
-      "pending",
-    )) as Parameters<typeof capture>[1];
+    const draft = (await readRow(db, [outbox, id], "pending")) as Parameters<
+      typeof capture
+    >[1];
     return (
       JSON.parse(new TextDecoder().decode(draft.begin)) as {
         payload: { Capture: { Begin: { title?: string } } };
@@ -184,7 +181,7 @@ it("keeps retry failures separate from previously confirmed and newly staged rec
   const old = await stagePage(db, library, { url: address });
   const [original] = await resumePages(db);
   const broken = "capture:00000000-0000-0000-0000-000000000001";
-  await commitRows(db, ["extension-outbox", broken], {
+  await commitRows(db, [outbox, broken], {
     expected: 0,
     rows: [
       ["pending", { begin: new Uint8Array(), destination: { Local: library } }],

@@ -7,12 +7,17 @@ type Point = {
   offset: number;
 };
 
-const element = (positions: number[], excluded = false, visible = true) => ({
-  nodeType: 1,
-  positions,
-  closest: () => (excluded ? {} : null),
-  checkVisibility: () => visible,
-});
+class FixtureElement {
+  constructor(
+    readonly positions: number[],
+    readonly excluded: boolean,
+    readonly visible: boolean,
+  ) {}
+  closest = () => (this.excluded ? {} : null);
+  checkVisibility = () => this.visible;
+}
+const element = (positions: number[], excluded = false, visible = true) =>
+  new FixtureElement(positions, excluded, visible);
 const text = (
   textContent: string,
   first: number,
@@ -40,7 +45,7 @@ const source = (passage = "again ") => {
   const last = text(passage, 71, paragraph);
   const nodes = [first, hidden, pad, middle, secret, last];
   Object.assign(root, { contains: (node: unknown) => node !== outside });
-  vi.stubGlobal("Node", { TEXT_NODE: 3, ELEMENT_NODE: 1 });
+  vi.stubGlobal("Element", FixtureElement);
   vi.stubGlobal("NodeFilter", { SHOW_TEXT: 4 });
   vi.stubGlobal("location", new URL("https://example.org/"));
   vi.stubGlobal("document", {
@@ -60,7 +65,7 @@ const source = (passage = "again ") => {
 };
 
 const select = (anchor: Point, focus: Point, rangeCount = 1) => {
-  const position = ({ node, offset }: Point) => node.positions[offset]!;
+  const position = ({ node, offset }: Point) => node.positions[offset] ?? NaN;
   const [start, end] =
     position(anchor) <= position(focus) ? [anchor, focus] : [focus, anchor];
   const range = {
