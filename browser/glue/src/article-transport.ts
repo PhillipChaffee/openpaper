@@ -238,9 +238,14 @@ async function loadFrame(
  * Read a bounded capability document under the same session fences as article requests.
  * @param signal - Deadline covering the response and its streamed body.
  * @param guard - Original account selection and grant check.
+ * @param checkFrame - Optional durable enrollment fence while reading the capability document.
  * @returns Original document bytes, or no document on legacy services.
  */
-async function loadCapabilities(signal: AbortSignal, guard: () => void) {
+async function loadCapabilities(
+  signal: AbortSignal,
+  guard: () => void,
+  checkFrame?: FrameCheck,
+) {
   signal.throwIfAborted();
   guard();
   const response = await fetch("/v1/capabilities", {
@@ -265,7 +270,7 @@ async function loadCapabilities(signal: AbortSignal, guard: () => void) {
     void response.body?.cancel().catch(() => {});
     throw error;
   }
-  return frameBytes(response, maxCapabilityBytes, { signal });
+  return frameBytes(response, maxCapabilityBytes, { signal, checkFrame });
 }
 
 /** Bind the current view to the grant verified by the session endpoint.
@@ -343,11 +348,11 @@ export async function articleTransport(
     guard();
     if (live !== csrf) throw Error("Session changed.");
   };
-  const capabilities = async () => {
+  const capabilities = async (checkFrame?: FrameCheck) => {
     guard();
     const bytes = await networkStep(
       signal,
-      (step) => loadCapabilities(step, guard),
+      (step) => loadCapabilities(step, guard, checkFrame),
       timedOut,
     );
     guard();

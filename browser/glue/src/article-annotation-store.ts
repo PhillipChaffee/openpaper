@@ -19,6 +19,12 @@ export type AnnotationCheckpoint = Pair & {
   generation: number;
   token: string | null;
 };
+type Publication = [
+  expected: number,
+  token: string,
+  next: Pair,
+  checkPass?: () => void,
+];
 type Witness = Pick<AnnotationCheckpoint, "generation" | "token" | "journal">;
 type Consent = { op: "enable" | "pause"; token: string };
 const pairFields = 2;
@@ -154,11 +160,43 @@ async function checkWitness(scope: ArticleScope, witness: Witness) {
   if (journal !== (witness.journal || undefined)) throw Error(invalid);
 }
 
+/**
+ * Validate both rows against the current enrollment and stage them under both live guards.
+ * @param scope - Opening guard and exact storage namespace.
+ * @param snapshot - Read and remember the current verified checkpoint.
+ * @param publication - Expected generation, enabled token, proposed pair and optional pass fence.
+ * @returns The current or newly committed checkpoint.
+ */
+async function publishPair(
+  scope: ArticleScope,
+  snapshot: () => ReturnType<typeof current>,
+  publication: Publication,
+) {
+  const [expected, token, next, checkPass] = publication;
+  const guard = () => {
+    scope.guard();
+    checkPass?.();
+  };
+  checkGeneration(expected);
+  checkText(token);
+  const pair = proposedPair(next);
+  guard();
+  const { input, saved } = await snapshot();
+  guard();
+  requireCurrent(saved, expected, token);
+  const validated = scope.transition(pair, show);
+  if (validated.token !== token) throw new AnnotationCheckpointChanged();
+  if (validated.image === saved.image && validated.journal === saved.journal)
+    return saved;
+  return commit({ ...scope, guard }, input, validated);
+}
+
 /** Open consent and guarded reducer publication for one exact verified article.
  * Enable or resume with a fresh caller-generated lowercase UUIDv4 after
  * confirmation. Pause with the currently enabled token. Both consent and
  * publication compare the displayed generation once. Publication also checks
  * that the proposed image and journal preserve the currently enabled token.
+ * A publication can supply a synchronous pass guard checked again in the transaction before writes.
  * Writes compare both stored strings at that generation before advancing it atomically.
  * Repeated checks compare the revision and exact journal after this store has
  * validated the durable pair. A fresh store validates its own pair first.
@@ -208,21 +246,7 @@ export function articleAnnotationStore(...args: ArticleInputs) {
       }
       scope.guard();
     },
-    publish: async (expected: number, token: string, next: Pair) => {
-      checkGeneration(expected);
-      checkText(token);
-      const pair = proposedPair(next);
-      const { input, saved } = await snapshot();
-      scope.guard();
-      requireCurrent(saved, expected, token);
-      const validated = scope.transition(pair, show);
-      if (validated.token !== token) throw new AnnotationCheckpointChanged();
-      if (
-        validated.image === saved.image &&
-        validated.journal === saved.journal
-      )
-        return saved;
-      return remember(await commit(scope, input, validated));
-    },
+    publish: async (...args: Publication) =>
+      remember(await publishPair(scope, snapshot, args)),
   };
 }
