@@ -1,12 +1,12 @@
 //! Read a committed browser snapshot using its original local receipt.
-use super::CapturePlan;
-use crate::CAPTURE_BODY_LIMIT;
+mod reader;
+
+use super::{CapturePlan, MAX_READ};
 use openpaper_core::{
-    highlight::SelectionIndex,
-    ids::BlobId,
     policy::SchemaVersion,
-    wire::{AcquisitionKind, AttachmentStatus, Selection},
+    wire::{AcquisitionKind, AttachmentStatus},
 };
+use reader::LocalPageReader;
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
 
@@ -35,7 +35,7 @@ impl CapturePlan {
             || !page.attachments.as_ref().is_empty()
             || page.claimed_canonical.is_some()
             || page.selections.as_ref().len() > 1
-            || !(1..=CAPTURE_BODY_LIMIT).contains(&(page.payload.length as usize))
+            || page.payload.length == 0
         {
             return Err("Expected a local plaintext page".into());
         }
@@ -58,6 +58,15 @@ impl CapturePlan {
         Ok(self.manifest.payload.blob.to_string())
     }
 
+    /// Start verifying the committed page in complete UTF-8 blocks.
+    ///
+    /// # Errors
+    /// Rejects mismatched receipts or items and ineligible capture manifests.
+    pub fn local_page_reader(&self, receipt: &[u8], item: &str) -> Result<LocalPageReader, String> {
+        let url = self.local_page_url(receipt, item)?;
+        Ok(LocalPageReader::new(&self.manifest, url))
+    }
+
     /// Return JSON with nullable title, observed URL and nullable UTF-16 selection.
     /// Selection endpoints bound a half-open interval in the exact decoded source.
     ///
@@ -71,39 +80,16 @@ impl CapturePlan {
         source: &[u8],
     ) -> Result<String, String> {
         let url = self.local_page_url(receipt, item)?;
-        let page = &self.manifest;
-        if source.len() != page.payload.length as usize || BlobId::of(source) != page.payload.blob {
+        if source.len() != self.manifest.payload.length as usize {
             return Err("Page source does not match the manifest".into());
         }
-        let text = std::str::from_utf8(source).map_err(|_| "Invalid page text")?;
-        if text.trim().is_empty() {
-            return Err("Empty page text".into());
+        let mut reader = LocalPageReader::new(&self.manifest, url);
+        let mut text = std::str::from_utf8(source).map_err(|_| "Invalid page text")?;
+        while !text.is_empty() {
+            let (block, rest) = text.split_at(text.floor_char_boundary(MAX_READ as usize));
+            reader.update(block.as_bytes())?;
+            text = rest;
         }
-        let selection = page
-            .selections
-            .as_ref()
-            .first()
-            .map(|selected| exact_range(text, selected))
-            .transpose()?;
-        serde_json::to_string(&PageDetails {
-            title: page.title.as_ref().map(AsRef::as_ref),
-            url,
-            selection,
-        })
-        .map_err(crate::error_text)
+        reader.finish()
     }
-}
-
-fn exact_range(text: &str, selected: &Selection) -> Result<PageRange, &'static str> {
-    let quote = SelectionIndex::new(text)
-        .quote(selected.range)
-        .filter(|&quote| quote == selected.quote.as_ref())
-        .ok_or("Invalid page selection")?;
-    let [first, _] = selected.range.into();
-    let scalars = usize::try_from(first.get()).map_err(|_| "Invalid page selection")?;
-    let start = text.chars().take(scalars).map(char::len_utf16).sum();
-    Ok(PageRange {
-        start,
-        end: start + quote.encode_utf16().count(),
-    })
 }
