@@ -1,10 +1,13 @@
 //! Strict image restoration and local annotation transitions.
 use super::{
-    ACTION_LIMIT, Checked, IMAGE_LIMIT, INVALID, MAX_RECORDS, MAX_TOTAL, input,
-    record::{Record, Text, note},
+    ACTION_LIMIT, Checked, IMAGE_LIMIT, INVALID, input,
+    record::{Record, note},
 };
 use crate::members;
-use openpaper_core::ids::AnnotationId;
+use openpaper_core::{
+    highlight::{MAX_RECORDS, MAX_TOTAL_BYTES, SelectionIndex},
+    ids::AnnotationId,
+};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
@@ -16,7 +19,7 @@ pub(super) enum Action<'a> {
 }
 
 impl<'a> Action<'a> {
-    pub(super) fn parse(text: &Text<'a>, raw: &str) -> Checked<Self> {
+    pub(super) fn parse(text: &SelectionIndex<'a>, raw: &str) -> Checked<Self> {
         let value = input::decode(raw, ACTION_LIMIT)?;
         match (value["op"].as_str(), members(raw.as_bytes())) {
             (Some("show"), 1) => Ok(Self::Show),
@@ -41,7 +44,7 @@ pub(super) struct State<'a> {
 }
 
 impl<'a> State<'a> {
-    pub(super) fn restore(scope: &Value, text: &Text<'a>, raw: &str) -> Checked<Self> {
+    pub(super) fn restore(scope: &Value, text: &SelectionIndex<'a>, raw: &str) -> Checked<Self> {
         if raw.is_empty() {
             return Ok(Self::default());
         }
@@ -77,7 +80,7 @@ impl<'a> State<'a> {
     }
 
     fn validate_size(&self) -> Checked<()> {
-        if self.records.iter().map(Record::bytes).sum::<usize>() > MAX_TOTAL {
+        if self.records.iter().map(Record::bytes).sum::<usize>() > MAX_TOTAL_BYTES {
             return Err("Highlight byte limit");
         }
         Ok(())
@@ -131,7 +134,7 @@ impl<'a> State<'a> {
         let saved = json!({"version":1,"scope":scope,"records":records}).to_string();
         let highlights: Vec<_> = self.records.iter().map(Record::view).collect();
         // Escaping the saved image again costs at most twice IMAGE_LIMIT. The
-        // view adds at most six times MAX_TOTAL and 160 bytes per record, plus
+        // view adds at most six times MAX_TOTAL_BYTES and 160 bytes per record, plus
         // its enclosing JSON fields and delimiters.
         json!({"image":saved,"highlights":highlights}).to_string()
     }
