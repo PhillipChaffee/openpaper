@@ -11,12 +11,12 @@ import { mountReaderPopup } from "./reader-popup";
 import { readRow } from "./storage";
 import { stagePage, type Draft } from "./extension-capture";
 import {
-  clearSavedAction,
-  offerSavedPage,
+  beginCapture,
   renderReceipts,
   type LocalReceipt,
 } from "./popup-saved-page";
 
+type Offer = ReturnType<typeof beginCapture>;
 type Page = { url: string } | PageSnapshot;
 
 const output = document.querySelector("output") as HTMLOutputElement;
@@ -107,9 +107,10 @@ async function recoverDesktop(
 /** Display receipt history and account for each unresolved capture.
  * @param db - Extension-owned storage.
  * @param library - Default local destination.
- * @param requested - Capture currently awaiting its receipt.
+ * @param offer - Show a verified link if the initiating gesture is still current.
  */
-async function show(db: IDBDatabase, library: string, requested?: string) {
+async function show(db: IDBDatabase, library: string, offer: Offer) {
+  const requested = staged;
   const failures: { ids: string[]; pending: string[]; full: boolean } = {
     ids: [],
     pending: [],
@@ -163,15 +164,14 @@ async function show(db: IDBDatabase, library: string, requested?: string) {
         " has no confirmed receipt. " +
         failures.pending.join(", "),
     );
-  if (requested && receipt && !desktopDestination)
-    await offerSavedPage(db, receipt);
+  if (requested && receipt && !desktopDestination) await offer(db, receipt);
 }
 
 /** Reconcile durable receipts and reopen capture controls when the queue permits it.
  * @param userInitiated - Whether native access can be requested in this gesture.
  */
 async function recover(userInitiated = false) {
-  clearSavedAction();
+  const offer = beginCapture();
   retry.disabled = true;
   try {
     if (
@@ -188,7 +188,7 @@ async function recover(userInitiated = false) {
       );
     }
     if (userInitiated) needsNativeGrant = false;
-    await withLibrary((db, library) => show(db, library, staged));
+    await withLibrary((db, library) => show(db, library, offer));
     staged = undefined;
     retry.hidden = true;
     enableSave(true);
@@ -243,7 +243,7 @@ function showSaveOptions() {
  */
 async function save(collect: () => Page | Promise<Page>) {
   if (staged || !retry.hidden) return;
-  clearSavedAction();
+  const offer = beginCapture();
   enableSave(false);
   try {
     const file = picker.files[0];
@@ -262,7 +262,7 @@ async function save(collect: () => Page | Promise<Page>) {
       if (picker.files[0] === file) picker.value = "";
       showSaveOptions();
       output.textContent = "Queued in extension storage";
-      await show(db, library, staged);
+      await show(db, library, offer);
       staged = undefined;
     });
   } catch (error) {
@@ -281,7 +281,7 @@ async function save(collect: () => Page | Promise<Page>) {
 try {
   const reader = document.querySelector<HTMLElement>("#reader-actions");
   if (reader && exposedApi?.scripting)
-    void mountReaderPopup(reader, collectPage);
+    void mountReaderPopup(reader, collectPage, beginCapture);
   desktopInput.oninput = showSaveOptions;
   picker.onchange = showSaveOptions;
   urlInput.oninput = showSaveOptions;

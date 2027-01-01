@@ -123,9 +123,10 @@ class ReceiptNode {
 }
 
 /** Install the static popup DOM and controlled capture services.
+ * @param reader - Optional connected reader panel in the same popup.
  * @returns Observable form, connection and output for each test.
  */
-export function fixture() {
+export function fixture(reader?: object) {
   const close = vi.fn();
   const db = { close } as unknown as IDBDatabase;
   openLibrary.mockResolvedValue({ db, library });
@@ -151,6 +152,7 @@ export function fixture() {
   const controls = {
     output,
     "#page": page,
+    "#reader-actions": reader,
     "#retry": retry,
     form,
     "#attachment": picker,

@@ -32,11 +32,12 @@ const tagPageAction = (action: Action) =>
 const cancelAction = (action: Action) =>
   action === "cancel" || action === "tagCancel";
 const closed = "The popup closed.";
+type ReaderPopup = Popup & { onSend: () => void };
 
 /** Bind each button to the exact selection it displayed at render time.
  * @param popup - Reader controls and their most recent destination.
  */
-function bind(popup: Popup) {
+function bind(popup: ReaderPopup) {
   const { ui, snapshot, proposal } = popup;
   for (const action of actions) {
     const button = ui[action];
@@ -192,7 +193,7 @@ async function lockedAction(
  * @param popup - User-visible state.
  * @param action - Requested action or initial load.
  */
-async function run(popup: Popup, action: Action) {
+async function run(popup: ReaderPopup, action: Action) {
   const { ui } = popup;
   const pendingTagAction =
     !ui.pendingTags.hidden && ["send", "remove"].includes(action);
@@ -202,6 +203,7 @@ async function run(popup: Popup, action: Action) {
     action === "archive" ||
     action === "save" ||
     action === "tagSave";
+  if (sending) popup.onSend();
   ui.folders.select.disabled = true;
   ui.tags.lock();
   for (const button of buttons) button.disabled = true;
@@ -238,12 +240,15 @@ async function run(popup: Popup, action: Action) {
 /** Enable explicit reader linking and durable, user-initiated page delivery.
  * @param panel - Packaged web reader section.
  * @param collect - Existing top-level page capture with active-tab permission.
+ * @param onSend - Synchronous notification before requesting sharing permission.
  */
 export async function mountReaderPopup(
   panel: HTMLElement,
   collect: Popup["collect"],
+  onSend: () => void = () => {},
 ) {
-  const popup: Popup = {
+  const popup: ReaderPopup = {
+    onSend,
     panel,
     collect,
     ui: controls(panel),

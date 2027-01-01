@@ -11,6 +11,7 @@ const details = document.querySelector(
 const list = document.querySelector("#receipts") as HTMLUListElement;
 let rows: Row[] = [];
 let revision = 0;
+let captureRevision = 0;
 let reading = false;
 
 /** Link only a capture whose exact receipt passed the local store check.
@@ -23,21 +24,21 @@ function link(anchor: HTMLAnchorElement, receipt: LocalReceipt) {
   anchor.rel = "noopener noreferrer";
 }
 
-/** Remove navigation before any new capture or permission prompt. */
-export function clearSavedAction() {
+/** Clear navigation before permission or collection, even for connected sends.
+ * @returns A local result handler valid only until another capture starts.
+ */
+export function beginCapture() {
+  const current = ++captureRevision;
   action.hidden = true;
   action.removeAttribute("href");
-}
-
-/** Verify the requested save before its replay connection closes.
- * @param db - Caller-owned extension library.
- * @param receipt - Confirmed local capture.
- */
-export async function offerSavedPage(db: IDBDatabase, receipt: LocalReceipt) {
-  if (await savedPageLabel(db, receipt)) {
-    link(action, receipt);
-    action.hidden = false;
-  }
+  return async (db: IDBDatabase, receipt: LocalReceipt) => {
+    if (current !== captureRevision) return;
+    const title = await savedPageLabel(db, receipt);
+    if (title && current === captureRevision) {
+      link(action, receipt);
+      action.hidden = false;
+    }
+  };
 }
 
 /** Serialize title reads across list replacements and rapid disclosure changes. */

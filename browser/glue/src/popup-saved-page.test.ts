@@ -8,7 +8,9 @@ import {
   request,
   stagePage,
   executeScript,
+  snapshot,
 } from "./popup-test-fixture";
+import { readerPopupFixture, readerExample } from "./reader-popup-test-fixture";
 import type { savedPageLabel } from "./saved-page-store";
 
 const { label } = vi.hoisted(() => ({ label: vi.fn<typeof savedPageLabel>() }));
@@ -219,3 +221,63 @@ it("discards a title resolved after a version change and stops reading the retir
   expect(view.receipts.entries[0]?.entries).toHaveLength(1);
   expect(view.receipts.entries[0]?.entries[0]?.className).toBe("receipt-id");
 });
+
+vi.mock("./reader-popup-state", () => ({
+  readPopupState: () =>
+    Promise.resolve({
+      link: readerExample.link,
+      generation: 1,
+      queueGeneration: 0,
+      filingAvailable: true,
+    }),
+}));
+
+it.each(["complete", "collection", "verification"])(
+  "keeps the local action hidden after a reader gesture during %s",
+  async (phase) => {
+    vi.stubGlobal("location", { protocol: "moz-extension:" });
+    vi.stubGlobal("navigator", {
+      locks: { request: (_: string, work: () => Promise<void>) => work() },
+    });
+    const reader = readerPopupFixture(() => Promise.resolve(snapshot));
+    const view = fixture(reader.panel);
+    await import("./popup");
+    await vi.waitFor(() => {
+      expect(reader.send.disabled).toBe(false);
+    });
+    replay.mockResolvedValue([encode()]);
+    let resume = () => {};
+    const gate = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    executeScript.mockImplementationOnce(async () => {
+      if (phase === "collection") await gate;
+      return [{ result: snapshot }];
+    });
+    label.mockImplementationOnce(async () => {
+      if (phase === "verification") await gate;
+      return title;
+    });
+    const saving = view.page.onclick();
+    const checkpoint = phase === "collection" ? executeScript : label;
+    if (phase === "complete") await saving;
+    else await vi.waitUntil(() => checkpoint.mock.calls.length > 0);
+    expect(view[primary].hidden).toBe(phase !== "complete");
+    request.mockResolvedValueOnce(false);
+    const denied = reader.send.onclick();
+    const duringPrompt = {
+      hidden: view[primary].hidden,
+      href: view[primary].href,
+    };
+    resume();
+    await Promise.all([saving, denied]);
+    expect(duringPrompt).toEqual(closed);
+    expect(view[primary]).toMatchObject(closed);
+    expect(view.output.textContent).toBe(success);
+    expect(reader.message.textContent).toContain(
+      "Firefox data sharing permission",
+    );
+    await view.page.onclick();
+    expect(view[primary]).toMatchObject({ ...expectedLink, hidden: false });
+  },
+);
