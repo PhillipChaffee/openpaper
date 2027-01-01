@@ -2,13 +2,13 @@ import {
   displayTitle,
   listResourceSnapshot,
   type ArticleSnapshot,
-  readResources,
 } from "./resources";
 import { articleLibraryRows, type LibraryRow } from "./article-library";
+import { passageLibrary } from "./article-passage";
 import { articleSearch } from "./article-library-search";
 import { searchInWorker } from "./article-search-client";
 import type { Binding } from "./confirmed";
-import { positionIdentity } from "./reading-position";
+import { loadArticle } from "./article-opening";
 import type { PositionReader } from "./reading-position-prompt";
 import { label } from "./reading-controls";
 import { openArticle, lifecycleMarker, type Article } from "./article-reader";
@@ -72,6 +72,7 @@ function rowElements(
  * @param article - Summary, ordinal and independently scoped body reader.
  * @param article.summary - Confirmed metadata.
  * @param article.archive - Optional update controls for the selected session.
+ * @param article.passages - Optional library owner of local passage requests.
  * @param article.index - Zero-based feed order.
  * @param article.read - Deferred read for this exact item ID.
  * @param article.fallback - Search field to focus if this row gets hidden.
@@ -81,6 +82,7 @@ function articleRow(
   panel: HTMLElement,
   list: HTMLElement,
   article: Omit<Article, "restoreFocus"> & {
+    passages: ReturnType<typeof passageLibrary> | undefined;
     index: number;
     fallback: HTMLElement;
     folio?: FolioView | undefined;
@@ -97,9 +99,13 @@ function articleRow(
     preferences: folio && rowPreferences(folio, summary),
     summary,
     read,
-    restoreFocus: () => {
+    restoreFocus: (returnToResults) => {
       folio?.render();
       if (current.preferences) paint?.(current.preferences);
+      if (returnToResults) {
+        returnToResults();
+        return;
+      }
       const target =
         folio && !fallback.getClientRects().length ? folio.fallback : fallback;
       if (folio && !row.hidden) {
@@ -113,6 +119,7 @@ function articleRow(
   let returnY = 0;
   button.onclick = () => {
     if (row.hidden || !row.isConnected) return;
+    article.passages?.invalidate();
     if (folio) {
       returnX = window.scrollX;
       returnY = window.scrollY;
@@ -120,7 +127,10 @@ function articleRow(
     return openArticle(panel, list, current);
   };
   row.append(button);
-  return mutableRow(current, elements, folio);
+  const entry = mutableRow(current, elements, folio);
+  if (article.passages)
+    entry.openPassage = article.passages.open(current, entry);
+  return entry;
 }
 
 /**
@@ -144,32 +154,12 @@ function searchControls() {
   return { form, input, clear, notice };
 }
 
-/** Read the selected immutable body using the same verified replica scope.
- * @param db - Local reader database.
- * @param binding - Selected replica.
- * @param id - Confirmed article identity.
- * @returns Confirmed body and its reading state, if available offline.
- */
-async function loadArticle(db: IDBDatabase, binding: Binding, id: string) {
-  const result = await readResources(db, binding, id);
-  if (result.text === undefined) return undefined;
-  const { text, portable, wordEnds } = result;
-  const identity = await positionIdentity(binding, id, text);
-  return {
-    text,
-    key: identity?.key,
-    digest: identity?.digest,
-    generation: result.articleGeneration,
-    portable,
-    wordEnds: wordEnds ?? new Uint32Array(),
-  };
-}
-
 /** Retain an open row while applying a complete verified library snapshot.
  * @param surface - Selected panel and search field.
  * @param surface.panel - Root retained while an article is open.
  * @param surface.list - Library list retained during reading.
  * @param surface.controls - Persistent search form.
+ * @param surface.passages - Retires pending passage requests on reconciliation.
  * @param surface.library - Reconciled row identities and sort controls.
  * @param source - Replica's offline body source and actions.
  * @param source.db - Authoritative reader database.
@@ -184,6 +174,7 @@ function reconcileRows(
   surface: {
     panel: HTMLElement;
     list: HTMLElement;
+    passages: ReturnType<typeof passageLibrary> | undefined;
     controls: ReturnType<typeof searchControls>;
     library: ReturnType<typeof articleLibraryRows>;
   },
@@ -200,6 +191,7 @@ function reconcileRows(
   const { displayed, append, update } = library;
   const { db, binding, archive } = source;
   return (snapshot: ArticleSnapshot, hideNew: boolean) => {
+    surface.passages?.invalidate();
     const previous = displayed.size;
     for (const [index, summary] of snapshot.summaries.entries()) {
       const existing = displayed.get(summary.id);
@@ -208,6 +200,7 @@ function reconcileRows(
         continue;
       }
       const entry = articleRow(panel, list, {
+        passages: surface.passages,
         archive,
         positions: source.positions,
         highlights: source.folio && {
@@ -276,7 +269,13 @@ function librarySurface(
   list.append(controls.form, controls.notice, ...elements);
   panel.append(list);
   host.replaceChildren(panel);
-  return { panel, list, controls, library, archive, folio };
+  const passages =
+    folio &&
+    passageLibrary(
+      { panel, list, displayed },
+      { db, binding: selection.binding },
+    );
+  return { panel, list, controls, library, archive, folio, passages };
 }
 
 /**
@@ -343,6 +342,7 @@ export async function showArticles(
   if (folio) observePreferences(panel, library.displayed, render);
   folio?.bind(render, library);
   const refresh = async () => {
+    surface.passages?.invalidate();
     await search();
     void folders.refresh();
   };

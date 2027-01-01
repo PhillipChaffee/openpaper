@@ -76,14 +76,15 @@ function encode(value: unknown) {
 
 /** Read the image and its generation atomically from the selected namespace.
  * @param scope - Pinned article, database and liveness fence.
+ * @param transaction - Optional shared read of this article and its verified library checkpoint.
  * @returns Exact stored image and corresponding generation for Wasm validation.
  */
-async function load(scope: Scope) {
+async function load(scope: Scope, transaction?: IDBTransaction) {
   scope.guard();
   const {
     generation,
     values: [image],
-  } = await readCheckpoint(scope.db, scope.keys, [imageKey]);
+  } = await readCheckpoint(scope.db, scope.keys, [imageKey], transaction);
   scope.guard();
   if (!Number.isSafeInteger(generation) || generation < 0) throw Error(invalid);
   if (generation === 0 && image === undefined) return { generation, image: "" };
@@ -160,8 +161,8 @@ export function articleHighlightStore(
   transition("", show);
   const scope = { db, keys: namespace(bindingJson, referenceJson), guard };
   return {
-    read: async () => {
-      const saved = await load(scope);
+    read: async (transaction?: IDBTransaction) => {
+      const saved = await load(scope, transaction);
       guard();
       return transition(saved.image, show).highlights;
     },

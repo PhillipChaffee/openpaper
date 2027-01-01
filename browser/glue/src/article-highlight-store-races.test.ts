@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { articleHighlightStore } from "./article-highlight-store";
+import { listResourceSnapshot } from "./resources";
 import * as storage from "./storage";
 import {
   db,
@@ -118,4 +119,26 @@ it("rejects a write when the real IndexedDB transaction denies staging it", asyn
   expect(writes).toHaveBeenCalledTimes(1);
   expect(await checkpoint()).toEqual(saved);
   expect(await store.change(later)).toHaveLength(2);
+});
+
+it("reads the library and highlight image in one transaction tied to their database", async () => {
+  await store.change(add);
+  const other = await storage.openStore("other-" + crypto.randomUUID(), guard);
+  try {
+    const transactions = vi.spyOn(db, "transaction");
+    const tx = db.transaction(["rows", "revisions"]);
+    const [library, highlights] = await Promise.all([
+      listResourceSnapshot(db, binding, tx),
+      store.read(tx),
+    ]);
+    expect(transactions).toHaveBeenCalledOnce();
+    expect(library.summaries).toEqual([]);
+    expect(highlights).toEqual([row]);
+    const foreign = other.transaction(["rows", "revisions"]);
+    await expect(store.read(foreign)).rejects.toThrow(
+      "Checkpoint database changed",
+    );
+  } finally {
+    other.close();
+  }
 });

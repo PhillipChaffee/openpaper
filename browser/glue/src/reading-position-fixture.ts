@@ -149,7 +149,7 @@ export function viewport(
   vi.stubGlobal("document", { createRange: () => range, body });
   vi.stubGlobal("localStorage", { getItem: read, setItem: write });
   const { disconnect, callbacks } = observers();
-  const subscription: { connect?: PositionConnector } = {};
+  const subscription: { connect?: PositionConnector; initial?: number } = {};
   const bind = (
     key?: string,
     style?: Style,

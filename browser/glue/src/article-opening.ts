@@ -1,21 +1,40 @@
-import type { ArticleSummary } from "./resources";
+import { readResources, type ArticleSummary } from "./resources";
+import type { Binding } from "./confirmed";
+import { positionIdentity } from "./reading-position";
 import { positionPrompt, type PositionReader } from "./reading-position-prompt";
 
 export type ArticleSource = {
   summary: ArticleSummary;
   positions?: PositionReader | undefined;
-  read: () => Promise<
-    | {
-        text: string;
-        key: string | undefined;
-        digest: string | undefined;
-        generation: number | undefined;
-        portable: string | undefined;
-        wordEnds: Uint32Array;
-      }
-    | undefined
-  >;
+  read: () => ReturnType<typeof loadArticle>;
 };
+
+/** Read the selected immutable body using the same verified replica scope.
+ * @param db - Local reader database.
+ * @param binding - Selected replica.
+ * @param id - Confirmed article identity.
+ * @returns Confirmed body and its reading state, if available offline.
+ */
+export async function loadArticle(
+  db: IDBDatabase,
+  binding: Binding,
+  id: string,
+) {
+  const result = await readResources(db, binding, id);
+  if (result.text === undefined) return undefined;
+  const { text, portable, wordEnds } = result;
+  const identity = await positionIdentity(binding, id, text);
+  return {
+    text,
+    key: identity?.key,
+    digest: identity?.digest,
+    generation: result.articleGeneration,
+    portable,
+    wordEnds: wordEnds ?? new Uint32Array(),
+  };
+}
+
+type Body = NonNullable<Awaited<ReturnType<typeof loadArticle>>>;
 
 /** Count Unicode scalars without constructing another copy of the article.
  * @param text - Exact verified plaintext.
@@ -30,21 +49,17 @@ function scalarLength(text: string) {
 }
 
 /** Bind a subscriber only if the body and the currently opened row agree.
- * @param panel - Retained article panel containing the progress readouts.
  * @param article - Selected row, which may have changed during the body read.
  * @param opening - Summary pinned before the read and its verified result.
  * @param opening.summary - Item metadata as it appeared when opened.
  * @param opening.result - Verified immutable body from one checkpoint.
- * @param opening.before - Body after both progress readouts and before secondary tools.
  * @returns Optional connector for the exact immutable content generation.
  */
 async function positionConnection(
-  panel: HTMLElement,
   article: ArticleSource,
   opening: {
     summary: ArticleSummary;
-    result: NonNullable<Awaited<ReturnType<ArticleSource["read"]>>>;
-    before: HTMLElement;
+    result: Body;
   },
 ) {
   const { id: item, generation } = opening.summary;
@@ -55,46 +70,40 @@ async function positionConnection(
     opening.result.generation !== generation ||
     article.summary.generation !== generation
   )
-    return {};
+    return undefined;
   const positions = article.positions;
   const reference = { item, generation, digest };
   const length = scalarLength(opening.result.text);
-  if (!length) return {};
+  if (!length) return undefined;
   const prepared = await positions
     .prepare?.({ ...reference, length })
     .catch(() => undefined);
-  if (article.summary.generation !== generation) return {};
-  return {
-    connect: positionPrompt(
+  if (article.summary.generation !== generation) return undefined;
+  return (panel: HTMLElement, before: HTMLElement) =>
+    positionPrompt(
       {
         append: (...nodes) => {
-          for (const node of nodes) panel.insertBefore(node, opening.before);
+          for (const node of nodes) panel.insertBefore(node, before);
         },
       },
       reference,
       prepared ? { connect: prepared } : positions,
-    ),
-  };
+    );
 }
 
-/** Prepare the verified article and its optional local position snapshot together.
- * @param panel - Retained article panel.
+/** Prepare one verified body and its optional local position without attaching controls.
  * @param article - Selected article and its independently scoped read.
- * @param opening - Exact article summary and eventual text viewport.
- * @param opening.summary - Summary pinned before the read.
- * @param opening.before - Viewport that follows the inline progress choices.
- * @returns Verified body and its position connection when the text is available.
+ * @param check - Optional validation before preparing the position subscriber.
+ * @returns Body and deferred position connector, or undefined when unavailable.
  */
 export async function prepareOpening(
-  panel: HTMLElement,
   article: ArticleSource,
-  opening: { summary: ArticleSummary; before: HTMLElement },
+  check?: (body: Body) => void,
 ) {
+  const summary = article.summary;
   const result = await article.read().catch(() => undefined);
-  if (!result) return { result, connection: {} };
-  const connection = await positionConnection(panel, article, {
-    ...opening,
-    result,
-  });
-  return { result, connection };
+  if (!result) return undefined;
+  check?.(result);
+  const connection = await positionConnection(article, { summary, result });
+  return { summary, result, connection };
 }

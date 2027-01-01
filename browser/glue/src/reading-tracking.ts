@@ -135,6 +135,7 @@ function positionWriter(
 }
 
 type PositionReadouts = Readouts & {
+  initial?: number;
   key: string | undefined;
   print: MediaQueryList;
   phase: () => BindingPhase;
@@ -171,7 +172,8 @@ export class PositionTracking {
     this.body = body;
     this.display = display;
     this.geometry = textGeometry(node);
-    this.anchor = remembered(display.key, this.geometry.length);
+    this.anchor =
+      display.initial ?? remembered(display.key, this.geometry.length);
     this.writer = positionWriter(
       display.key,
       () => this.anchor,

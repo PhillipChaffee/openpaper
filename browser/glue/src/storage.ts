@@ -131,30 +131,34 @@ export function commitRows(
 
 /**
  * Read a consistent generation and selected rows before starting Wasm work.
- * @param db - Open authoritative database.
- * @param scope - Independently selected storage namespace.
- * @param keys - Records needed for the next transition.
+ * @param args - Database, namespace, row names and an optional shared read transaction on the same database.
  * @returns Records read at one database generation.
  */
 export function readCheckpoint(
-  db: IDBDatabase,
-  scope: readonly string[],
-  keys: readonly string[],
+  ...args: [
+    db: IDBDatabase,
+    scope: readonly string[],
+    keys: readonly string[],
+    transaction?: IDBTransaction | undefined,
+  ]
 ): Promise<{ generation: number; values: unknown[] }> {
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(["rows", "revisions"]);
+    const [db, scope, keys, transaction] = args;
+    if (transaction && transaction.db !== db)
+      throw Error("Checkpoint database changed");
+    const tx = transaction ?? db.transaction(["rows", "revisions"]);
     const revision = tx.objectStore("revisions").get([...scope]);
     const rows = tx.objectStore("rows");
     const reads = keys.map((key) => rows.get([...scope, key]));
-    tx.onabort = () => {
+    tx.addEventListener("abort", () => {
       reject(tx.error ?? new Error(aborted));
-    };
-    tx.oncomplete = () => {
+    });
+    tx.addEventListener("complete", () => {
       resolve({
         generation: (revision.result as number | undefined) ?? 0,
         values: reads.map((read) => read.result as unknown),
       });
-    };
+    });
   });
 }
 

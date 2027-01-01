@@ -1,6 +1,11 @@
 import { afterEach, expect, it, vi } from "vitest";
 import type { ReadingNavigation } from "./reading-position";
-import { Plaintext, sizeKey, viewport } from "./reading-position-fixture";
+import {
+  movementSubscriber,
+  Plaintext,
+  sizeKey,
+  viewport,
+} from "./reading-position-fixture";
 import { setup as pacedViewport } from "./paced-reading-fixture";
 
 const pressed = "aria-pressed";
@@ -255,4 +260,26 @@ it("checkpoints the last displayed paced word when its revision is detached", ()
   expect(view.body.scrollTop).toBe(35);
   expect(view.write).toHaveBeenCalledOnce();
   expect(view.disconnect).toHaveBeenCalledTimes(3);
+});
+
+it("seeds a saved passage before connection without moving the synced or remembered place", () => {
+  const view = viewport("20");
+  const peer = movementSubscriber();
+  const key = "passage-revision";
+  view.subscription.initial = 41;
+  view.subscription.connect = (source) => {
+    expect(source.current()).toBe(41);
+    return peer.connect(source);
+  };
+  const close = view.bind(key);
+  expect(view.body.scrollTop).toBe(40);
+  expect(view.range.setEnd).toHaveBeenCalledWith(view.body.firstChild, 53);
+  view.scroll(40);
+  expect(peer.controls().current()).toBe(41);
+  expect(peer.move).not.toHaveBeenCalled();
+  expect(view.write).not.toHaveBeenCalled();
+  view.scroll(50);
+  close();
+  expect(peer.move).toHaveBeenCalledExactlyOnceWith(50);
+  expect(view.write).toHaveBeenCalledExactlyOnceWith(key, "50");
 });
