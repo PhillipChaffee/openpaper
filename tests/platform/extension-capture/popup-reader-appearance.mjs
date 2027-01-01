@@ -24,27 +24,38 @@ export async function verifyReaderPresentation(page) {
     const context = await page.context().browser().newContext();
     try {
       const popup = await context.newPage();
-      await popup.addInitScript((title) => {
-        // No external delivery occurs: only the synthetic active article is available.
-        window.browser = {
-          tabs: { query: async () => [{ id: 2 }] },
-          scripting: {
-            executeScript: async ({ target }) =>
-              target.tabId === 2
-                ? [
-                    {
-                      result: {
-                        title,
-                        text: "Synthetic text",
-                        url: location.origin + "/article",
-                        selections: [],
-                      },
+      await popup.addInitScript(
+        ({ title, invitation }) => {
+          // The linked tab exposes its invitation but returns no receipt for delivery.
+          window.browser = {
+            tabs: { query: async () => [{ id: 2 }] },
+            scripting: {
+              executeScript: async ({ target, args }) => {
+                if (target.tabId === 1)
+                  return args ? [] : [{ result: invitation }];
+                if (target.tabId !== 2) return [];
+                return [
+                  {
+                    result: {
+                      title,
+                      text: "Synthetic text",
+                      url: location.origin + "/article",
+                      selections: [],
                     },
-                  ]
-                : [],
+                  },
+                ];
+              },
+            },
+          };
+        },
+        {
+          title,
+          invitation: {
+            origin,
+            marker: JSON.stringify({ nonce: uuid, identity }),
           },
-        };
-      }, title);
+        },
+      );
       await popup.goto(new URL("/", page.url()).href);
       await popup.evaluate(
         async ({ origin, identity, nonce }) => {
@@ -109,6 +120,23 @@ export async function verifyReaderPresentation(page) {
               ),
               true,
             );
+            assert.ok(
+              await inViewport(popup, "#reader-code"),
+              "Linked library code is visible on open",
+            );
+            assert.equal(
+              await popup.locator("#reader-code").getAttribute("title"),
+              identity.library,
+            );
+            assert.equal(
+              await popup.locator("#reader-archive").isVisible(),
+              !pending,
+            );
+            if (!long && !pending)
+              assert.ok(
+                await inViewport(popup, "#reader-archive"),
+                "Fresh Archive fits the initial viewport",
+              );
             if (!long) {
               assert.equal(
                 await inViewport(popup, "#reader-send"),
@@ -129,6 +157,18 @@ export async function verifyReaderPresentation(page) {
               true,
               "Keyboard reaches the full send button",
             );
+            if (!pending) {
+              await popup.keyboard.press("Tab");
+              assert.equal(
+                await popup.locator(":focus").getAttribute("id"),
+                "reader-archive",
+              );
+              assert.ok(
+                await inViewport(popup, "#reader-archive"),
+                "Keyboard reaches the full Archive button",
+              );
+              await popup.keyboard.press("Shift+Tab");
+            }
             if (pending) {
               await popup.keyboard.press("Enter");
               await popup.waitForFunction(
