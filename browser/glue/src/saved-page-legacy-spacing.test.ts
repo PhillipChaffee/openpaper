@@ -241,3 +241,22 @@ it("rejects a nonnull selection returned for an exact legacy blank quote", async
   );
   expect(await readSavedPage(db, capture)).toBeNull();
 });
+
+it("rejects a receipt replaced while the active tab is being rechecked", async () => {
+  const saved = await publish("A lantern", select("A ", "lantern"));
+  let resume!: (value: boolean) => void;
+  const gate = new Promise<boolean>((resolve) => {
+    resume = resolve;
+  });
+  const current = vi.fn(() => gate);
+  const reading = readSavedPassage(db, saved.receipt, current);
+  await vi.waitFor(() => {
+    expect(current).toHaveBeenCalledOnce();
+  });
+  await commitRows(db, saved.outbox, {
+    expected: 2,
+    rows: [[pending, new Uint8Array([...saved.ack, 32])]],
+  });
+  resume(true);
+  expect(await reading).toBeNull();
+});
