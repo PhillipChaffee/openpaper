@@ -61,11 +61,11 @@ const pageHalves = 2;
 
 /** A decoded resource page exceeded the local article slots or checkpoint bytes. */
 export class ResourceCapacityError extends Error {
-  constructor(
-    message: string,
-    readonly eventCount: number,
-  ) {
+  readonly eventCount: number;
+
+  constructor(message: string, eventCount: number) {
     super(message);
+    this.eventCount = eventCount;
   }
 
   /** Narrow the same poll to a smaller prefix of the actual response.
