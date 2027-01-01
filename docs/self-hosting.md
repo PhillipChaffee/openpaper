@@ -482,7 +482,29 @@ browser. You can also share your exact place in an article if you turn on
 reading position sync. An installed reader can have separate browser storage.
 
 Choose **Search library** on the compact layout or press `/` while browsing
-the library to focus search. Enter your query and press Enter. Choose
+the library to focus search. Enter your query and press Enter. Search runs on
+this device over downloaded articles in the selected list, including **Archive**,
+alongside any active list filters. No query goes to an external search service.
+**Notes** and **Find in article** use their own search rules.
+
+Separate words with spaces to require every word somewhere in the title or
+article text. Matching ignores case and accents. Put a phrase in double quotes
+to match consecutive words in order. For example,
+`title:"cafe studio" body:雪 domain:EXAMPLE.org` finds “Café studio” in the
+title and `雪` in the article text when the saved source is on `example.org`
+or a subdomain such as `news.example.org`. A host such as `notexample.org`
+falls outside that domain. Articles without a saved URL can match text searches
+but are excluded by a domain filter.
+
+Attach `title:` or `body:` directly to the word or quoted phrase it applies to.
+To search for an operator as text, quote the whole expression, as in
+`"title:blue"`. Use at most one `domain:` with a bare hostname, without a
+scheme or path. A search can contain up to 32 terms and 1,024 UTF-8 bytes.
+Each phrase word counts separately, and the domain counts as one term.
+
+Open **Search tips** in **Library settings** for examples. If **Invalid search**
+appears, edit the query and press Enter again. For example, change an empty
+`body:` to `body:kiln`. Choose
 **Clear search** in the wide layout or **Cancel search** in the compact
 layout to remove the query. Press Escape to clear search in either layout.
 
