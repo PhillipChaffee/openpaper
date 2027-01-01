@@ -78,6 +78,12 @@ it("preserves explicit choices across pages and submits tagged Inbox IDs in one 
   );
   expect(lookup).toHaveBeenCalledTimes(2);
   expect(collect).toHaveBeenCalledOnce();
+  const body = vi.mocked(deliverToReader).mock.calls[0]?.[1] ?? "";
+  expect(JSON.parse(body)).toMatchObject({
+    filing: "inbox",
+    tags: [first, last],
+  });
+  expect(body).not.toContain(name);
   expect(ui.message.textContent).toBe(saved);
   expect(await readPendingCapture(db, linked)).toBeUndefined();
   expect(ui.focused()).toBe(t.choose);
@@ -142,8 +148,47 @@ it.each(["retry", "remove"])(
         ? "Original tagged save confirmed."
         : "Pending copy removed.",
     );
+    expect(next.focused()).toBe(next.send);
     expect(next.tags.pending.hidden).toBe(true);
     expect(lookup).not.toHaveBeenCalled();
     expect(collect).toHaveBeenCalledOnce();
   },
 );
+
+it("rereads each selected page once and rejects a change on a previously visited page", async () => {
+  const ui = await open();
+  ui.tags.toggle();
+  await ui.tags.next.onclick();
+  ui.tags.toggle();
+  lookup
+    .mockClear()
+    .mockImplementation((_link, offset) =>
+      Promise.resolve({
+        choices: [offset ? pageTwo : { ...pageOne, title: "Other · Tag 1" }],
+        more: !offset,
+      }),
+    );
+  await ui.tags.save.onclick();
+  expect(ui.message.textContent).toContain("changed");
+  expect(collect).not.toHaveBeenCalled();
+  expect(deliverToReader).not.toHaveBeenCalled();
+});
+
+it("rechecks two choices on the same page in a single lookup", async () => {
+  const ui = await open();
+  await ui.tags.cancel.onclick();
+  lookup.mockResolvedValue({
+    choices: [pageOne, { ...pageTwo, title: name + " · Tag 2" }],
+    more: false,
+  });
+  await ui.tags.choose.onclick();
+  ui.tags.toggle(0);
+  ui.tags.toggle(1);
+  lookup.mockClear();
+  vi.mocked(deliverToReader).mockImplementation((_link, body) =>
+    taggedReceipt(body),
+  );
+  await ui.tags.save.onclick();
+  expect(lookup).toHaveBeenCalledExactlyOnceWith(link, 0);
+  expect(ui.message.textContent).toBe(saved);
+});

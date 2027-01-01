@@ -161,7 +161,7 @@ button:disabled {
   white-space: pre-wrap;
 }
 #reader-folder-picker .options,
-#reader-tag-picker .options:not(:empty) {
+#reader-tag-picker .options {
   margin-block: 0.4rem;
 }
 .visually-hidden {
@@ -260,4 +260,7 @@ summary {
 }
 #reader-pending-tag-names {
   padding-inline-start: 1.75rem;
+}
+#reader-pending-tags summary {
+  min-height: 44px;
 }

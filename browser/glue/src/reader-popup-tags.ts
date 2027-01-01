@@ -88,16 +88,26 @@ export class TagPicker {
     const limit = size === maxSelected;
     for (const { input } of this.rows) input.disabled = limit && !input.checked;
     this.buttons.tagSave.disabled = !size;
+    this.count.textContent = this.feedback();
+  }
+
+  private feedback() {
+    const size = this.selected.size;
     let feedback = String(size) + " selected.";
-    if (limit) feedback += " Up to 64 tags. Uncheck one to choose another.";
+    if (size === maxSelected)
+      feedback += " Up to 64 tags. Uncheck one to choose another.";
     if (!this.rows.length)
       feedback += " " + (this.offset ? "No tags on this page." : empty);
-    this.count.textContent = feedback;
+    return feedback;
   }
 
   private requireDisplayed() {
     if (
       this.panel.hidden ||
+      this.list.hidden ||
+      this.count.hidden ||
+      this.count.textContent !== this.feedback() ||
+      this.root.querySelector("#reader-tag-count") !== this.count ||
       !this.root.isConnected ||
       this.root.querySelector("#reader-tag-picker") !== this.panel ||
       this.root.querySelector("#reader-tags") !== this.list ||
@@ -108,6 +118,9 @@ export class TagPicker {
     for (const [i, { choice, label, input, title }] of this.rows.entries()) {
       if (
         this.list.children[i] !== label ||
+        label.hidden ||
+        title.hidden ||
+        input.hidden ||
         label.children.length !== rowParts ||
         label.children[0] !== input ||
         label.children[1] !== title ||
@@ -122,13 +135,8 @@ export class TagPicker {
 
   private requirePage(picks: Iterable<Pick>, offset: number, page: Page) {
     for (const pick of picks) {
-      if (
-        pick.offset === offset &&
-        !page.choices.some(
-          ({ id, title }) =>
-            id === pick.choice.id && title === pick.choice.title,
-        )
-      )
+      const match = page.choices.find(({ id }) => id === pick.choice.id);
+      if (pick.offset === offset ? match?.title !== pick.choice.title : !!match)
         throw Error(stale);
     }
   }

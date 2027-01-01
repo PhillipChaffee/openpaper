@@ -68,9 +68,7 @@ async function removePending(
  * @param operation - Action context for collecting and delivering page text.
  * @param operation.panel - Controls belonging to this popup instance.
  * @param operation.collect - Toolbar-authorized top-level page reader.
- * @param operation.action - Explicitly chosen action.
- * @param operation.folder - Folder freshly verified against its displayed title and page.
- * @param operation.tags - Reviewed tag IDs and literal names for this Inbox save.
+ * @param operation.action - Explicit click or freshly verified folder or tag selection.
  * @returns Outcome to display after the queue has been reread.
  */
 export async function publish(
@@ -83,9 +81,12 @@ export async function publish(
   operation: {
     panel: HTMLElement;
     collect: (tab: number) => Promise<PageSnapshot>;
-    action: string;
-    folder?: FolderChoice;
-    tags?: ReturnType<typeof captureTagSelection>;
+    action:
+      | "archive"
+      | "send"
+      | "remove"
+      | FolderChoice
+      | ReturnType<typeof captureTagSelection>;
   },
 ) {
   const { link, pending } = snapshot;
@@ -105,25 +106,27 @@ export async function publish(
       text,
       url,
     };
-    draft = operation.tags
-      ? await stageConnectedCapture(
-          db,
-          selected,
-          article,
-          operation.tags.filing,
-          operation.tags.tagTitles,
-        )
-      : operation.folder
+    const { action } = operation;
+    draft =
+      typeof action === "object" && "filing" in action
         ? await stageConnectedCapture(
             db,
             selected,
             article,
-            operation.folder.id,
-            operation.folder.title,
+            action.filing,
+            action.tagTitles,
           )
-        : operation.action === "archive"
-          ? await stageConnectedCapture(db, selected, article, "archive")
-          : await stageConnectedCapture(db, selected, article);
+        : typeof action === "object"
+          ? await stageConnectedCapture(
+              db,
+              selected,
+              article,
+              action.id,
+              action.title,
+            )
+          : operation.action === "archive"
+            ? await stageConnectedCapture(db, selected, article, "archive")
+            : await stageConnectedCapture(db, selected, article);
   }
   if (!pending) selected.expectedQueueGeneration++;
   return deliverDraft(db, selected, { link, draft, retry: !!pending });

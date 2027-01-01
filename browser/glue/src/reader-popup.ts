@@ -14,6 +14,7 @@ import {
   finishPickerAction,
   render,
   requirePendingDisplay,
+  requireDestinationDisplay,
   type Action,
   type Popup,
 } from "./reader-popup-view";
@@ -28,6 +29,8 @@ const folderPageAction = (action: Action) =>
   action === "choose" || action === "next" || action === "previous";
 const tagPageAction = (action: Action) =>
   action === "tagChoose" || action === "tagNext" || action === "tagPrevious";
+const cancelAction = (action: Action) =>
+  action === "cancel" || action === "tagCancel";
 const closed = "The popup closed.";
 
 /** Bind each button to the exact selection it displayed at render time.
@@ -80,10 +83,11 @@ async function perform(popup: Popup, db: IDBDatabase, action: Action) {
     return "";
   }
   if (tagPage) {
+    requireDestinationDisplay(popup);
     await popup.ui.tags.load(requireReader(fresh), fresh, action);
     return "";
   }
-  if (["tagCancel", "cancel"].includes(action)) {
+  if (cancelAction(action)) {
     popup.ui.tags.clear();
     popup.ui.folders.clear();
     return "";
@@ -121,23 +125,19 @@ async function saveWithSelection(
 ) {
   const { action, link } = save;
   const { ui, panel, collect } = popup;
-  const folder = action === "save" ? await ui.folders.verify(link) : undefined;
-  const tags = action === "tagSave" ? await ui.tags.verify(link) : undefined;
-  if (tags) await requireCaptureConsent(api, "reader");
+  const reviewed =
+    action === "tagSave"
+      ? await ui.tags.verify(link)
+      : await ui.folders.verify(link);
+  if (action === "tagSave") await requireCaptureConsent(api, "reader");
   const confirmed = await readPopupState(panel, db, true);
   requireSameSelection(confirmed, popup.snapshot);
   if (!confirmed.filingAvailable) throw Error(changed);
-  if (folder) ui.folders.requireDisplayed(folder);
-  tags?.check();
+  if (action === "tagSave") requireDestinationDisplay(popup);
+  reviewed.check();
   ui.folders.clear();
   ui.tags.clear();
-  return publish(db, confirmed, {
-    panel,
-    collect,
-    action,
-    ...(folder ? { folder } : {}),
-    ...(tags ? { tags: tags.selection } : {}),
-  });
+  return publish(db, confirmed, { panel, collect, action: reviewed.selection });
 }
 
 /** Request reader sharing during the click and retain any denial for the locked refresh.
@@ -154,12 +154,45 @@ async function readerConsentMessage() {
   }
 }
 
+/** Perform the gesture under the profile lock and refresh its destination even after denial.
+ * @param popup - Popup displaying this profile and selection.
+ * @param action - Click bound to the previous render.
+ * @param denial - Existing feedback from Firefox before acquiring the lock.
+ * @returns Feedback to announce after storage is closed.
+ */
+async function lockedAction(
+  popup: Popup,
+  action: Action,
+  denial: string | undefined,
+) {
+  const displayed = popup.snapshot;
+  const { db } = await openLibrary();
+  try {
+    let message;
+    try {
+      message = denial ?? (await perform(popup, db, action));
+    } finally {
+      popup.snapshot = undefined;
+      popup.snapshot = await readPopupState(popup.panel, db, !popup.proposal);
+    }
+    if (folderPageAction(action) || tagPageAction(action)) {
+      requireSameSelection(popup.snapshot, displayed);
+      if (!popup.snapshot.filingAvailable) throw Error(changed);
+    }
+    return message;
+  } finally {
+    db.close();
+  }
+}
+
 /** Serialize profile-wide selection changes and close storage on every outcome.
  * @param popup - User-visible state.
  * @param action - Requested action or initial load.
  */
 async function run(popup: Popup, action: Action) {
   const { ui } = popup;
+  const pendingTagAction =
+    !ui.pendingTags.hidden && ["send", "remove"].includes(action);
   const buttons = actions.map((name) => ui[name]);
   const sending =
     action === "send" ||
@@ -175,26 +208,7 @@ async function run(popup: Popup, action: Action) {
     if (denial !== undefined) popup.snapshot = undefined;
     ui.message.textContent = await navigator.locks.request(
       "openpaper-linked-reader",
-      async () => {
-        const displayed = popup.snapshot;
-        const { db } = await openLibrary();
-        try {
-          return denial ?? (await perform(popup, db, action));
-        } finally {
-          try {
-            popup.snapshot = undefined;
-            popup.snapshot = await readPopupState(
-              popup.panel,
-              db,
-              !popup.proposal,
-            );
-            if (folderPageAction(action) || tagPageAction(action))
-              requireSameSelection(popup.snapshot, displayed);
-          } finally {
-            db.close();
-          }
-        }
-      },
+      () => lockedAction(popup, action, denial),
     );
   } catch (error) {
     popup.proposal = undefined;
@@ -209,6 +223,7 @@ async function run(popup: Popup, action: Action) {
     render(popup);
     bind(popup);
     if (
+      pendingTagAction ||
       action.startsWith("tag") ||
       ["choose", "next", "previous", "cancel", "save"].includes(action)
     )

@@ -151,6 +151,30 @@ function pendingDescription(pending: Snapshot["pending"]) {
   return ["Retry send", " — Pending article " + article] as const;
 }
 
+/** Match the displayed reader and library to the linked tab before sharing.
+ * @param popup - Controls and destination displayed for this click.
+ * @param suffix - Original article description on a pending retry.
+ */
+export function requireDestinationDisplay(popup: Popup, suffix = "") {
+  const { panel, ui, snapshot } = popup;
+  const link = snapshot?.link;
+  if (
+    !link ||
+    ui.library.hidden ||
+    panel.querySelector("#reader-target") !== ui.target ||
+    panel.querySelector("#reader-library") !== ui.library ||
+    panel.querySelector("#reader-code") !== ui.code ||
+    panel.querySelector("#reader-identifier") !== ui.identifier ||
+    ui.target.textContent !==
+      link.origin + " · " + link.identity.account + suffix ||
+    ui.code.title !== link.identity.library ||
+    ui.code.textContent !==
+      "Library " + link.identity.library.slice(-libraryCodeLength) ||
+    ui.identifier.textContent !== "Library " + link.identity.library
+  )
+    throw Error(changed);
+}
+
 /** Require the reviewed article and exact literal tag disclosure before acting on a draft.
  * @param popup - The destination and controls displayed to the user.
  * @param pending - Draft reread inside the popup lock.
@@ -160,15 +184,12 @@ export function requirePendingDisplay(
   pending: Snapshot["pending"],
 ) {
   if (!isCaptureTagFiling(pending?.filing)) return;
-  const { panel, ui, snapshot } = popup;
-  const link = snapshot?.link;
+  const { panel, ui } = popup;
   const [action, suffix] = pendingDescription(pending);
+  requireDestinationDisplay(popup, suffix);
   if (
-    !link ||
     ui.pendingTags.hidden ||
     ui.send.textContent !== action ||
-    ui.target.textContent !==
-      link.origin + " · " + link.identity.account + suffix ||
     panel.querySelector("#reader-pending-tags") !== ui.pendingTags ||
     panel.querySelector("#reader-pending-tag-names") !== ui.names ||
     JSON.stringify(Array.from(ui.names.children, (li) => li.textContent)) !==
@@ -189,14 +210,27 @@ export function finishPickerAction(ui: Popup["ui"], action: Action) {
     if (["tagSave", "save"].includes(action) && !save.disabled) save.focus();
     else picker.focus();
   } else {
-    const control = [tagging ? ui.tagChoose : ui.choose, ui.send, ui.link].find(
-      (button) => !button.hidden && !button.disabled,
-    );
-    if (control) control.focus();
-    else {
-      ui.message.tabIndex = -1;
-      ui.message.focus();
-    }
+    focusAfterPicker(ui, action);
   }
   if (ui.message.textContent) ui.message.scrollIntoView({ block: "nearest" });
+}
+
+/** Return focus to the initiating action or the next usable linked-reader control.
+ * @param ui - Controls on the refreshed destination.
+ * @param action - Picker or tagged pending action that just completed.
+ */
+function focusAfterPicker(ui: Popup["ui"], action: Action) {
+  const origin = ["send", "remove"].includes(action)
+    ? ui.send
+    : action.startsWith("tag")
+      ? ui.tagChoose
+      : ui.choose;
+  const control = [origin, ui.send, ui.link].find(
+    (button) => !button.hidden && !button.disabled,
+  );
+  if (control) control.focus();
+  else {
+    ui.message.tabIndex = -1;
+    ui.message.focus();
+  }
 }

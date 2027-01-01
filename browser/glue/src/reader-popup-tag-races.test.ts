@@ -44,6 +44,29 @@ async function advanceQueue() {
   await captures.discardConnectedCapture(db, linked, draft.id);
 }
 
+/** Alter the displayed DOM during a synthetic confirmation lookup.
+ * @param ui - Mounted popup with a single checked tag.
+ * @param scenario - Change injected by this test case.
+ */
+function changeDisplay(
+  ui: Awaited<ReturnType<typeof chosen>>,
+  scenario: string,
+) {
+  const t = ui.tags;
+  if (scenario === "replaced container") ui.controls.set("#reader-tags", {});
+  if (scenario === "replaced input")
+    t.list.children[0]?.replaceChildren(t.row().title);
+  if (scenario === "altered text") t.row().title.textContent = "Different";
+  if (scenario === "checkbox unchecked") t.toggle();
+  if (scenario === "replaced save button") ui.controls.set(firstButton, {});
+  if (scenario === detached) ui.panel.isConnected = false;
+  if (scenario === "changed destination text")
+    ui.target.textContent = "Other account";
+  if (scenario === "replaced target") ui.controls.set("#reader-target", {});
+  if (scenario === "count changed") t.count.textContent = "0 selected.";
+  if (scenario === "tag ID") t.row().input.value = "different";
+}
+
 it.each([
   "label renamed",
   "removed",
@@ -54,6 +77,9 @@ it.each([
   "replaced save button",
   detached,
   "tag ID",
+  "changed destination text",
+  "replaced target",
+  "count changed",
   "wrong tab",
   "changed nonce",
   stopped,
@@ -67,15 +93,7 @@ it.each([
       if (scenario === "label renamed")
         return { ...page, choices: [{ ...choice, title: "Renamed · Tag 1" }] };
       if (scenario === "removed") return { ...page, choices: [] };
-      if (scenario === "replaced container")
-        ui.controls.set("#reader-tags", {});
-      if (scenario === "replaced input")
-        t.list.children[0]?.replaceChildren(t.row().title);
-      if (scenario === "altered text") t.row().title.textContent = "Different";
-      if (scenario === "checkbox unchecked") t.toggle();
-      if (scenario === "replaced save button") ui.controls.set(firstButton, {});
-      if (scenario === detached) ui.panel.isConnected = false;
-      if (scenario === "tag ID") t.row().input.value = "different";
+      changeDisplay(ui, scenario);
       if (scenario === "wrong tab")
         vi.mocked(readerSetting).mockResolvedValue({
           generation: 1,
@@ -112,7 +130,10 @@ it.each(["open", "next", "previous"] as const)(
     await ui.mount();
     lookup.mockResolvedValue(page);
     if (action !== "open") await ui.tags.choose.onclick();
-    if (action === "previous") await ui.tags.next.onclick();
+    if (action === "previous") {
+      lookup.mockResolvedValueOnce({ choices: [], more: false });
+      await ui.tags.next.onclick();
+    }
     lookup.mockImplementationOnce(async () => {
       await advanceQueue();
       return page;
@@ -171,6 +192,7 @@ it("ignores earlier picker handlers on another page or after cancellation", asyn
   const ui = await chosen();
   const stale = ui.tags.row().input.onchange;
   const oldSave = ui.tags.save.onclick;
+  lookup.mockResolvedValueOnce({ choices: [], more: false });
   await ui.tags.next.onclick();
   stale();
   await oldSave();
@@ -212,5 +234,30 @@ it("limits selection to 64 and enables an unchecked tag after deselection across
   expect(t.row().input.disabled).toBe(false);
   t.toggle();
   expect(t.count.textContent).toContain("64 selected");
+  expect(collect).not.toHaveBeenCalled();
+});
+
+it("closes a picker when a selected ID reappears under a different ordinal on the next page", async () => {
+  const ui = await chosen();
+  lookup.mockResolvedValueOnce({
+    choices: [{ ...choice, title: "Research · Tag 17" }],
+    more: false,
+  });
+  await ui.tags.next.onclick();
+  expect(ui.tags.picker.hidden).toBe(true);
+  expect(ui.message.textContent).toContain("changed");
+  expect(collect).not.toHaveBeenCalled();
+});
+
+it("announces sharing stopping while a page is being fetched", async () => {
+  const ui = await chosen();
+  lookup.mockImplementationOnce(() => {
+    vi.mocked(readerInvitationMatches).mockResolvedValue(false);
+    return Promise.resolve({ choices: [], more: false });
+  });
+  await ui.tags.next.onclick();
+  expect(ui.tags.picker.hidden).toBe(true);
+  expect(ui.message.textContent).toContain("changed");
+  expect(ui.focused()).toBe(ui.send);
   expect(collect).not.toHaveBeenCalled();
 });
