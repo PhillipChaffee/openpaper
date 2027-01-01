@@ -101,8 +101,16 @@ test("serialized adapters on a synthetic HTTPS document in Chromium's isolated w
     return response.result.value;
   };
   const capture = () => run(`(${readActivePage.toString()})()`);
-  const restore = (value) =>
-    run(`(${selectSavedPassage.toString()})(${JSON.stringify(value)})`);
+  const dispatch = async () => ({
+    addressHash: createHash("sha256").update(page.url()).digest("hex"),
+    ...(await run(
+      "({ timeOrigin: performance.timeOrigin, entryId: window.navigation?.currentEntry?.id ?? null })",
+    )),
+  });
+  const restore = async (value, proof = dispatch()) =>
+    run(
+      `(${selectSavedPassage.toString()})(${JSON.stringify(value)}, ${JSON.stringify(await proof)})`,
+    );
   const selected = () => run("window.getSelection().toString()");
   const last = projection.lastIndexOf("again");
   const verified = target(last, projection.length);
@@ -240,7 +248,7 @@ test("serialized adapters on a synthetic HTTPS document in Chromium's isolated w
     async () => {
       await run(`crypto.subtle.digest = async (...args) => {
         const hash = await realDigest(...args);
-        document.querySelector("p").firstChild.replaceData(0, 2, "xx");
+        if (new TextDecoder().decode(args[1]) !== location.href) document.querySelector("p").firstChild.replaceData(0, 2, "xx");
         return hash;
       };`);
       assert.equal(await restore(verified), false);
@@ -331,7 +339,7 @@ test("serialized adapters on a synthetic HTTPS document in Chromium's isolated w
       await run(`globalThis.originalScroll = Element.prototype.scrollBy;
         globalThis.digestCalls = 0;
         crypto.subtle.digest = async (...args) => {
-          digestCalls++; const result = await realDigest(...args); ${duringDigest}; return result;
+          digestCalls++; const result = await realDigest(...args); if (digestCalls === 2) { ${duringDigest} } return result;
         };
         Element.prototype.scrollBy = function(...args) { originalScroll.apply(this,args); ${duringScroll} };
         ${atEntry}`);
@@ -345,7 +353,7 @@ test("serialized adapters on a synthetic HTTPS document in Chromium's isolated w
           [result, ...native],
           [false, true, 0, true, "again 😀".length, "again 😀"],
         );
-        assert.equal(await run("digestCalls"), atEntry ? 0 : 1);
+        assert.equal(await run("digestCalls"), atEntry ? 0 : 2);
       } finally {
         await run(
           "delete document.visibilityState; Element.prototype.scrollBy = originalScroll; crypto.subtle.digest = realDigest",
@@ -402,7 +410,7 @@ test("serialized adapters on a synthetic HTTPS document in Chromium's isolated w
         ['document.designMode = "on"', 'document.designMode = "off"'],
       ]) {
         await run(
-          `crypto.subtle.digest = async (...args) => { const hash = await realDigest(...args); ${change}; globalThis.selectionAfterChange = getSelection().toString(); return hash; }`,
+          `crypto.subtle.digest = async (...args) => { const hash = await realDigest(...args); if (new TextDecoder().decode(args[1]) !== location.href) { ${change} } globalThis.selectionAfterChange = getSelection().toString(); return hash; }`,
         );
         assert.equal(await restore(verified), false);
         assert.equal(await selected(), await run("selectionAfterChange"));
@@ -429,6 +437,38 @@ test("serialized adapters on a synthetic HTTPS document in Chromium's isolated w
       document.querySelector("p").textContent = ${JSON.stringify(story)};
       window.scrollTo(0,0);`);
   };
+  await t.test(
+    "keeps the original selection and scroll when dispatch identity is missing or stale",
+    async () => {
+      await openStory(false);
+      await run(`{ const node = document.querySelector("p").firstChild;
+        getSelection().setBaseAndExtent(node, 0, node, 12); window.scrollTo(0, 90); }`);
+      const before = await run("scrollY");
+      assert.ok(before > 0);
+      const pinned = await dispatch();
+      for (const proof of [
+        null,
+        {
+          ...pinned,
+          addressHash: createHash("sha256")
+            .update(url + "?another")
+            .digest("hex"),
+        },
+        {
+          ...pinned,
+          addressHash: createHash("sha256")
+            .update(url + "#another")
+            .digest("hex"),
+        },
+        { ...pinned, timeOrigin: pinned.timeOrigin - 1 },
+        { ...pinned, entryId: "different-entry" },
+      ]) {
+        assert.equal(await restore(storyTarget, proof), false);
+        assert.equal(await selected(), "Story line 1");
+        assert.equal(await run("scrollY"), before);
+      }
+    },
+  );
   const centers = () =>
     run(`(() => {
     const rect = getSelection().getRangeAt(0).getClientRects()[0];

@@ -1,5 +1,9 @@
 import { api } from "./client";
-import { withSourceTab, stillCurrent } from "./popup-passage-tab";
+import {
+  pinPassageDocument,
+  withSourceTab,
+  stillCurrent,
+} from "./popup-passage-tab";
 import { selectSavedPassage } from "./extension-passage";
 import { withSavedLibrary } from "./saved-page-library";
 import { readSavedPassage } from "./saved-page-store";
@@ -35,11 +39,13 @@ async function select(receipt: Receipt, current: () => boolean) {
         async () => live() && (await stillCurrent(tab)) && live(),
       );
       if (!live() || target?.url !== tab.source) return false;
+      const pinned = await pinPassageDocument(tab, live);
+      if (!pinned || !live()) return false;
       const { url, blob, length, start, end } = target;
       const [result] = await api.scripting.executeScript({
-        target: { tabId: tab.id },
+        target: pinned.target,
         func: selectSavedPassage,
-        args: [{ url, blob, length, start, end }],
+        args: [{ url, blob, length, start, end }, pinned.proof],
       });
       if (!live() || result?.result !== true) return false;
       return (await stillCurrent(tab)) && live();

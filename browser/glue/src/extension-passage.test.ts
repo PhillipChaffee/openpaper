@@ -10,10 +10,25 @@ const target = {
   end: 4,
 };
 
+const originalDigest = crypto.subtle.digest.bind(crypto.subtle);
+const hash = async (bytes: Uint8Array<ArrayBuffer>) =>
+  Array.from(new Uint8Array(await originalDigest("SHA-256", bytes)), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+const restore = async (value: typeof target) => {
+  const address =
+    (globalThis as Partial<typeof globalThis>).location?.href ?? target.url;
+  return selectSavedPassage(value, {
+    addressHash: await hash(new TextEncoder().encode(address)),
+    timeOrigin: performance.timeOrigin,
+    entryId: null,
+  });
+};
+
 afterEach(() => vi.unstubAllGlobals());
 
 it("declines an unavailable document without disclosing page material", async () => {
-  await expect(selectSavedPassage(target)).resolves.toBe(false);
+  await expect(restore(target)).resolves.toBe(false);
 });
 
 it("declines a private reader before traversing its contents", async () => {
@@ -29,7 +44,7 @@ it("declines a private reader before traversing its contents", async () => {
       createTreeWalker,
     }),
   );
-  await expect(selectSavedPassage(target)).resolves.toBe(false);
+  await expect(restore(target)).resolves.toBe(false);
   expect(createTreeWalker).not.toHaveBeenCalled();
 });
 
@@ -116,17 +131,14 @@ const savedRange = async (start: number, end: number) => {
     start,
     end,
     length: bytes.length,
-    blob: Array.from(
-      new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
-      (byte) => byte.toString(16).padStart(2, "0"),
-    ).join(""),
+    blob: await hash(bytes),
   };
 };
 
 it("maps the second occurrence to the captured node and scrolls it into view", async () => {
   const { second, inline, selection } = articleFixture();
   const verified = await savedRange(9, 14);
-  await expect(selectSavedPassage(verified)).resolves.toBe(true);
+  await expect(restore(verified)).resolves.toBe(true);
   expect(selection.setBaseAndExtent).toHaveBeenCalledWith(second, 0, second, 5);
   expect(inline.scrollBy).toHaveBeenCalledWith({
     top: 105,
@@ -146,10 +158,10 @@ it("traverses a rendered single space while capturing only the projected separat
   };
   nodes.splice(0, 1, preceding, first, space);
   const verified = await savedRange(0, 14);
-  await expect(selectSavedPassage(verified)).resolves.toBe(true);
+  await expect(restore(verified)).resolves.toBe(true);
   expect(selection.setBaseAndExtent).toHaveBeenCalledWith(first, 0, second, 5);
   space.textContent = "\t";
-  await expect(selectSavedPassage(verified)).resolves.toBe(false);
+  await expect(restore(verified)).resolves.toBe(false);
   expect(selection.setBaseAndExtent).toHaveBeenCalledTimes(1);
 });
 
@@ -167,9 +179,7 @@ it("compares both source identifiers and refuses invalid endpoints without modif
     { length: 0 },
     { blob: target.blob },
   ]) {
-    await expect(selectSavedPassage({ ...verified, ...partial })).resolves.toBe(
-      false,
-    );
+    await expect(restore({ ...verified, ...partial })).resolves.toBe(false);
   }
   expect(selection.setBaseAndExtent).not.toHaveBeenCalled();
 });
@@ -182,11 +192,12 @@ it("declines newly hidden contents across the verified selection after hashing",
     .spyOn(crypto.subtle, "digest")
     .mockImplementation(async (...args) => {
       const value = await digest(...args);
-      nodes.splice(1, 0, new FixtureElement(false, false));
+      if (new TextDecoder().decode(args[1]) !== location.href)
+        nodes.splice(1, 0, new FixtureElement(false, false));
       return value;
     });
   try {
-    await expect(selectSavedPassage(verified)).resolves.toBe(false);
+    await expect(restore(verified)).resolves.toBe(false);
     expect(selection.setBaseAndExtent).not.toHaveBeenCalled();
   } finally {
     spy.mockRestore();
@@ -203,7 +214,7 @@ it.each([
     const { document } = articleFixture();
     vi.stubGlobal("location", new URL(address));
     const walk = vi.spyOn(document, "createTreeWalker");
-    await expect(selectSavedPassage(target)).resolves.toBe(false);
+    await expect(restore(target)).resolves.toBe(false);
     expect(walk).not.toHaveBeenCalled();
   },
 );
@@ -212,7 +223,7 @@ it("skips a subframe even when it displays the exact saved address", async () =>
   const { document } = articleFixture();
   vi.stubGlobal("window", { top: {} });
   const walk = vi.spyOn(document, "createTreeWalker");
-  await expect(selectSavedPassage(target)).resolves.toBe(false);
+  await expect(restore(target)).resolves.toBe(false);
   expect(walk).not.toHaveBeenCalled();
 });
 
@@ -231,7 +242,7 @@ it("preserves the native range through a transient visibility change during hash
       return hash;
     });
   try {
-    await expect(selectSavedPassage(saved)).resolves.toBe(false);
+    await expect(restore(saved)).resolves.toBe(false);
     expect(selection.setBaseAndExtent).not.toHaveBeenCalled();
   } finally {
     spy.mockRestore();

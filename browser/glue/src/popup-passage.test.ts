@@ -37,6 +37,14 @@ const target = {
   start: 1,
   end: 4,
 };
+const documentId = "current-document";
+const identity = { timeOrigin: 119, entryId: "current-entry" };
+const probe = { documentId, result: identity };
+const proof = {
+  ...identity,
+  addressHash:
+    "cbeffab846a19c0b938768bc93e48977ccc495c21d692fa69d6f424b7176f46f",
+};
 const disabledState = "aria-disabled";
 const selected = "Passage selected on this page.";
 const permissionError = "permission error";
@@ -49,7 +57,9 @@ beforeEach(() => {
     !current || (await current()) ? target : null,
   );
   query.mockResolvedValue([tab]);
-  executeScript.mockResolvedValue([{ result: true }]);
+  executeScript.mockImplementation(({ args }) =>
+    Promise.resolve([args ? { documentId, result: true } : probe]),
+  );
 });
 
 /** Expand the local receipt disclosure after replay.
@@ -90,10 +100,15 @@ it("discloses the selection before use, keeps its saved link, and sends only the
   read.mockResolvedValueOnce(verified);
   await button.onclick();
   expect(query).toHaveBeenCalledWith({ active: true, currentWindow: true });
-  expect(executeScript).toHaveBeenCalledExactlyOnceWith({
+  expect(executeScript).toHaveBeenCalledTimes(2);
+  expect(executeScript).toHaveBeenNthCalledWith(1, {
     target: { tabId: tab.id },
+    func: executeScript.mock.calls[0]?.[0].func,
+  });
+  expect(executeScript).toHaveBeenNthCalledWith(2, {
+    target: { tabId: tab.id, documentIds: [documentId] },
     func: (await import("./extension-passage")).selectSavedPassage,
-    args: [target],
+    args: [target, proof],
   });
   expect(status.textContent).toBe(selected);
 });
@@ -134,6 +149,7 @@ it("recovers after a missing passage, denied access, and a false adapter result"
   read.mockResolvedValueOnce(null);
   executeScript
     .mockRejectedValueOnce(Error("private detail"))
+    .mockResolvedValueOnce([probe])
     .mockResolvedValueOnce([{ result: false }]);
   for (const result of [refused, refused, refused, selected]) {
     await button.onclick();
@@ -186,12 +202,12 @@ it.each(["collapse", "replacement", "closed", "detached", "library"])(
 
 it("withholds success if the active tab changes before the adapter returns", async () => {
   const { button, status } = await history();
-  executeScript.mockImplementationOnce(() => {
+  executeScript.mockResolvedValueOnce([probe]).mockImplementationOnce(() => {
     query.mockResolvedValue([{ ...tab, id: tab.id + 1 }]);
     return Promise.resolve([{ result: true }]);
   });
   await button.onclick();
-  expect(executeScript).toHaveBeenCalledOnce();
+  expect(executeScript).toHaveBeenCalledTimes(2);
   expect(status.textContent).toBe(refused);
 });
 
@@ -224,7 +240,7 @@ it("keeps replacement rows unavailable until the previous tab query settles", as
   expect(executeScript).not.toHaveBeenCalled();
   expect(fresh.attributes.get(disabledState)).toBe("false");
   await fresh.onclick();
-  expect(executeScript).toHaveBeenCalledOnce();
+  expect(executeScript).toHaveBeenCalledTimes(2);
 });
 
 it.each([
@@ -271,7 +287,7 @@ it.each([
   resume();
   await selecting;
   expect(executeScript).toHaveBeenCalledTimes(
-    Number(["unrelated", permissionError].includes(reason)),
+    reason === "unrelated" ? 2 : Number(reason === permissionError),
   );
   expect(status.textContent).toBe(reason === "unrelated" ? selected : refused);
   for (const event of Object.values(tabEvents))
@@ -292,5 +308,5 @@ it("observes changes before the first tab lookup returns and releases listeners 
   for (const event of Object.values(tabEvents))
     expect(event.listeners.size).toBe(0);
   await button.onclick();
-  expect(executeScript).toHaveBeenCalledOnce();
+  expect(executeScript).toHaveBeenCalledTimes(2);
 });
