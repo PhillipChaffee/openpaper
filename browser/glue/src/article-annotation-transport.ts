@@ -104,11 +104,17 @@ function wireFields(value: unknown, members: string[]) {
 
 /** Reject ambiguous replica arguments before shared session pinning.
  * @param request - Independently chosen reader session and replica.
- * @returns Exact replica JSON for the initial article proof.
+ * @returns Exact own-data replica and identity snapshots for the proof and the transport.
  */
-function bindingFor(request: ArticleSession) {
-  const identity = wireFields(request.identity, identityMembers);
-  const { remote, ...binding } = fields(request.binding, bindingMembers);
+function selectAnnotationSession(request: ArticleSession) {
+  const identity = wireFields(
+    sessionData(request, "identity"),
+    identityMembers,
+  );
+  const { remote, ...binding } = fields(
+    sessionData(request, "binding"),
+    bindingMembers,
+  );
   const selected = wireFields(
     binding,
     bindingMembers.filter((key) => key !== "remote"),
@@ -116,15 +122,34 @@ function bindingFor(request: ArticleSession) {
   const destination = wireFields(remote, destinationMembers);
   if (
     !identityMembers.every((key) => typeof identity[key] === "string") ||
+    typeof selected["local"] !== "string" ||
+    typeof selected["incarnation"] !== "string" ||
+    typeof selected["last_sequence"] !== "number" ||
+    selected["last_sequence"] < 0 ||
     identity["epoch"] !== selected["epoch"] ||
     identity["device"] !== selected["device"] ||
     !destinationMembers.every((key) => identity[key] === destination[key])
   )
     throw Error(invalid);
-  return JSON.stringify({
-    ...selected,
-    remote: destination,
-  });
+  return {
+    identity: identity as unknown as ArticleSession["identity"],
+    binding: { ...selected, remote: destination } as unknown as Binding,
+  };
+}
+
+/** Require an own data property so the selected session cannot switch during validation.
+ * @param request - Caller-owned live reader session.
+ * @param key - Selected identity or binding property.
+ * @returns The literal selected value, without invoking getters.
+ */
+function sessionData(request: ArticleSession, key: "binding" | "identity") {
+  try {
+    const field = Object.getOwnPropertyDescriptor(request, key);
+    if (!field?.enumerable || !("value" in field)) throw Error();
+    return field.value as unknown;
+  } catch {
+    throw Error(invalid);
+  }
 }
 
 /** Negotiate annotation sync only after receiving explicit enrollment for this article.
@@ -145,14 +170,17 @@ export async function articleAnnotationTransport(
   );
   const text = scalar(selected["text"]);
   if (typeof text !== "string") throw Error(invalid);
-  article_annotations_request(
-    bindingFor(request),
-    reference,
-    text,
-    JSON.stringify({ after: 0 }),
-  );
   const transport = await preferenceTransport(request, checkEnrollment, {
     timedOut: "Article annotation request timed out.",
+    select: selectAnnotationSession,
+    prove: (binding) => {
+      article_annotations_request(
+        binding,
+        reference,
+        text,
+        JSON.stringify({ after: 0 }),
+      );
+    },
     supports: supports_article_annotations,
     request: (binding, operation) =>
       article_annotations_request(binding, reference, text, operation),
