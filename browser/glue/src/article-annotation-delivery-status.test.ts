@@ -14,6 +14,7 @@ it.each([
   [401, "sign-in"],
   [403, "sign-in"],
   [413, "full"],
+  [429, "rate-limited"],
   [500, "retry"],
 ] as const)(
   "maps HTTP %i to %s and leaves durable state alone",

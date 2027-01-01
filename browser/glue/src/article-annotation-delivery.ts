@@ -22,6 +22,7 @@ import {
 } from "./article-annotation-transport";
 import { encode, type Pair } from "./article-highlight-checkpoint";
 import { pinPreferenceSession } from "./preference-transport";
+import { ServiceRateLimited } from "./service-error";
 import { SessionRejected } from "./session";
 
 /** One verified article, its displayed durable checkpoint and the live reader fence. */
@@ -61,6 +62,7 @@ const writeBudget = 32;
  * @returns Display status without exception text or service data.
  */
 function failureStatus(error: unknown): Status {
+  if (error instanceof ServiceRateLimited) return "rate-limited";
   if (error instanceof SessionRejected) return "sign-in";
   if (error === "Annotation choice changed") return "stale";
   if (

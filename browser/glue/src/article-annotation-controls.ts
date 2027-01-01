@@ -18,17 +18,7 @@ export type AnnotationConflict = {
 /** Scoped consent and checked delivery state supplied by the article controller. */
 export type AnnotationView = {
   mode: "starting" | "off" | "paused" | "on" | "failed";
-  status:
-    | "idle"
-    | "working"
-    | "offline"
-    | "pending"
-    | "synced"
-    | "unavailable"
-    | "retry"
-    | "full"
-    | "sign-in"
-    | "stale";
+  status: keyof typeof statusLabel;
   conflicts: readonly AnnotationConflict[];
 };
 
@@ -39,7 +29,7 @@ const modeLabel: Record<AnnotationView["mode"], string> = {
   on: "On",
   failed: "Unavailable",
 };
-const statusLabel: Record<AnnotationView["status"], string> = {
+const statusLabel = {
   idle: "",
   working: "Checking note sync…",
   offline:
@@ -48,6 +38,8 @@ const statusLabel: Record<AnnotationView["status"], string> = {
   synced: "Notes are up to date.",
   unavailable: "Note sync is unavailable right now.",
   retry: "Note sync was interrupted. Try syncing again.",
+  "rate-limited":
+    "The server is limiting requests. Your changes are saved in this browser. Wait a minute, then select Sync now.",
   full: "The library’s note sync limit has been reached.",
   "sign-in": "Sign in to this library to continue syncing.",
   stale:
