@@ -830,6 +830,7 @@ export async function checkArticleDownload({
   await expect(body).toHaveText(secondText);
   await expect(sizeControl).toHaveAttribute("aria-pressed", "true");
   await checkSizeChoice(page, sizeControl, "extra-large", expect);
+  await expect.poll(() => body.evaluate((node) => node.scrollTop)).toBe(0);
   const originalViewport = page.viewportSize();
   await page.setViewportSize({ width: 320, height: 640 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -837,7 +838,8 @@ export async function checkArticleDownload({
     "The long unbroken word fits the narrow reader at Extra large");
   assert.equal(await body.textContent(), secondText);
   await page.setViewportSize(originalViewport);
-  await expect.poll(() => body.evaluate((node) => node.scrollTop)).toBe(0);
+  await checkSavedTypography(page, body, expect);
+  const extraLargeFont = await body.evaluate((node) => getComputedStyle(node).fontSize);
   await articles.getByRole("button", { name: /Back to articles/u }).click();
   await row.click();
   await expect(body).toHaveText(text);
@@ -859,6 +861,8 @@ export async function checkArticleDownload({
   await expect(body).toHaveText(secondText);
   await checkSavedTypography(page, body, expect);
   await checkSizeChoice(page, sizeControl, "extra-large", expect);
+  assert.deepEqual(page.viewportSize(), originalViewport);
+  await expect(body).toHaveCSS("font-size", extraLargeFont);
   await page.getByText("Reading style", { exact: true }).click();
   await page.locator("#article-style-size").selectOption({ label: "Large" });
   await page.getByText("Reading style", { exact: true }).click();
