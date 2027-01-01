@@ -116,7 +116,6 @@ it("requires confirmation of the displayed destination and allows cancellation a
   const ui = fixture();
   await ui.mount();
   expect(ui.send.hidden).toBe(true);
-  expect(ui.archive.hidden).toBe(true);
   await ui.connect.onclick();
   expect(ui.target.textContent).toContain(link.origin);
   expect(ui.connect.textContent).toBe("Confirm link");

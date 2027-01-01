@@ -212,3 +212,17 @@ it.each(["send", "remove"] as const)(
     expect(deliverToReader).not.toHaveBeenCalled();
   },
 );
+
+it("keeps Archive unavailable before linking a signed-in reader", async () => {
+  vi.mocked(readerSetting).mockResolvedValue({
+    generation: 1,
+    link: undefined,
+  });
+  vi.stubGlobal("location", firefox);
+  const ui = readerPopupFixture(collect);
+  await ui.mount();
+  expect(ui.archive.hidden).toBe(true);
+  await ui.archive.onclick();
+  expect(request).not.toHaveBeenCalled();
+  expect(collect).not.toHaveBeenCalled();
+});
