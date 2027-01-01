@@ -8,9 +8,10 @@ import {
   archiveChoice,
   selection,
   type ArchiveChoice,
+  type ArchiveSelection,
 } from "./archive-outbox-store";
 
-export type ArchiveAction = ArchiveChoice & Readonly<{ retry?: string }>;
+export type ArchiveAction = ArchiveSelection & Readonly<{ retry?: string }>;
 
 /** Match both the representation and order shown when the user chose the action.
  * @param choice - Snapshot taken before session verification.
@@ -45,6 +46,8 @@ export async function deliverArchive(
   if (retry !== undefined && (typeof retry !== "string" || !retry))
     throw Error("Invalid retry operation.");
   const choice = archiveChoice(action, retry);
+  const displayed =
+    retry === undefined ? structuredClone(action.displayed) : undefined;
   const { binding } = session;
   const { check } = selection(binding, session.check);
   const { guard, send } = await articleTransport(
@@ -58,7 +61,7 @@ export async function deliverArchive(
   );
   const pending =
     retry === undefined
-      ? await stageArchive(db, binding, { ...choice, guard })
+      ? await stageArchive(db, binding, { ...choice, displayed, guard })
       : await readPendingArchive(db, binding, guard);
   guard();
   if (

@@ -140,17 +140,17 @@ export function folioSelection(
   const source = { ...surface, archive, current, fallback: folio.group };
   const state = selectionState(source);
   const { controls, read, cancel, stories } = state;
+  const { start, bar } = controls;
   const update = selectionEvents(state);
-  const refresh = () => {
-    controls.start.disabled =
+  const refresh = (failed = false) => {
+    start.disabled =
       state.blocked ||
       !state.ready ||
       !Array.from(stories.values()).some((s) => !s.entry.row.hidden);
-    if (
-      state.draft &&
-      (controls.start.disabled || state.draft.snapshot !== read().snapshot)
-    )
-      cancel(controls.bar.contains(document.activeElement));
+    if (!state.draft) return;
+    const invalid = failed || state.blocked || !current();
+    if (invalid || state.draft.snapshot !== read().snapshot)
+      cancel(bar.contains(document.activeElement));
   };
   archive.watch((queue: ArchiveState) => {
     state.blocked = queue.busy || queue.unavailable || !!queue.pending;
@@ -174,9 +174,10 @@ export function folioSelection(
       if (stories.size !== source.library.displayed.size) update();
       refresh();
     },
-    ready: (value: boolean) => {
-      state.ready = value;
-      refresh();
+    verify: (phase: "checking" | "ready" | "failed") => {
+      state.ready = phase === "ready";
+      refresh(phase === "failed");
+      controls.actions.ready(state.ready);
     },
   };
 }

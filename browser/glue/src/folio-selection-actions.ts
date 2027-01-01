@@ -108,7 +108,15 @@ function choice(
 ): ArchiveAction {
   const items = stories.map((s) => s.id);
   const [item] = items;
-  return items.length === 1 && item ? { item, target } : { items, target };
+  const displayed = stories.map(({ id, generation, lifecycle, folder }) => ({
+    id,
+    generation,
+    lifecycle,
+    folder,
+  }));
+  return items.length === 1 && item
+    ? { item, target, displayed }
+    : { items, target, displayed };
 }
 
 /** Build a distinct step for destructive moves and retire its action on every change.
@@ -126,24 +134,27 @@ function trashActions(send: Send) {
   const prompt = document.createElement("div");
   prompt.className = "folio-confirm";
   prompt.append(question, keep, confirm);
-  const paint = (stories: ArticleSummary[], enabled: boolean) => {
+  const dismiss = () => {
     prompt.hidden = true;
     confirm.onclick = null;
+    keep.onclick = null;
+  };
+  const paint = (stories: ArticleSummary[], enabled: boolean) => {
+    confirm.disabled = !enabled;
     trash.hidden = stories.some((s) => s.lifecycle === "Trashed");
     arm(trash, enabled && !trash.hidden, () => {
       const count = stories.length;
       question.textContent = `Move ${String(count)} ${count === 1 ? "article" : "articles"} to Trash?`;
       prompt.hidden = false;
       arm(keep, true, () => {
-        prompt.hidden = true;
-        confirm.onclick = null;
+        dismiss();
         trash.focus();
       });
       arm(confirm, true, () => send(choice(stories, "Trashed")));
       keep.focus();
     });
   };
-  return { trash, prompt, paint };
+  return { trash, prompt, paint, dismiss };
 }
 
 /** Present only meaningful commands for selected live or trashed stories.
@@ -154,20 +165,22 @@ export function selectionActions(send: Send) {
   const archive = command("Archive");
   const inbox = command("Move to Inbox");
   const folder = filing(send);
-  const { trash, prompt, paint } = trashActions(send);
+  const { trash, prompt, paint, dismiss } = trashActions(send);
   const count = label("span", "");
   count.setAttribute("role", "status");
-  const update = (stories: ArticleSummary[], folders: readonly Folder[]) => {
+  let verified = false;
+  let repaint: (() => void) | undefined;
+  const render = (stories: ArticleSummary[], folders: readonly Folder[]) => {
     const size = stories.length;
-    const enabled = size > 0 && size <= limit;
+    const valid = size > 0 && size <= limit;
+    const enabled = valid && verified;
     count.textContent =
       String(size) +
       " selected" +
       (size > limit ? " · Choose up to 256 at a time." : "");
     const restoring = stories.some((s) => s.lifecycle === "Trashed");
     archive.hidden =
-      restoring ||
-      (enabled && stories.every((s) => s.lifecycle === "Archived"));
+      restoring || (valid && stories.every((s) => s.lifecycle === "Archived"));
     inbox.hidden = stories.every((s) => s.lifecycle === "Inbox");
     inbox.textContent = restoring ? "Restore to Inbox" : "Move to Inbox";
     arm(archive, enabled && !archive.hidden, () =>
@@ -180,8 +193,22 @@ export function selectionActions(send: Send) {
   return {
     count,
     elements: [archive, inbox, trash, folder.group, prompt],
-    update,
-    reset: folder.reset,
+    update: (stories: ArticleSummary[], folders: readonly Folder[]) => {
+      dismiss();
+      repaint = () => {
+        render(stories, folders);
+      };
+      repaint();
+    },
+    ready: (value: boolean) => {
+      verified = value;
+      repaint?.();
+    },
+    reset: () => {
+      repaint = undefined;
+      dismiss();
+      folder.reset();
+    },
   };
 }
 

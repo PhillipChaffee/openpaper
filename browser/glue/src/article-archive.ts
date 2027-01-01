@@ -1,5 +1,5 @@
 import { deliverArchive, type ArchiveAction } from "./archive-delivery";
-import { isMoveTarget } from "./archive-outbox-store";
+import { isMoveTarget, StaleArticleSelection } from "./archive-outbox-store";
 import { articleMove } from "./article-move";
 import { armLifecycle, lifecycleChoice } from "./article-lifecycle";
 import {
@@ -55,6 +55,7 @@ async function submit(
     );
   } catch (error) {
     if (error instanceof SessionRejected && active()) await view.recheck();
+    if (error instanceof StaleArticleSelection) return error.message;
     if (error instanceof PendingLibraryEdit)
       return "Another library edit is pending. Check Library settings for a folder waiting to sync.";
     return unconfirmed;

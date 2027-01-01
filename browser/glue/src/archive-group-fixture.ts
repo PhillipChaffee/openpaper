@@ -6,6 +6,12 @@ const another = "550e8400-e29b-41d4-a716-446655440001";
 const first = "item:" + uuid;
 const second = "item:" + another;
 const items = [second, first] as const;
+const inbox = (id: string) => ({
+  id,
+  generation: 1,
+  lifecycle: "Inbox" as const,
+  folder: null,
+});
 const folder = `folder:${another}` as const;
 const binding = {
   local: "library:" + uuid,
@@ -28,7 +34,7 @@ const bytes = (value: unknown) =>
  * @param effect - Command with wire fields in serialization order.
  * @returns A terminal service-shaped record for a synthetic download.
  */
-function record(position: number, effect: Record<string, string>) {
+function record(position: number, effect: object) {
   const digest = new SourceDigest();
   digest.update(bytes(effect));
   return {
@@ -36,9 +42,7 @@ function record(position: number, effect: Record<string, string>) {
     effect,
     versions: [],
     outcome: {
-      operation:
-        "operation:" +
-        (position === secondAdd ? another : uuid.replace(/0$/u, "2")),
+      operation: "operation:" + uuid.replace(/0$/u, String(position - 1)),
       payload_hash: digest.finish(),
       result: "Accepted",
     },
@@ -85,6 +89,32 @@ async function downloadGroup(db: IDBDatabase) {
     }),
   });
 }
+/** Publish one edit downloaded by another reader of the same database.
+ * @param db - Second open connection to the selected synthetic library.
+ * @param effect - A verified command following the two articles and folder.
+ */
+export async function downloadChange(db: IDBDatabase, effect: object) {
+  const typedPosition = createFolder + 1;
+  const position = 6;
+  const secondPage = 2;
+  await applyResourcePage(db, {
+    binding,
+    expectedGeneration: secondPage,
+    expectedCursor: "second",
+    frame: bytes({
+      version: 2,
+      stream: "test",
+      cursor: "third",
+      start: position - 1,
+      high_water: position,
+      destination: binding.remote,
+      epoch: binding.epoch,
+      events: [
+        { position, action: "typed", record: record(typedPosition, effect) },
+      ],
+    }),
+  });
+}
 export {
   another,
   binding,
@@ -93,6 +123,7 @@ export {
   first,
   folder,
   items,
+  inbox,
   second,
   uuid,
 };

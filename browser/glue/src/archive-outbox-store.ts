@@ -6,6 +6,7 @@ import {
 } from "../../../target/browser-store/openpaper_browser";
 import { confirmedScope, type Binding } from "./confirmed";
 import { readCheckpoint } from "./storage";
+import type { ArticleSummary } from "./resources";
 
 export const archiveKey = "pending-archive";
 type MoveTarget = "Root" | `folder:${string}`;
@@ -26,6 +27,21 @@ export type ArchiveChoice = (
   | Readonly<{ items: readonly string[]; item?: never }>
 ) &
   Readonly<{ target: ArchiveTarget }>;
+type DisplayedArticle = Pick<
+  ArticleSummary,
+  "id" | "generation" | "lifecycle" | "folder"
+>;
+export type ArchiveSelection = ArchiveChoice &
+  Readonly<{ displayed?: readonly DisplayedArticle[] | undefined }>;
+
+/** The selected rows no longer describe the verified local articles. */
+export class StaleArticleSelection extends Error {
+  constructor() {
+    super(
+      "Article selection changed. Download articles and select them again.",
+    );
+  }
+}
 export type ArchiveIntent = ArchiveChoice &
   Readonly<{
     operation: string;

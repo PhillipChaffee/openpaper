@@ -53,7 +53,12 @@ function searchNotice(
 type SearchView = {
   panel: HTMLElement;
   selection?:
-    { ready: (ready: boolean) => void; render: () => void } | undefined;
+    | {
+        verify: (phase: "checking" | "ready" | "failed") => void;
+        render: () => void;
+        leave: () => void;
+      }
+    | undefined;
   library: ReturnType<typeof articleLibraryRows>;
   controls: SearchControls;
   reconcile: (snapshot: ArticleSnapshot, hideNew: boolean) => void;
@@ -78,10 +83,12 @@ async function readUnfiltered(
     const snapshot = await view.readList();
     if (!current()) return;
     view.reconcile(snapshot, false);
-    view.selection?.ready(true);
     render();
+    view.selection?.verify("ready");
   } catch {
-    if (current()) view.library.unavailable();
+    if (!current()) return;
+    view.selection?.verify("failed");
+    view.library.unavailable();
   }
 }
 
@@ -118,18 +125,15 @@ export function articleSearch(view: SearchView, find: Find) {
   let phase: SearchPhase = "idle";
   let revision = 0;
   let pending: AbortController | undefined;
-  const beginRead = () => {
-    const now = ++revision;
-    pending?.abort();
-    return () => panel.isConnected && now === revision;
-  };
   const render = () => {
     notice.textContent = searchNotice(phase, library.filter(matches));
     view.selection?.render();
   };
   const search = async (refreshSources = false) => {
-    const current = beginRead();
-    view.selection?.ready(false);
+    const now = ++revision;
+    pending?.abort();
+    const current = () => panel.isConnected && now === revision;
+    view.selection?.verify("checking");
     if (!query) {
       matches = undefined;
       phase = "idle";
@@ -146,18 +150,19 @@ export function articleSearch(view: SearchView, find: Find) {
       matches = new Set(result?.matches);
       phase = result ? "results" : "invalid";
       render();
-      view.selection?.ready(!!result);
-      if (result) return;
+      if (result) return view.selection?.verify("ready");
     } catch {
       if (!current()) return;
       matches = new Set();
       phase = "unavailable";
       render();
     }
+    view.selection?.verify("failed");
     // Notes still needs the newly downloaded source rows after a failed article query.
     if (refreshSources) return readUnfiltered(view, current, render);
   };
   const apply = (next: string) => {
+    view.selection?.leave();
     if (next !== query && next) matches = new Set();
     query = next;
     return search();
@@ -165,6 +170,7 @@ export function articleSearch(view: SearchView, find: Find) {
   bindSearch(controls, apply);
   input.oninput = () => (query && !input.value ? apply("") : undefined);
   library.lifecycle.onchange = () => {
+    view.selection?.leave();
     library.syncLifecycle();
     render();
   };
