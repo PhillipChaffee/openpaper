@@ -1,11 +1,13 @@
 import {
   reserve_article_edit,
   validate_article_outcome,
+  validate_article_group_outcome,
 } from "../../../target/browser-store/openpaper_browser";
 import { commitRows } from "./storage";
 import { resourceCheckpoint } from "./resources";
 import type { Binding } from "./confirmed";
 import {
+  archiveChoice,
   archiveKey,
   archiveLibrary,
   hasPendingEdit,
@@ -13,7 +15,7 @@ import {
   selection,
   intentJson,
   type ArchiveIntent,
-  type ArchiveTarget,
+  type ArchiveChoice,
   type PendingArchive,
 } from "./archive-outbox-store";
 
@@ -24,7 +26,7 @@ export class PendingLibraryEdit extends Error {
     super("Resolve the existing library edit before changing an article.");
   }
 }
-type StageAction = { item: string; target: ArchiveTarget; guard: () => void };
+type StageAction = ArchiveChoice & { guard: () => void };
 type ConfirmAction = {
   operation: string;
   replyBytes: Uint8Array;
@@ -63,8 +65,8 @@ export async function stageArchive(
   binding: Binding,
   action: StageAction,
 ): Promise<PendingArchive> {
-  const { item, target, guard } = action;
-  const view = selection(binding, guard);
+  const choice = archiveChoice(action);
+  const view = selection(binding, action.guard);
   const operation = "operation:" + crypto.randomUUID();
   const library = await archiveLibrary(db, view, operation);
   if (
@@ -76,8 +78,7 @@ export async function stageArchive(
   const resources = await resourceCheckpoint(db, library.binding);
   view.check();
   const intent: ArchiveIntent = {
-    item,
-    target,
+    ...choice,
     operation,
     sequence: library.binding.last_sequence + 1,
   };
@@ -140,15 +141,21 @@ export async function confirmArchive(
   const pending = await readVerified(db, library);
   if (!pending || pending.operation !== operation)
     throw Error("The pending library edit changed.");
-  const outcome = validate_article_outcome(
-    JSON.stringify(library.binding),
-    pending.item,
-    pending.target,
-    operation,
-    pending.sequence,
-    pending.bytes,
-    reply,
-  );
+  const outcome = pending.items
+    ? validate_article_group_outcome(
+        intentJson(library.binding, pending),
+        pending.bytes,
+        reply,
+      )
+    : validate_article_outcome(
+        JSON.stringify(library.binding),
+        pending.item,
+        pending.target,
+        operation,
+        pending.sequence,
+        pending.bytes,
+        reply,
+      );
   if (
     outcome !== "Accepted" &&
     outcome !== "NoOp" &&

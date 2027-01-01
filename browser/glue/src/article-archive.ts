@@ -199,15 +199,15 @@ function restoreFocus(
 }
 
 /** Direct the reader to a pending change even if the current folder hides it.
- * @param pending - The last unconfirmed edit in this library.
+ * @param item - The article with the last unconfirmed edit.
  * @param names - Lookups for the confirmed library.
  * @returns Instructions using the item's display title.
  */
-function pendingNotice(pending: PendingArchive, names: Names) {
+function pendingNotice(item: string, names: Names) {
   const help = names.folders().length
     ? "Choose All folders, then check Inbox, Archive or Trash to retry."
     : "Open it in Inbox, Archive or Trash to retry.";
-  return "A move is pending for “" + names.title(pending.item) + "”. " + help;
+  return "A move is pending for “" + names.title(item) + "”. " + help;
 }
 
 /** Coordinate one pending operation across the article list and the open article.
@@ -238,8 +238,10 @@ export function articleArchive(
         guardFor(view),
       );
       if (revision !== version || !view.active()) return;
-      notice.hidden = !pending;
-      notice.textContent = pending ? pendingNotice(pending, names) : "";
+      notice.hidden = !pending?.item;
+      notice.textContent = pending?.item
+        ? pendingNotice(pending.item, names)
+        : "";
       render?.({ pending, message, busy, unavailable: false });
     } catch {
       if (revision !== version || !view.active()) return;
