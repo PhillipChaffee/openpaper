@@ -160,10 +160,12 @@ class DeliveryPass {
 
   private async publish({ image, journal }: Pair) {
     const previous = this.checkpoint;
-    const saved = await this.store.publish(previous.generation, this.token, {
-      image,
-      journal,
-    });
+    const saved = await this.store.publish(
+      previous.generation,
+      this.token,
+      { image, journal },
+      this.session.check,
+    );
     this.session.check();
     this.checkpoint = { ...saved };
     await this.check();

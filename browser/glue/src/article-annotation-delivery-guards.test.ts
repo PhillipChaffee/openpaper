@@ -13,6 +13,8 @@ import {
   second,
 } from "./article-annotation-transport-fixture";
 
+import * as storage from "./storage";
+
 const readerClosed = "reader closed";
 
 it("checks durable consent during the capability body, before consuming another chunk", async () => {
@@ -98,6 +100,34 @@ it("honors a durable pause during publication and never sends stale intent", asy
   });
   await expect(f.run()).rejects.toBeInstanceOf(AnnotationCheckpointChanged);
   expect((await f.store.read()).token).toBeNull();
+  expect(f.committed).not.toHaveBeenCalled();
+  expect(f.model.set).not.toHaveBeenCalled();
+});
+
+it("aborts the delivery transaction before staging its image, journal or revision", async () => {
+  const f = await deliveryFixture();
+  const enabled = await f.enable();
+  f.model.save(entry);
+  const commit = storage.commitRows;
+  const writes = vi
+    .spyOn(storage, "commitRows")
+    .mockImplementationOnce((db, keys, change) =>
+      commit(db, keys, {
+        ...change,
+        guard: () => {
+          f.service.controller.abort(Error(readerClosed));
+          change.guard?.();
+        },
+      }),
+    );
+  await expect(f.run()).rejects.toThrow(readerClosed);
+  const call = writes.mock.calls[0];
+  expect.assert(call);
+  const [db, keys] = call;
+  expect(await storage.readCheckpoint(db, keys, ["image", "journal"])).toEqual({
+    generation: enabled.generation,
+    values: [enabled.image, enabled.journal],
+  });
   expect(f.committed).not.toHaveBeenCalled();
   expect(f.model.set).not.toHaveBeenCalled();
 });
