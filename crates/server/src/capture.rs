@@ -43,7 +43,7 @@ pub fn receive_plaintext(
             &principal,
             now,
             None,
-            Delivery {
+            &Delivery {
                 epoch,
                 begin,
                 body,
@@ -141,7 +141,7 @@ impl Request<'_> {
             principal,
             now,
             incarnation,
-            Delivery {
+            &Delivery {
                 epoch,
                 begin,
                 body: &body,
@@ -157,14 +157,14 @@ fn publish(
     principal: &auth::Principal,
     now: i64,
     incarnation: Option<&str>,
-    delivery: Delivery<'_>,
+    delivery: &Delivery<'_>,
 ) -> Result<Reply> {
     let Delivery {
         epoch,
         begin,
         body,
         filing,
-    } = delivery;
+    } = *delivery;
     let manifest = validate(tx, principal, epoch, begin)?;
     let text = verify_body(&manifest, body)?;
     let mut receipt = CaptureReceiptV1 {

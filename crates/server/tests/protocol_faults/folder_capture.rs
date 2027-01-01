@@ -249,7 +249,10 @@ fn folder_requires_five_exact_strings_and_write_scope() -> Result<(), Box<dyn Er
         ("folder", json!(ID)),
         ("folder", json!(format!("tag:{ID}"))),
         ("folder", json!(format!("folder:{}", ID.to_uppercase()))),
-        ("folder", json!("folder:00000000-0000-0000-0000-000000000000")),
+        (
+            "folder",
+            json!("folder:00000000-0000-0000-0000-000000000000"),
+        ),
         ("folder", json!(1)),
         ("folder", json!([input["folder"]])),
         ("name", json!("Research")),
