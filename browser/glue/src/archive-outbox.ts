@@ -4,7 +4,7 @@ import {
   validate_article_group_outcome,
 } from "../../../target/browser-store/openpaper_browser";
 import { commitRows } from "./storage";
-import { resourceCheckpoint } from "./resources";
+import { resourceCheckpoint, resourceSnapshot } from "./resources";
 import type { Binding } from "./confirmed";
 import {
   archiveChoice,
@@ -16,6 +16,8 @@ import {
   intentJson,
   type ArchiveIntent,
   type ArchiveChoice,
+  type ArchiveSelection,
+  StaleArticleSelection,
   type PendingArchive,
 } from "./archive-outbox-store";
 
@@ -26,7 +28,7 @@ export class PendingLibraryEdit extends Error {
     super("Resolve the existing library edit before changing an article.");
   }
 }
-type StageAction = ArchiveChoice & { guard: () => void };
+type StageAction = ArchiveSelection & { guard: () => void };
 type ConfirmAction = {
   operation: string;
   replyBytes: Uint8Array;
@@ -54,6 +56,35 @@ export async function readPendingArchive(
   return pending;
 }
 
+/** Match Folio choices against the exact image witnessed by the reservation.
+ * @param choice - Copied item identities in their original display order.
+ * @param displayed - The same selection before session or storage checks.
+ * @param resources - Confirmed image passed to the Rust request builder.
+ */
+function checkSelection(
+  choice: ArchiveChoice,
+  displayed: ArchiveSelection["displayed"],
+  resources: Awaited<ReturnType<typeof resourceCheckpoint>>,
+) {
+  if (!choice.items && displayed === undefined) return;
+  const ids = choice.items ?? [choice.item];
+  if (displayed?.length !== ids.length) throw new StaleArticleSelection();
+  const { summaries } = resourceSnapshot(resources);
+  const confirmed = new Map(summaries.map((row) => [row.id, row]));
+  for (const [index, id] of ids.entries()) {
+    const expected = displayed[index];
+    const actual = confirmed.get(id);
+    if (
+      expected?.id !== id ||
+      !actual ||
+      expected.generation !== actual.generation ||
+      expected.lifecycle !== actual.lifecycle ||
+      expected.folder !== actual.folder
+    )
+      throw new StaleArticleSelection();
+  }
+}
+
 /** Reserve a shared sequence and persist the exact request and local receipt atomically.
  * @param db - Authoritative browser store.
  * @param binding - Selected library, account, and device.
@@ -66,6 +97,7 @@ export async function stageArchive(
   action: StageAction,
 ): Promise<PendingArchive> {
   const choice = archiveChoice(action);
+  const displayed = structuredClone(action.displayed);
   const view = selection(binding, action.guard);
   const operation = "operation:" + crypto.randomUUID();
   const library = await archiveLibrary(db, view, operation);
@@ -77,6 +109,7 @@ export async function stageArchive(
     throw new PendingLibraryEdit();
   const resources = await resourceCheckpoint(db, library.binding);
   view.check();
+  checkSelection(choice, displayed, resources);
   const intent: ArchiveIntent = {
     ...choice,
     operation,
@@ -90,8 +123,7 @@ export async function stageArchive(
     library.state.bytes,
   );
   try {
-    const bytes = edit.request,
-      hash = edit.hash;
+    const { request: bytes, hash } = edit;
     if (!bytes || !hash) throw Error("Missing archive request.");
     await commitRows(db, library.scope, {
       expected: library.generation,

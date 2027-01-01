@@ -26,6 +26,13 @@ import {
 } from "./articles-fixture";
 beforeEach(() => vi.resetAllMocks());
 
+const inbox = (id: string) => ({
+  id,
+  lifecycle: "Inbox",
+  generation: 1,
+  folder: id === second.id ? folder : null,
+});
+
 it("toggles visible rows and ranges in the displayed order without invoking a story", async () => {
   const { story, control, button, root, doc } = await editable();
   expect(button(start).setAttribute).toHaveBeenCalledWith(
@@ -52,6 +59,7 @@ it("toggles visible rows and ranges in the displayed order without invoking a st
   expect(deliver).toHaveBeenCalledOnce();
   expect(deliver.mock.calls[0]?.[2]).toEqual({
     items: [untitled.id, second.id, first.id],
+    displayed: [untitled.id, second.id, first.id].map(inbox),
     target: "Archived",
   });
   expect(root.at("ol").at("li").hidden).toBe(false);
@@ -70,6 +78,7 @@ it("requires a second choice for Trash and retires a stale confirmation", async 
   await button(confirmTrash).onclick();
   expect(deliver.mock.calls[0]?.[2]).toEqual({
     items: [untitled.id, second.id],
+    displayed: [untitled.id, second.id].map(inbox),
     target: "Trashed",
   });
 });
@@ -98,6 +107,7 @@ it("checks the displayed destination and uses the single edit path for one story
   await button(move).onclick();
   expect(deliver.mock.calls[0]?.[2]).toEqual({
     item: second.id,
+    displayed: [inbox(second.id)],
     target: "Root",
   });
 });
@@ -223,6 +233,7 @@ it("requires an actionable displayed choice after a sort and submits only curren
   expect(deliver).toHaveBeenCalledOnce();
   expect(deliver.mock.calls[0]?.[2]).toEqual({
     items: [first.id, untitled.id],
+    displayed: [first.id, untitled.id].map(inbox),
     target: "Archived",
   });
 });
@@ -241,6 +252,7 @@ it("keeps the archive and trash shelves distinct and ignores an abandoned confir
   await button("Move to Inbox").onclick();
   expect(deliver.mock.calls[0]?.[2]).toEqual({
     item: "archived",
+    displayed: [{ ...inbox("archived"), lifecycle: "Archived" }],
     target: "Inbox",
   });
   list.mockResolvedValue(
@@ -259,6 +271,9 @@ it("keeps the archive and trash shelves distinct and ignores an abandoned confir
   await button("Restore to Inbox").onclick();
   expect(deliver.mock.calls[1]?.[2]).toEqual({
     items: stories.map((s) => s.id).reverse(),
+    displayed: stories
+      .map((s) => ({ ...inbox(s.id), lifecycle: "Trashed" }))
+      .reverse(),
     target: "Inbox",
   });
 });

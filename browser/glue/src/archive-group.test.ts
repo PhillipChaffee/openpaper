@@ -7,6 +7,7 @@ import {
   downloadGroup,
   first,
   folder,
+  inbox,
   items,
   second,
   uuid,
@@ -51,7 +52,8 @@ const stage = (action: ArchiveAction) =>
   stageArchive(db, binding, { ...action, guard });
 const deliver = (action: ArchiveAction) =>
   deliverArchive(db, session(), action);
-const group = { items, target: "Archived" } as const;
+const displayed = items.map(inbox);
+const group = { items, target: "Archived", displayed } as const;
 const single = { item: second, target: "Archived" } as const;
 const pendingError = "existing library edit";
 const changed = "pending article update changed";
@@ -109,7 +111,7 @@ it("retains one ordered request through a lost reply, changed selection and a fr
   expect(before.items).toEqual(expect.arrayContaining(items.slice()));
   const selection = [...items];
   fetcher.mockRejectedValueOnce(Error("lost reply"));
-  const sending = deliver({ items: selection, target: group.target });
+  const sending = deliver({ ...group, items: selection });
   selection.reverse();
   await expect(sending).rejects.toThrow("lost reply");
   const name = db.name;
@@ -169,7 +171,7 @@ it.each([
   "settles a verified $target group as $expected",
   async ({ target, result, expected }) => {
     const selection = [...items];
-    const staging = stage({ items: selection, target });
+    const staging = stage({ items: selection, target, displayed });
     selection.pop();
     const pending = await staging;
     expect(envelope(pending).command).toEqual(
@@ -257,11 +259,12 @@ it("refuses malformed choices, missing members, unknown folders, and other repli
   ).rejects.toBeDefined();
   await expect(stage({ ...single, target: "folder:" })).rejects.toBeDefined();
   expect(reads).not.toHaveBeenCalled();
+  const missing = [first, first.replace(/0$/u, "9")];
   await expect(
-    stage({ items: [first, first.replace(/0$/u, "9")], target: "Inbox" }),
+    stage({ items: missing, target: "Inbox", displayed: missing.map(inbox) }),
   ).rejects.toBeDefined();
   await expect(
-    stage({ items, target: `folder:${uuid}` }),
+    stage({ items, target: `folder:${uuid}`, displayed }),
   ).rejects.toBeDefined();
   const foreign = { ...binding, device: "device:" + another };
   await expect(stageArchive(db, foreign, { ...group, guard })).rejects.toThrow(

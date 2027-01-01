@@ -181,7 +181,17 @@ export async function listResourceSnapshot(
   binding: Binding,
   transaction?: IDBTransaction,
 ): Promise<ArticleSnapshot> {
-  const { saved, state, cursor } = await checkpoint(db, binding, transaction);
+  return resourceSnapshot(await checkpoint(db, binding, transaction));
+}
+
+/** Project the same verified resource image used for list reads and new reservations.
+ * @param resources - One checkpoint whose generation also guards any dependent write.
+ * @returns Article and folder metadata from those exact bytes.
+ */
+export function resourceSnapshot(
+  resources: Awaited<ReturnType<typeof checkpoint>>,
+): ArticleSnapshot {
+  const { saved, state, cursor } = resources;
   if (cursor === null) return { summaries: [], folders: [] };
   const view = restore_resources(saved, cursor, state);
   try {

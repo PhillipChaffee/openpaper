@@ -683,17 +683,25 @@ even if a later download changed the article's location.
 In Folio, sign in while online and download your articles. Open the shelf
 or search results you want to organize. Choose **Select** beside the sort
 control (below the stories on a phone), or press and hold a story on a touch
-screen to select it. Tap or click other stories to add or remove them. Hold
-Shift while clicking, or use Shift with Enter or Space, to toggle a range
-in the displayed order. **Select all shown** includes only the results of
-your current search and filters. **Clear selection** unchecks the stories.
+screen to select it. Tap or click other stories to add or remove them.
+
+The last story you toggled individually anchors the next range. Hold Shift
+while clicking another story or use Shift with Enter or Space. If that
+story is unchecked, Folio selects the whole range in displayed order. If
+it is checked, Folio clears the range. Both ends are included. Each Shift
+action makes its endpoint the anchor for the next range.
+
+**Select all shown** includes only the results of your current search
+and filters. **Clear selection** unchecks the stories.
 Choose **Cancel** to leave selection mode without sending a change.
 
 Choose up to 256 articles at a time. Selection is unavailable in Notes,
 while results or saved article changes are being verified, when no results
 are shown or while another article change is being saved or needs
-confirmation. Changing the view or sort, or refreshing the results, can
-clear the selection. Check the selected count before you apply an action.
+confirmation. Changing the view or sort clears the selection. Downloads
+pause the actions while Folio checks the results. Your selection stays
+in place if the results are unchanged. Check the selected count before
+you apply an action.
 
 - Choose a destination folder or **No folder**, then **Move to folder**.
   Folder moves are available when the library has folders and no selected
