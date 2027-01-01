@@ -37,6 +37,9 @@ export function bindArticleFullscreen(
 }
 
 class ArticleFullscreen {
+  private readonly article: FullscreenArticle;
+  private readonly surface: Surface;
+  private readonly checkpoint: () => void;
   private readonly button = document.createElement("button");
   private readonly status = document.createElement("span");
   private retired = false;
@@ -45,10 +48,13 @@ class ArticleFullscreen {
   private pending: "enter" | "exit" | undefined;
 
   constructor(
-    private readonly article: FullscreenArticle,
-    private readonly surface: Surface,
-    private readonly checkpoint: () => void,
+    article: FullscreenArticle,
+    surface: Surface,
+    checkpoint: () => void,
   ) {
+    this.article = article;
+    this.surface = surface;
+    this.checkpoint = checkpoint;
     this.button.type = "button";
     this.button.textContent = enter;
     this.status.setAttribute("role", "status");
