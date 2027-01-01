@@ -207,6 +207,24 @@
     min-height: 44px;
     padding-inline-start: 30px;
   }
+  #offline-articles .folio-list .folio-position:not([hidden]) {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  #offline-articles .folio-list .folio-selection .folio-position select {
+    appearance: menulist-button;
+    height: 44px;
+    min-width: 0;
+    max-width: 100%;
+    padding-inline-start: 10px;
+    text-overflow: ellipsis;
+  }
+  #offline-articles .folio-position .article-order::before {
+    content: none;
+  }
   #offline-articles .folio-list .folio-confirm {
     flex-basis: 100%;
     border: none;

@@ -671,3 +671,6 @@ fn strict_projection_rolls_back_a_late_ineffective_order() -> Result {
 
 #[path = "downloaded_tags.rs"]
 mod downloaded_tags;
+
+#[path = "downloaded_order.rs"]
+mod downloaded_order;

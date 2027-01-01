@@ -1,8 +1,16 @@
 import type { articleArchive } from "./article-archive";
 import type { folioControls } from "./folio-controls";
 import type { ArchiveAction } from "./archive-delivery";
-import { confirmedScope, type Binding } from "./confirmed";
-import type { articleLibraryRows, LibraryRow } from "./article-library";
+import { folioLifetime } from "./folio-article-tags";
+import { folioManualOrder } from "./folio-manual-order";
+import {
+  visible,
+  toggle,
+  type Draft,
+  type Story,
+} from "./folio-selection-draft";
+import type { Selection } from "./article-library-surface";
+import type { articleLibraryRows } from "./article-library";
 import {
   command,
   groupRecovery,
@@ -22,60 +30,8 @@ type Source = {
   panel: HTMLElement;
   list: HTMLElement;
 };
-type Story = { entry: LibraryRow; button: HTMLButtonElement };
-type Draft = {
-  shown: Story[];
-  snapshot: string;
-  selected: Set<Story>;
-  origin: HTMLButtonElement;
-  anchor?: Story | undefined;
-};
 const ariaLabel = "aria-label";
 const pressed = "aria-pressed";
-
-/** Read in DOM order, with the same hidden predicate used by search and the local filters.
- * @param library - Current confirmed rows and their native controls.
- * @param stories - Stable story buttons indexed by their list element.
- * @returns Visible stories and the display state to compare immediately before dispatch.
- */
-function visible(library: Library, stories: Map<Element, Story>) {
-  const shown: Story[] = [];
-  for (const row of Array.from(library.rows.children)) {
-    const story = stories.get(row);
-    if (story && !story.entry.row.hidden) shown.push(story);
-  }
-  const snapshot = JSON.stringify([
-    location.hash,
-    library.folder.value,
-    library.order.value,
-    library.tags?.select.value,
-    library.tags?.revision,
-    library.folders(),
-    shown.map((s) => s.entry.summary),
-  ]);
-  return { shown, snapshot };
-}
-
-/** Toggle the contiguous displayed range without including filtered stories.
- * @param draft - Selection anchored to this exact ordered snapshot.
- * @param story - Clicked native story button.
- * @param range - Shift modifier at activation.
- */
-function toggle(draft: Draft, story: Story, range: boolean) {
-  const { shown, selected } = draft;
-  const end = shown.indexOf(story);
-  if (end < 0) return;
-  const start = range && draft.anchor ? shown.indexOf(draft.anchor) : end;
-  const remove = selected.has(story);
-  for (const item of shown.slice(
-    Math.min(start, end),
-    Math.max(start, end) + 1,
-  )) {
-    if (remove) selected.delete(item);
-    else selected.add(item);
-  }
-  draft.anchor = story;
-}
 
 /** Create the extra row only while selecting. The trigger shares the existing sort row.
  * @param send - Explicit submission callback.
@@ -123,18 +79,13 @@ type Surface = Pick<Source, "library" | "panel" | "list"> & {
 export function folioSelection(
   surface: Surface,
   active: () => boolean,
-  selection: { binding: Binding; archive?: { binding: Binding } | undefined },
+  selection: Selection,
 ) {
   const { archive, folio, notes, list } = surface;
   if (!archive || !folio || !notes) return undefined;
-  const scope = JSON.stringify(confirmedScope(selection.binding));
+  const live = folioLifetime(selection, surface.panel);
   const current = () =>
-    list.isConnected &&
-    notes.element.hidden &&
-    active() &&
-    !!selection.archive &&
-    scope === JSON.stringify(confirmedScope(selection.binding)) &&
-    scope === JSON.stringify(confirmedScope(selection.archive.binding));
+    list.isConnected && notes.element.hidden && active() && live();
   const fallback = () =>
     folio.group.getClientRects().length ? folio.group : surface.controls.input;
   const state = selectionState({ ...surface, archive, current, fallback });
@@ -149,20 +100,22 @@ export function folioSelection(
     const invalid = failed || state.blocked || !current();
     if (invalid || state.draft.snapshot !== read().snapshot)
       cancel(controls.bar.contains(document.activeElement));
+    else state.manual.update(state.draft);
   };
-  archive.watch(({ busy, unavailable, pending, tag, folder }) => {
-    state.blocked = Boolean(busy || unavailable || pending || tag || folder);
-    state.recovery.paint(pending);
-    refresh();
-  });
+  watchSelection(state, refresh);
   const leave = () => {
     state.revision++;
     controls.status.textContent = "";
     state.recovery.renew();
+    state.manual.leave();
     surface.tags?.leave?.();
     cancel(false);
   };
-  selectionNavigation(source, cancel, leave);
+  selectionNavigation(
+    { ...source, connection: state.manual.connection },
+    cancel,
+    leave,
+  );
   return {
     leave,
     onChange: (render: () => void) => () => {
@@ -181,6 +134,22 @@ export function folioSelection(
   };
 }
 
+/** Gate both the selection and its recovery controls on the same verified queue.
+ * @param state - Retained selection and recovery controls.
+ * @param refresh - Reconcile the draft after the queue changes.
+ */
+function watchSelection(state: Context, refresh: () => void) {
+  state.source.archive.watch((queue) => {
+    const { busy, unavailable, pending, tag, folder, order } = queue;
+    state.blocked = Boolean(
+      busy || unavailable || pending || tag || folder || order,
+    );
+    state.manual.paint(queue);
+    state.recovery.paint(pending);
+    refresh();
+  });
+}
+
 /** Restore keyboard context after the selected controls retire.
  * @param start - Selection trigger on the current shelf.
  * @param origin - Control where this draft began.
@@ -194,6 +163,29 @@ function returnFocus(
   if (!document.hasFocus()) return;
   const target = origin.getClientRects().length ? origin : start;
   (start.disabled ? fallback() : target).focus({ preventScroll: true });
+}
+
+/** Install pending group recovery outside the filtered selection.
+ * @param library - Confirmed row and folder lookups.
+ * @param send - Coordinator of explicit group retries.
+ * @param controls - Shared result and selection regions.
+ * @returns Pending group controls for this reader.
+ */
+function installRecovery(
+  library: Library,
+  send: Parameters<typeof toolbar>[0],
+  controls: ReturnType<typeof toolbar>,
+) {
+  const recovery = groupRecovery(
+    {
+      title: (id) =>
+        displayTitle(library.displayed.get(id)?.summary.title ?? null),
+      folders: library.folders,
+    },
+    send,
+  );
+  library.rows.before(recovery.notice, controls.status, controls.bar);
+  return recovery;
 }
 
 /** Capture the display state and check it again throughout dispatch.
@@ -222,15 +214,16 @@ function selectionState(source: Source) {
   };
   const controls = toolbar(send);
   const { start, status, bar, actions } = controls;
-  const recovery = groupRecovery(
-    {
-      title: (id) =>
-        displayTitle(library.displayed.get(id)?.summary.title ?? null),
-      folders: library.folders,
-    },
-    send,
-  );
-  library.rows.before(recovery.notice, status, bar);
+  const manual = folioManualOrder({
+    rows: library.rows,
+    cancel: controls.cancel,
+    current,
+    ready: (): boolean => state.ready,
+    snapshot: () => read().snapshot,
+    perform: archive.performOrder,
+  });
+  bar.append(manual.element);
+  const recovery = installRecovery(library, send, controls);
   const cancel = (focus: boolean) => {
     const old = state.draft;
     if (!old) return;
@@ -239,6 +232,7 @@ function selectionState(source: Source) {
     bar.hidden = true;
     start.hidden = false;
     actions.reset();
+    manual.update();
     if (focus && current()) returnFocus(start, old.origin, source.fallback);
   };
   const state = {
@@ -249,6 +243,7 @@ function selectionState(source: Source) {
     stories,
     source,
     recovery,
+    manual,
     ready: false,
     blocked: true,
     revision: 0,
@@ -268,6 +263,7 @@ function selectionEvents(state: Context, folio: Folio) {
   const { start, status, bar, actions, all, clear, cancel } = state.controls;
   const paint = (draft: Draft) => {
     const { selected, shown } = draft;
+    state.manual.update(draft);
     const chosen = shown.filter((s) => selected.has(s));
     for (const story of shown)
       story.button.setAttribute(pressed, String(selected.has(story)));
@@ -283,6 +279,7 @@ function selectionEvents(state: Context, folio: Folio) {
     const view = state.read();
     if (story && !view.shown.includes(story)) return false;
     status.textContent = "";
+    state.manual.leave();
     start.hidden = true;
     bar.hidden = false;
     const draft: Draft = {

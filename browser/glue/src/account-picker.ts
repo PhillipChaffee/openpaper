@@ -5,7 +5,7 @@ import {
   createReplicaFolder,
   valid_replica,
 } from "./account-actions";
-import { pendingEditStatus } from "./folio-edit-head";
+import { selectedEditStatus } from "./folio-edit-head";
 import { showArticles } from "./articles";
 import {
   folderRecovery,
@@ -81,9 +81,10 @@ function keys(
  * Read the first pending edit for the selected saved account.
  * @param db - Reader database.
  * @param choice - Account and local replica selected by the user.
+ * @param passive - A verified external change to the retained Folio queue.
  * @returns Local queue status and whether the binding has all valid identifiers.
  */
-async function selectedView(db: IDBDatabase, choice: Choice) {
+async function selectedView(db: IDBDatabase, choice: Choice, passive: boolean) {
   const scope = ["library", choice.local];
   const [first] = await keys(
     db.transaction("rows").objectStore("rows"),
@@ -100,9 +101,7 @@ async function selectedView(db: IDBDatabase, choice: Choice) {
       ? first[2].slice("outbox/".length)
       : "";
   const replica = await selectReplica(db, choice, operation);
-  const status = replica.pending
-    ? await pendingEditStatus(db, replica.binding)
-    : `No pending edits for ${replica.binding.remote.account}.`;
+  const status = await selectedEditStatus(db, replica, passive);
   const complete = valid_replica(choice.local, JSON.stringify(replica.binding));
   return { replica, status, complete };
 }
@@ -180,13 +179,9 @@ function resetActions(controls: Controls) {
   if (controls.folders) resetFolders(controls.folders);
   if (controls.receiver) retireReceiver(controls.receiver);
   if (controls.automatic) stopAutomaticDownloads(controls.automatic);
-  if (controls.favorites)
-    stopFavorites(controls.favorites.checkbox, controls.favorites.status);
-  if (controls.positions)
-    stopReadingPositions(
-      controls.positions.checkbox,
-      controls.positions.status,
-    );
+  const { favorites, positions } = controls;
+  if (favorites) stopFavorites(favorites.checkbox, favorites.status);
+  if (positions) stopReadingPositions(positions.checkbox, positions.status);
   status.value = "";
   items.textContent = "";
   create.disabled = download.disabled = true;
@@ -243,7 +238,7 @@ function syncSession(active: ActiveChoice | undefined) {
  * @param selection.binding - Verified browser replica.
  * @param selection.current - Liveness fence across account switches.
  * @param selection.refresh - Re-read the selected replica in place.
- * @returns A local refresh for queued folders, when supported by this reader.
+ * @returns Local queue refresh for Settings and the retained reader.
  */
 function mountReader(
   db: IDBDatabase,
@@ -252,23 +247,18 @@ function mountReader(
     active: ActiveChoice | undefined;
     binding: Binding;
     current: () => boolean;
-    refresh: () => Promise<void>;
+    refresh: (passive?: boolean) => Promise<void>;
   },
 ) {
   const { active, binding, current, refresh } = selection;
   const session = syncSession(active);
+  const sync = session && { binding, current, ...session };
   const favorites =
-    session && controls.favorites
-      ? mountFavorites(db, controls.favorites, { binding, current, ...session })
-      : undefined;
+    sync && controls.favorites && mountFavorites(db, controls.favorites, sync);
   const positions =
-    session && controls.positions
-      ? mountReadingPositions(db, controls.positions, {
-          binding,
-          current,
-          ...session,
-        })
-      : undefined;
+    sync &&
+    controls.positions &&
+    mountReadingPositions(db, controls.positions, sync);
   const archive =
     session && active?.identity
       ? enableDownload(db, controls, {
@@ -282,17 +272,25 @@ function mountReader(
           positions,
         })
       : undefined;
+  let refreshQueue: (() => Promise<void>) | undefined;
   const reader = showArticles(controls.articles, db, {
+    queueChanged: () => refresh(true),
+    bindQueue: (check) => {
+      refreshQueue = check;
+    },
     binding,
     archive,
     current: () => current() && (controls.sessionCurrent?.() ?? true),
-    ...(favorites ? { favorites } : {}),
+    favorites,
     annotations: session,
     positions,
   });
-  if (archive && controls.folders)
-    return folderRecovery(db, controls.folders, archive);
-  return undefined;
+  const { folders } = controls;
+  const check = archive && folders && folderRecovery(db, folders, archive);
+  return (retained: boolean) => {
+    void check?.();
+    if (retained) void refreshQueue?.();
+  };
 }
 
 /**
@@ -309,32 +307,32 @@ function selectionRefresher(
 ) {
   const { status, items, create } = controls;
   const showDetails = mountLibraryDetails(controls.picker);
-  let folders: ReturnType<typeof mountReader>;
+  let refreshEdits: ReturnType<typeof mountReader>;
   let generation = 0;
   let latestRead = 0;
-  const refresh = async (choice: Choice | undefined, reading?: Binding) => {
-    const current = reading ? generation : ++generation;
+  const refresh = async (choice?: Choice, prior?: Binding, passive = false) => {
+    const current = prior ? generation : ++generation;
     const revision = ++latestRead;
-    if (!reading) resetSelection(controls, showDetails);
+    if (!prior) resetSelection(controls, showDetails);
     if (!choice) return;
     try {
-      const view = await selectedView(db, choice);
+      const view = await selectedView(db, choice, passive);
       if (revision !== latestRead) return;
       const { binding } = view.replica;
-      if (scopeChanged(reading, binding)) {
+      if (scopeChanged(prior, binding)) {
         await refresh(choice);
         return;
       }
       const selected = !active || active.local === choice.local;
-      const update = () => refresh(choice, binding);
-      if (!reading)
-        folders = mountReader(db, controls, {
+      const update = (external = false) => refresh(choice, binding, external);
+      if (!prior)
+        refreshEdits = mountReader(db, controls, {
           active: selected ? active : undefined,
           binding,
           current: () => current === generation,
           refresh: update,
         });
-      void folders?.();
+      refreshEdits(!!prior);
       items.textContent = confirmedLibraryItems(view.replica).join("\n");
       status.value = view.status;
       showDetails(view.complete ? choice : undefined);
@@ -350,7 +348,7 @@ function selectionRefresher(
         });
     } catch (error) {
       if (revision !== latestRead) return;
-      if (reading) {
+      if (prior) {
         ++generation;
         resetSelection(controls, showDetails);
       }

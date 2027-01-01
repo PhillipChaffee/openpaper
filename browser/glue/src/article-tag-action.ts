@@ -144,12 +144,7 @@ async function assign(
   const { binding, check } = session;
   const verify = async () => {
     const library = await archiveLibrary(db, selection(binding, check));
-    if (
-      library.tag !== undefined ||
-      library.pending !== undefined ||
-      (await hasPendingEdit(db, library.scope))
-    )
-      throw new PendingLibraryEdit();
+    if (await hasPendingEdit(db, library)) throw new PendingLibraryEdit();
     check();
     if ((await readTagNames(db, binding, [action.id])).has(action.id))
       throw new StaleArticleSelection();

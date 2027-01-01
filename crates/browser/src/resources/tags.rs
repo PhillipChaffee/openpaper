@@ -1,10 +1,10 @@
 //! Author explicit tag actions from a verified plaintext download.
-use super::mutation::{self, Generations};
+use super::mutation::{self, Generations, PostReceipt};
 use crate::{PreparedEdit, error_text, members};
 use openpaper_core::{
-    ids::{OperationId, PayloadHash},
+    ids::OperationId,
     library::LibraryCommand,
-    wire::{MutationEnvelopeV1, ReplicaBinding, WireMessage},
+    wire::{MutationEnvelopeV1, ReplicaBinding},
 };
 use wasm_bindgen::prelude::*;
 
@@ -66,12 +66,6 @@ pub fn validate_tag_choice(choice_json: &str) -> Result<(), String> {
     check_command(choice_json, &command, 0)
 }
 
-// The inner command receipt alone also exists for ordinary connected edits.
-// Tag reservations prefix it with a local version and the 64-byte hex digest
-// of the exact V2 POST. Keep the whole record within the core receipt limit.
-const TAG_RECEIPT: &[u8] = b"OPT1";
-const RECEIPT_LIMIT: usize = 3 << 20;
-
 /// Reserve `[binding, command, operation, nextSequence]` against a complete V2 download.
 ///
 /// Creation needs an absent tag. Membership edits require an existing tag and a
@@ -122,13 +116,7 @@ pub fn reserve_tag_edit(
     let receipt = state
         .reserve_downloaded_tag(&envelope.command, identity.clone(), &confirmed)
         .map_err(error_text)?;
-    let mut edit = mutation::prepared(&state, &receipt, &generations)?;
-    let digest = edit.hash.as_deref().ok_or("Missing tag POST digest")?;
-    if TAG_RECEIPT.len() + digest.len() + edit.receipt.len() > RECEIPT_LIMIT {
-        return Err("Oversized tag receipt".into());
-    }
-    edit.receipt = [TAG_RECEIPT, digest.as_bytes(), &edit.receipt].concat();
-    Ok(edit)
+    PostReceipt::Tag.bind(mutation::prepared(&state, &receipt, &generations)?)
 }
 
 /// Verify a pending tag POST against its original receipt and current authoring state.
@@ -150,14 +138,7 @@ pub fn verify_tag_retry(
     request: &[u8],
 ) -> Result<(), String> {
     let (binding, envelope) = intent(intent_json)?;
-    if receipt_image.len() > RECEIPT_LIMIT || request.len() > WireMessage::MAX_BYTES {
-        return Err("Oversized tag receipt or POST".into());
-    }
-    let digest = PayloadHash::of(request).to_string();
-    let receipt_image = receipt_image
-        .strip_prefix(TAG_RECEIPT)
-        .and_then(|bytes| bytes.strip_prefix(digest.as_bytes()))
-        .ok_or("Missing tag reservation or changed POST")?;
+    let receipt_image = PostReceipt::Tag.inner(receipt_image, request)?;
     mutation::verify_retry(
         &binding,
         &envelope,

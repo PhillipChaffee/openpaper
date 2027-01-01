@@ -203,7 +203,7 @@ function reconcileRows(
       entry.row.hidden = hideNew;
       append(entry);
     }
-    update(previous, snapshot.organization);
+    update(previous, snapshot);
     source.tags?.verify(snapshot);
     void archive?.refresh();
   };

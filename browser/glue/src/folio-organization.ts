@@ -1,5 +1,6 @@
+import { orderProjection } from "./order-intent";
 import { option } from "./folder-filter";
-import type { ArticleOrganization } from "./resources";
+import type { ArticleOrganization, ArticleSnapshot } from "./resources";
 
 const all = "all";
 const untagged = "untagged";
@@ -70,6 +71,24 @@ function tagPicker(tools: HTMLElement, sort: HTMLSelectElement) {
   };
 }
 
+/** Track an immutable display key without serializing it on every gesture.
+ * @returns The current key and a revision that advances only on change.
+ */
+function selectionRevision() {
+  let signature: string | undefined;
+  let version = 0;
+  return {
+    key: () => signature,
+    version: () => version,
+    update(next: string) {
+      if (signature === next) return false;
+      signature = next;
+      version++;
+      return true;
+    },
+  };
+}
+
 /** Index confirmed memberships and order from the same checkpoint as the visible rows.
  * @param sort - Retained native sort control with its literal caption.
  * @param sort.caption - Label sharing a toolbar group with the optional tag filter.
@@ -86,22 +105,24 @@ export function folioOrganization(sort: {
   const picker = tagPicker(tools, sort.select);
   const members = new Map<string, Map<string, readonly string[]>>();
   let snapshot: ArticleOrganization | undefined;
-  let signature: string | undefined;
-  let revision = 0;
+  const organization = selectionRevision();
+  const manual = selectionRevision();
   let names: ReadonlyMap<string, string> = new Map();
-  const update = (next?: ArticleOrganization) => {
-    const key = JSON.stringify(next);
-    if (key === signature) return false;
-    signature = key;
-    revision++;
-    snapshot = next;
+  let order: readonly string[] = [];
+  const update = (articles: ArticleSnapshot) => {
+    manual.update(orderProjection(articles));
+    order =
+      articles.organization?.order ?? articles.summaries.map(({ id }) => id);
+    if (!organization.update(JSON.stringify(articles.organization ?? order)))
+      return false;
+    snapshot = articles.organization;
     members.clear();
-    for (const { item, tag, observed } of next?.memberships ?? []) {
+    for (const { item, tag, observed } of snapshot?.memberships ?? []) {
       const tags = members.get(item) ?? new Map<string, readonly string[]>();
       tags.set(tag, observed);
       members.set(item, tags);
     }
-    picker.update(next?.tags ?? [], names);
+    picker.update(snapshot?.tags ?? [], names);
     return true;
   };
   return {
@@ -115,11 +136,11 @@ export function folioOrganization(sort: {
       return snapshot?.tags ?? [];
     },
     update,
-    get revision() {
-      return revision;
-    },
+    projection: manual.key,
+    revision: (manualOrder: boolean) =>
+      manualOrder ? manual.version() : organization.version(),
     get order() {
-      return snapshot?.order;
+      return order;
     },
     includes(id: string) {
       const choice = picker.select.value;
