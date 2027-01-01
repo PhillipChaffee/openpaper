@@ -250,3 +250,38 @@ it("discards overlong and malformed worker pages rather than exposing them", asy
   expect(status()).toContain("unavailable");
   expect(hits()).toHaveLength(0);
 });
+
+it("renders capture titles at the Unicode scalar limit and annotation fields at their UTF-8 byte limit", async () => {
+  const { shelf, element, find, hits, submit, status } = setup();
+  const title = "😀".repeat(1024);
+  const quote = "😀".repeat(4096);
+  const note = "é".repeat(8192);
+  const full = {
+    ...first,
+    title,
+    highlight: { ...first.highlight, quote, note },
+  };
+  search.mockResolvedValueOnce(page([full]));
+  await shelf.show();
+  expect(find("h3").textContent).toBe(title);
+  expect(find("blockquote").textContent).toBe(quote);
+  expect(
+    element.find("p").some((paragraph) => paragraph.textContent === note),
+  ).toBe(true);
+  expect(hits()).toHaveLength(1);
+  const overQuote = {
+    ...first,
+    highlight: { ...first.highlight, quote: quote + "😀" },
+  };
+  const overNote = {
+    ...first,
+    highlight: { ...first.highlight, note: note + "é" },
+  };
+  const overTitle = { ...first, title: title + "😀" };
+  for (const row of [overQuote, overNote, overTitle]) {
+    search.mockResolvedValueOnce(page([row]));
+    await submit("oversized");
+    expect(status()).toContain("unavailable");
+    expect(hits()).toHaveLength(0);
+  }
+});

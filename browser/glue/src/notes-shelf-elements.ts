@@ -1,4 +1,7 @@
-import type { HighlightRef } from "./article-highlight-store";
+import {
+  validHighlightText,
+  type HighlightRef,
+} from "./article-highlight-store";
 import type { NotePage, NoteRow } from "./notes-library-client";
 import { label } from "./reading-controls";
 
@@ -7,10 +10,25 @@ const titleLimit = 1024;
 const fieldLimit = 16384;
 const actionQuoteLimit = 80;
 const ariaLabel = "aria-label";
+const maxUnitsPerScalar = 2;
+const encoder = new TextEncoder();
 
 type Hit = { row: NoteRow; button: HTMLButtonElement };
 
 export type NotesControls = ReturnType<typeof notesControls>;
+
+/** Fence a retired account even if its ownership predicate cannot be evaluated.
+ * @param element - DOM scope retained by the selected library.
+ * @param current - Synchronous proof that the selected binding is still active.
+ * @returns Whether a new action or result can use this scope.
+ */
+export function scopeCurrent(element: HTMLElement, current: () => boolean) {
+  try {
+    return element.isConnected && current();
+  } catch {
+    return false;
+  }
+}
 
 /** Build a compact, explicit search form without retaining private input on autofill.
  * @returns The native form and its search actions.
@@ -70,6 +88,66 @@ export function notesControls(element: HTMLElement) {
   return { ...search, status, retry, results, pagination, previous, next };
 }
 
+/** Describe the confirmed matches without implying a known total.
+ * @param page - Bounded page and completeness marker.
+ * @param offset - Number of earlier matches.
+ * @param query - Submitted query, which can select all saved passages.
+ * @returns A concise live status for the current page.
+ */
+export function pageNotice(page: NotePage, offset: number, query: string) {
+  const count = page.rows.length;
+  let notice = query.trim()
+    ? "No matching notes."
+    : "No saved highlights or notes.";
+  if (page.partial) notice = "No available passages.";
+  if (count) {
+    const range =
+      count === 1
+        ? String(offset + 1)
+        : String(offset + 1) + "–" + String(offset + count);
+    notice = (count === 1 ? "Passage " : "Passages ") + range + ".";
+  }
+  return page.partial
+    ? notice + " Some articles could not be checked."
+    : notice;
+}
+
+/** Move focus and scroll to a passage or another suitable connected action.
+ * @param button - Jump action, pagination control or search input.
+ */
+export function focusPassage(button: HTMLElement) {
+  button.focus({ preventScroll: true });
+  button.scrollIntoView({ block: "nearest" });
+}
+
+/** Capture focus before paging can disable or hide the active control.
+ * @param controls - Persistent controls for the active Notes shelf.
+ * @returns The focused paging or retry control, if any.
+ */
+export function focusedPagingControl(controls: NotesControls) {
+  const { previous, next, retry } = controls;
+  return [previous, next, retry].find(
+    (button) => button === document.activeElement,
+  );
+}
+
+/** Preserve newer focus when possible, even if the result disables its control.
+ * @param controls - Controls after the new page was painted.
+ * @param control - Previously focused paging or retry action.
+ */
+export function preserveControlFocus(
+  controls: NotesControls,
+  control: HTMLButtonElement | undefined,
+) {
+  if (!control || (!control.disabled && !control.hidden)) return;
+  const { previous, next, retry, input } = controls;
+  const alternative =
+    control === retry
+      ? undefined
+      : [previous, next].find((button) => !button.disabled);
+  focusPassage(alternative ?? input);
+}
+
 /** Match the immutable article scope rather than the display title.
  * @param left - Article reference from a verified note record.
  * @param right - Another exact reference from a page.
@@ -83,13 +161,28 @@ function sameRef(left: HighlightRef, right: HighlightRef) {
   );
 }
 
-/** Reject unexpected text fields before mounting them in the DOM.
- * @param value - Literal field emitted by the local worker.
- * @param limit - Maximum length inherited from verified resource metadata or highlight storage.
- * @returns Whether its length is bounded and the value is text.
+/** Apply the resource metadata limit in Unicode scalars.
+ * @param value - Literal title emitted by the local worker.
+ * @returns Whether the title is valid and fits the capture contract.
  */
-function bounded(value: unknown, limit: number) {
-  return typeof value === "string" && value.length <= limit;
+function validTitle(value: unknown) {
+  return (
+    validHighlightText(value) &&
+    value.length <= titleLimit * maxUnitsPerScalar &&
+    Array.from(value).length <= titleLimit
+  );
+}
+
+/** Apply the verified highlights storage limit in UTF-8 bytes.
+ * @param value - Saved quote or note emitted by the local worker.
+ * @returns Whether the annotation is valid and fits the storage contract.
+ */
+function validAnnotation(value: unknown) {
+  return (
+    validHighlightText(value) &&
+    value.length <= fieldLimit &&
+    encoder.encode(value).byteLength <= fieldLimit
+  );
 }
 
 /** Check the bounded worker row shape before using it as a render or jump target.
@@ -102,10 +195,10 @@ function validRow(row: NoteRow) {
     typeof ref.item === "string" &&
     typeof ref.digest === "string" &&
     Number.isSafeInteger(ref.generation) &&
-    bounded(title, titleLimit) &&
+    validTitle(title) &&
     typeof highlight.id === "string" &&
-    bounded(highlight.quote, fieldLimit) &&
-    bounded(highlight.note, fieldLimit)
+    validAnnotation(highlight.quote) &&
+    validAnnotation(highlight.note)
   );
 }
 
@@ -138,7 +231,8 @@ function noteItem(row: NoteRow, open: (hit: Hit) => Promise<void>) {
   button.type = "button";
   button.setAttribute(
     ariaLabel,
-    "Open passage: " + row.highlight.quote.slice(0, actionQuoteLimit),
+    "Open passage: " +
+      Array.from(row.highlight.quote).slice(0, actionQuoteLimit).join(""),
   );
   const hit = { row, button };
   button.onclick = () => open(hit);

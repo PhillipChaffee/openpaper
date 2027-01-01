@@ -5,7 +5,12 @@ import {
   groupNotes,
   matchingHit,
   notesControls,
+  pageNotice,
   pageSize,
+  focusPassage,
+  focusedPagingControl,
+  preserveControlFocus,
+  scopeCurrent,
   validPage,
   type NotesControls,
 } from "./notes-shelf-elements";
@@ -25,6 +30,7 @@ type Options = {
 };
 
 type Hit = ReturnType<typeof groupNotes>["hits"][number];
+type FocusOrigin = { button: HTMLButtonElement; revision: number };
 
 const searchUnavailable = "Offline notes are unavailable. Try again.";
 const passageUnavailable =
@@ -32,51 +38,6 @@ const passageUnavailable =
 const invalid =
   "Invalid search. Enter words or double-quoted phrases (up to 32 words and 1024 UTF-8 bytes).";
 const ariaDisabled = "aria-disabled";
-
-/** Describe the confirmed matches without implying a known total.
- * @param page - Bounded page and completeness marker.
- * @param offset - Number of earlier matches.
- * @param query - Submitted query, which can select all saved passages.
- * @returns A concise live status for the current page.
- */
-function pageNotice(page: NotePage, offset: number, query: string) {
-  const count = page.rows.length;
-  let notice = query.trim()
-    ? "No matching notes."
-    : "No saved highlights or notes.";
-  if (page.partial) notice = "No available passages.";
-  if (count) {
-    const range =
-      count === 1
-        ? String(offset + 1)
-        : String(offset + 1) + "–" + String(offset + count);
-    notice = (count === 1 ? "Passage " : "Passages ") + range + ".";
-  }
-  return page.partial
-    ? notice + " Some articles could not be checked."
-    : notice;
-}
-
-/** Move focus and scroll to a passage after its original library is remounted.
- * @param button - Connected jump action, or the search input as a fallback.
- */
-function focusPassage(button: HTMLElement) {
-  button.focus({ preventScroll: true });
-  button.scrollIntoView({ block: "nearest" });
-}
-
-/** Fence a retired account even if its ownership predicate cannot be evaluated.
- * @param element - DOM scope retained by the selected library.
- * @param current - Synchronous proof that the selected binding is still active.
- * @returns Whether a new action or result can use this scope.
- */
-function scopeCurrent(element: HTMLElement, current: () => boolean) {
-  try {
-    return element.isConnected && current();
-  } catch {
-    return false;
-  }
-}
 
 class NotesSession {
   private controls: NotesControls;
@@ -86,6 +47,7 @@ class NotesSession {
   private opening = 0;
   private active = true;
   private loading = false;
+  private focusRevision = 0;
   private pending: AbortController | undefined;
   private hits: Hit[] = [];
 
@@ -107,6 +69,10 @@ class NotesSession {
 
   private bind() {
     const { form, input, clear, previous, next, retry } = this.controls;
+    for (const button of [previous, next, retry])
+      button.onblur = () => {
+        ++this.focusRevision;
+      };
     form.onsubmit = (event) => {
       event.preventDefault();
       if (!this.owns()) return;
@@ -120,15 +86,15 @@ class NotesSession {
     };
     previous.onclick = () => {
       if (!this.owns() || this.loading || previous.disabled) return;
-      return this.load(this.offset - pageSize);
+      return this.loadPage(this.offset - pageSize, previous);
     };
     next.onclick = () => {
       if (!this.owns() || this.loading || next.disabled) return;
-      return this.load(this.offset + pageSize);
+      return this.loadPage(this.offset + pageSize, next);
     };
     retry.onclick = () => {
       if (!this.owns() || this.loading || retry.hidden) return;
-      return this.load(this.offset);
+      return this.loadPage(this.offset, retry);
     };
   }
 
@@ -137,9 +103,20 @@ class NotesSession {
     return this.load(0);
   }
 
+  private loadPage(offset: number, button: HTMLButtonElement) {
+    const origin =
+      document.activeElement === button
+        ? { button, revision: this.focusRevision }
+        : undefined;
+    return this.load(offset, false, origin);
+  }
+
   refresh() {
     if (!this.owns()) return;
-    return this.load(0);
+    return this.load(
+      0,
+      this.hits.some(({ button }) => button === document.activeElement),
+    );
   }
 
   dispose() {
@@ -160,6 +137,7 @@ class NotesSession {
       previous.onclick =
       next.onclick =
         null;
+    previous.onblur = next.onblur = retry.onblur = null;
     this.clearHits();
     this.element.replaceChildren();
   }
@@ -205,14 +183,18 @@ class NotesSession {
     return { revision, query, signal, current };
   }
 
-  private paint(page: NotePage, revision: number) {
+  private paint(page: NotePage, revision: number, origin?: FocusOrigin) {
     const focused = this.hits.find(
       ({ button }) => button === document.activeElement,
     );
     const { nodes, hits } = groupNotes(page.rows, (hit) =>
       this.open(hit, revision),
     );
-    const controlFocused = this.controlFocused();
+    const control = focusedPagingControl(this.controls);
+    const initiating =
+      origin &&
+      control === origin.button &&
+      this.focusRevision === origin.revision;
     this.clearHits();
     this.hits = hits;
     const { results, input, status, retry } = this.controls;
@@ -222,30 +204,30 @@ class NotesSession {
     status.textContent = pageNotice(page, this.offset, this.query);
     retry.hidden = !page.partial;
     if (focused) focusPassage(matchingHit(hits, focused) ?? input);
-    else if (controlFocused) focusPassage(hits[0]?.button ?? input);
-  }
-
-  private controlFocused() {
-    const { previous, next, retry } = this.controls;
-    return [previous, next, retry].some(
-      (button) => button === document.activeElement,
-    );
+    else if (initiating) focusPassage(hits[0]?.button ?? input);
+    else preserveControlFocus(this.controls, control);
   }
 
   private failure(notice: string, retryable: boolean) {
     const { results, status, retry, input } = this.controls;
-    const focused =
-      this.hits.some(({ button }) => button === document.activeElement) ||
-      this.controlFocused();
+    const focused = this.hits.some(
+      ({ button }) => button === document.activeElement,
+    );
+    const control = focusedPagingControl(this.controls);
     this.clearHits();
     results.setAttribute("aria-busy", "false");
     status.textContent = notice;
     retry.hidden = !retryable;
     this.setPaging();
     if (focused) input.focus();
+    else preserveControlFocus(this.controls, control);
   }
 
-  private async load(offset: number, keepHits = false): Promise<void> {
+  private async load(
+    offset: number,
+    keepHits = false,
+    origin?: FocusOrigin,
+  ): Promise<void> {
     const { revision, query, signal, current } = this.beginLoad(
       offset,
       keepHits,
@@ -265,10 +247,10 @@ class NotesSession {
       }
       if (!validPage(page)) throw Error(searchUnavailable);
       if (!page.rows.length && offset > 0) {
-        await this.load(offset - pageSize, keepHits);
+        await this.load(offset - pageSize, keepHits, origin);
         return;
       }
-      this.paint(page, revision);
+      this.paint(page, revision, origin);
     } catch {
       if (current()) this.failure(searchUnavailable, true);
     }

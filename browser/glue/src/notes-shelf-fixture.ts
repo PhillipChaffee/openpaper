@@ -20,9 +20,11 @@ class Node {
   hidden = false;
   disabled = false;
   onclick: () => void | Promise<void> = () => {};
+  onblur: (() => void) | null = null;
   onsubmit: (event: { preventDefault: () => void }) => void | Promise<void> =
     () => {};
   focus = vi.fn(() => {
+    if (doc.activeElement !== this) doc.activeElement?.onblur?.();
     doc.activeElement = this;
   });
   scrollIntoView = vi.fn();
