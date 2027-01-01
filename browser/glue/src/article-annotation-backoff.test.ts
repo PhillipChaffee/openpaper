@@ -14,6 +14,7 @@ import {
 } from "./article-annotation-delivery-fixture";
 import {
   article,
+  blockedBody,
   entry,
   first,
   setRoute,
@@ -44,6 +45,20 @@ it("keeps non-HTTP errors containing a status code generic", async () => {
   await f.enable();
   f.service.session.mockRejectedValueOnce(Error("429"));
   expect((await f.run()).status).toBe("retry");
+});
+
+it("discards a rate-limited cookie reply after the reader closes", async () => {
+  const f = await deliveryFixture();
+  const checkpoint = await f.enable();
+  const { response, cancel } = blockedBody(429);
+  f.service.session.mockImplementationOnce(() => {
+    f.service.controller.abort(Error("reader closed"));
+    return Promise.resolve(response);
+  });
+  await expect(f.run()).rejects.toThrow("reader closed");
+  expect(cancel).toHaveBeenCalledTimes(1);
+  expect(await f.store.read()).toEqual(checkpoint);
+  expect(f.service.posts()).toEqual([]);
 });
 
 /** Review a real note conflict in the mounted controls, then limit the selected HTTP step.
