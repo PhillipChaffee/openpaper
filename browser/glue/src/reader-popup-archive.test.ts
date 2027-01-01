@@ -137,7 +137,9 @@ it("retains Archive on an ordinary acknowledgement and replays the frozen archiv
     async (_link, body) => (await responses(body)).plain,
   );
   await first.archive.onclick();
-  expect(first.message.textContent).toMatch(/pending/i);
+  expect(first.message.textContent).toBe(
+    "Archive save pending. Keep the same reader open or link it again, then retry. An older reader may need an update.",
+  );
   expect(first.message.textContent).not.toContain(saved);
   const next = readerPopupFixture(collect);
   await next.mount();

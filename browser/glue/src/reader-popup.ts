@@ -168,7 +168,7 @@ async function publish(
   } catch (error) {
     if (error instanceof CaptureConsentError) throw error;
     if (draft.filing)
-      return "Archive save pending. Check for a reader update, then retry.";
+      return "Archive save pending. Keep the same reader open or link it again, then retry. An older reader may need an update.";
     return "Save not confirmed. Check the reader tab and link it again if needed, then retry.";
   }
 }
