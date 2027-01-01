@@ -760,18 +760,19 @@ editing its tags.
 - To remove a tag from this article, select it and choose **Remove tag**.
   The tag stays in the library and on other articles that use it.
 
-If you lose confirmation while creating, adding or removing a tag, return
-to the article list in the original browser or installation. Go online
-with the same account and library. In the **Waiting for confirmation**
-notice above the articles, choose **Retry tag change**. This retries only
-the saved step. Tag changes, folder changes and article moves share a
-queue, so finish the pending change before starting another.
+If you lose confirmation, go online with the same account and library in
+the original browser or installation. Return to the article list. If a
+**Waiting for confirmation** notice appears above the articles, choose
+**Retry tag change**. This retries only the saved step. Tag changes,
+folder changes and article moves share a queue, so finish the pending
+change before starting another.
 
-If the view is stale or a name was unconfirmed, choose **Download articles**
-in **Settings**, then check the numbered tag and the tags on the article.
-After an interrupted **Create and add**, use the existing entry. Save its
-name if it still needs one, then choose **Add tag** if it is missing from
-the article. Folio leaves any unfinished steps for you to choose.
+If only the name was unconfirmed after creation, there may be no queued
+change. For an unconfirmed name or a stale view, open **Settings** and
+choose **Download articles**. Return to the article and check the existing
+numbered tag. After an interrupted **Create and add**, use that entry to
+avoid creating a duplicate. Choose **Save tag name** if it still needs a
+name, then **Add tag** if it is missing from the article.
 
 ## Browse by tag and choose article order
 
