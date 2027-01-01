@@ -12,6 +12,13 @@ if the extension captured your selection. The copy stays in this browser
 profile on this device. To reopen it, look under **Saved receipts** and
 choose the page title, or the source host if the page has no title.
 
+Choose **Jump to passage** if available, or **Read from start**. Very long
+articles have **Previous part** and **Next part** where available. The browser
+prints only the displayed part, with its part number visible.
+
+If a saved copy is unavailable because it could not be verified, open another
+entry under **Saved receipts** or save the original article again.
+
 Open **Other save options** to save a URL or attach a file.
 You can also choose a [registered Linux desktop library](packaging/native-host/README.md).
 URL-only saves, saves with an attached file, desktop saves and sends to a
