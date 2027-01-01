@@ -10,6 +10,7 @@ import { verifyToolbarLayout } from "./toolbar-layout.mjs";
 import { verifyToolbarMeasurement } from "./toolbar-layout-fixture.mjs";
 import { withinBrowserTimeout } from "./browser-timeout.mjs";
 import { readStoredCaptures } from "./stored-state.mjs";
+import { selectedArticle, verifySavedPage } from "./saved-page.mjs";
 
 const profile = await mkdtemp(join(tmpdir(), "openpaper-toolbar-extension-"));
 const text = "Synthetic toolbar article 😀";
@@ -17,7 +18,9 @@ const fixture = `<article><p>${text}</p><p hidden>Synthetic hidden text</p></art
 const server = createServer((req, res) => {
   if (!req.url.startsWith("/article")) return res.writeHead(404).end();
   res.setHeader("Content-Type", "text/html;charset=utf-8");
-  res.end(fixture);
+  res.end(
+    req.url.split("?")[0] === "/article/selected" ? selectedArticle : fixture,
+  );
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const url = `http://127.0.0.1:${server.address().port}/article`;
@@ -99,8 +102,9 @@ try {
       });
       return {
         activeUrl: tab.url,
+        rowCount: document.querySelectorAll("#receipts li").length,
         history: Array.from(
-          document.querySelectorAll("#receipts li"),
+          document.querySelectorAll("#receipts li .receipt-id"),
           (entry) => entry.textContent,
         ),
         libraryId: document.querySelector("#library-id").textContent,
@@ -109,19 +113,23 @@ try {
     });
     assert.equal(ui.activeUrl, url + "?synthetic=omitted");
     assert.equal(ui.libraryId, "Browser library ID: " + saved.library);
-    assert.deepEqual(ui.history, [
-      `${receipt.item} · ${receipt.destination.Local}`,
-    ]);
+    assert.equal(ui.rowCount, 1);
+    assert.deepEqual(
+      ui.history,
+      [`${receipt.item} · ${receipt.destination.Local}`],
+      "The saved receipt must display its exact item and library IDs in .receipt-id",
+    );
     assert.deepEqual(ui.grants.permissions.sort(), before.grants.permissions);
     assert.deepEqual(ui.grants.origins ?? [], []);
   } finally {
     await popup.detach();
   }
   await verifyToolbarMeasurement(context);
+  await verifySavedPage(context, page, extensionId, url);
   console.log(
     "Chromium",
     context.browser().version(),
-    "default action: active-tab visible article capture, no host grants",
+    "default action: active-tab visible article capture, saved passage reopened offline, no host grants",
   );
 } finally {
   try {
