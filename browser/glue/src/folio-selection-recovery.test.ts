@@ -169,3 +169,42 @@ it("does not dispatch against a changed replica even when the retained list is s
   await control(archiveName).onclick();
   expect(deliver).not.toHaveBeenCalled();
 });
+
+it("retires the old Retry immediately on a folder change and preserves the verified operation", async () => {
+  pending.mockResolvedValue(group);
+  const { root, button } = await editable();
+  const old = button(retry);
+  const stale = old.onclick;
+  const filter = root.at("select", 2);
+  filter.value = folder;
+  filter.onchange();
+  expect(old.isConnected).toBe(false);
+  const retained = old.onclick as typeof old.onclick | null;
+  await retained?.();
+  await stale();
+  expect(deliver).not.toHaveBeenCalled();
+  const fresh = button(retry);
+  expect(fresh).not.toBe(old);
+  expect(fresh.isConnected).toBe(true);
+  await fresh.onclick();
+  expect(deliver).toHaveBeenCalledOnce();
+  expect(deliver.mock.calls[0]?.[2]).toEqual({
+    items: group.items,
+    target: group.target,
+    retry: group.operation,
+  });
+});
+
+it("keeps outstanding save feedback out of a newly chosen folder", async () => {
+  const { root, button, control, doc } = await editable();
+  await button(all).onclick();
+  const saving = control(archiveName).onclick();
+  const status = doc.activeElement;
+  expect(status?.textContent).toContain("Saving");
+  const filter = root.at("select", 2);
+  filter.value = folder;
+  filter.onchange();
+  expect(status?.textContent).toBe("");
+  await saving;
+  expect(status?.textContent).toBe("");
+});

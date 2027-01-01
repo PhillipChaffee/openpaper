@@ -120,6 +120,9 @@ function trashActions(send: Send) {
   const confirm = command("Confirm move to Trash");
   const keep = command("Keep articles");
   const question = label("span", "");
+  question.id = "folio-trash-question";
+  for (const button of [keep, confirm])
+    button.setAttribute("aria-describedby", question.id);
   const prompt = document.createElement("div");
   prompt.className = "folio-confirm";
   prompt.append(question, keep, confirm);

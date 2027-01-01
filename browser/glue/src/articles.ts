@@ -330,8 +330,8 @@ export async function showArticles(
       searchInWorker({ database: db.name, binding, query }, panel, signal),
   );
   const folders = folderPanel(db, selection, {
-    panel,
-    library,
+    ...surface,
+    beforeFilterChange: choices?.leave,
     repaint: () => {
       render();
       void archive?.refresh();

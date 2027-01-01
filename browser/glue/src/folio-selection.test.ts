@@ -1,4 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
+import type { Element } from "./folio-fixture";
 import {
   all,
   archiveName,
@@ -260,4 +261,25 @@ it("keeps the archive and trash shelves distinct and ignores an abandoned confir
     items: stories.map((s) => s.id).reverse(),
     target: "Inbox",
   });
+});
+
+it("describes both Trash choices with the current count and destination", async () => {
+  const { story, button, doc } = await editable();
+  await story().onclick({});
+  await story(1).onclick({});
+  await button(trash).onclick();
+  const keep = button("Keep articles");
+  expect(doc.activeElement).toBe(keep);
+  const question = keep.parent?.at("span") as Element;
+  expect(question.textContent).toBe("Move 2 articles to Trash?");
+  expect(question.id).toBeTruthy();
+  for (const choice of [keep, button(confirmTrash)]) {
+    choice.focus();
+    expect(doc.activeElement).toBe(choice);
+    expect(choice.setAttribute).toHaveBeenCalledWith(
+      "aria-describedby",
+      question.id,
+    );
+  }
+  expect(deliver).not.toHaveBeenCalled();
 });

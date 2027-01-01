@@ -165,6 +165,7 @@ export function folioSelection(
   };
   selectionNavigation(source, cancel, leave);
   return {
+    leave,
     onChange: (render: () => void) => () => {
       leave();
       render();
