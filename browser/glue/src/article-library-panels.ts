@@ -19,6 +19,17 @@ type Selection = {
   current?: (() => boolean) | undefined;
 };
 
+/** Check whether this lookup can obtain missing labels after reading the cache.
+ * @param mode - Policy and click-scoped LAN permission for this read.
+ * @returns Whether server lookup is permitted under the current connectivity hint.
+ */
+function canLookup(mode: TagLookup | "cache") {
+  return (
+    mode !== "cache" &&
+    (navigator.onLine || (typeof mode === "object" && mode.allowOffline))
+  );
+}
+
 /** Fetch missing labels under the current session and connectivity fence.
  * @param db - Selected library store.
  * @param binding - Pinned replica.
@@ -32,12 +43,9 @@ function tagLookup(db: IDBDatabase, binding: Binding, archive?: LibraryView) {
     current: () => boolean,
   ) => {
     const manual = typeof mode === "object" ? mode.signal : undefined;
-    const reachable = () =>
-      navigator.onLine || (typeof mode === "object" && mode.allowOffline);
-    if (!archive || mode === "cache" || !missing.length || !reachable())
-      return false;
+    if (!archive || !missing.length || !canLookup(mode)) return false;
     const check = () => {
-      if (!current() || !reachable()) throw Error("Tag lookup retired.");
+      if (!current() || !canLookup(mode)) throw Error("Tag lookup retired.");
     };
     try {
       await refreshTagNames(
@@ -80,7 +88,7 @@ function folioTagNames(
   const scope = JSON.stringify(confirmedScope(binding));
   let previous: string | undefined;
   let version = 0;
-  let pending = false;
+  let pendingCanLookup: (() => boolean) | undefined;
   const active = () =>
     view.panel.isConnected &&
     (selection.current?.() ?? true) &&
@@ -92,7 +100,9 @@ function folioTagNames(
     const key = JSON.stringify(ids);
     if (
       key === previous &&
-      (mode === "lookup" || (mode === "refresh" && pending))
+      (mode === "lookup" ||
+        (mode === "refresh" && pendingCanLookup) ||
+        (typeof mode === "object" && pendingCanLookup?.()))
     )
       return;
     previous = key;
@@ -102,8 +112,9 @@ function folioTagNames(
       revision === version &&
       active() &&
       (!manual || (!manual.signal.aborted && manual.current()));
-    pending = ids.length > 0 && current();
-    if (!pending) return;
+    pendingCanLookup = undefined;
+    if (!ids.length || !current()) return;
+    pendingCanLookup = () => current() && canLookup(mode);
     try {
       const local = await readTagNames(db, binding, ids);
       if (!current()) return;
@@ -117,7 +128,7 @@ function folioTagNames(
     } catch {
       // Leave the last displayed labels intact if storage or the recheck fails.
     } finally {
-      if (revision === version) pending = false;
+      if (revision === version) pendingCanLookup = undefined;
     }
   };
 }
