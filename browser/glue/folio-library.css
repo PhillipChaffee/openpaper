@@ -57,7 +57,7 @@
   #offline-articles .folio-nav [data-shelf]::before {
     transform: scale(0.86);
   }
-  #offline-articles .folio-nav [data-shelf] span {
+  #offline-articles .folio-nav span {
     font: inherit;
     color: inherit;
     padding: 0;
@@ -367,10 +367,10 @@
   #offline-articles .folio-list .folio-nav {
     inset: auto 0 0;
     width: 100%;
-    height: calc(var(--bottom-nav-height) + env(safe-area-inset-bottom, 0px));
-    padding: 0 8px env(safe-area-inset-bottom, 0px);
+    height: calc(var(--bottom-nav-height) + var(--safe-area-bottom));
+    padding: 0 4px var(--safe-area-bottom);
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: 0;
     background: var(--reader-page);
     border-top: 1px solid var(--reader-border);

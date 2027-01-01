@@ -1,6 +1,7 @@
 import {
   article_highlight_export,
   article_highlights,
+  type HighlightSearch,
 } from "../../../target/browser-store/openpaper_browser";
 import { confirmedScope, type Binding } from "./confirmed";
 import { commitRows, readCheckpoint } from "./storage";
@@ -29,11 +30,19 @@ const show = '{"op":"show"}';
 const attempts = 4;
 const surrogate = /[\uD800-\uDFFF]/u;
 
+/** Check that a string survives Wasm's UTF-8 encoding without replacement.
+ * @param value - Candidate text before hashing or transfer to Wasm.
+ * @returns Whether the value consists entirely of Unicode scalars.
+ */
+export function validHighlightText(value: unknown): value is string {
+  return typeof value === "string" && !surrogate.test(value);
+}
+
 /** Reject strings whose Unicode scalars would change when encoded for Wasm.
  * @param value - Literal text supplied by the reader or local storage.
  */
 function checkText(value: string) {
-  if (typeof value !== "string" || surrogate.test(value)) throw Error(invalid);
+  if (!validHighlightText(value)) throw Error(invalid);
 }
 
 /** Preserve JSON field names and values, including invalid inputs for rejection.
@@ -76,14 +85,15 @@ function encode(value: unknown) {
 
 /** Read the image and its generation atomically from the selected namespace.
  * @param scope - Pinned article, database and liveness fence.
+ * @param transaction - Optional shared read of this article and its verified library checkpoint.
  * @returns Exact stored image and corresponding generation for Wasm validation.
  */
-async function load(scope: Scope) {
+async function load(scope: Scope, transaction?: IDBTransaction) {
   scope.guard();
   const {
     generation,
     values: [image],
-  } = await readCheckpoint(scope.db, scope.keys, [imageKey]);
+  } = await readCheckpoint(scope.db, scope.keys, [imageKey], transaction);
   scope.guard();
   if (!Number.isSafeInteger(generation) || generation < 0) throw Error(invalid);
   if (generation === 0 && image === undefined) return { generation, image: "" };
@@ -136,6 +146,34 @@ function namespace(bindingJson: string, referenceJson: string) {
   ];
 }
 
+/** Scan one image using the same storage namespace and decoding checks as edits.
+ * @param args - Database, replica, article reference, text, and compiled Wasm query.
+ * @returns Validated highlights matching the query in the article's source order.
+ */
+export async function searchStoredHighlights(
+  ...args: [
+    db: IDBDatabase,
+    binding: Binding,
+    ref: HighlightRef,
+    text: string,
+    search: HighlightSearch,
+  ]
+) {
+  const [db, binding, ref, text, search] = args;
+  checkText(text);
+  const bindingJson = encode(binding);
+  const referenceJson = encode(ref);
+  search.select(bindingJson, referenceJson, text, "");
+  const saved = await load({
+    db,
+    keys: namespace(bindingJson, referenceJson),
+    guard: () => {},
+  });
+  return JSON.parse(
+    search.select(bindingJson, referenceJson, text, saved.image),
+  ) as Highlight[];
+}
+
 /** Open the local highlights for one verified plaintext and replica.
  * @param args - Database, complete replica, verified article reference and text, and a live-view fence.
  * @returns Checked reads and guarded, revision-bound atomic mutations.
@@ -160,8 +198,8 @@ export function articleHighlightStore(
   transition("", show);
   const scope = { db, keys: namespace(bindingJson, referenceJson), guard };
   return {
-    read: async () => {
-      const saved = await load(scope);
+    read: async (transaction?: IDBTransaction) => {
+      const saved = await load(scope, transaction);
       guard();
       return transition(saved.image, show).highlights;
     },

@@ -6,9 +6,43 @@ export type SearchRequest = {
   binding: Binding;
   query: string;
 };
-export type SearchReply =
-  | { ok: true; result: Awaited<ReturnType<typeof searchResources>> }
-  | { ok: false };
+export type SearchReply = WorkerReply<
+  Awaited<ReturnType<typeof searchResources>>
+>;
+export type WorkerReply<Result> = { ok: true; result: Result } | { ok: false };
+type WorkerScope = {
+  panel: HTMLElement;
+  signal: AbortSignal;
+  current: () => boolean;
+};
+const unavailable = "Offline search is unavailable";
+
+/** Check view ownership synchronously, even before mutation callbacks run.
+ * @param scope - Owning panel and retirement state.
+ * @param scope.panel - View that owns the request.
+ * @param scope.signal - Cancellation while work is pending.
+ * @param scope.current - Immediate fence for superseded selections.
+ * @returns Whether a worker result may still be delivered.
+ */
+function ownsSearch({ panel, signal, current }: WorkerScope) {
+  try {
+    return !signal.aborted && panel.isConnected && current();
+  } catch {
+    return false;
+  }
+}
+
+/** Start the module worker without exposing browser-specific errors.
+ * @param url - Local packaged worker module.
+ * @returns Independent search worker.
+ */
+function openSearchWorker(url: URL) {
+  try {
+    return new Worker(url, { type: "module" });
+  } catch {
+    throw Error(unavailable);
+  }
+}
 
 /**
  * Read and search the checkpoint off the UI thread. The worker owns its
@@ -23,29 +57,55 @@ export function searchInWorker(
   panel: HTMLElement,
   signal: AbortSignal,
 ): ReturnType<typeof searchResources> {
+  return runSearchWorker<Awaited<ReturnType<typeof searchResources>>>(
+    new URL("./article-search-worker.js", import.meta.url),
+    request,
+    {
+      panel,
+      signal,
+      current: () => true,
+    },
+  );
+}
+
+/** Run one read-only search and reject results after its view loses ownership.
+ * @param url - Packaged dedicated worker module.
+ * @param request - Scoped input transferred to the worker.
+ * @param scope - Owning view, cancellation and synchronous retirement fence.
+ * @returns Result from a live worker reply, including an explicit invalid-query result.
+ */
+export async function runSearchWorker<Result>(
+  url: URL,
+  request: unknown,
+  scope: WorkerScope,
+): Promise<Result> {
+  const { panel, signal } = scope;
+  const worker = openSearchWorker(url);
   return new Promise((resolve, reject) => {
-    const worker = new Worker(
-      new URL("./article-search-worker.js", import.meta.url),
-      { type: "module" },
-    );
-    const canceled = () => {
-      finish();
-      reject(new Error("Search canceled"));
-    };
-    const detached = new MutationObserver(() => {
-      if (!panel.isConnected) canceled();
-    });
+    let finished = false;
+    let detached: MutationObserver | undefined;
     const finish = () => {
-      detached.disconnect();
+      if (finished) return false;
+      finished = true;
+      detached?.disconnect();
       signal.removeEventListener("abort", canceled);
       worker.terminate();
+      return true;
+    };
+    const canceled = () => {
+      if (finish()) reject(new Error("Search canceled"));
     };
     const failed = () => {
-      finish();
-      reject(new Error("Offline search is unavailable"));
+      if (finish()) reject(new Error(unavailable));
     };
-    worker.onmessage = (event: MessageEvent<SearchReply>) => {
-      if (!event.data.ok) {
+    const active = () => ownsSearch(scope);
+    worker.onmessage = (event: MessageEvent<WorkerReply<Result> | null>) => {
+      if (finished) return;
+      if (!active()) {
+        canceled();
+        return;
+      }
+      if (event.data?.ok !== true || !Object.hasOwn(event.data, "result")) {
         failed();
         return;
       }
@@ -53,13 +113,16 @@ export function searchInWorker(
       resolve(event.data.result);
     };
     worker.onerror = worker.onmessageerror = failed;
-    signal.addEventListener("abort", canceled, { once: true });
-    detached.observe(panel.ownerDocument, { childList: true, subtree: true });
-    if (signal.aborted || !panel.isConnected) {
-      canceled();
-      return;
-    }
     try {
+      detached = new MutationObserver(() => {
+        if (!active()) canceled();
+      });
+      signal.addEventListener("abort", canceled, { once: true });
+      detached.observe(panel.ownerDocument, { childList: true, subtree: true });
+      if (!active()) {
+        canceled();
+        return;
+      }
       worker.postMessage(request);
     } catch {
       failed();

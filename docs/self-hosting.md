@@ -591,6 +591,22 @@ They stay on this device. Clearing browser or site storage removes
 local notes. Each notes download creates a separate, portable file
 that you can keep or share yourself.
 
+## Find saved passages in Notes
+
+1. Return to the library and choose **Notes** in the sidebar or bottom
+   navigation. Saved highlights and notes appear grouped by article.
+2. Enter words or a double-quoted phrase in **Search notes**, then choose
+   **Search**. Results include matches in saved excerpts and note text.
+   Choose **Clear** to browse all saved passages again.
+3. Choose **Open passage** under a result to open its exact highlighted
+   occurrence, even if the same words appear elsewhere in the article.
+   Choose **Back to articles** to return to the same Notes results.
+
+Notes searches saved highlights from the selected library and this browser or
+installation, for the exact verified article versions available here. Articles
+in Trash and unsaved note drafts are excluded. Search works offline when you
+have verified downloads. Queries and notes stay on this device.
+
 ## Read at a steady pace
 
 Open **Paced reading** beside **Find in article**. The panel shows the word at

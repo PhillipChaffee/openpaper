@@ -104,7 +104,12 @@ await appendFile(
   await readFile(new URL("articles.css", import.meta.url)),
 );
 if (!proof) {
-  for (const sheet of ["folio-icons", "folio-library", "folio-reader"])
+  for (const sheet of [
+    "folio-icons",
+    "folio-library",
+    "folio-reader",
+    "folio-notes",
+  ])
     await appendFile(
       new URL("reader.css", app),
       await readFile(new URL(sheet + ".css", import.meta.url)),
@@ -114,6 +119,7 @@ const sources = await packageModules(app, [
   "web",
   "session-ui",
   "article-search-worker",
+  "notes-library-worker",
   ...(proof ? [] : ["appearance"]),
 ]);
 const generated = ["openpaper_browser.js", "openpaper_browser_bg.wasm"];

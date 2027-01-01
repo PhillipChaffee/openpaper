@@ -136,10 +136,13 @@ export function viewport(
     onclick: null as (() => void) | null,
   };
   const body = new ScrollPane(node);
-  const indicator = { textContent: "" };
-  const estimate = { textContent: "" };
   const range = mockRange(body, node);
-  const onProgress = vi.fn();
+  const readouts = {
+    indicator: { textContent: "" } as HTMLElement,
+    estimate: { textContent: "" } as HTMLElement,
+    meter: { value: 0 } as HTMLProgressElement,
+    onProgress: vi.fn(),
+  };
   const media = Object.assign(new EventTarget(), { matches: false });
   const window = Object.assign(new EventTarget(), { matchMedia: () => media });
   const read = vi.fn((key: string) => (key === sizeKey ? size : value));
@@ -149,7 +152,7 @@ export function viewport(
   vi.stubGlobal("document", { createRange: () => range, body });
   vi.stubGlobal("localStorage", { getItem: read, setItem: write });
   const { disconnect, callbacks } = observers();
-  const subscription: { connect?: PositionConnector } = {};
+  const subscription: { connect?: PositionConnector; initial?: number } = {};
   const bind = (
     key?: string,
     style?: Style,
@@ -157,9 +160,7 @@ export function viewport(
   ) =>
     bindReadingPosition(body as unknown as HTMLElement, key, {
       button: button as unknown as HTMLButtonElement,
-      indicator: indicator as HTMLElement,
-      estimate: estimate as HTMLElement,
-      onProgress,
+      ...readouts,
       words: wordEnds,
       ...(style ? { style } : {}),
       ...(navigate ? { navigate } : {}),
@@ -167,10 +168,8 @@ export function viewport(
     });
   return {
     body,
-    onProgress,
     button,
-    indicator,
-    estimate,
+    ...readouts,
     read,
     write,
     range,

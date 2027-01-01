@@ -1,3 +1,4 @@
+import type { PositionReader } from "./reading-position-prompt";
 import { indexKey } from "./reading-position-store-records";
 import type { positionJournal } from "./reading-position-journal";
 import type { readingPositionStore } from "./reading-position-store";
@@ -11,7 +12,7 @@ export type PreparedPosition = {
   token: string;
   revision: number;
 };
-type Reader = { current: () => number; offer: (offset: number | null) => void };
+type Reader = Parameters<PositionReader["connect"]>[1];
 type View = {
   enrolled: (token: string) => boolean;
   changed: () => void;
@@ -201,7 +202,7 @@ export class PositionOpening {
       await this.journal.recover({
         token,
         ref: this.ref,
-        current: this.reader.current,
+        current: this.reader.bookmark ?? this.reader.current,
         guard,
       })
     )

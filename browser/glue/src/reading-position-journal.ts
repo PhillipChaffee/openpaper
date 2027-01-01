@@ -16,7 +16,7 @@ const markerFields = 6;
 type Store = ReturnType<typeof readingPositionStore>;
 type Selection = { token: string; ref: PositionRef; guard: () => void };
 type RecordRequest = Selection & { offset: number; revision: number };
-type RecoverRequest = Selection & { current: () => number };
+type RecoverRequest = Selection & { current: () => number | undefined };
 class Superseded extends Error {}
 
 /** Pin the selected article independently of the persisted movement marker.

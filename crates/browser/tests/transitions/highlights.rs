@@ -7,6 +7,9 @@ use serde_json::{Value, json};
 #[path = "highlights/export.rs"]
 mod export;
 
+#[path = "highlights/search.rs"]
+mod search;
+
 #[path = "highlights/validation.rs"]
 mod validation;
 

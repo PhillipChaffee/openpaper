@@ -113,7 +113,7 @@
     /* Reserve two lines of notice text, its padding and bottom margin. */
     --notice-clearance: 3.75rem;
   }
-  .library-actions > a[href="#library-settings"] {
+  :is(.library-actions, .folio-nav) > a[href="#library-settings"] {
     display: flex;
     align-items: center;
     gap: 0.75rem;
@@ -130,15 +130,15 @@
     font-weight: 500;
     text-decoration: none;
   }
-  .library-actions > a[href="#library-settings"]:hover {
+  :is(.library-actions, .folio-nav) > a[href="#library-settings"]:hover {
     color: var(--reader-accent);
     background: var(--reader-active);
   }
-  .library-actions > a[href="#library-settings"] svg {
+  :is(.library-actions, .folio-nav) > a[href="#library-settings"] svg {
     flex: none;
   }
   body:has(#session-login:not([hidden]))
-    .library-actions
+    :is(.library-actions, .folio-nav)
     > a[href="#library-settings"] {
     position: static;
     width: fit-content;
@@ -275,12 +275,12 @@
   #library-settings {
     scroll-margin-top: calc(1rem + var(--safe-area-top));
   }
-  .library-actions > a[href="#library-settings"] {
+  :is(.library-actions, .folio-nav) > a[href="#library-settings"] {
     flex-direction: column;
     justify-content: center;
     gap: 0.25rem;
-    inset: auto 8px var(--safe-area-bottom) auto;
-    width: calc((100vw - 16px) / 5);
+    inset: auto 4px var(--safe-area-bottom) auto;
+    width: calc((100vw - 8px) / 6);
     height: var(--bottom-nav-height);
     border: 0;
     padding: 0;
@@ -288,8 +288,13 @@
     color: var(--reader-muted);
     font-size: 0.6875rem;
   }
+  .folio-nav > a[href="#library-settings"] {
+    position: static;
+    width: auto;
+    height: auto;
+  }
   body:has(#session-login:not([hidden]))
-    .library-actions
+    :is(.library-actions, .folio-nav)
     > a[href="#library-settings"] {
     flex-direction: row;
     gap: 0.5rem;

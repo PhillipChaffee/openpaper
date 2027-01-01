@@ -1,46 +1,10 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { setup } from "./reading-position-controls-fixture";
-import { ref, getRoute } from "./reading-position-transport-fixture";
+import { getRoute } from "./reading-position-transport-fixture";
 import { reply, requests } from "./reading-position-sync-fixture";
-import { viewport } from "./reading-position-fixture";
-import { Control } from "./paced-reading-fixture";
-import { positionPrompt, type PositionReader } from "./reading-position-prompt";
+import { article, bookmark, tracker } from "./reading-position-tracker-fixture";
 import { confirmedScope } from "./confirmed";
 import * as storage from "./storage";
-
-const article = { ...ref, length: 120 };
-const bookmark = "synthetic-reading-bookmark";
-
-/** Connect the actual scalar tracker and prompt to the selected position controller.
- * @param ui - Real durable preference store and selected browser account.
- * @param controller - Existing or reopened library selection.
- * @returns Visible prompt, tracked geometry and local bookmark operations.
- */
-async function tracker(
-  ui: Awaited<ReturnType<typeof setup>>,
-  controller: PositionReader,
-) {
-  const connect: PositionReader["connect"] = controller.prepare
-    ? await controller.prepare(article)
-    : (actual, reader) => controller.connect(actual, reader);
-  const storage = localStorage;
-  const view = viewport(null);
-  Object.assign(ui.events, { matchMedia: view.window.matchMedia });
-  vi.stubGlobal("window", ui.events);
-  vi.stubGlobal("localStorage", storage);
-  Object.assign(document, { createElement: (tag: string) => new Control(tag) });
-  const host = new Control("div");
-  view.subscription.connect = positionPrompt(
-    host as unknown as HTMLElement,
-    article,
-    { connect },
-  );
-  const close = view.bind(bookmark);
-  const [prompt] = host.children;
-  const [resume, stay] = host.find("button");
-  if (!prompt || !resume || !stay) throw Error("Missing actual prompt");
-  return { view, close, prompt, resume, stay };
-}
 
 afterEach(() => {
   vi.restoreAllMocks();
