@@ -453,9 +453,9 @@ so the service can verify the session. Sign in again if prompted.
 The current [reader](../crates/browser/src/resources.rs) accepts new
 plain-text items, moves between Inbox, Archive and Trash, folder creation and
 changes to an article's folder. Downloads also include new tags, tags added
-to or removed from articles, and changes to article order. The installed
-Folio reader lets you edit tags. Its **Manual** sort displays a saved order,
-but the reader has no control for saving a new order.
+to or removed from articles, and changes to article order. In the installed
+Folio reader you can edit tags and
+[move an article in Manual order](#move-an-article-in-manual-order).
 
 The reader downloads from the start of the library's change history. A
 checkpoint can hold up to 256 articles and 4,096 article events within
@@ -797,9 +797,47 @@ the wide layout or **Cancel search** on a narrow phone. Choose **Reading
 list** (**Library** on a narrow phone). This resets **Unread** or **In
 progress** to **All saves**.
 
-Choose **Manual** from the order menu on this device to view the saved
-article order. Until any device has saved an order, **Manual** shows
-articles in the order they were added, oldest first.
+## Move an article in Manual order
+
+In the installed Folio reader, the sort menu controls the view on this
+device. **Manual** shows articles in the order they were added, oldest
+first, until someone saves a move. A saved move sets the order for the
+library.
+
+1. Sign in to the library while online and finish downloading your articles.
+   Open a list outside Trash with at least two articles showing. Choose
+   **Manual** from the order menu.
+2. Choose **Select** beside the order menu, then select just the article
+   you want to move. On a narrow screen, scroll below the stories to find
+   **Select**. You can also press and hold a story to select it.
+3. In the selection controls above the stories, find **Position in this
+   list** beside **Move here**. Each option shows a position and the title
+   currently there. Pick a different position and choose **Move here** to
+   save. To leave without submitting the move, choose **Cancel**.
+
+For example, if a tag shows only the first and third articles, moving the
+third to the first visible position exchanges those two. Choose **All
+tags** and the article the filter hid is still second.
+
+Each device shows the order from its last verified download, even offline.
+To see a saved move on another device, sign in to the same library,
+choose **Download articles** in **Settings**, then view the list in
+**Manual** order. If two devices reorder the same set of articles at the
+same time, the later accepted order can replace the earlier one.
+
+If a move is interrupted, keep the original browser data and sign-in.
+When you're back online, use the same browser or installation and open
+the article list for the same account and library. If the list shows
+**Manual order change · Waiting for confirmation**, choose **Retry order
+change** above the stories.
+This sends the original move even if the article is now hidden or already
+appears in place. Reopening the reader, reconnecting and downloading do
+not send a pending move.
+
+If the server declines the move or Folio says the list changed, choose
+**Download articles** in **Settings**. Check the latest order and select
+the article again if you still want to move it. If Folio reports that the
+order was saved but the list still looks old, download again to see it.
 
 ## Organize articles in folders
 
@@ -863,10 +901,11 @@ The saved request remains available even if a download has already moved
 all those articles out of view. Downloading never resends it. Keep the
 original browser data and sign-in until the server confirms the change.
 
-You can still open an article and change it directly. If you selected just
-one article, use the same retry buttons on the open article as for a
-[single archive move](#archive-or-restore-an-article),
-[Trash move](#move-an-article-to-trash) or [folder move](#organize-articles-in-folders).
+For a single [archive move](#archive-or-restore-an-article),
+[Trash move](#move-an-article-to-trash) or
+[folder move](#organize-articles-in-folders), open the article to retry.
+For a [Manual order move](#move-an-article-in-manual-order), use
+**Retry order change** in the article list.
 
 ## Name a folder
 
