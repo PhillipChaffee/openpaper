@@ -340,7 +340,15 @@ export async function bootOffline() {
     const capability = await storageCapability(navigator.storage);
     status.value = capability.message;
   };
-  await navigator.serviceWorker.register("./sw.js", { type: "module" });
+  const serviceWorker = navigator.serviceWorker;
+  const register = async () =>
+    serviceWorker.register("./sw.js", { type: "module" });
+  if (serviceWorker.controller) {
+    // Controlled reloads can open the library while an update check is pending or unavailable.
+    void register().catch(() => {});
+  } else {
+    await register();
+  }
   return db;
 }
 
