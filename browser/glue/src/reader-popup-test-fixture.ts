@@ -74,8 +74,8 @@ export function readerPopupFixture(
     querySelector: (selector: string) => controls.get(selector),
   };
   const focused = trackFocus(controls);
-  const mount = () =>
-    mountReaderPopup(panel as unknown as HTMLElement, collect);
+  const mount = (onSend?: () => void) =>
+    mountReaderPopup(panel as unknown as HTMLElement, collect, onSend);
   return {
     ...folders,
     tags,

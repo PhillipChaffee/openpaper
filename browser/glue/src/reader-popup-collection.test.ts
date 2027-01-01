@@ -20,11 +20,12 @@ type Action = "send" | "archive" | "folder" | "tags";
 
 /** Prepare a fresh linked action without substituting the real active-page collector.
  * @param action - Toolbar filing path under test.
+ * @param onSend - Observe the moment a save begins.
  * @returns Displayed button for the final save gesture and its live feedback.
  */
-async function prepare(action: Action) {
+async function prepare(action: Action, onSend?: () => void) {
   const ui = readerPopupFixture(collectPage);
-  await ui.mount();
+  await ui.mount(onSend);
   if (action === "folder") {
     await ui.choose.onclick();
     ui.select.value = folder;
@@ -87,5 +88,26 @@ it.each(
       "Firefox data sharing permission",
     );
     expect(request).toHaveBeenCalledOnce();
+  },
+);
+
+it.each([...actions, "retry"] as const)(
+  "signals %s before the permission prompt even when access is declined",
+  async (action) => {
+    vi.stubGlobal("location", firefox);
+    request.mockResolvedValueOnce(false);
+    const sending = vi.fn();
+    if (action === "retry")
+      await captures.stageConnectedCapture(db, linked, source);
+    const view = await prepare(action === "retry" ? "send" : action, sending);
+    expect(sending).not.toHaveBeenCalled();
+    const denied = view.button.onclick();
+    expect(sending).toHaveBeenCalledOnce();
+    expect(sending).toHaveBeenCalledBefore(request);
+    await denied;
+    expect(view.message.textContent).toContain(
+      "Firefox data sharing permission",
+    );
+    expect(query).not.toHaveBeenCalled();
   },
 );
