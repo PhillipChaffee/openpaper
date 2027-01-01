@@ -77,6 +77,11 @@ async function readingPosition(page, body, sizeControl, expect, tabKey) {
   await page.keyboard.press(tabKey);
   await expect(page.locator(".article-pace summary")).toBeFocused();
   await page.keyboard.press(tabKey);
+  const tags = page.locator("details.article-tags");
+  await expect(tags.locator("summary")).toBeFocused();
+  await expect(tags.locator("summary")).toHaveText("Tags");
+  await expect(tags).not.toHaveAttribute("open");
+  await page.keyboard.press(tabKey);
   await expect(page.getByRole("button", { name: "Move to Trash", exact: true })).toBeFocused();
   await body.focus();
   await expect(body).toBeFocused();
