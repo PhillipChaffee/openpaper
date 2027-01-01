@@ -204,6 +204,7 @@ function conflictText(conflict: AnnotationConflict) {
 }
 
 type BoundAction = { command: AnnotationCommand; button: HTMLButtonElement };
+type Dispatch = (action: AnnotationCommand) => void;
 
 class AnnotationControls {
   readonly panel = document.createElement("details");
@@ -218,12 +219,9 @@ class AnnotationControls {
   private actions: BoundAction[] = [];
   private retired = false;
   private readonly active: () => boolean;
-  private readonly dispatch: (action: AnnotationCommand) => void;
+  private readonly dispatch: Dispatch;
 
-  constructor(
-    active: () => boolean,
-    dispatch: (action: AnnotationCommand) => void,
-  ) {
+  constructor(active: () => boolean, dispatch: Dispatch) {
     this.active = active;
     this.dispatch = dispatch;
     this.panel.className = "article-annotation-controls";
