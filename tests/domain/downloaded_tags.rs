@@ -183,6 +183,7 @@ fn removes_only_the_exact_ordered_set_of_live_additions() -> Result {
         replica.reject(&invalid, id.clone(), ContractError::InvalidState)?;
     }
     replica.reserve_once(&remove(item, tag, &[first, second])?, &id)?;
+    assert!(replica.state.order().is_empty());
     assert!(replica.confirmed.state().tagged(item, tag));
     Ok(())
 }
