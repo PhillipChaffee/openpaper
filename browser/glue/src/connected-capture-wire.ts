@@ -10,7 +10,7 @@ export type ConnectedArticle = { text: string; title: string; url?: string };
 export type CaptureFiling = "archive" | `folder:${string}`;
 export type CaptureTarget = { filing?: CaptureFiling; folderTitle?: string };
 export type ConnectedPendingCapture = ConnectedArticle &
-  CaptureTarget & { id: string };
+  CaptureTarget & { id: string; beginHash?: string };
 export type FrozenCapture = CaptureTarget & {
   begin: Uint8Array;
   bytes: Uint8Array;
@@ -228,7 +228,9 @@ export function inspect(
   return {
     ...article,
     ...(frozen.filing ? { filing: frozen.filing } : {}),
-    ...(frozen.folderTitle ? { folderTitle: frozen.folderTitle } : {}),
+    ...(frozen.folderTitle
+      ? { folderTitle: frozen.folderTitle, beginHash: plan.hash() }
+      : {}),
   };
 }
 

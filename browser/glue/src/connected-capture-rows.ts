@@ -18,6 +18,25 @@ const pendingFolderSize = 4;
 const invalid = "Invalid stored capture record.";
 const encoder = new TextEncoder();
 
+/** Validate filing separately from the article to keep the local form unfiled.
+ * @param linked - Whether this queue accepts explicit filing.
+ * @param filing - Archive, canonical folder ID, or absent for ordinary submission.
+ * @param folderTitle - Literal display name required exclusively for folder drafts.
+ * @returns Only the fields appropriate for the chosen destination.
+ */
+export function selectedTarget(
+  linked: boolean,
+  filing: unknown,
+  folderTitle: unknown,
+): CaptureTarget {
+  if (filing === undefined && folderTitle === undefined) return {};
+  if (linked && filing === "archive" && folderTitle === undefined)
+    return { filing };
+  if (linked && isCaptureFolderId(filing) && isCaptureFolderTitle(folderTitle))
+    return { filing, folderTitle };
+  throw Error("Invalid linked capture filing.");
+}
+
 /** Detect accidental changes to a pending folder or its display title independently of the source digest.
  * @param begin - Original frozen Begin frame.
  * @param folder - Selected canonical folder ID.

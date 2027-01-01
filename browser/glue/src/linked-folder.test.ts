@@ -77,7 +77,9 @@ it("retains only the original local label and replays the exact folder and bytes
     id: draft.id,
     filing: folder,
     folderTitle: title,
+    beginHash: draft.beginHash,
   });
+  expect(draft.beginHash).toMatch(/^[0-9a-f]{64}$/u);
   fetcher.mockImplementation(folderService);
   const deliver = vi.fn((body: string) => receiveLinkedCapture(reader, body));
   await expect(
@@ -185,7 +187,7 @@ it("refuses to retarget a retry or discard a different selection in the same slo
       sendLinkedCapture(db, linked, { ...draft, filing, deliver }),
     ).rejects.toThrow("changed");
     await expect(
-      discardConnectedCapture(db, linked, draft.id, filing),
+      discardConnectedCapture(db, linked, draft.id, filing, draft.beginHash),
     ).rejects.toThrow("changed");
   }
   await expect(
@@ -198,10 +200,15 @@ it("refuses to retarget a retry or discard a different selection in the same slo
     stageConnectedCapture(db, linked, source, other, title),
   ).rejects.toThrow("Retry");
   expect(await readPendingCapture(db, linked)).toEqual(draft);
-  await discardConnectedCapture(db, linked, draft.id, folder);
+  await discardConnectedCapture(db, linked, draft.id, folder, draft.beginHash);
   const old = await stageConnectedCapture(db, linked, source, "archive");
   await expect(
-    sendLinkedCapture(db, linked, { ...old, filing: folder, deliver }),
+    sendLinkedCapture(db, linked, {
+      ...old,
+      filing: folder,
+      beginHash: draft.beginHash,
+      deliver,
+    }),
   ).rejects.toThrow("changed");
   expect(await readPendingCapture(db, linked)).toEqual(old);
   expect(deliver).not.toHaveBeenCalled();

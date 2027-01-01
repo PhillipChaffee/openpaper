@@ -52,7 +52,13 @@ it("grants only one pending slot when two tabs choose different folders with ide
 it("keeps the newer folder draft after the first is discarded during delivery", async () => {
   const first = await stageConnectedCapture(db, linked, source, folder, title);
   const deliver = async (body: string) => {
-    await discardConnectedCapture(db, linked, first.id, folder);
+    await discardConnectedCapture(
+      db,
+      linked,
+      first.id,
+      folder,
+      first.beginHash,
+    );
     await stageConnectedCapture(db, linked, source, other, title);
     return receipt(body);
   };
@@ -63,7 +69,7 @@ it("keeps the newer folder draft after the first is discarded during delivery", 
   expect(current?.filing).toBe(other);
   expect(current?.id).not.toBe(first.id);
   await expect(
-    discardConnectedCapture(db, linked, first.id, other),
+    discardConnectedCapture(db, linked, first.id, other, first.beginHash),
   ).rejects.toThrow("changed");
   expect(await readPendingCapture(db, linked)).toEqual(current);
 });
@@ -177,10 +183,15 @@ it("does not convert an untagged Inbox retry into a folder delivery", async () =
   const old = await stageConnectedCapture(db, linked, source);
   const deliver = vi.fn(receipt);
   await expect(
-    sendLinkedCapture(db, linked, { ...old, filing: folder, deliver }),
+    sendLinkedCapture(db, linked, {
+      ...old,
+      filing: folder,
+      beginHash: "0".repeat(64),
+      deliver,
+    }),
   ).rejects.toThrow("changed");
   await expect(
-    discardConnectedCapture(db, linked, old.id, folder),
+    discardConnectedCapture(db, linked, old.id, folder, "0".repeat(64)),
   ).rejects.toThrow("changed");
   expect(await readPendingCapture(db, linked)).toEqual(old);
   expect(deliver).not.toHaveBeenCalled();
