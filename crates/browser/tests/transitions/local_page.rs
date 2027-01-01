@@ -79,7 +79,7 @@ fn titleless_page_at_byte_limit() -> Result {
 #[cfg_attr(not(target_arch = "wasm32"), test)]
 fn altered_or_unreadable_page_bytes_fail() -> Result {
     let (plan, ack) = bound(&page(b"abc")?)?;
-    for bytes in [b"ab".as_slice(), b"abd"] {
+    for bytes in [b"ab".as_slice(), b"ab!"] {
         assert!(plan.local_page_details(&ack, ITEM, bytes).is_err());
     }
     for bytes in [b" \n".as_slice(), &[0xff]] {
