@@ -153,6 +153,119 @@ footer button:hover {
   border-color: var(--accent);
 }
 
+.passage-actions,
+.note-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.75rem;
+}
+
+#saved-note,
+.note-actions button {
+  border: 1px solid var(--edge);
+  border-radius: 0.4rem;
+  background: var(--paper);
+  color: var(--ink);
+  min-block-size: 44px;
+  max-inline-size: 100%;
+  padding: 0.4rem 0.75rem;
+  font:
+    600 0.875rem/1.3 "DM Sans",
+    system-ui,
+    sans-serif;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+#saved-note:hover,
+.note-actions button:enabled:hover {
+  border-color: var(--accent);
+}
+
+#saved-note-dialog {
+  inline-size: min(27rem, calc(100% - 1.5rem));
+  max-inline-size: none;
+  max-block-size: calc(100% - 1.5rem);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--edge);
+  border-radius: 0.7rem;
+  padding: clamp(1rem, 4vw, 1.6rem);
+  color: var(--ink);
+  background: var(--paper);
+}
+
+#saved-note-dialog::backdrop {
+  background: rgb(28 25 20 / 45%);
+}
+
+#saved-note-title {
+  margin: 0;
+  font:
+    550 2rem/1.1 Newsreader,
+    Georgia,
+    serif;
+  letter-spacing: -0.025em;
+}
+
+#saved-note-notice,
+#saved-note-status {
+  color: var(--dim);
+  font-size: 0.875rem;
+}
+
+#saved-note-notice {
+  margin: 0.35rem 0 1rem;
+}
+
+#saved-note-dialog label {
+  display: block;
+  margin-block-end: 0.35rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+#saved-note-dialog textarea {
+  display: block;
+  inline-size: 100%;
+  resize: vertical;
+  padding: 0.65rem 0.8rem;
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--dim);
+  border-radius: 0.35rem;
+  font: inherit;
+}
+
+#saved-note-status:empty {
+  display: none;
+}
+
+#saved-note-comparison,
+.note-actions {
+  margin-block-start: 0.85rem;
+}
+
+#saved-note-save,
+#saved-note-keep {
+  color: var(--paper);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.note-actions button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+#saved-note-remove,
+#saved-note-confirm {
+  margin-inline-start: auto;
+  border-color: transparent;
+  color: var(--accent);
+}
+
 @media print {
   :root {
     color-scheme: light;
@@ -166,6 +279,9 @@ footer button:hover {
     max-inline-size: none;
   }
   .copy-bar a,
+  #saved-note,
+  #saved-note-dialog,
+  #saved-note-dialog::backdrop,
   footer {
     display: none;
   }
