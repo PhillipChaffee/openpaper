@@ -2,7 +2,25 @@
 
 const aborted = "Transaction aborted";
 const invalidCheckpoint = "Invalid stored checkpoint";
-type ExpectedRows = ReadonlyArray<readonly [string, string | undefined]>;
+type Strict = boolean | "positive";
+type ExpectedRows = ReadonlyArray<
+  readonly [string, string | Uint8Array | undefined]
+>;
+type SourceCheckpoint = {
+  scope: readonly string[];
+  generation: number;
+  rows: ExpectedRows;
+};
+
+/** Compare a stored frame with the exact bytes of its verified input.
+ * @param original - Frozen frame from the input snapshot.
+ * @param other - Candidate frame in the latest checkpoint.
+ * @returns Whether the stored value is a byte array with identical contents.
+ */
+export const sameBytes = (original: Uint8Array, other: unknown) =>
+  other instanceof Uint8Array &&
+  original.length === other.length &&
+  original.every((byte, index) => byte === other[index]);
 
 /**
  * Open the authoritative store and yield to later schema upgrades.
@@ -62,7 +80,8 @@ type Change = {
   expected: number;
   conflict?: Error;
   witnessConflict?: Error;
-  strict?: boolean;
+  strict?: Strict;
+  expectedSources?: readonly SourceCheckpoint[];
   expectedRows?: ExpectedRows;
   rows: ReadonlyArray<readonly [string, unknown]>;
   remove?: readonly string[];
@@ -79,8 +98,9 @@ type Change = {
  * @param change.expected - Generation read before proposing this edit.
  * @param change.conflict - Optional caller-owned error identifying this write losing its comparison.
  * @param change.witnessConflict - Optional error specific to a changed witness when the target generation still matches. Defaults to the ordinary conflict.
- * @param change.strict - Reject malformed stored revisions inside the write transaction.
- * @param change.expectedRows - Exact input strings, with undefined for absence. A mismatch at the same generation rejects as an invalid checkpoint.
+ * @param change.strict - Reject malformed revisions. With "positive", only an absent key denotes generation zero.
+ * @param change.expectedSources - Compare each source generation and its exact rows inside the write transaction.
+ * @param change.expectedRows - Exact input strings or bytes, with undefined for absence. A mismatch at the same generation rejects as an invalid checkpoint.
  * @param change.rows - Verified records to publish together.
  * @param change.remove - Scoped keys to delete in the same commit.
  * @param change.claim - Identity that must be unique across destination namespaces.
@@ -113,12 +133,15 @@ export function commitRows(
     const matches =
       change.expectedRows &&
       compareRows(tx.objectStore("rows"), scope, change.expectedRows);
+    const sources =
+      change.expectedSources && compareSources(tx, change.expectedSources);
     const generation = generationRequest(revisions, key, strict);
     generation.request.onsuccess = () => {
       try {
         change.guard?.();
         const conflict = () =>
           change.conflict ?? new Error("Storage generation changed");
+        if (sources && !sources()) throw Error(invalidCheckpoint);
         if (generation.value() !== expected) throw conflict();
         if (witness && witness.value() !== change.witness?.generation)
           throw change.witnessConflict ?? conflict();
@@ -145,10 +168,29 @@ export function commitRows(
   });
 }
 
+/** Queue every source read before the request that can stage the write.
+ * @param tx - Write transaction protecting the target and all input checkpoints.
+ * @param sources - Required generations and bounded rows from the prior snapshot.
+ * @returns A comparison of the source snapshots inside the transaction.
+ */
+function compareSources(
+  tx: IDBTransaction,
+  sources: readonly SourceCheckpoint[],
+) {
+  const revisions = tx.objectStore("revisions");
+  const rows = tx.objectStore("rows");
+  const checks = sources.map((source) => {
+    const revision = generationRequest(revisions, [...source.scope], true);
+    const matches = compareRows(rows, source.scope, source.rows);
+    return () => revision.value() === source.generation && matches();
+  });
+  return () => checks.every((check) => check());
+}
+
 /** Queue the strict row reads before the generation request that stages the write.
  * @param store - Rows store in the active write transaction.
  * @param scope - Namespace of the prepared write.
- * @param expected - Opaque strings or missing keys from its input snapshot.
+ * @param expected - Opaque strings, byte arrays or missing keys from its input snapshot.
  * @returns Comparison to evaluate after the generation request succeeds.
  */
 function compareRows(
@@ -158,7 +200,8 @@ function compareRows(
 ) {
   const matches = expected.map(([key, value]) => {
     const read = checkpointValue(store, [...scope, key], true);
-    return () => read() === value;
+    return () =>
+      value instanceof Uint8Array ? sameBytes(value, read()) : read() === value;
   });
   return () => matches.every((match) => match());
 }
@@ -166,13 +209,13 @@ function compareRows(
 /** Read the exact revision and distinguish a missing key from every damaged stored type.
  * @param store - Revisions store participating in the read or commit transaction.
  * @param key - Complete article namespace.
- * @param strict - Validate every present generation as a nonnegative safe integer.
+ * @param strict - Validate present generations as safe integers, requiring positive values in "positive" mode.
  * @returns IndexedDB request and its decoded result once the request succeeds.
  */
 function generationRequest(
   store: IDBObjectStore,
   key: string[],
-  strict: boolean,
+  strict: Strict,
 ) {
   if (!strict) {
     const request = store.get(key);
@@ -191,7 +234,7 @@ function generationRequest(
       if (
         typeof generation !== "number" ||
         !Number.isSafeInteger(generation) ||
-        generation < 0
+        generation < (strict === "positive" ? 1 : 0)
       )
         throw Error("Invalid storage generation");
       return generation;
@@ -225,7 +268,7 @@ function checkpointValue(
 
 /**
  * Read a consistent generation and selected rows before starting Wasm work.
- * @param args - Database, namespace, row names and an optional shared read transaction on the same database, and strict validation of stored values.
+ * @param args - Database, namespace, row names and an optional shared read transaction on the same database, and strict validation of stored values ("positive" requires absent or positive revisions).
  * @returns Records read at one database generation.
  */
 export function readCheckpoint(
@@ -234,7 +277,7 @@ export function readCheckpoint(
     scope: readonly string[],
     keys: readonly string[],
     transaction?: IDBTransaction | undefined,
-    strict?: boolean,
+    strict?: Strict,
   ]
 ): Promise<{ generation: number; values: unknown[] }> {
   return new Promise((resolve, reject) => {
@@ -249,7 +292,7 @@ export function readCheckpoint(
     );
     const rows = tx.objectStore("rows");
     const reads = keys.map((key) =>
-      checkpointValue(rows, [...scope, key], strict),
+      checkpointValue(rows, [...scope, key], Boolean(strict)),
     );
     tx.addEventListener("abort", () => {
       reject(tx.error ?? new Error(aborted));
