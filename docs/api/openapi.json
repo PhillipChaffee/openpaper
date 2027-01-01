@@ -4054,6 +4054,12 @@
               "schema": {
                 "description": "Pull request with current epoch, optional cursor and limit",
                 "properties": {
+                  "bounded_limit": {
+                    "description": "Maximum event count. Takes precedence over limit and caps the entire serialized response, including metadata, at 1 MiB (1048576 bytes). If omitted, or ignored by an older server, limit applies (default 64) without the 1 MiB cap.",
+                    "maximum": 256,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
                   "cursor": {
                     "type": [
                       "string",
@@ -4093,7 +4099,8 @@
             "description": "Inspect the error code for epoch, replica, sequence, receipt retention or duplicate-operation recovery."
           },
           "413": {
-            "$ref": "#/components/responses/Quota"
+            "$ref": "#/components/responses/Quota",
+            "description": "Request size or account quota exceeded. With bounded_limit, also returned when the next event and its metadata cannot fit within the page size."
           },
           "426": {
             "description": "Keep the prior cursor and pending bytes. Use the recovery endpoint specified by the response."

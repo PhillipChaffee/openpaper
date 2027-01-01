@@ -1,6 +1,9 @@
 //! Negotiated feed, migration and resource quota integration checks.
 use super::*;
 
+#[path = "bounded_pages.rs"]
+mod bounded_pages;
+
 #[test]
 fn import_at_quota_rolls_back_on_get_and_pull() -> Result<(), Box<dyn Error>> {
     let mut db = Connection::open_in_memory()?;

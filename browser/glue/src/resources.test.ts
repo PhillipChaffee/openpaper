@@ -241,11 +241,18 @@ it("rejects incomplete or foreign V2 rows without replacing them", async () => {
   }
 });
 
+const expectPollBody = (body: Uint8Array, cursor: string | null) => {
+  expect(JSON.parse(new TextDecoder().decode(body)) as unknown).toEqual({
+    epoch: binding.epoch,
+    cursor,
+    limit: 2,
+    bounded_limit: 64,
+  });
+};
+
 it("builds bounded polls from one checkpoint and rejects a delayed response", async () => {
   const name = "V2 poll";
   let db = await openReplica(name);
-  const decode = (body: Uint8Array) =>
-    JSON.parse(new TextDecoder().decode(body)) as unknown;
   try {
     const selected = structuredClone(binding);
     const start = prepareResourcePoll(db, selected);
@@ -254,11 +261,7 @@ it("builds bounded polls from one checkpoint and rejects a delayed response", as
     const title = "組版 e\u0301 🌱";
     const url = "https://example.invalid/本?ref=🌱";
     const putWithTitle = { ...put, body: { ...put.body, title, url } };
-    expect(decode(first.body)).toEqual({
-      epoch: binding.epoch,
-      cursor: null,
-      limit: 2,
-    });
+    expectPollBody(first.body, null);
     expect(first).toMatchObject({
       binding,
       expectedCursor: null,
@@ -271,11 +274,7 @@ it("builds bounded polls from one checkpoint and rejects a delayed response", as
     db.close();
     db = await openReplica(name);
     const resumed = await prepareResourcePoll(db, binding);
-    expect(decode(resumed.body)).toEqual({
-      epoch: binding.epoch,
-      cursor: pending.cursor,
-      limit: 2,
-    });
+    expectPollBody(resumed.body, pending.cursor);
     expect(resumed).toMatchObject({
       expectedCursor: pending.cursor,
       expectedGeneration: 1,
@@ -287,6 +286,7 @@ it("builds bounded polls from one checkpoint and rejects a delayed response", as
       { id: item, title, url, ...placement, wordCount: 4, excerpt },
     ]);
     const stale = await prepareResourcePoll(db, binding);
+    expectPollBody(stale.body, confirmed.cursor);
     const frame = resourceFrame(2, "ready", []);
     await applyResourcePage(db, { ...stale, frame });
     await expect(applyResourcePage(db, { ...stale, frame })).rejects.toThrow(
