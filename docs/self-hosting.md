@@ -411,12 +411,14 @@ enter its ID and grant the requested permissions.
    - Select **Choose folder** to browse confirmed folders from the linked reader
      tab while its invitation is active. Browsing reads only that tab's folder
      choices. It grants no automatic page access and sends no article.
-     In **Folder in your reader**, use the numbered suffix (such as
-     `· Folder 2`) to distinguish duplicate names. An unnamed folder appears
-     as `Folder 2` if it is second in creation order. Use **Next folders** or
-     **Previous folders** to change pages, or **Cancel** to leave without saving.
+     In **Folder in your reader**, every folder is numbered in creation order
+     across all pages. The number distinguishes duplicate names. The second
+     folder appears as `Travel · Folder 2` if named Travel or `Folder 2` if unnamed.
+     Use **Next folders** or **Previous folders** to change pages, or **Cancel**
+     to leave without saving.
      If a folder is missing or has changed, choose **Download articles** in
-     the linked reader tab, then open **Choose folder** again.
+     the linked reader tab. Return to the article tab and open **Choose folder**
+     again.
      Check the selected folder and the reader identity shown under **Web reader**.
      Choose **Save to folder** for this save only. Wait for **Saved to folder.**
 4. On your phone or another computer, sign in to the same library. In
@@ -440,12 +442,13 @@ If delivery is unconfirmed, the extension keeps one pending article in this
 browser profile. Opening the popup or linking the reader never sends it
 automatically. Check the pending title and destination. If the reader tab
 closed or reloaded, repeat the linking steps at the same origin with the
-same account and library. Choose **Retry send**, **Retry archive** or **Retry folder save**
-to resend the original capture with its original destination, even from a
-different page. A folder retry keeps the chosen folder even if it is no
-longer available. If an older server cannot confirm folder saves, update it
-before retrying. The copy stays pending without falling back to Inbox.
-**Original folder save confirmed.** means the reader acknowledged the original
+same account and library. Choose **Retry send**, **Retry archive** or
+**Retry folder save** to resend the original capture with its original
+destination, even from a different page. A folder retry keeps the chosen
+folder even if it is no longer available. If an older server cannot confirm
+folder saves, update it before retrying. The copy stays pending without
+falling back to Inbox.
+**Original folder save confirmed** means the reader acknowledged the original
 save receipt. Any later move stays in effect.
 
 If an older server cannot confirm Archive, the copy stays pending. The
