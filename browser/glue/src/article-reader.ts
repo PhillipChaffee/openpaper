@@ -8,7 +8,7 @@ import type { folioArticleTags } from "./folio-article-tags";
 import type { articleArchive } from "./article-archive";
 import type { FolioPreferences } from "./folio-preferences";
 import { favoriteButton, folioSource } from "./folio-row";
-import { articleHighlights } from "./article-highlights";
+import { navigationTools } from "./article-navigation-tools";
 import type { AnnotationReader } from "./article-annotation-reader";
 import type {
   HighlightRef,
@@ -181,56 +181,6 @@ function placeTools(
   return controls;
 }
 
-/** Bind the existing reading tools and the exact, device-local highlights independently.
- * @param panel - Reader controls and article viewport.
- * @param article - Selected article and its current replica guard.
- * @param opening - Metadata pinned before reading and the bound reading tools.
- * @param opening.summary - Original article identity and generation.
- * @param opening.result - Verified article body and digest.
- * @param opening.controls - Existing navigation and body controls.
- * @returns Binder sharing the original scalar navigation for this opening.
- */
-function navigationTools(
-  panel: HTMLElement,
-  article: Article,
-  opening: {
-    summary: Summary;
-    result: NonNullable<Awaited<ReturnType<Article["read"]>>>;
-    controls: ReturnType<typeof readingControls>;
-  },
-) {
-  const { summary, result, controls } = opening;
-  const { id: item, generation } = summary;
-  const { digest } = result;
-  const source = article.highlights;
-  const ref = digest && { item, generation, digest };
-  const current = () =>
-    !!source?.current() &&
-    article.summary.id === item &&
-    article.summary.generation === generation;
-  const bind: typeof controls.tools.bind = (navigation, words) => {
-    const stopTools = controls.tools.bind(navigation, words);
-    const stopHighlights =
-      source && ref && result.generation === generation && current()
-        ? articleHighlights(controls.body, navigation, {
-            host: panel,
-            title: displayTitle(summary.title),
-            current,
-            annotations: source.annotations && { ...source.annotations, ref },
-            open: (guard) => source.open(ref, navigation.text, guard),
-          })
-        : undefined;
-    return () => {
-      try {
-        stopHighlights?.();
-      } finally {
-        stopTools();
-      }
-    };
-  };
-  return bind;
-}
-
 /**
  * Read the selected body while retaining its original list and focus target.
  * @param panel - Container owned by this selection only.
@@ -258,6 +208,30 @@ function articlePanel(host: HTMLElement, article: Article) {
   return panel;
 }
 
+/** Pin the selected row and its owner before the asynchronous body read.
+ * @param panel - Original reader container that must still hold its status.
+ * @param status - Live region unique to this opening.
+ * @param article - Row, local preferences and session that own this opening.
+ * @returns Synchronous ownership check for the verified reading tools.
+ */
+function articleOwner(
+  panel: HTMLElement,
+  status: HTMLElement,
+  article: Article,
+) {
+  const { leave, preferences, highlights } = article;
+  const { id, generation } = article.summary;
+  return () =>
+    status.isConnected &&
+    panel.contains(status) &&
+    article.leave === leave &&
+    article.preferences === preferences &&
+    article.highlights === highlights &&
+    article.summary.id === id &&
+    article.summary.generation === generation &&
+    (article.active?.() ?? true);
+}
+
 /** Install the shared article surface for a normal read or a prevalidated passage.
  * @param origin - Selected panel and library contents retained until Back.
  * @param article - Stable row that owns lifecycle and favorite updates.
@@ -276,7 +250,6 @@ export function mountArticle(
   back.type = "button";
   const meter = readingMeter(panel, article, back);
   const heading = articleHeading(article.summary);
-  const lifecycle = openMarker(article);
   const status = actionStatus();
   let close = () => {};
   const leave = () => {
@@ -290,18 +263,19 @@ export function mountArticle(
   panel.replaceChildren(back);
   if (meter) panel.append(meter);
   appendTitle(panel, article, heading);
-  panel.append(lifecycle, status);
-  const active = () =>
-    status.isConnected && article.preferences === state && !!article.active?.();
+  panel.append(openMarker(article), status);
+  const owns = articleOwner(panel, status, article);
+  const active = () => !!article.active && owns();
   const controls = placeTools(panel, article, active);
   if (!passage) heading.focus();
   return (opening: Awaited<ReturnType<typeof prepareOpening>>) => {
-    if (!status.isConnected) return;
+    if (!status.isConnected || article.leave !== leave) return;
     if (!opening) {
       status.textContent = unavailable;
       return;
     }
-    const { summary, result, connection } = opening;
+    const { result, connection } = opening;
+    const navigation = { ...opening, controls, active: owns };
     const { size, indicator, estimate, body, style } = controls;
     revealBody(controls, status, result);
     close = bindReadingPosition(body, result.key, {
@@ -314,7 +288,7 @@ export function mountArticle(
         if (active()) state?.record(percent);
       },
       style,
-      navigate: navigationTools(panel, article, { summary, result, controls }),
+      navigate: navigationTools(panel, article, navigation),
       ...(connection && { connect: connection(panel, body) }),
       ...(passage && { initial: passage.initial }),
     });

@@ -266,7 +266,11 @@ it.each([
     const panel = f.openSummary();
     const request = rank.mock.lastCall;
     expect.assert(request);
-    if (loss === "owner") delete f.article.leave;
+    if (loss === "owner") {
+      const replacement = document.createElement("div");
+      f.root.append(replacement as unknown as Element);
+      mountArticle({ panel: replacement, list: f.list }, f.article);
+    }
     if (loss === "item") f.article.summary.id = "replacement";
     if (loss === "generation") f.article.summary.generation++;
     if (loss === "session") session = false;
@@ -299,4 +303,23 @@ it("leaves the current body readable when its reread generation disagrees", asyn
   await f.open();
   expect(position.mock.lastCall?.[0].textContent).toBe(repeated);
   expect(f.details()).toHaveLength(0);
+});
+
+it("keeps the opening pinned when row metadata mutates during its body read", async () => {
+  const f = reader();
+  const pending = f.open();
+  f.article.summary.id = "other";
+  await pending;
+  expect(f.details()).toHaveLength(0);
+  expect(position.mock.lastCall?.[0].textContent).toBe(repeated);
+});
+
+it("keeps local ranking available when the storage digest is unavailable", async () => {
+  const f = reader();
+  f.article.highlights = { current: () => true, open: vi.fn() };
+  f.article.read = () =>
+    Promise.resolve(f.source && { ...f.source, digest: undefined });
+  await f.open();
+  expect(f.details()).toHaveLength(1);
+  expect(mount).not.toHaveBeenCalled();
 });
