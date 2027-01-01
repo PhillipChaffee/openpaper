@@ -81,7 +81,10 @@ function setup(text: string) {
     },
   );
   const changed = (...values: (string | null)[]) => {
-    const records = values.map((oldValue) => ({ oldValue }) as MutationRecord);
+    const target = root.get(panelClass) as unknown as Node;
+    const records = values.map(
+      (oldValue) => ({ target, oldValue }) as MutationRecord,
+    );
     callbacks[0]?.(records);
   };
   const root = new Control("root");

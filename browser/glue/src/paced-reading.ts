@@ -1,3 +1,5 @@
+import { watchPacedClose } from "./paced-reading-close";
+
 const preference = "openpaper:browser:reading-pace:1";
 const rates = ["100", "200", "300", "400", "500", "600"];
 const defaultRate = "300";
@@ -165,13 +167,19 @@ class Playback {
     this.sync();
   };
 
-  close() {
-    this.pause();
+  close(checkpoint = true) {
+    this.clearTimer();
+    if (checkpoint) this.sync();
     this.player?.free();
     this.player = undefined;
     this.ui.word.textContent = "";
     this.ui.progress.textContent = "";
   }
+
+  endOpening = (checkpoint: boolean) => {
+    this.close(checkpoint);
+    if (this.ui.panel.open) this.toggle();
+  };
 
   toggle = () => {
     if (!this.ui.panel.open) {
@@ -253,32 +261,6 @@ class Playback {
   };
 }
 
-/** Observe closing transitions even when native toggle events are coalesced.
- * @param panel - The playback disclosure, whose open attribute tracks each change.
- * @param playback - Controller that must release its cursor on every close.
- * @returns Observer scoped exclusively to this disclosure.
- */
-function watchClose(panel: HTMLDetailsElement, playback: Playback) {
-  const observer = new MutationObserver((records) => {
-    const closed = records.some((record, index) => {
-      const next = records[index + 1];
-      return (
-        record.oldValue !== null &&
-        (next ? next.oldValue === null : !panel.open)
-      );
-    });
-    if (!closed) return;
-    playback.close();
-    if (panel.open) playback.toggle();
-  });
-  observer.observe(panel, {
-    attributes: true,
-    attributeFilter: ["open"],
-    attributeOldValue: true,
-  });
-  return observer;
-}
-
 /** Bind the hidden panel for a confirmed article with at least one word.
  * @param ui - Native elements that stay mounted throughout the binding.
  * @param options - Local reading cursor and canonical word player factory.
@@ -286,7 +268,7 @@ function watchClose(panel: HTMLDetailsElement, playback: Playback) {
  */
 function bind(ui: Controls, options: Options) {
   const playback = new Playback(ui, options);
-  const observer = watchClose(ui.panel, playback);
+  const observer = watchPacedClose(ui.panel, playback.endOpening);
   const folio = ui.panel.closest(".folio-reader") !== null;
   let wasOpen = ui.panel.open;
   let returnToSummary = false;
