@@ -26,6 +26,33 @@ async function download(page) {
 async function checkShelves(page, selected, remaining) {
   await shelf(page, "Reading list").click();
   await expect(titles(page)).toHaveText([remaining.title]);
+  const viewport = page.viewportSize();
+  const filter = page.getByLabel("Show articles");
+  await expect(filter).toHaveValue("inbox");
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ ...viewport, width });
+    const toolbar = await page
+      .getByRole("group", { name: "Reading status on this device" })
+      .boundingBox();
+    const row = await page
+      .getByRole("listitem")
+      .filter({ hasText: remaining.title })
+      .boundingBox();
+    const picker = await filter.boundingBox();
+    assert.ok(
+      toolbar && row && picker,
+      `Expected visible Inbox controls at ${width}px`,
+    );
+    assert.ok(
+      Math.abs(row.y - toolbar.y - toolbar.height) <= 1,
+      `Story follows the toolbar at ${width}px`,
+    );
+    assert.ok(
+      picker.y >= row.y + row.height && picker.height >= 44,
+      `Show articles follows the story at ${width}px`,
+    );
+  }
+  await page.setViewportSize(viewport);
   await shelf(page, "Archive").click();
   await expect(titles(page)).toHaveCount(selected.length);
   for (const article of selected) {

@@ -665,6 +665,11 @@
     grid-column: 1;
   }
   #offline-articles
+    .folio-list:has([data-shelf="inbox"][aria-pressed="true"])
+    > .article-order:has(> #article-lifecycle-filter) {
+    order: 2;
+  }
+  #offline-articles
     .folio-list
     :is(#article-lifecycle-filter, #article-folder-filter) {
     appearance: none;
