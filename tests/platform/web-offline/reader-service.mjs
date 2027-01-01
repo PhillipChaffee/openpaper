@@ -8,7 +8,7 @@
 // Add --folders to recover two ordered folder creations and then archive and restore.
 // Add --capture to publish twice from a separate device and check replay.
 // Add --form to lose the first reply and retry in the signed-in reader.
-// Add --extension to repeat with two installed extension toolbar actions.
+// Add --extension to recover Inbox and Archive saves through the installed toolbar.
 // Add --automatic to reconnect a subscribed second reader after a toolbar save.
 // Add --favorites to synchronize voluntary stars across isolated readers.
 // Add --positions to synchronize deliberately shared reading positions.
@@ -113,6 +113,8 @@ const rejected = automatic ? rejectAndStall() : null;
 const extension = automatic || process.argv.includes("--extension");
 const loss =
   extension || process.argv.includes("--form") ? loseFirstReply() : null;
+const toolbarArchiveLoss =
+  extension && !automatic ? loseFirstReply("/v2/captures") : null;
 const multiple = process.argv.includes("--multi");
 const hosted = multiple || process.argv.includes("--hosted");
 if (hosted && (loss || archiveLoss || folderLoss || favoriteReply))
@@ -161,6 +163,7 @@ function servePackage(apiPort) {
         (reply) => {
           if (
             loss?.intercept(req, res, reply) ||
+            toolbarArchiveLoss?.intercept(req, res, reply) ||
             (interceptLifecycle && archiveLoss?.intercept(req, res, reply)) ||
             folderLoss?.intercept(req, res, reply) ||
             mutationLoss?.intercept(req, res, reply) ||
@@ -613,6 +616,17 @@ readerJourney: try {
   console.log(
     `Real service: signed in, downloaded ${pageCount} resource ${pageCount === 1 ? "page" : "pages"} and reopened the exact plaintext after an offline reload.`,
   );
+  if (toolbarArchiveLoss) {
+    const { checkToolbarArchive } = await import("./toolbar-archive.mjs");
+    const inboxTitles = organized?.titles ?? [article.title];
+    await checkToolbarArchive(page, credentials, inboxTitles, {
+      directory,
+      origin,
+      device,
+      owner,
+      loss: toolbarArchiveLoss,
+    });
+  }
 } finally {
   try {
     await context?.close();
