@@ -4,6 +4,7 @@ import {
   library,
   snapshot,
   request,
+  getAll,
   query,
   stagePage,
   executeScript,
@@ -38,6 +39,7 @@ it("keeps initial Firefox desktop denial and private tabs out of the outbox whil
   await view.page.onclick();
   expect(view.output.textContent).toContain("Saved in extension library");
   expect(request).toHaveBeenCalledOnce();
+  expect(getAll).not.toHaveBeenCalled();
 });
 
 it("keeps reader data out of local storage while allowing a manual URL", async () => {

@@ -212,7 +212,7 @@ fn resource(
             Ok(ok(decode(&data)?))
         }
         "PUT" | "DELETE" if !matches!(kind, "jobs" | "cursors") => {
-            write_resource(db, req, p, now, incarnation, kind, id)
+            write_resource(db, req, p, now, incarnation, (kind, id), &[])
         }
         _ => Err(Failure(405)),
     }
@@ -224,8 +224,8 @@ pub(crate) fn write_resource(
     p: &auth::Principal,
     now: i64,
     incarnation: Option<&str>,
-    kind: &str,
-    id: &str,
+    (kind, id): (&str, &str),
+    tags: &[openpaper_core::ids::TagId],
 ) -> Result<Reply> {
     p.require("write")?;
     if kind == "libraries" {
@@ -261,7 +261,15 @@ pub(crate) fn write_resource(
         req.method != "DELETE",
     )?;
     if let Some((item, epoch, library)) = projection {
-        crate::projection::direct(db, &p.owner, &epoch, library, item, req.method == "DELETE")?;
+        crate::projection::direct(
+            db,
+            &p.owner,
+            &epoch,
+            library,
+            item,
+            req.method == "DELETE",
+            tags,
+        )?;
     }
     crate::protocol::account_capacity(db, &p.owner)?;
     crate::lease::contact(db, p, &current_epoch, now)?;
@@ -320,7 +328,7 @@ fn capabilities(db: &Connection, owner: &str) -> Result<Reply> {
         [owner],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
-    let value = json!({"version":"v1","server":server,"epoch":epoch,"library":library,"protocol":[1,1],"schema":[1,1],"features":["staged_blobs","ordered_mutations","paged_changes","resource_changes_v2","generation_mutations_v2","plaintext_capture_v1","capture_archive_v1","capture_folder_v1","favorites_v1","reading_positions_v1","article_annotations_v1",format!("capture_request_bytes={}",crate::http::CAPTURE_BYTES),format!("resource_mutation_request_bytes={}",4*openpaper_core::wire::WireMessage::MAX_BYTES),format!("mutation_frame_bytes={}",openpaper_core::wire::WireMessage::MAX_BYTES),format!("blob_payload_bytes={}",uploads::MAX_BYTES),format!("blob_request_bytes={}",crate::http::MAX_BODY),format!("metadata_request_bytes={}",crate::http::METADATA_BYTES)],"max_bytes":openpaper_core::wire::WireMessage::MAX_BYTES,"retention_floor":0});
+    let value = json!({"version":"v1","server":server,"epoch":epoch,"library":library,"protocol":[1,1],"schema":[1,1],"features":["staged_blobs","ordered_mutations","paged_changes","resource_changes_v2","generation_mutations_v2","plaintext_capture_v1","capture_archive_v1","capture_folder_v1","capture_tags_v1","favorites_v1","reading_positions_v1","article_annotations_v1",format!("capture_request_bytes={}",crate::http::CAPTURE_BYTES),format!("resource_mutation_request_bytes={}",4*openpaper_core::wire::WireMessage::MAX_BYTES),format!("mutation_frame_bytes={}",openpaper_core::wire::WireMessage::MAX_BYTES),format!("blob_payload_bytes={}",uploads::MAX_BYTES),format!("blob_request_bytes={}",crate::http::MAX_BODY),format!("metadata_request_bytes={}",crate::http::METADATA_BYTES)],"max_bytes":openpaper_core::wire::WireMessage::MAX_BYTES,"retention_floor":0});
     let caps: openpaper_core::wire::CapabilitiesV1 =
         serde_json::from_value(value).map_err(|_| Failure(500))?;
     Ok(ok(json!(caps)))

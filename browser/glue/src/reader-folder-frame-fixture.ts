@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import { binding } from "./resource-page-fixture";
-import type { readerFolderSource } from "./reader-folder-source";
+import type { readerChoiceSource } from "./reader-folder-source";
 import { mountReceiver } from "./reader-receiver";
 import {
   folderReplyPrefix,
@@ -16,7 +16,7 @@ const { runInNewContext } = await vi.importActual<{
 
 export type Injection = {
   target: { tabId: number; documentIds?: string[] };
-  func: () => unknown;
+  func: (...args: unknown[]) => unknown;
   args?: unknown[];
 };
 /** Execute the actual injected function with fresh globals and only its serialized arguments.
@@ -96,17 +96,26 @@ export function reader() {
   });
   vi.stubGlobal("document", { getElementById: () => panel });
   const folders = vi
-    .fn<ReturnType<typeof readerFolderSource>>()
+    .fn<ReturnType<typeof readerChoiceSource>>()
     .mockResolvedValue(page);
+  const tags = vi
+    .fn<ReturnType<typeof readerChoiceSource>>()
+    .mockResolvedValue({
+      choices: [
+        { id: choice.id.replace("folder:", "tag:"), title: "研究 🍃 · Tag 1" },
+      ],
+      more: false,
+    });
   const current = vi.fn(() => true);
   const download = { click: vi.fn() };
   const root = panel as unknown as HTMLElement;
   mountReceiver(root, {
     identity,
     folders,
+    tags,
     current,
     recheck: vi.fn(),
     download: download as unknown as HTMLButtonElement,
   });
-  return { button, panel, root, folders, current, download };
+  return { button, panel, root, folders, tags, current, download };
 }

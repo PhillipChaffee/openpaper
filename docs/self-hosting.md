@@ -421,10 +421,20 @@ enter its ID and grant the requested permissions.
      again.
      Check the selected folder and the reader identity shown under **Web reader**.
      Choose **Save to folder** for this save only. Wait for **Saved to folder.**
+   - Select **Choose tags** to open **Tags in your reader**. It lists confirmed
+     tags from the linked reader tab with up to 16 checkboxes per page. Numbers
+     distinguish tags with the same name. Use **Next tags** and **Previous tags**
+     to select across pages. Review your choices and uncheck any you want to
+     remove. If a tag is missing or has been renamed, choose **Download articles**
+     in the linked reader tab, then reopen **Choose tags** on the article tab.
+     With 1 to 64 tags checked, choose **Save with tags** to send this page to
+     the root Inbox. Wait for **Saved with tags.** To leave without saving,
+     choose **Cancel**. The selection applies only to this page. Folder and
+     Archive saves are separate choices.
 4. On your phone or another computer, sign in to the same library. In
    **Settings**, choose **Download articles** or turn on automatic downloads.
 
-All three actions send the title, visible top-frame text and source address
+All four actions send the title, visible top-frame text and source address
 through the linked tab. They omit the URL query and fragment, forms, hidden
 or editable content, files and selection annotations. The stored article,
 including its metadata, must fit in 256 KiB. Review the page first. Text on
@@ -450,6 +460,14 @@ folder saves, update it before retrying. The copy stays pending without
 falling back to Inbox.
 **Original folder save confirmed** means the reader acknowledged the original
 save receipt. Any later move stays in effect.
+
+An interrupted tagged save stays pending with the exact tags you selected.
+Choose **Retry tagged save** to resend the original article with those tags.
+When the reader acknowledges the original receipt, the popup shows
+**Original tagged save confirmed.** Later edits stay in effect. If an older
+server lacks support for tagged saves, the copy stays pending. The extension
+never sends it to Inbox without the selected tags. Upgrade the server before
+retrying.
 
 If an older server cannot confirm Archive, the copy stays pending. The
 extension never retries it as an Inbox save. Update the server before

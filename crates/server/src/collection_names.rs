@@ -105,7 +105,7 @@ impl Collection {
         };
         let ids = body[key]
             .as_array()
-            .filter(|ids| (1..=64).contains(&ids.len()))
+            .filter(|ids| (1..=crate::COLLECTION_BATCH_LIMIT).contains(&ids.len()))
             .ok_or(Failure(400))?;
         let (epoch, state) = scope(db, p, body)?;
         let mut seen = HashSet::new();

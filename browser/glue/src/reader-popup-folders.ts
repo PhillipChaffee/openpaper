@@ -103,7 +103,7 @@ export class FolderPicker {
     this.renderPage(this.browsing);
   }
 
-  requireDisplayed(selection: FolderChoice) {
+  private requireDisplayed(selection: FolderChoice) {
     if (
       this.panel.hidden ||
       !this.root.isConnected ||
@@ -127,7 +127,12 @@ export class FolderPicker {
       )
     )
       throw Error(stale);
-    return selection;
+    return {
+      selection,
+      check: () => {
+        this.requireDisplayed(selection);
+      },
+    };
   }
 
   focus() {

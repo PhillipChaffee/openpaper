@@ -1,5 +1,5 @@
+import { boundedReceipt, receiptItem } from "./connected-capture-receipt";
 import { commitRows, readCheckpoint } from "./storage";
-import { isCaptureFolderId } from "./connected-capture-filing";
 import {
   captureRow,
   readCaptureRow,
@@ -16,13 +16,11 @@ export {
   type ConnectedCaptureView,
 } from "./connected-delivery";
 import {
-  boundedReceipt,
   captureManifest,
   destination,
   requestBody,
   inspect,
   freeze,
-  receiptItem,
   type CaptureFiling,
   type ConnectedPendingCapture,
 } from "./connected-capture-wire";
@@ -33,32 +31,19 @@ export type {
 
 import {
   isLinked,
+  requireSelectedBegin,
+  pendingChanged,
   type LinkedCaptureView,
   type FolderSelection,
   type FolderDraft,
+  type TagSelection,
+  type TaggedDraft,
   type StageSelection,
   type DiscardSelection,
   type ExpectedCapture,
   type CaptureAction,
 } from "./connected-capture-selection";
 export type { LinkedCaptureView } from "./connected-capture-selection";
-const pendingChanged = "The selected pending save has changed.";
-
-/** A folder always requires proof of the exact Begin originally displayed.
- * @param plan - Verifier for the independently selected row.
- * @param filing - Durable selection on the row.
- * @param beginHash - Digest from the selected draft, or an in-flight verifier.
- * @throws When the selected folder lacks a digest or the original Begin changed.
- */
-function requireSelectedBegin(
-  plan: CapturePlan,
-  filing: CaptureFiling | undefined,
-  beginHash: string | undefined,
-) {
-  if (beginHash === undefined && !isCaptureFolderId(filing)) return;
-  if (plan.hash() !== beginHash) throw Error(pendingChanged);
-}
-
 /**
  * Choose the only acquisition kind accepted by the selected queue.
  * @param view - Independent current selection.
@@ -107,6 +92,8 @@ async function checkpoint(
   view.check();
   const key = scope(view);
   const device = view.identity.device;
+  const expectedGeneration =
+    reviewed && isLinked(view) ? view.expectedQueueGeneration : undefined;
   const guard = () => {
     view.check();
     if (
@@ -123,12 +110,7 @@ async function checkpoint(
     true,
   );
   guard();
-  if (
-    reviewed &&
-    isLinked(view) &&
-    view.expectedQueueGeneration !== undefined &&
-    view.expectedQueueGeneration !== generation
-  )
+  if (expectedGeneration !== undefined && expectedGeneration !== generation)
     throw Error(pendingChanged);
   const pending =
     values[0] === null
@@ -186,12 +168,16 @@ export function stageConnectedCapture<
   view: View,
   ...selection: Selection
 ): Promise<
-  Selection extends FolderSelection ? FolderDraft : ConnectedPendingCapture
+  Selection extends FolderSelection
+    ? FolderDraft
+    : Selection extends TagSelection
+      ? TaggedDraft
+      : ConnectedPendingCapture
 >;
 /** Persist exactly one validated snapshot before it can be sent to the service.
  * @param db - Authoritative reader store.
  * @param view - Current view and its independently selected identity.
- * @param selection - Article and optional linked filing. A folder ID requires its original display title.
+ * @param selection - Article and optional linked filing. Folders and tags require their original display titles.
  * @returns The durable pending article and capture ID.
  */
 export async function stageConnectedCapture<View extends ConnectedCaptureView>(
@@ -199,11 +185,14 @@ export async function stageConnectedCapture<View extends ConnectedCaptureView>(
   view: View,
   ...selection: StageSelection<View>
 ) {
-  const [article, filing, folderTitle] = selection;
-  const { generation, pending, key, guard } = await checkpoint(db, view, true);
-  const target = selectedTarget(isLinked(view), filing, folderTitle);
-  if (pending) throw Error("Retry or discard the existing pending save first.");
+  const [article, filing, labels] = selection;
+  const maxSelectionFields = 3;
+  if ((selection as readonly unknown[]).length > maxSelectionFields)
+    throw Error("Invalid linked capture filing.");
+  const target = selectedTarget(isLinked(view), filing, labels);
   const frozen = { ...freeze(view.identity, article, kind(view)), ...target };
+  const { generation, pending, key, guard } = await checkpoint(db, view, true);
+  if (pending) throw Error("Retry or discard the existing pending save first.");
   const plan = selectedPlan(view, frozen.begin);
   try {
     const selected = inspect(plan, frozen, kind(view));
@@ -223,7 +212,7 @@ export async function stageConnectedCapture<View extends ConnectedCaptureView>(
 /** Recover a committed acknowledgement for a concurrent delivery of the selected ID.
  * @param view - Independently selected queue and destination.
  * @param queue - Consistent pending and saved records from this destination.
- * @param selection - Chosen ID, filing and Begin digest for folders and in-flight recovery.
+ * @param selection - Chosen ID, filing and Begin digest for named captures and in-flight recovery.
  * @returns Verified item ID if this receipt is for the selected capture.
  */
 function savedItem(
@@ -270,8 +259,8 @@ export async function sendConnectedCapture(
  * @param view - Selected linked reader and independently named account epoch.
  * @param action - Exact pending capture and document-bound delivery callback.
  * @param action.id - Selected pending capture identifier.
- * @param action.filing - Must match the durable Archive or folder selection, absent for ordinary saves.
- * @param action.beginHash - Required digest from a selected folder draft.
+ * @param action.filing - Exact durable Archive, folder or tagged Inbox selection, absent for ordinary saves.
+ * @param action.beginHash - Required digest from the selected folder or tagged draft.
  * @param action.deliver - Sends immutable request bytes to that linked reader.
  * @returns Verified item identifier after durable acknowledgement.
  */
@@ -291,7 +280,7 @@ export async function sendLinkedCapture<Filing extends CaptureFiling>(
  * @param action - Delivery capability and caller-owned liveness fence.
  * @param action.id - Pending identifier explicitly chosen for delivery.
  * @param action.filing - Expected filing of the selected snapshot.
- * @param action.beginHash - Required digest from a selected folder draft.
+ * @param action.beginHash - Required digest from the selected folder or tagged draft.
  * @param action.deliver - Transport of the canonical saved request.
  * @param action.guard - Transport liveness check.
  * @returns Verified item ID stored atomically with pending removal.
@@ -360,7 +349,7 @@ async function sendPending(
 /** Abandon retry of exactly the selected capture using its read generation.
  * @param db - Authoritative reader store.
  * @param view - Current view and its independently selected identity.
- * @param selection - Pending ID, matching filing and original Begin digest for folder drafts.
+ * @param selection - Pending ID, matching filing and original Begin digest for folder or tagged drafts.
  */
 export async function discardConnectedCapture<
   View extends ConnectedCaptureView,

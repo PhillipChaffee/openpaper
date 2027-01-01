@@ -1,3 +1,4 @@
+import { readReceipt, receiptItem } from "./connected-capture-receipt";
 import { CapturePlan } from "../../../target/browser-store/openpaper_browser";
 import {
   csrfFor,
@@ -9,8 +10,6 @@ import {
   destination,
   inspect,
   parseLinkedRequest,
-  readReceipt,
-  receiptItem,
   type CaptureFiling,
 } from "./connected-capture-wire";
 

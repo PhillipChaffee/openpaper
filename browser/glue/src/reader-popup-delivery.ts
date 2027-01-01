@@ -1,4 +1,5 @@
-import { CaptureConsentError } from "./capture-consent";
+import { api } from "./client";
+import { CaptureConsentError, requireCaptureConsent } from "./capture-consent";
 import {
   discardConnectedCapture,
   sendLinkedCapture,
@@ -6,10 +7,21 @@ import {
   type ConnectedPendingCapture,
   type LinkedCaptureView,
 } from "./connected-capture";
+import {
+  isCaptureTagFiling,
+  type captureTagSelection,
+} from "./connected-capture-tags";
 import { isCaptureFolderId } from "./connected-capture-filing";
 import { deliverToReader, type ReaderLink } from "./extension-reader-link";
 import type { PageSnapshot } from "./extension-page";
 import type { FolderChoice } from "./reader-popup-folders";
+type FilingAction =
+  | "archive"
+  | "send"
+  | "remove"
+  | FolderChoice
+  | ReturnType<typeof captureTagSelection>;
+
 /** Select a single delivery destination with a liveness fence owned by this popup.
  * @param panel - Extension popup root.
  * @param link - Confirmed origin and reader invitation.
@@ -40,9 +52,8 @@ async function removePending(
   pending: ConnectedPendingCapture | undefined,
 ) {
   if (!pending) throw Error("The pending article changed.");
-  if (isCaptureFolderId(pending.filing)) {
-    if (!pending.beginHash)
-      throw Error("Missing folder save confirmation data.");
+  if (isCaptureFolderId(pending.filing) || isCaptureTagFiling(pending.filing)) {
+    if (!pending.beginHash) throw Error("Missing save confirmation data.");
     await discardConnectedCapture(
       db,
       selected,
@@ -65,8 +76,7 @@ async function removePending(
  * @param operation - Action context for collecting and delivering page text.
  * @param operation.panel - Controls belonging to this popup instance.
  * @param operation.collect - Toolbar-authorized top-level page reader.
- * @param operation.action - Explicitly chosen action.
- * @param operation.folder - Folder freshly verified against its displayed title and page.
+ * @param operation.action - Explicit click or freshly verified folder or tag selection.
  * @returns Outcome to display after the queue has been reread.
  */
 export async function publish(
@@ -79,8 +89,7 @@ export async function publish(
   operation: {
     panel: HTMLElement;
     collect: (tab: number) => Promise<PageSnapshot>;
-    action: string;
-    folder?: FolderChoice;
+    action: FilingAction;
   },
 ) {
   const { link, pending } = snapshot;
@@ -95,22 +104,33 @@ export async function publish(
   let draft = pending;
   if (!draft) {
     const { text, url, title } = await operation.collect(link.tabId);
+    await requireCaptureConsent(api, "reader");
     const article = {
       title: title || new URL(url).hostname,
       text,
       url,
     };
-    draft = operation.folder
-      ? await stageConnectedCapture(
-          db,
-          selected,
-          article,
-          operation.folder.id,
-          operation.folder.title,
-        )
-      : operation.action === "archive"
-        ? await stageConnectedCapture(db, selected, article, "archive")
-        : await stageConnectedCapture(db, selected, article);
+    const { action } = operation;
+    draft =
+      typeof action === "object" && "filing" in action
+        ? await stageConnectedCapture(
+            db,
+            selected,
+            article,
+            action.filing,
+            action.tagTitles,
+          )
+        : typeof action === "object"
+          ? await stageConnectedCapture(
+              db,
+              selected,
+              article,
+              action.id,
+              action.title,
+            )
+          : operation.action === "archive"
+            ? await stageConnectedCapture(db, selected, article, "archive")
+            : await stageConnectedCapture(db, selected, article);
   }
   if (!pending) selected.expectedQueueGeneration++;
   return deliverDraft(db, selected, { link, draft, retry: !!pending });
@@ -135,8 +155,11 @@ async function deliverDraft(
   },
 ) {
   const { link, draft, retry } = delivery;
-  if (isCaptureFolderId(draft.filing) && !draft.beginHash)
-    throw Error("Missing folder save confirmation data.");
+  if (
+    (isCaptureFolderId(draft.filing) || isCaptureTagFiling(draft.filing)) &&
+    !draft.beginHash
+  )
+    throw Error("Missing save confirmation data.");
   try {
     await sendLinkedCapture(db, selected, {
       id: draft.id,
@@ -147,6 +170,8 @@ async function deliverDraft(
     return confirmedMessage(draft, retry);
   } catch (error) {
     if (error instanceof CaptureConsentError) throw error;
+    if (isCaptureTagFiling(draft.filing))
+      return "Tagged Inbox save pending. Keep the same reader open or link it again, then retry. An older reader or server may need an update.";
     if (isCaptureFolderId(draft.filing))
       return "Folder save pending. Keep the same reader open or link it again, then retry.";
     if (draft.filing)
@@ -163,6 +188,8 @@ async function deliverDraft(
 function confirmedMessage(draft: ConnectedPendingCapture, retry: boolean) {
   if (isCaptureFolderId(draft.filing))
     return retry ? "Original folder save confirmed." : "Saved to folder.";
+  if (isCaptureTagFiling(draft.filing))
+    return retry ? "Original tagged save confirmed." : "Saved with tags.";
   if (retry && draft.filing) return "Original Archive save confirmed.";
   return draft.filing ? "Saved to Archive." : "Saved to your reader.";
 }

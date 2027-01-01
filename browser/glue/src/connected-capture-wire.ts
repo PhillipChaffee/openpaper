@@ -1,4 +1,9 @@
 import { isCaptureFolderId } from "./connected-capture-filing";
+import {
+  captureTagIds,
+  tagFiling,
+  type TagFiling,
+} from "./connected-capture-tags";
 import type { Wire } from "./generated/wire";
 import type { SessionIdentity } from "./session";
 import {
@@ -7,8 +12,12 @@ import {
 } from "../../../target/browser-store/openpaper_browser";
 
 export type ConnectedArticle = { text: string; title: string; url?: string };
-export type CaptureFiling = "archive" | `folder:${string}`;
-export type CaptureTarget = { filing?: CaptureFiling; folderTitle?: string };
+export type CaptureFiling = "archive" | `folder:${string}` | TagFiling;
+export type CaptureTarget = {
+  filing?: CaptureFiling;
+  folderTitle?: string;
+  tagTitles?: string[];
+};
 export type ConnectedPendingCapture = ConnectedArticle &
   CaptureTarget & { id: string; beginHash?: string };
 export type FrozenCapture = CaptureTarget & {
@@ -99,17 +108,26 @@ export function requestBody(identity: SessionIdentity, pending: FrozenCapture) {
       ...pending.bytes.subarray(start, start + base64Chunk),
     );
   }
-  const folder = pending.filing === "archive" ? undefined : pending.filing;
   const body = JSON.stringify({
     epoch: identity.epoch,
     frame: decoder.decode(pending.begin),
     data: btoa(binary),
-    filing: folder ? "folder" : pending.filing,
-    folder,
+    ...wireFiling(pending.filing),
   });
   if (encoder.encode(body).length > requestBytes)
     throw Error("The capture exceeds the server request limit.");
   return body;
+}
+
+/** Encode only the selected filing's service fields.
+ * @param filing - Validated local target, absent for V1 Inbox.
+ * @returns Fields appended after the frozen epoch, frame and data.
+ */
+function wireFiling(filing?: CaptureFiling) {
+  if (filing === undefined) return {};
+  if (filing === "archive") return { filing };
+  if (isCaptureFolderId(filing)) return { filing: "folder", folder: filing };
+  return { filing: "inbox", tags: captureTagIds(filing) };
 }
 
 /**
@@ -134,6 +152,7 @@ export function parseLinkedRequest(
     data?: unknown;
     filing?: unknown;
     folder?: unknown;
+    tags?: unknown;
   } | null;
   if (
     !envelope ||
@@ -157,6 +176,7 @@ export function parseLinkedRequest(
   if (envelope.filing === "archive") frozen.filing = envelope.filing;
   if (envelope.filing === "folder" && isCaptureFolderId(envelope.folder))
     frozen.filing = envelope.folder;
+  if (envelope.filing === "inbox") frozen.filing = tagFiling(envelope.tags);
   if (requestBody(identity, frozen) !== body)
     throw Error("The linked capture request must be canonical.");
   return frozen;
@@ -230,6 +250,9 @@ export function inspect(
     ...(frozen.filing ? { filing: frozen.filing } : {}),
     ...(frozen.folderTitle
       ? { folderTitle: frozen.folderTitle, beginHash: plan.hash() }
+      : {}),
+    ...(frozen.tagTitles
+      ? { tagTitles: frozen.tagTitles, beginHash: plan.hash() }
       : {}),
   };
 }
@@ -309,68 +332,4 @@ export function freeze(
     digest: digest.finish(),
   });
   return { begin: encoder.encode(begin), bytes };
-}
-
-/** Read the exact bounded receipt bytes, refusing oversized streaming responses.
- * @param response - Successful same-origin capture response.
- * @param signal - Optional enclosing operation deadline that also cancels streaming.
- * @returns Original bytes suitable for Wasm receipt validation.
- */
-export async function readReceipt(response: Response, signal?: AbortSignal) {
-  signal?.throwIfAborted();
-  const reader = response.body?.getReader();
-  if (!reader) throw Error("Missing capture receipt.");
-  const bytes = new Uint8Array(frameBytes);
-  let length = 0;
-  const abort = () => {
-    void reader.cancel().catch(() => {});
-  };
-  signal?.addEventListener("abort", abort, { once: true });
-  try {
-    for (;;) {
-      const chunk = await reader.read();
-      signal?.throwIfAborted();
-      if (chunk.done) return bytes.slice(0, length);
-      if (chunk.value.length > bytes.length - length) {
-        await reader.cancel();
-        throw Error("Capture receipt exceeds the frame limit.");
-      }
-      bytes.set(chunk.value, length);
-      length += chunk.value.length;
-    }
-  } finally {
-    signal?.removeEventListener("abort", abort);
-    reader.releaseLock();
-  }
-}
-
-/** Enforce the wire limit before copying or verifying callback-owned bytes.
- * @param receipt - Untrusted acknowledgement from the transport or saved row.
- * @returns Original bounded receipt.
- */
-export function boundedReceipt(receipt: Uint8Array) {
-  if (!(receipt instanceof Uint8Array) || receipt.length > frameBytes)
-    throw Error("Invalid capture receipt bytes.");
-  return receipt;
-}
-
-/** Extract an identifier only after the original receipt passes Wasm validation.
- * @param plan - Verifier bound to the frozen capture and destination.
- * @param receipt - Entire unmodified acknowledgement from the server.
- * @param filing - Exact linked filing for a wrapped acknowledgement. V1 uses a bare receipt.
- * @returns Item identifier for the saved article.
- */
-export function receiptItem(
-  plan: CapturePlan,
-  receipt: Uint8Array,
-  filing?: CaptureFiling,
-) {
-  boundedReceipt(receipt);
-  if (filing === "archive") return plan.verify_archive_receipt(receipt);
-  if (filing !== undefined) return plan.verify_folder_receipt(filing, receipt);
-  plan.verify_receipt(receipt);
-  const frame = JSON.parse(decoder.decode(receipt)) as {
-    payload: { Receipt: Wire["CaptureReceiptV1"] };
-  };
-  return frame.payload.Receipt.item;
 }

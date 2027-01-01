@@ -719,6 +719,23 @@ fn typed_add_is_readable_and_direct_hard_delete_rejects_later_edits() -> Result<
     Ok(())
 }
 
+fn edit_library(
+    db: &mut Connection,
+    mut frame: Value,
+    command: &openpaper_core::library::LibraryCommand,
+    generations: &Value,
+) -> Result<(), Box<dyn Error>> {
+    use openpaper_core::wire::MutationEnvelopeV1;
+    let mutation: MutationEnvelopeV1 = serde_json::from_value(frame["payload"]["Mutation"].take())?;
+    let identity = mutation.identity.clone();
+    let next = MutationEnvelopeV1::new(&identity.destination.clone(), identity, command)?;
+    frame["payload"]["Mutation"] = json!(next);
+    let body = json!({"frame":frame.to_string(),"generations":generations});
+    let reply = send(db, "/v2/mutations", &body);
+    assert_eq!(reply.body["result"], "Accepted");
+    Ok(())
+}
+
 fn replica(id: &openpaper_core::wire::MutationIdentity) -> openpaper_core::wire::ReplicaBinding {
     openpaper_core::wire::ReplicaBinding {
         local: id.destination.library,
@@ -777,5 +794,7 @@ mod reading_positions;
 #[path = "protocol_faults/article_annotations.rs"]
 mod article_annotations;
 
+#[path = "protocol_faults/tag_capture.rs"]
+mod tag_capture;
 #[path = "protocol_faults/tag_names.rs"]
 mod tag_names;

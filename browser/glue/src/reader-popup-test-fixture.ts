@@ -1,3 +1,4 @@
+import { tagControls } from "./reader-popup-tag-test-controls";
 import { mountReaderPopup } from "./reader-popup";
 import type { PageSnapshot } from "./extension-page";
 import type { ReaderLink } from "./extension-reader-link";
@@ -51,8 +52,10 @@ export function readerPopupFixture(
     message = { textContent: "", scrollIntoView: () => {}, focus: () => {} };
   const stop = { open: false, hidden: true };
   const folders = folderControls();
+  const tags = tagControls(button);
   const controls = new Map<string, unknown>([
     ...folders.elements,
+    ...tags.elements,
     ["#reader-send", send],
     ["#reader-archive", archive],
     ["#reader-library", { hidden: true }],
@@ -75,6 +78,8 @@ export function readerPopupFixture(
     mountReaderPopup(panel as unknown as HTMLElement, collect);
   return {
     ...folders,
+    tags,
+    controls,
     focused,
     mount,
     panel,

@@ -350,9 +350,10 @@ fn capture_operation() -> Value {
 
 fn filing_operation() -> Value {
     let mut op = capture_operation();
-    op["summary"] = json!("File a capture in Archive or an existing folder, or replay its receipt");
+    op["summary"] =
+        json!("Save a capture to Archive, a folder or Inbox with tags, or replay its receipt");
     op["description"] = json!(
-        "Requires capture_archive_v1 for Archive or capture_folder_v1 for a confirmed folder in the active library. Maximum envelope size is 4194304 bytes. Retry the same filing, folder if present, epoch, exact Begin and source bytes on this route only. Verify the original filing, folder and V1 receipt even after a move or deletion. Never fall back to another filing."
+        "Requires capture_archive_v1 for Archive, capture_folder_v1 for folder filing, or capture_tags_v1 for tagged Inbox. Folders and tags must be confirmed in the active library. Maximum envelope size is 4194304 bytes. Retry the identical envelope on this route. Verify the original filing, folder or tag IDs if present, and V1 receipt even after edits or deletion. Keep the request pending if confirmation is missing or mismatched."
     );
     op["parameters"][0] = json!({"name":"Openpaper-Version","in":"header","required":true,"schema":{"type":"string","enum":["1","2"]}});
     op["parameters"][1] = json!({"name":"Openpaper-Schema","in":"header","required":true,"schema":{"type":"string","const":"1"}});
@@ -360,26 +361,45 @@ fn filing_operation() -> Value {
     let input = &mut op["requestBody"]["content"]["application/json"]["schema"];
     input["required"] = json!(["epoch", "frame", "data", "filing"]);
     input["properties"]["filing"] = filing.clone();
-    folder_variant(input, &["epoch", "frame", "data", "filing", "folder"]);
+    filing_variants(input);
     let output = &mut op["responses"]["200"]["content"]["application/json"]["schema"];
     let receipt = output.take();
     *output = json!({
         "type":"object","additionalProperties":false,"required":["filing","receipt"],
         "properties":{"filing":filing,"receipt":receipt}
     });
-    folder_variant(output, &["filing", "folder", "receipt"]);
-    op["responses"]["400"] = json!({"description":"Malformed envelope, duplicate or mixed fields, or invalid folder ID."});
-    op["responses"]["409"] = json!({"description":"Epoch, capture, filing or folder conflict, or unconfirmed folder on a new capture."});
+    filing_variants(output);
+    op["responses"]["400"] = json!({"description":"Malformed envelope, duplicate or mixed fields, or invalid folder ID or tag selection."});
+    op["responses"]["409"] = json!({"description":"Conflicting epoch, capture, filing or selection, or an unconfirmed folder or tag on a new capture."});
     op
 }
 
-fn folder_variant(schema: &mut Value, required: &[&str]) {
+fn filing_variants(schema: &mut Value) {
     let archive = schema.take();
-    let mut folder = archive.clone();
-    folder["required"] = json!(required);
-    folder["properties"]["filing"]["const"] = json!("folder");
-    folder["properties"]["folder"] = json!({"$ref":"#/x-wire-definitions/FolderId"});
-    *schema = json!({"oneOf":[archive,folder]});
+    let variant = |filing: &str, field: &str, definition: Value| {
+        let mut shape = archive.clone();
+        if let Some(fields) = shape["required"].as_array_mut() {
+            fields.push(json!(field));
+        }
+        shape["properties"]["filing"]["const"] = json!(filing);
+        shape["properties"][field] = definition;
+        shape
+    };
+    let folder = variant(
+        "folder",
+        "folder",
+        json!({"$ref":"#/x-wire-definitions/FolderId"}),
+    );
+    let tags = variant(
+        "inbox",
+        "tags",
+        json!({
+            "type":"array","minItems":1,"maxItems":64,"uniqueItems":true,
+            "description":"Canonical tag IDs in strictly increasing ASCII order. The acknowledgement echoes the original selection.",
+            "items":{"$ref":"#/x-wire-definitions/TagId"}
+        }),
+    );
+    *schema = json!({"oneOf":[archive,folder,tags]});
 }
 
 fn capture_upgrade() -> Value {

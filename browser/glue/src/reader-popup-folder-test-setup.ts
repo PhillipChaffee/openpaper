@@ -14,18 +14,26 @@ import {
   deliverToReader,
 } from "./extension-reader-link";
 import { openLibrary } from "./client";
+import type { PageSnapshot } from "./extension-page";
 import type { CapturePermission } from "./capture-consent";
 
-const { request, getAll } = vi.hoisted(() => ({
+const { request, getAll, query, executeScript } = vi.hoisted(() => ({
+  query: vi.fn<() => Promise<{ id: number }[]>>(),
+  executeScript: vi.fn<() => Promise<{ result: PageSnapshot }[]>>(),
   request: vi.fn<(permission: CapturePermission) => Promise<boolean>>(),
   getAll: vi.fn<() => Promise<CapturePermission>>(),
 }));
 vi.mock("./client", () => ({
-  api: { permissions: { request, getAll } },
+  api: {
+    permissions: { request, getAll },
+    tabs: { query },
+    scripting: { executeScript },
+  },
   openLibrary: vi.fn(),
 }));
 vi.mock("./extension-reader-link", () => ({
   readerFolderPage: vi.fn(),
+  readerTagPage: vi.fn(),
   readerInvitationMatches: vi.fn(),
   inspectReader: vi.fn(),
   readerSetting: vi.fn(),
@@ -80,4 +88,16 @@ export async function chosen() {
   return ui;
 }
 
-export { collect, db, firefox, getAll, link, name, page, permission, request };
+export {
+  query,
+  executeScript,
+  collect,
+  db,
+  firefox,
+  getAll,
+  link,
+  name,
+  page,
+  permission,
+  request,
+};

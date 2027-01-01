@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { checkToolbarFolder, folderArticle } from "./toolbar-folder.mjs";
+import { checkToolbarTags, taggedArticle } from "./toolbar-tags.mjs";
 import { join } from "node:path";
 import { withinBrowserTimeout } from "../extension-capture/browser-timeout.mjs";
 import { expect } from "../../../browser/glue/node_modules/playwright/test.mjs";
@@ -189,7 +190,11 @@ export async function checkToolbarArchive(
   await withToolbarFixture(
     profile,
     options.origin,
-    { "/article": source, "/folder-story": folderArticle },
+    {
+      "/article": source,
+      "/folder-story": folderArticle,
+      "/tag-story": taggedArticle,
+    },
     async (sender, url) => {
       const toolbar = await archiveFromToolbar(
         sender,
@@ -202,6 +207,12 @@ export async function checkToolbarArchive(
         toolbar,
         page,
         new URL("/folder-story", url).href,
+        options,
+      );
+      await checkToolbarTags(
+        toolbar,
+        page,
+        new URL("/tag-story", url).href,
         options,
       );
     },
