@@ -1,3 +1,4 @@
+import type { FullscreenArticle } from "./article-fullscreen";
 import { readingStyle } from "./reading-style";
 import { articleFind } from "./article-find";
 import { pacedReading } from "./paced-reading";
@@ -76,9 +77,10 @@ function readingTools() {
 }
 
 /** Prepare controls that remain hidden until the selected article's body is ready.
+ * @param article - Optional Folio target for user-initiated full screen.
  * @returns Reader actions, reading indicators and the text viewport.
  */
-export function readingControls() {
+export function readingControls(article?: FullscreenArticle) {
   const size = articleControl("Large type", "article-size");
   const save = articleControl("Save article JSON", "article-save");
   const print = articleControl("Print article", "article-print");
@@ -103,7 +105,7 @@ export function readingControls() {
     indicator,
     estimate,
     body,
-    style: readingStyle(body),
+    style: readingStyle(body, article),
     tools: readingTools(),
   };
 }
