@@ -186,3 +186,73 @@ fn the_same_words_can_describe_distinct_events() -> Result {
     assert_eq!(article_summary_ranges(text)?, [0, 20, 21, 41]);
     Ok(())
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn every_selected_endpoint_is_an_original_grapheme_boundary() -> Result {
+    use unicode_segmentation::UnicodeSegmentation;
+    for text in [
+        "Owls hunt! \u{0600}Birds fly.",
+        "Seedlings grow. \u{0600}Rain falls!",
+        "Asters bloom. Owls hunt! \u{070f}Birds fly.",
+    ] {
+        let mut boundaries = vec![0];
+        let mut scalar = 0;
+        for cluster in text.graphemes(true) {
+            scalar += u32::try_from(cluster.chars().count())?;
+            boundaries.push(scalar);
+        }
+        let ranges = article_summary_ranges(text)?;
+        assert!(!ranges.is_empty());
+        assert!(
+            ranges.iter().all(|offset| boundaries.contains(offset)),
+            "{text}: {ranges:?}"
+        );
+    }
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn lengthy_numeric_lookahead_keeps_the_original_sentence_boundary() -> Result {
+    let digits = "2".repeat(2000);
+    let text = format!("Bees dance. {digits} Owls hunt.");
+    assert_eq!(article_summary_ranges(&text)?, [0, 11]);
+    let continuation = format!("Bees dance. {digits} owls hunt.");
+    assert!(article_summary_ranges(&continuation)?.is_empty());
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn standalone_links_with_ports_are_noise() -> Result {
+    for text in ["www.example.org:443/path.", "example.org:8080?news."] {
+        assert!(article_summary_ranges(text)?.is_empty(), "{text}");
+    }
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn a_light_revision_can_change_a_claim() -> Result {
+    let original = "Wetlands store carbon during floods.";
+    let revised = "Wetlands never store carbon during floods.";
+    let text = format!("{original} {revised}");
+    let mut ranges = article_summary_ranges(&text)?.as_chunks::<2>().0.to_vec();
+    ranges.sort_unstable();
+    assert_eq!(ranges, [[0, 36], [37, 79]]);
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn closing_bracket_runs_preserve_original_passage_lengths() -> Result {
+    let lead = "We saw a heron.";
+    let allowed = format!("{lead}{}", ")".repeat(480 - lead.len()));
+    assert_eq!(article_summary_ranges(&allowed)?, [0, 480]);
+    let unit = format!("{lead}{} By the creek. ", ")".repeat(950));
+    let text = unit.repeat(260);
+    let start = u32::try_from(lead.len() + 950 + 1)?;
+    assert_eq!(article_summary_ranges(&text)?, [start, start + 13]);
+    Ok(())
+}

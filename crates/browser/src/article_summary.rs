@@ -59,9 +59,9 @@ impl Candidate {
 ///
 /// The first pair is the highest-ranked passage. Equal scores retain source order.
 /// Word recurrence across different sentences estimates the subject without a
-/// language model. The first occurrence represents normalized duplicates. Short
-/// unpunctuated lines and incomplete passages are omitted. No eligible text
-/// produces an empty vector.
+/// language model. The first occurrence represents normalized duplicates. Light
+/// revisions fill spare slots after more distinct passages. Unpunctuated lines and
+/// incomplete passages are omitted. Articles without eligible text yield an empty vector.
 ///
 /// # Errors
 /// Rejects articles above the 256 KiB capture body limit.
@@ -75,10 +75,22 @@ pub fn article_summary_ranges(text: &str) -> Result<Vec<u32>, String> {
     let mut terms = Vec::new();
     let mut seen = BTreeSet::new();
     let mut candidates = Vec::new();
-    windows::visit(text, |part, origin| {
-        let Some((sentence, range)) = sentences::passage(part, origin) else {
+    let boundaries = sentences::grapheme_boundaries(text);
+    let mut links = sentences::url_ranges(text).peekable();
+    windows::visit(text, |part, origin, proxy| {
+        let Some((sentence, range)) = sentences::passage(part, origin, proxy) else {
             return;
         };
+        if !boundaries[range[0]] || !boundaries[range[1]] {
+            return;
+        }
+        while links.next_if(|link| link[1] <= range[0]).is_some() {}
+        if links
+            .peek()
+            .is_some_and(|link| link[0] <= range[0] && range[1] <= link[1])
+        {
+            return;
+        }
         let mut ids: Vec<_> = tokens(sentence)
             .map(|token| {
                 let short_ascii = token.term.is_ascii() && token.term.len() <= 3;
@@ -110,14 +122,20 @@ pub fn article_summary_ranges(text: &str) -> Result<Vec<u32>, String> {
     let total = candidates.len();
     candidates.sort_by_cached_key(|candidate| Reverse(candidate.score(&terms, total)));
     let mut chosen: Vec<Candidate> = Vec::new();
+    let mut deferred = Vec::new();
     for candidate in candidates {
         if chosen.iter().all(|earlier| !candidate.near_copy(earlier)) {
             chosen.push(candidate);
             if chosen.len() == 4 {
                 break;
             }
+        } else if deferred.len() < 3 {
+            // An insertion can reverse a claim. Prefer distinct passages, then
+            // use spare slots for the best light revisions in their rank order.
+            deferred.push(candidate);
         }
     }
+    chosen.extend(deferred.into_iter().take(4 - chosen.len()));
     chosen
         .into_iter()
         .flat_map(|passage| passage.range)
