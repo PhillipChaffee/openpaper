@@ -15,7 +15,9 @@ export type LinkedCaptureView = ConnectedCaptureView & {
  * @param view - Reader or linked extension selection.
  * @returns Whether the view names an independent linked-reader origin.
  */
-export function isLinked(view: ConnectedCaptureView): view is LinkedCaptureView {
+export function isLinked(
+  view: ConnectedCaptureView,
+): view is LinkedCaptureView {
   return "linkedOrigin" in view;
 }
 
