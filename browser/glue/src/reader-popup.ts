@@ -163,6 +163,7 @@ async function publish(
       ...(draft.filing ? { filing: draft.filing } : {}),
       deliver: (body) => deliverToReader(link, body),
     });
+    if (pending?.filing) return "Original Archive save confirmed.";
     return draft.filing ? "Saved to Archive." : "Saved to your reader.";
   } catch (error) {
     if (error instanceof CaptureConsentError) throw error;

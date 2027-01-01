@@ -125,7 +125,7 @@ async function archiveFromToolbar(sender, url, credentials, options) {
     await popup.waitFor(
       () =>
         document.querySelector("#reader-message").textContent ===
-        "Saved to Archive.",
+        "Original Archive save confirmed.",
     );
     await checkToolbarPermissions(popup);
   });
