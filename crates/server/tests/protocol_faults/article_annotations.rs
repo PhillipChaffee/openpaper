@@ -92,3 +92,10 @@ fn latest_state_survives_stale_devices_and_tombstones() -> Result<(), Box<dyn Er
     );
     Ok(())
 }
+
+#[path = "annotation_limits.rs"]
+mod limits;
+#[path = "annotation_persistence.rs"]
+mod persistence;
+#[path = "annotation_validation.rs"]
+mod validation;

@@ -1,4 +1,6 @@
 //! HTTP framing and secure web-session behavior over loopback.
+#[path = "http/article_annotations.rs"]
+pub mod article_annotations;
 #[path = "http/favorites.rs"]
 pub mod favorites;
 #[path = "http/folder_names.rs"]

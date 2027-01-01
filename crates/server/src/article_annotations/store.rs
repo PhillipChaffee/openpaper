@@ -93,12 +93,21 @@ impl<'a> Store<'a> {
             .map(u32::try_from)
             .transpose()
             .map_err(|_| Failure(500))?;
-        let inserted = self.db.execute("INSERT INTO article_annotations
+        let inserted = self.db.execute(
+            "INSERT INTO article_annotations
             (owner,epoch,item,generation,digest,id,revision,start,end,note,quote_bytes) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)
             ON CONFLICT(owner,epoch,item,generation,digest,id) DO UPDATE SET
             revision=excluded.revision,start=excluded.start,end=excluded.end,note=excluded.note,quote_bytes=excluded.quote_bytes
             ON CONFLICT(owner,epoch,item,generation,digest,start,end) WHERE start IS NOT NULL DO NOTHING",
-            self.params(&[&entry.id,&entry.revision,&selection.map(|s|s.start),&selection.map(|s|s.end),&selection.map(|s|&s.note),&quote_bytes]))?;
+            self.params(&[
+                &entry.id,
+                &entry.revision,
+                &selection.map(|s| s.start),
+                &selection.map(|s| s.end),
+                &selection.map(|s| &s.note),
+                &quote_bytes,
+            ]),
+        )?;
         if inserted == 0 {
             return Err(Failure(409));
         }
@@ -114,8 +123,12 @@ impl<'a> Store<'a> {
     }
 
     fn check_article_capacity(&self) -> Result<()> {
-        let (count,bytes):(u32,u32) = self.db.query_row("SELECT count(*),coalesce(sum(quote_bytes+length(CAST(note AS BLOB))),0)
-            FROM article_annotations WHERE (owner,epoch,item,generation,digest)=(?1,?2,?3,?4,?5) AND start IS NOT NULL",self.params(&[]),|r| Ok((r.get(0)?,r.get(1)?)))?;
+        let (count, bytes): (u32, u32) = self.db.query_row(
+            "SELECT count(*),coalesce(sum(quote_bytes+length(CAST(note AS BLOB))),0)
+             FROM article_annotations WHERE (owner,epoch,item,generation,digest)=(?1,?2,?3,?4,?5) AND start IS NOT NULL",
+            self.params(&[]),
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
         if u64::from(count) > MAX_RECORDS as u64 || u64::from(bytes) > MAX_TOTAL_BYTES as u64 {
             return Err(Failure(413));
         }
@@ -127,13 +140,13 @@ pub(in super::super) fn export(db: &Connection, owner: &str) -> Result<Vec<Value
     let mut stmt = db.prepare("SELECT n.id,n.revision,n.start,n.end,n.note,n.epoch,n.item,n.generation,n.digest,s.id,a.library
         FROM article_annotations n JOIN accounts a ON a.id=n.owner JOIN service s ON s.singleton=1 WHERE n.owner=?1
         ORDER BY n.epoch,n.item,n.generation,n.digest,n.id")?;
-    let rows = stmt.query_map([owner],|row| {
+    let rows = stmt.query_map([owner], |row| {
         let mut value = row_entry(row)?.wire();
-        value["epoch"] = json!(row.get::<_,String>(5)?);
-        value["item"] = json!(row.get::<_,String>(6)?);
-        value["generation"] = json!(row.get::<_,u32>(7)?);
-        value["digest"] = json!(row.get::<_,String>(8)?);
-        value["destination"] = json!({"account":owner,"server":row.get::<_,String>(9)?,"library":row.get::<_,String>(10)?});
+        value["epoch"] = json!(row.get::<_, String>(5)?);
+        value["item"] = json!(row.get::<_, String>(6)?);
+        value["generation"] = json!(row.get::<_, u32>(7)?);
+        value["digest"] = json!(row.get::<_, String>(8)?);
+        value["destination"] = json!({"account":owner,"server":row.get::<_, String>(9)?,"library":row.get::<_, String>(10)?});
         Ok(value)
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
