@@ -12,6 +12,7 @@ import {
   type Controls,
   type Selection,
 } from "./favorite-local";
+import { favoriteCountReadiness } from "./folio-shelf-totals-readiness";
 import { csrfFor } from "./session";
 
 export class Favorites {
@@ -22,6 +23,7 @@ export class Favorites {
   private readonly intents;
   private readonly revocations;
   private rows: FavoriteRow[] = [];
+  private readonly updateCountReadiness = favoriteCountReadiness();
   private repaint = () => {};
   private token: string | null = null;
   private revision = 0;
@@ -75,6 +77,9 @@ export class Favorites {
       },
       enrollmentChanged: () => {
         this.delivery.abort();
+        if (!this.current()) return;
+        this.updateCountReadiness(this.rows, this.disabledHere);
+        this.repaint();
         refresh();
       },
       changed: refresh,
@@ -177,11 +182,13 @@ export class Favorites {
     void this.read(this.controls.checkbox.disabled);
   }
 
-  private paint(values: (boolean | null)[] = []) {
+  private paint(values?: (boolean | null)[], countKnown?: boolean) {
+    const known = values !== undefined || this.disabledHere || countKnown;
+    this.updateCountReadiness(this.rows, known);
     for (const [index, row] of this.rows.entries()) {
       const choice = this.optimistic.get(rowKey(refOf(row.summary)));
       row.favoriteChanged?.(
-        choice?.value ?? values[index] ?? null,
+        choice?.value ?? values?.[index] ?? null,
         !!this.token,
         this.ready,
       );
@@ -240,7 +247,7 @@ export class Favorites {
     } catch {
       if (!this.current() || revision !== this.revision) return;
       this.ready = true;
-      this.paint();
+      this.paint(undefined, false);
       this.status(favoriteStatus.unavailable);
       this.initialReady();
     }
@@ -272,7 +279,7 @@ export class Favorites {
           this.token = null;
           this.ready = !wanted;
           this.optimistic.clear();
-          this.paint();
+          this.paint(undefined, !wanted);
           this.status(
             wanted ? "Enabling favorites sync…" : favoriteStatus.turnedOff,
           );
@@ -281,7 +288,7 @@ export class Favorites {
           this.controls.checkbox.checked = false;
           this.disabledHere = !wanted;
           this.ready = true;
-          this.paint();
+          this.paint(undefined, false);
           this.status(
             wanted ? favoriteStatus.unavailable : favoriteStatus.disableFailure,
           );

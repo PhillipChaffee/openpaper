@@ -230,6 +230,7 @@ output {
 .library-picker select {
   width: 100%;
 }
+.library-picker .condensed-list,
 .library-picker .automatic-downloads,
 .library-picker .sync-favorites,
 .library-picker .sync-reading-positions {
@@ -241,6 +242,7 @@ output {
   cursor: pointer;
   line-height: 1.4;
 }
+#condensed-list,
 #automatic-downloads,
 #sync-favorites,
 #sync-reading-positions {
@@ -250,6 +252,7 @@ output {
   flex: none;
   accent-color: var(--reader-accent);
 }
+#condensed-list-description,
 #favorites-description,
 #reading-positions-description {
   flex-basis: 100%;
@@ -362,6 +365,8 @@ pre {
   }
 }
 @media print {
+  .library-picker .condensed-list,
+  #condensed-list-description,
   #article-capture,
   #session-registration {
     display: none;

@@ -9,10 +9,10 @@ import {
   currentSession,
   knownService,
   registerAccount,
+  readerSession,
   sessionKey,
   sessionReplica,
   signIn,
-  signOut,
 } from "./session";
 await initializeStore({ module_or_path: browserStoreBinary() });
 const u = "11111111-1111-4111-8111-111111111111";
@@ -32,6 +32,30 @@ beforeEach(() => {
   });
   vi.stubGlobal("fetch", fetcher.mockReset());
 });
+it.each([sessionKey, cacheKey])(
+  "preserves a concurrent %s replacement when a cache write fails",
+  async (key) => {
+    const values = new Map([
+      [sessionKey, "initial grant"],
+      [cacheKey, "previous cache"],
+    ]);
+    const removeItem = vi.fn((name: string) => values.delete(name));
+    vi.stubGlobal("localStorage", {
+      getItem: (name: string) => values.get(name) ?? null,
+      setItem: () => {
+        values.set(key, "replacement");
+        throw Error("Quota exceeded");
+      },
+      removeItem,
+    });
+    fetcher.mockResolvedValueOnce(new Response(null, { status: 401 }));
+    await expect(readerSession().resolve(() => true, false)).rejects.toThrow(
+      "storage is unavailable",
+    );
+    expect(values.get(key)).toBe("replacement");
+    expect(removeItem).not.toHaveBeenCalled();
+  },
+);
 it("sends one same-origin registration and accepts only a valid recovery response without storing it", async () => {
   const recovery = "A".repeat(43);
   const password = "synthetic passphrase";
@@ -107,6 +131,7 @@ it("releases a failed session response without exposing its contents", async () 
   expect(cancel).toHaveBeenCalledOnce();
 });
 it("keeps the cookie in the browser and binds logout CSRF to its device", async () => {
+  const { signOut } = readerSession();
   expect(knownService()).toBe(false);
   fetcher.mockResolvedValueOnce(new Response(null, { status: 401 }));
   await expect(signIn("user", "test")).rejects.toThrow("failed");
