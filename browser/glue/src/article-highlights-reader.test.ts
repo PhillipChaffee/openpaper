@@ -16,7 +16,7 @@ import type { articleHighlights } from "./article-highlights";
 import type { articleHighlightStore } from "./article-highlight-store";
 
 const { mount, close, open } = vi.hoisted(() => {
-  const close = vi.fn();
+  const close = Object.assign(vi.fn(), { save: vi.fn() });
   return {
     mount: vi.fn<typeof articleHighlights>(() => close),
     close,

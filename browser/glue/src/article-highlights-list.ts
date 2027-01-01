@@ -1,16 +1,14 @@
 import { label } from "./reading-controls";
+import type { Highlight, HighlightAction } from "./article-highlight-store";
 import {
-  sameHighlight,
-  type Highlight,
-  type HighlightAction,
-} from "./article-highlight-store";
+  button,
+  noteEditor,
+  removalEditor,
+  type Draft,
+} from "./article-highlights-editor";
+import { samePassage, type Passage } from "./article-highlights-state";
 import { HighlightFocus, reveal } from "./article-highlights-focus";
 
-type Draft = {
-  kind: "note" | "remove";
-  original: Highlight;
-  value: string;
-};
 type Actions = {
   jump: (row: Highlight) => void;
   change: (
@@ -19,22 +17,8 @@ type Actions = {
   refresh: () => Promise<void>;
   active: () => boolean;
 };
-const cancelLabel = "Cancel";
-const exportHint = "Exports include only saved notes.";
-const revisionConflict =
-  "This highlight changed in another opening. Refresh highlights and review the latest note before continuing.";
-
-/** Create an ordinary local action with no form submission.
- * @param name - Accessible and visible action label.
- * @param run - Callback which can safely handle a deliberate click.
- * @returns Detached native button.
- */
-function button(name: string, run: () => void) {
-  const control = label("button", name);
-  control.type = "button";
-  control.addEventListener("click", run);
-  return control;
-}
+const openedNote = "Note editor opened in Highlights and notes.";
+const finishDraft = "Finish or cancel the open draft in Highlights and notes.";
 
 /** Prepare the stable, independently expandable local list.
  * @param host - Reader panel that owns the current article.
@@ -85,90 +69,6 @@ function itemText(row: Highlight) {
   return item;
 }
 
-type EditorActions = {
-  submit: (action: HighlightAction) => void;
-  cancel: () => void;
-};
-
-/** Keep the current draft separate from the saved note even after a refresh.
- * @param draft - Unsaved editor value, retained on every failure.
- * @param row - Latest checked highlight, absent if removed concurrently.
- * @param actions - Deliberate submit and cancel handlers.
- * @returns Editor contents and its initial keyboard target.
- */
-function noteEditor(
-  draft: Draft,
-  row: Highlight | undefined,
-  actions: EditorActions,
-) {
-  const editor = label("div", "");
-  editor.className = "article-highlight-editor";
-  const title = label("label", "Note");
-  const input = document.createElement("textarea");
-  input.dir = "auto";
-  input.value = draft.value;
-  input.addEventListener("input", () => {
-    draft.value = input.value;
-    guidance.textContent = exportHint;
-  });
-  title.append(input);
-  const { original } = draft;
-  const matches = sameHighlight(original, row);
-  const save = button("Save note", () => {
-    if (matches) actions.submit({ op: "edit", original, note: input.value });
-  });
-  save.disabled = !matches;
-  if (row && !matches) editor.append(label("p", revisionConflict));
-  const cancel = button(cancelLabel, actions.cancel);
-  const guidance = label("p", exportHint);
-  editor.append(title, guidance, save, cancel);
-  return {
-    editor,
-    guidance,
-    target: input,
-    input,
-    controls: {
-      "editor-input": input,
-      "editor-save": save,
-      "editor-cancel": cancel,
-    },
-  };
-}
-
-/** Ask for a second explicit action before removing a saved excerpt and note.
- * @param draft - Original saved row explicitly chosen for removal.
- * @param row - Latest checked highlight, if it still exists.
- * @param actions - Deliberate confirmation and cancel handlers.
- * @returns Confirmation group and native confirmation focus target.
- */
-function removalEditor(
-  draft: Draft,
-  row: Highlight | undefined,
-  actions: EditorActions,
-) {
-  const editor = label("div", "");
-  editor.className = "article-highlight-editor";
-  const { original } = draft;
-  const matches = sameHighlight(original, row);
-  const confirm = button("Confirm removal", () => {
-    if (matches) actions.submit({ op: "remove", original });
-  });
-  confirm.disabled = !matches;
-  if (row && !matches) editor.append(label("p", revisionConflict));
-  const cancel = button(cancelLabel, actions.cancel);
-  editor.append(
-    label("p", "Remove this highlight and its note?"),
-    confirm,
-    cancel,
-  );
-  return {
-    editor,
-    target: matches ? confirm : cancel,
-    input: undefined,
-    controls: { "editor-confirm": confirm, "editor-cancel": cancel },
-  };
-}
-
 /** Manage one list and one explicit edit for the lifetime of an opening.
  * @param host - Reader panel containing the disclosure.
  * @param actions - Scoped checked reads, mutations and scalar navigation.
@@ -183,6 +83,8 @@ export function articleHighlightsList(host: HTMLElement, actions: Actions) {
     panel: controls.panel,
     status: controls.status,
     update: view.update,
+    openNote: view.openNote,
+    draftResponse: view.draftResponse,
     prepareRefresh: view.prepareRefresh,
     stop: view.stop,
   };
@@ -211,7 +113,10 @@ class HighlightList {
   }
 
   private focusReturn({ original, kind }: Draft) {
-    reveal(this.targets.get(original.id)?.[kind] ?? this.controls.summary);
+    reveal(
+      this.targets.get(original.id)?.[kind === "fresh" ? "note" : kind] ??
+        this.controls.summary,
+    );
   }
 
   private cancel = () => {
@@ -246,11 +151,42 @@ class HighlightList {
     if (returnFocus) this.focusReturn(draft);
   };
 
-  private open(row: Highlight, kind: Draft["kind"]) {
+  private open(row: Highlight, kind: "note" | "remove") {
     if (this.draft || !this.actions.active()) return;
     this.draft = { original: row, value: row.note, kind };
     this.render();
     reveal(this.view?.target);
+  }
+
+  draftResponse = (passage: Passage, kind: "highlight" | "note") => {
+    const draft = this.draft;
+    if (!draft) return "";
+    const same = samePassage(draft.original, passage);
+    if (kind === "highlight")
+      return draft.kind === "fresh" && same ? finishDraft : "";
+    if (!same || draft.kind === "remove" || this.pending) return finishDraft;
+    this.controls.panel.open = true;
+    reveal(this.view?.target);
+    return openedNote;
+  };
+
+  openNote = (passage: Passage) => {
+    const response = this.draftResponse(passage, "note");
+    if (response) return response;
+    this.controls.panel.open = true;
+    const existing = this.byPassage(passage, this.rows);
+    if (existing) this.open(existing, "note");
+    else {
+      const original = { ...passage, id: "annotation:" + crypto.randomUUID() };
+      this.draft = { kind: "fresh", original };
+      this.render();
+      reveal(this.view?.target);
+    }
+    return openedNote;
+  };
+
+  private byPassage(passage: Passage, rows: Highlight[]) {
+    return rows.find((row) => samePassage(row, passage));
   }
 
   private editor(row: Highlight | undefined) {
@@ -265,9 +201,9 @@ class HighlightList {
       },
     };
     const view =
-      draft.kind === "note"
-        ? noteEditor(draft, row, handlers)
-        : removalEditor(draft, row, handlers);
+      draft.kind === "remove"
+        ? removalEditor(draft, row, handlers)
+        : noteEditor(draft, row, handlers);
     this.view = view;
     for (const [role, control] of Object.entries(view.controls))
       this.focus.track(draft.original.id, role, control);
@@ -297,42 +233,61 @@ class HighlightList {
     if (this.draft?.original.id === row.id) node.append(this.editor(row));
     return node;
   };
-  private render() {
+  private render(focused = this.focus.remember()) {
     const { list, orphan } = this.controls;
-    const focused = this.focus.remember();
     this.focus.clear();
     this.targets.clear();
     this.view = undefined;
     list.replaceChildren(...this.rows.map(this.item));
     orphan.replaceChildren();
     if (this.draft && !this.targets.has(this.draft.original.id)) {
-      orphan.append(
-        label(
-          "p",
-          "This highlight was removed. You can copy your draft or cancel.",
-        ),
-        this.editor(undefined),
-      );
+      if (this.draft.kind === "fresh") {
+        const passage = this.draft.original;
+        orphan.append(
+          label("blockquote", passage.quote, "auto"),
+          this.editor(this.byPassage(passage, this.rows)),
+        );
+      } else {
+        orphan.append(
+          label(
+            "p",
+            "This highlight was removed. You can copy your draft or cancel.",
+          ),
+          this.editor(undefined),
+        );
+      }
     }
     this.focus.restore(focused);
   }
 
-  update = (latest: Highlight[]) => {
+  update = (latest: Highlight[], focused = this.focus.remember()) => {
     this.rows = latest;
     this.controls.count.textContent = latest.length
       ? `${String(latest.length)} ${latest.length === 1 ? "highlight" : "highlights"}`
       : "No highlights yet.";
-    this.render();
+    this.render(focused);
   };
 
   prepareRefresh = () => {
     const chosen = this.draft;
     return (latest: Highlight[]) => {
-      const current =
-        chosen && latest.find((row) => row.id === chosen.original.id);
-      if (chosen && this.draft === chosen && current)
-        this.draft = { ...chosen, original: current };
-      this.update(latest);
+      let focused = this.focus.remember();
+      if (chosen && this.draft === chosen) {
+        const current =
+          chosen.kind === "fresh"
+            ? this.byPassage(chosen.original, latest)
+            : latest.find((row) => row.id === chosen.original.id);
+        if (current) {
+          if (chosen.kind === "fresh" && focused?.id === chosen.original.id)
+            focused = { ...focused, id: current.id };
+          this.draft = {
+            kind: chosen.kind === "fresh" ? "note" : chosen.kind,
+            original: current,
+            value: chosen.value ?? current.note,
+          };
+        }
+      }
+      this.update(latest, focused);
     };
   };
 
