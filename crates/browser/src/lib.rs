@@ -110,4 +110,6 @@ pub use reading_positions::{
 };
 
 mod highlights;
-pub use highlights::{article_highlight_export, article_highlights};
+pub use highlights::{
+    HighlightSearch, article_highlight_export, article_highlights, prepare_highlight_search,
+};

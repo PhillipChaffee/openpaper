@@ -226,7 +226,7 @@ export function displayTitle(title: string | null) {
  * @param rows - The owned Wasm summaries.
  * @returns Plain display data, preserving feed order.
  */
-function takeSummaries(rows: ResourceSummary[]): ArticleSummary[] {
+export function takeSummaries(rows: ResourceSummary[]): ArticleSummary[] {
   try {
     return rows.map(
       ({
