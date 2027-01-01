@@ -181,13 +181,13 @@ async function checkSecondReader(sender, extension, origin, source) {
   const button = (name) => second.getByRole("button", { name, exact: true });
   await button("Highlight selection").click();
   const panel = second.locator(".article-highlights");
-  await panel.locator("summary").click();
+  await panel.locator(":scope > summary").click();
   await button("Add note").click();
   const note = "Synthetic saved note in the second reader";
   const editor = panel.getByRole("textbox", { name: "Note", exact: true });
   await editor.fill(note);
   await button("Save note").click();
-  const saved = panel.locator(".article-highlight-note");
+  const saved = panel.locator(":scope > ol .article-highlight-note");
   await expect(saved).toHaveText(note);
   await button("Edit note").click();
   const draft = "Synthetic unsaved revision";
