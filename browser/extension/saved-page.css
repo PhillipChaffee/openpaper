@@ -18,6 +18,7 @@
 }
 
 body {
+  font: inherit;
   margin: 0;
   padding: clamp(0.75rem, 4vw, 3rem) clamp(1rem, 5vw, 3rem) 3rem;
   overflow-wrap: anywhere;
