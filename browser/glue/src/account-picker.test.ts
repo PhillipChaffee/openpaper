@@ -15,6 +15,7 @@ const library = "library:" + u;
 const remote = { server: "server:" + u, account: "account:" + u, library };
 const operation = "operation:test";
 const pending = "Pending edit";
+const unverifiable = "Pending edit. Reopen the library to verify the change.";
 const replica = {
   remote,
   epoch: "incarnation:" + u,
@@ -208,7 +209,7 @@ it("shows the pending edit only for the account selected in the reader", async (
       library,
       library,
     ]);
-    expect(status.value).toContain(operation);
+    expect(status.value).toBe(unverifiable);
     expect(items.textContent).toBe("item:" + u);
     await commitRows(db, ["library", library], { expected: 1, rows: [] });
     await create.onclick?.();
@@ -303,7 +304,7 @@ it("scopes authenticated choices to the server, account and library and fences p
       db,
       { binding: { local: library } },
     ]);
-    expect(view.status.value).toContain(operation);
+    expect(view.status.value).toBe(unverifiable);
     expect(view.details().values()?.at(-1)).toBe(library);
   } finally {
     db.close();

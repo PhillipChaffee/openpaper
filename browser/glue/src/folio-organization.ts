@@ -53,6 +53,17 @@ function tagPicker(tools: HTMLElement, sort: HTMLSelectElement) {
   };
   return {
     select,
+    title: (id: string) => titles.get(id),
+    entries: (
+      attached: ReadonlyMap<string, readonly string[]> | undefined,
+      names: ReadonlyMap<string, string>,
+    ) =>
+      Array.from(titles, ([id, title]) => ({
+        id,
+        title,
+        named: names.has(id),
+        observed: attached?.get(id) ?? [],
+      })),
     update,
     scope: () =>
       select.value === untagged ? "Untagged" : titles.get(select.value),
@@ -73,7 +84,7 @@ export function folioOrganization(sort: {
   tools.className = "folio-order-tools";
   tools.append(sort.caption);
   const picker = tagPicker(tools, sort.select);
-  const members = new Map<string, Set<string>>();
+  const members = new Map<string, Map<string, readonly string[]>>();
   let snapshot: ArticleOrganization | undefined;
   let signature: string | undefined;
   let revision = 0;
@@ -85,9 +96,9 @@ export function folioOrganization(sort: {
     revision++;
     snapshot = next;
     members.clear();
-    for (const { item, tag } of next?.memberships ?? []) {
-      const tags = members.get(item) ?? new Set<string>();
-      tags.add(tag);
+    for (const { item, tag, observed } of next?.memberships ?? []) {
+      const tags = members.get(item) ?? new Map<string, readonly string[]>();
+      tags.set(tag, observed);
       members.set(item, tags);
     }
     picker.update(next?.tags ?? [], names);
@@ -97,6 +108,12 @@ export function folioOrganization(sort: {
     tools,
     select: picker.select,
     scope: picker.scope,
+    title: picker.title,
+    named: (id: string) => names.has(id),
+    entries: (item: string) => picker.entries(members.get(item), names),
+    get ids() {
+      return snapshot?.tags ?? [];
+    },
     update,
     get revision() {
       return revision;
