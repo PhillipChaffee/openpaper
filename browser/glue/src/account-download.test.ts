@@ -107,6 +107,7 @@ async function downloadControls(
     },
     { local: library, destination: remote, identity, recheck },
   );
+  expect(vi.mocked(showArticles).mock.lastCall?.[2].bindDownload).toBeDefined();
   return { ...view, repaint, recheck };
 }
 

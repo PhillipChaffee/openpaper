@@ -84,8 +84,8 @@ export function folioSelection(
   const { archive, folio, notes, list } = surface;
   if (!archive || !folio || !notes) return undefined;
   const live = folioLifetime(selection, surface.panel);
-  const current = () =>
-    list.isConnected && notes.element.hidden && active() && live();
+  const mounted = () => list.isConnected && active() && live();
+  const current = () => notes.element.hidden && mounted();
   const fallback = () =>
     folio.group.getClientRects().length ? folio.group : surface.controls.input;
   const state = selectionState({ ...surface, archive, current, fallback });
@@ -118,7 +118,7 @@ export function folioSelection(
   );
   return {
     leave,
-    currentRevision: () => (current() ? state.revision : undefined),
+    currentRevision: () => (mounted() ? state.revision : undefined),
     onChange: (render: () => void) => () => {
       leave();
       render();

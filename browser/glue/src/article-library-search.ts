@@ -1,4 +1,4 @@
-import type { TagLookup } from "./article-library-panels";
+import type { ManualTagLookup, TagLookup } from "./article-library-panels";
 import { label } from "./reading-controls";
 import type { ArticleSnapshot } from "./resources";
 import type { searchInWorker } from "./article-search-client";
@@ -52,7 +52,7 @@ function searchNotice(
 }
 
 type SearchView = {
-  unfilteredRevision: () => number | undefined;
+  unfiltered: () => boolean;
   tags?: { verify: () => void } | undefined;
   archive?: { refresh: () => Promise<void> } | undefined;
   panel: HTMLElement;
@@ -140,35 +140,43 @@ function bindSearch(
   };
 }
 
-/** Keep the click lifetime independent of the permission to use a local server offline.
- * @param view - Selected reader and library navigation revision.
- * @param current - Liveness of this submitted search or unfiltered read.
- * @param options - Refresh intent, captured before reading any snapshots.
- * @param options.manual - Click lifetime after a verified download.
- * @param options.refresh - Whether to retry previously unavailable labels.
- * @param options.query - Active text filter, if any.
- * @returns The allowed lookup and its publication guard.
+/** Capture the live library before the download begins.
+ * @param view - Mounted reader and its navigation revision.
+ * @param query - Submitted text filter at the instant of the click.
+ * @param signal - Click lifetime across connectivity transitions.
+ * @returns Scoped label lookup for the original view.
  */
-function tagLookupMode(
+function captureLookup(
   view: SearchView,
-  current: () => boolean,
-  options: {
-    manual: AbortSignal | undefined;
-    refresh: boolean;
-    query: string;
-  },
-): TagLookup {
-  if (!options.manual) return options.refresh ? "refresh" : "lookup";
-  const offline = !options.query && !navigator.onLine;
-  const revision = offline
-    ? view.unfilteredRevision
-    : () => view.selection?.currentRevision();
-  const initial = revision();
+  query: string,
+  signal: AbortSignal,
+): ManualTagLookup {
+  const revision = view.selection?.currentRevision();
+  const allowOffline =
+    revision !== undefined && !query && !navigator.onLine && view.unfiltered();
   return {
-    signal: options.manual,
-    current: () => current() && initial === revision(),
-    allowOffline: offline && initial !== undefined,
+    signal,
+    allowOffline,
+    current: () =>
+      revision !== undefined &&
+      revision === view.selection?.currentRevision() &&
+      (!allowOffline || view.unfiltered()),
   };
+}
+
+/** Fence the current snapshot as well as the originating click.
+ * @param manual - Captured click state, if this read was explicitly requested.
+ * @param current - Snapshot liveness during search and label transport.
+ * @param refresh - Whether a background repaint retries unresolved labels.
+ * @returns Name lookup for this snapshot.
+ */
+function lookupForRead(
+  manual: ManualTagLookup | undefined,
+  current: () => boolean,
+  refresh: boolean,
+): TagLookup {
+  if (!manual) return refresh ? "refresh" : "lookup";
+  return { ...manual, current: () => current() && manual.current() };
 }
 
 /** Own search and lifecycle selection for a single verified library view.
@@ -189,11 +197,11 @@ export function articleSearch(view: SearchView, find: Find) {
     notice.textContent = searchNotice(phase, library.filter(matches));
     view.selection?.render();
   };
-  const search = async (refresh = false, manual?: AbortSignal) => {
+  const search = async (refresh = false, manual?: ManualTagLookup) => {
     const now = ++revision;
     pending?.abort();
     const current = () => panel.isConnected && now === revision;
-    const names = tagLookupMode(view, current, { manual, refresh, query });
+    const names = lookupForRead(manual, current, refresh);
     view.selection?.verify("checking");
     if (!query) {
       matches = undefined;
@@ -232,5 +240,6 @@ export function articleSearch(view: SearchView, find: Find) {
     return search();
   };
   bindSearch(view, apply, { submitted: () => query, render });
-  return { search, render };
+  const capture = (signal: AbortSignal) => captureLookup(view, query, signal);
+  return { search, render, capture };
 }

@@ -1,3 +1,4 @@
+import type { ManualTagLookup } from "./article-library-panels";
 import { downloadArticles } from "./article-download";
 import type { showArticles } from "./articles";
 import type { Binding } from "./confirmed";
@@ -39,12 +40,12 @@ function downloadReason(error: unknown) {
 /** Refresh only the retained reader and let a failed repaint leave the button usable.
  * @param download - Manual control shared with the automatic check.
  * @param selection - Original view and its independently verified selection.
- * @param manual - Connectivity fence from a completed download button action.
+ * @param manual - Original click and its verified label lookup eligibility.
  */
 async function repaint(
   download: HTMLButtonElement,
   selection: Selection,
-  manual?: AbortSignal,
+  manual?: ManualTagLookup,
 ) {
   const mounted = () => selection.current() && download.isConnected;
   if (!mounted()) return;
@@ -94,7 +95,7 @@ export function downloadAction(
 ) {
   const { download, downloadStatus } = controls;
   const { binding, identity, current, active, recheck } = selection;
-  return async (signal?: AbortSignal, manual?: AbortSignal) => {
+  return async (signal?: AbortSignal, manual?: ManualTagLookup) => {
     if (download.disabled) return false;
     download.disabled = true;
     if (!signal) downloadStatus.value = "Downloading articles…";
@@ -135,27 +136,45 @@ export function downloadAction(
         selection.favorites?.sync();
         selection.positions?.sync();
       }
-      await repaint(download, selection, downloaded ? manual : undefined);
+      await repaint(
+        download,
+        selection,
+        manual && {
+          ...manual,
+          allowOffline: downloaded === true && manual.allowOffline,
+        },
+      );
     }
   };
 }
 
 /** Bind the connectivity exception to a single download button click.
  * @param run - Shared download with an independent fence for the label lookup.
- * @returns Click handler that retires lookup on a new offline event.
+ * @returns Click handler and registration for the mounted reader.
  */
 function manualDownload(run: ReturnType<typeof downloadAction>) {
-  return async () => {
+  let capture = (signal: AbortSignal): ManualTagLookup => ({
+    signal,
+    current: () => false,
+    allowOffline: false,
+  });
+  const click = async () => {
     const lookup = new AbortController();
     const retire = () => {
       lookup.abort();
     };
     window.addEventListener("offline", retire, { signal: lookup.signal });
     try {
-      return await run(undefined, lookup.signal);
+      return await run(undefined, capture(lookup.signal));
     } finally {
       retire();
     }
+  };
+  return {
+    click,
+    bindDownload: (next: typeof capture) => {
+      capture = next;
+    },
   };
 }
 
@@ -208,7 +227,8 @@ export function enableDownload(
     });
   download.disabled = false;
   const run = downloadAction(db, controls, { ...selection, active });
-  download.onclick = manualDownload(run);
+  const { click, bindDownload } = manualDownload(run);
+  download.onclick = click;
   if (controls.automatic)
     mountAutomaticDownloads(controls.automatic, {
       identity,
@@ -222,5 +242,6 @@ export function enableDownload(
     recheck,
     refresh: selection.refresh,
     download: run,
+    bindDownload,
   };
 }

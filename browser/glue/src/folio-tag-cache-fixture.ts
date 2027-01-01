@@ -42,6 +42,18 @@ const saved = tags.slice(0, batchSize).map((tag, i) => ({
   name: "Field " + String(i + 1),
 }));
 
+const articles = {
+  summaries: [first],
+  folders: [folder],
+  organization: {
+    tags,
+    memberships: [
+      { item: first.id, tag: firstTag, observed: ["membership:x"] },
+    ],
+    order: [first.id],
+  },
+};
+
 /** Open a new Folio reader on the same saved library, including without a session.
  * @param database - Local store retained across reader mounts.
  * @param signedIn - Whether a signed-in editor is available.
@@ -52,34 +64,41 @@ async function mount(database: string, signedIn: boolean, online = signedIn) {
   const ui = installed();
   const { root } = ui;
   vi.stubGlobal("navigator", { onLine: online });
-  list.mockResolvedValue({
-    summaries: [first],
-    folders: [folder],
-    organization: {
-      tags,
-      memberships: [
-        { item: first.id, tag: firstTag, observed: ["membership:x"] },
-      ],
-      order: [first.id],
-    },
-  });
+  list.mockResolvedValue(articles);
   const db = await openStore(database, () => {});
   const active = vi.fn(() => true);
-  const archive = {
-    binding,
-    identity,
-    active,
-    refresh: vi.fn(async () => {}),
-    download: vi.fn(() => Promise.resolve(true)),
-    recheck: vi.fn(() => {
-      root.replaceChildren();
-      return Promise.resolve();
-    }),
-  };
-  const refresh = await showArticles(root as unknown as HTMLElement, db, {
-    binding,
-    archive: signedIn ? archive : undefined,
+  const recheck = vi.fn(() => {
+    root.replaceChildren();
+    return Promise.resolve();
   });
+  const button = { disabled: true, isConnected: true, onclick: async () => {} };
+  const archive = signedIn
+    ? enableDownload(
+        db,
+        {
+          download: button as unknown as HTMLButtonElement,
+          downloadStatus: { value: "" } as HTMLOutputElement,
+        },
+        {
+          identity,
+          binding,
+          current: active,
+          reader: () => mounted,
+          refresh: async () => {},
+          recheck,
+        },
+      )
+    : undefined;
+  const mounted: ReturnType<typeof showArticles> = showArticles(
+    root as unknown as HTMLElement,
+    db,
+    {
+      binding,
+      archive,
+      bindDownload: archive?.bindDownload,
+    },
+  );
+  const refresh = await mounted;
   const picker = ui.filter("tag");
   return {
     ...ui,
@@ -94,7 +113,9 @@ async function mount(database: string, signedIn: boolean, online = signedIn) {
       select.value = reset ? "all" : filter === "tag" ? firstTag : folder;
       select.onchange();
     },
-    recheck: archive.recheck,
+    recheck,
+    archive,
+    download: button,
     labels: () =>
       picker.children.slice(fixedOptions).map((option) => option.textContent),
   };
@@ -136,24 +157,11 @@ function tagLookupService(status?: number) {
  * @returns Explicit manual click and internal refresh entry points.
  */
 function attachDownload(reader: Awaited<ReturnType<typeof mount>>) {
-  const button = { disabled: true, isConnected: true, onclick: async () => {} };
-  const view = enableDownload(
-    reader.db,
-    {
-      download: button as unknown as HTMLButtonElement,
-      downloadStatus: { value: "" } as HTMLOutputElement,
-    },
-    {
-      identity,
-      binding,
-      current: reader.active,
-      reader: () => Promise.resolve(reader.refresh),
-      refresh: async () => {},
-      recheck: reader.recheck,
-    },
-  );
-  if (!view) throw Error("Missing verified download control");
-  return { click: () => button.onclick(), internal: view.download };
+  if (!reader.archive) throw Error("Missing verified download control");
+  return {
+    click: () => reader.download.onclick(),
+    internal: reader.archive.download,
+  };
 }
 
 export { mount, attachDownload, tagLookupService, firstTag, tags, saved };

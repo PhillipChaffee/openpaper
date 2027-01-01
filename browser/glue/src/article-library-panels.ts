@@ -7,10 +7,12 @@ import type { LibraryView } from "./article-transport";
 import { readTagNames, refreshTagNames } from "./tag-names";
 import { SessionRejected } from "./session";
 
-export type TagLookup =
-  | "lookup"
-  | "refresh"
-  | { signal: AbortSignal; current: () => boolean; allowOffline: boolean };
+export type ManualTagLookup = {
+  signal: AbortSignal;
+  current: () => boolean;
+  allowOffline: boolean;
+};
+export type TagLookup = "lookup" | "refresh" | ManualTagLookup;
 type Selection = {
   binding: Binding;
   archive?: LibraryView | undefined;
