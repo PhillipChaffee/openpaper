@@ -4100,7 +4100,7 @@
           },
           "413": {
             "$ref": "#/components/responses/Quota",
-            "description": "With bounded_limit, the next event alone cannot fit in a page with its metadata."
+            "description": "Request size or account quota exceeded. With bounded_limit, also returned when the next event and its metadata cannot fit within the page size."
           },
           "426": {
             "description": "Keep the prior cursor and pending bytes. Use the recovery endpoint specified by the response."
