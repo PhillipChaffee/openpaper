@@ -150,12 +150,27 @@
     cursor: default;
   }
   #offline-articles .folio-list .folio-selection .article-order:not([hidden]) {
+    position: relative;
     margin: 0;
     flex-wrap: wrap;
     min-width: 0;
   }
+  #offline-articles .folio-selection .article-order::before {
+    content: "";
+    position: absolute;
+    inset-inline-start: 12px;
+    top: 16px;
+    width: 8px;
+    height: 8px;
+    border: solid currentColor;
+    border-width: 0 2px 2px 0;
+    transform: rotate(45deg);
+    pointer-events: none;
+  }
   #offline-articles .folio-list .folio-selection .article-order select {
+    appearance: none;
     min-height: 44px;
+    padding-inline-start: 30px;
   }
   #offline-articles .folio-list .folio-confirm {
     flex-basis: 100%;

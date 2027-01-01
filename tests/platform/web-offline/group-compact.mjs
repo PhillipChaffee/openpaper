@@ -57,6 +57,10 @@ export async function checkCompactSelection(page, select, story) {
       keep,
       confirm,
     ]);
+    await page.keyboard.press("Tab");
+    await expect(confirm).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(keep).toBeFocused();
     await keep.press("Enter");
     await expect(confirm).toBeHidden();
     await expect(trash).toBeFocused();

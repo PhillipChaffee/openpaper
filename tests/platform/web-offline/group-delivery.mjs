@@ -139,7 +139,31 @@ export async function checkGroupDelivery(page, proof) {
     last.title,
   ]);
   assert.equal(writes.length, 0, "Fixture download and sorting did not write");
-  await page.getByRole("link", { name: "Library settings" }).click();
+  const settingsLink = page.getByRole("link", { name: "Library settings" });
+  // Install the observer before the click. The selection toolbar also handles hashchange.
+  const navigation = await settingsLink.evaluateHandle((link) => ({
+    arrived: new Promise((resolve, reject) => {
+      const signal = AbortSignal.timeout(10_000);
+      signal.addEventListener("abort", () => reject(signal.reason), {
+        once: true,
+      });
+      window.addEventListener(
+        "hashchange",
+        (event) => {
+          if (event.newURL === link.href) resolve();
+        },
+        { signal },
+      );
+    }),
+  }));
+  try {
+    await Promise.all([
+      navigation.evaluate(({ arrived }) => arrived),
+      settingsLink.click(),
+    ]);
+  } finally {
+    await navigation.dispose();
+  }
   await expect(page.locator("#library-settings")).toBeFocused();
   const beforeSelection = requests.length;
   const select = button(page, "Select articles");
