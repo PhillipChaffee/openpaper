@@ -2,7 +2,7 @@
 use super::{PreparedResources, decode, project_with_state};
 use crate::{PreparedEdit, error_text};
 use openpaper_core::{
-    ids::{OperationId, PayloadHash},
+    ids::{ItemId, OperationId, PayloadHash},
     library::{CommandReceipt, ConfirmedProjection, LibraryCommand, LibraryState},
     policy::SchemaVersion,
     resource_feed::ResourceChange,
@@ -75,20 +75,30 @@ pub(super) fn prepared(
 
 // A plain connected edit also has a command receipt. Prefix downloaded tag and
 // order receipts with a distinct local version and the 64-byte hex POST digest.
+// Orders also include the canonical pre-edit array before the command receipt.
 // Existing article edits retain the original unprefixed representation.
 const RECEIPT_LIMIT: usize = 3 << 20;
 
 #[derive(Clone, Copy)]
-pub(super) enum PostReceipt {
+pub(super) enum PostReceipt<'a> {
     Tag,
-    Order,
+    Order(&'a [ItemId]),
 }
 
-impl PostReceipt {
+impl PostReceipt<'_> {
     const fn format(self) -> (&'static str, &'static [u8]) {
         match self {
             Self::Tag => ("tag", b"OPT1"),
-            Self::Order => ("order", b"OPO1"),
+            Self::Order(_) => ("order", b"OPO1"),
+        }
+    }
+
+    // On retry, encode the independently supplied original IDs. Require those
+    // exact bytes before reading the inner receipt, without parsing stored JSON.
+    fn original_order(self) -> Result<Vec<u8>, String> {
+        match self {
+            Self::Tag => Ok(Vec::new()),
+            Self::Order(items) => serde_json::to_vec(items).map_err(error_text),
         }
     }
 
@@ -98,10 +108,11 @@ impl PostReceipt {
             .hash
             .as_deref()
             .ok_or_else(|| format!("Missing {kind} POST digest"))?;
-        if prefix.len() + digest.len() + edit.receipt.len() > RECEIPT_LIMIT {
+        let order = self.original_order()?;
+        if prefix.len() + digest.len() + order.len() + edit.receipt.len() > RECEIPT_LIMIT {
             return Err(format!("Oversized {kind} receipt"));
         }
-        edit.receipt = [prefix, digest.as_bytes(), &edit.receipt].concat();
+        edit.receipt = [prefix, digest.as_bytes(), &order, &edit.receipt].concat();
         Ok(edit)
     }
 
@@ -111,9 +122,11 @@ impl PostReceipt {
             return Err(format!("Oversized {kind} receipt or POST"));
         }
         let digest = PayloadHash::of(request).to_string();
+        let order = self.original_order()?;
         image
             .strip_prefix(prefix)
             .and_then(|bytes| bytes.strip_prefix(digest.as_bytes()))
+            .and_then(|bytes| bytes.strip_prefix(order.as_slice()))
             .ok_or_else(|| format!("Missing {kind} reservation or changed POST"))
     }
 }

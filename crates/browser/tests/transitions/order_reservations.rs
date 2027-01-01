@@ -277,7 +277,9 @@ fn order_retries_keep_their_own_receipt_after_other_edits_and_downloads() -> Res
     )?;
     let latest: Value = serde_json::from_str(&archive.binding)?;
     let saved = intent(&latest, &items);
-    let retry = |receipt: &[u8]| verify_order_retry(&saved, 3, &archive.state, 1, receipt, post);
+    let expected = json!(view.items).to_string();
+    let retry =
+        |receipt: &[u8]| verify_order_retry(&saved, &expected, 3, &archive.state, 1, receipt, post);
     retry(&edit.receipt)?;
     assert_eq!(&created.receipt[..4], b"OPT1");
     let tag_post = created.request.as_deref().ok_or("tag POST")?;
@@ -296,8 +298,10 @@ fn order_retries_keep_their_own_receipt_after_other_edits_and_downloads() -> Res
         assert!(retry(&damaged).is_err());
     }
     assert!(retry(&vec![0; (3 << 20) + 1]).is_err());
-    assert!(verify_order_retry(&saved, 3, &archive.state, 2, &edit.receipt, post).is_err());
-    assert!(verify_order_retry(&saved, 3, &edit.state, 1, &edit.receipt, post).is_err());
+    assert!(
+        verify_order_retry(&saved, &expected, 3, &archive.state, 2, &edit.receipt, post).is_err()
+    );
+    assert!(verify_order_retry(&saved, &expected, 3, &edit.state, 1, &edit.receipt, post).is_err());
     Ok(())
 }
 
@@ -345,8 +349,20 @@ fn order_only_accepts_exact_posts_and_supported_service_outcomes() -> Result {
     }
     assert!(validate_order_outcome(&saved, post, &vec![b' '; 4097]).is_err());
     let accepted = serde_json::to_vec(&reply(json!("Accepted")))?;
+    let expected = json!(view.items).to_string();
     let reject = |metadata: &str, request: &[u8]| {
-        assert!(verify_order_retry(metadata, 1, &edit.state, 1, &edit.receipt, request).is_err());
+        assert!(
+            verify_order_retry(
+                metadata,
+                &expected,
+                1,
+                &edit.state,
+                1,
+                &edit.receipt,
+                request
+            )
+            .is_err()
+        );
         assert!(validate_order_outcome(metadata, request, &accepted).is_err());
     };
     for bad in [
@@ -364,7 +380,7 @@ fn order_only_accepts_exact_posts_and_supported_service_outcomes() -> Result {
     reject(&saved, &changed);
     let mut forged = edit.receipt.clone();
     forged[4..68].copy_from_slice(PayloadHash::of(&changed).to_string().as_bytes());
-    assert!(verify_order_retry(&saved, 1, &edit.state, 1, &forged, &changed).is_err());
+    assert!(verify_order_retry(&saved, &expected, 1, &edit.state, 1, &forged, &changed).is_err());
     wrapper["generations"] = json!({});
     reject(&saved, &serde_json::to_vec(&wrapper)?);
     reject(&saved, &[post, b" "].concat());
@@ -403,6 +419,7 @@ fn a_later_capture_invalidates_the_old_order_even_at_browser_capacity() -> Resul
     let current: Value = serde_json::from_str(&edit.binding)?;
     verify_order_retry(
         &intent(&current, &items),
+        &json!(full.items).to_string(),
         1,
         &edit.state,
         1,
@@ -465,13 +482,20 @@ fn ordinary_reorder_receipt_does_not_authorize_the_same_frame_as_a_v2_post() -> 
         0,
         &[],
     )?;
-    assert_eq!(ordinary.receipt, reserved.receipt[68..]);
+    let expected = json!(view.items).to_string();
+    let digest = PayloadHash::of(post).to_string();
+    let header = [b"OPO1".as_slice(), digest.as_bytes()].concat();
+    assert_eq!(
+        reserved.receipt,
+        [header.as_slice(), expected.as_bytes(), &ordinary.receipt].concat()
+    );
     assert_eq!(ordinary.request.as_deref(), Some(frame.as_bytes()));
     let current: Value = serde_json::from_str(&reserved.binding)?;
     let saved = intent(&current, &items);
     let retry = |receipt: &[u8]| {
         verify_order_retry(
             &saved,
+            &expected,
             reserved.revision,
             &reserved.state,
             reserved.revision,
@@ -480,10 +504,55 @@ fn ordinary_reorder_receipt_does_not_authorize_the_same_frame_as_a_v2_post() -> 
         )
     };
     assert!(retry(&ordinary.receipt).is_err());
+    let prefix_only = [header.as_slice(), &ordinary.receipt].concat();
+    assert!(retry(&prefix_only).is_err());
     retry(&reserved.receipt)?;
     assert_eq!(
         LibraryState::restore(replica.local, &reserved.state)?.order(),
         library.order()
     );
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn order_recovery_requires_the_original_independently_stored_permutation() -> Result {
+    let (binding, _, view) = download()?;
+    let (edit, items) = reserve(&binding, &view)?;
+    let current: Value = serde_json::from_str(&edit.binding)?;
+    let saved = intent(&current, &items);
+    let post = edit.request.as_deref().ok_or("POST")?;
+    let retry = |original: &str, receipt: &[u8]| {
+        verify_order_retry(&saved, original, 1, &edit.state, 1, receipt, post)
+    };
+    let original = json!(view.items).to_string();
+    let mut alternate = view.items;
+    alternate.swap(0, 1);
+    let wrong = json!(alternate).to_string();
+    retry(&original, &edit.receipt)?;
+    assert!(retry(&wrong, &edit.receipt).is_err());
+    let prefix = &edit.receipt[..68];
+    let inner = edit.receipt[68..]
+        .strip_prefix(original.as_bytes())
+        .ok_or("original order")?;
+    let replace = |data: &str| [prefix, data.as_bytes(), inner].concat();
+    assert!(retry(&original, &replace(&wrong)).is_err());
+    let a = &items[0];
+    let b = &items[1];
+    for invalid in [
+        String::new(),
+        "null".into(),
+        "{".into(),
+        " ".repeat(184_321),
+        json!(items).to_string(),
+        json!([a, b]).to_string(),
+        json!([a, b, b]).to_string(),
+        json!([a, b, OP]).to_string(),
+        json!([a, b, format!("item:{}", super::super::OTHER)]).to_string(),
+    ] {
+        assert!(retry(&invalid, &edit.receipt).is_err());
+        // Even matching bytes cannot represent an unchanged or incomplete permutation.
+        assert!(retry(&invalid, &replace(&invalid)).is_err());
+    }
     Ok(())
 }
