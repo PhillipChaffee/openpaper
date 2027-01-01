@@ -1,4 +1,6 @@
 //! Emits the public `OpenAPI` contract.
+#[path = "openapi/article_annotations.rs"]
+pub mod article_annotations;
 #[path = "openapi/favorites.rs"]
 pub mod favorites;
 #[path = "openapi/folder_names.rs"]
@@ -121,6 +123,7 @@ fn document() -> io::Result<Value> {
     folder_names::install(&mut spec);
     favorites::install(&mut spec);
     reading_positions::install(&mut spec);
+    article_annotations::install(&mut spec);
     // Move schemars definitions to the document root to retain their reference targets.
     for (name, schema) in [
         (

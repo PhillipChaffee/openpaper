@@ -1,58 +1,8 @@
 //! Owner-private conditional positions for an exact live plaintext article.
-use super::article_scope::{Scope, number};
+use super::article_scope::{ExactArticle, Scope, number};
 use crate::{Failure, Reply, Result, auth::Principal, feed, lease, ok, protocol};
-use openpaper_core::{
-    ids::{BlobId, ItemId},
-    wire::ConnectedDestination,
-};
 use rusqlite::{Connection, OptionalExtension as _, params};
 use serde_json::{Value, json};
-
-// The HTTP transport first validates JSON into a Value, which discards duplicate keys.
-// Walk its original object members and validate the sole nested object as a typed destination.
-pub(super) fn verify_transport(body: &Value, raw: &[u8]) -> Result<()> {
-    let fields = body.as_object().ok_or(Failure(400))?;
-    let mut rest = raw.trim_ascii().strip_prefix(b"{").ok_or(Failure(400))?;
-    for index in 0..fields.len() {
-        if index > 0 {
-            rest = rest.trim_ascii().strip_prefix(b",").ok_or(Failure(400))?;
-        }
-        rest = member(rest)?;
-    }
-    if rest.trim_ascii() != b"}" {
-        return Err(Failure(400));
-    }
-    Ok(())
-}
-
-fn member(raw: &[u8]) -> Result<&[u8]> {
-    let mut names = serde_json::Deserializer::from_slice(raw).into_iter::<String>();
-    let name = names
-        .next()
-        .ok_or(Failure(400))?
-        .map_err(|_| Failure(400))?;
-    let value = raw[names.byte_offset()..]
-        .trim_ascii()
-        .strip_prefix(b":")
-        .ok_or(Failure(400))?;
-    let mut values = serde_json::Deserializer::from_slice(value).into_iter::<Value>();
-    values
-        .next()
-        .ok_or(Failure(400))?
-        .map_err(|_| Failure(400))?;
-    let (raw_value, rest) = value.split_at(values.byte_offset());
-    if name == "destination" {
-        let _: ConnectedDestination =
-            serde_json::from_slice(raw_value).map_err(|_| Failure(400))?;
-    }
-    Ok(rest)
-}
-
-struct ExactArticle<'a> {
-    item: &'a str,
-    generation: u32,
-    digest: &'a str,
-}
 
 #[derive(Clone, Copy)]
 struct Position {
@@ -60,44 +10,10 @@ struct Position {
     offset: u32,
 }
 
-impl<'a> ExactArticle<'a> {
-    fn read(body: &'a Value) -> Result<Self> {
-        let item = body["item"].as_str().ok_or(Failure(400))?;
-        item.parse::<ItemId>().map_err(|_| Failure(400))?;
-        let generation = number(body, "generation")?;
-        if generation == 0 {
-            return Err(Failure(400));
-        }
-        let digest = body["digest"].as_str().ok_or(Failure(400))?;
-        digest.parse::<BlobId>().map_err(|_| Failure(400))?;
-        Ok(Self {
-            item,
-            generation,
-            digest,
-        })
-    }
-
+impl ExactArticle<'_> {
     fn scalar_count(&self, db: &Connection, scope: &Scope<'_>) -> Result<u32> {
-        scope.require_live_item(db, self.item, self.generation)?;
-        let data: String = db
-            .query_row(
-                "SELECT body FROM objects WHERE owner=?1 AND kind='items' AND id=?2",
-                params![scope.owner, self.item],
-                |row| row.get(0),
-            )
-            .optional()?
-            .ok_or(Failure(404))?;
-        let body: Value = serde_json::from_str(&data).map_err(|_| Failure(500))?;
-        let text = body["text"]
-            .as_str()
-            .filter(|text| !text.is_empty())
-            .ok_or(Failure(409))?;
-        if self.digest != BlobId::of(text.as_bytes()).to_string() {
-            return Err(Failure(422));
-        }
-        u32::try_from(text.chars().count()).map_err(|_| Failure(500))
+        u32::try_from(self.plaintext(db, scope)?.chars().count()).map_err(|_| Failure(500))
     }
-
     fn prior(&self, db: &Connection, scope: &Scope<'_>, count: u32) -> Result<Option<Position>> {
         let prior = db.query_row(
             "SELECT revision,offset FROM reading_positions WHERE owner=?1 AND epoch=?2 AND item=?3 AND generation=?4 AND digest=?5",

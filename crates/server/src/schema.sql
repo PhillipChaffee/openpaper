@@ -179,3 +179,22 @@ CREATE TABLE IF NOT EXISTS resource_cursors (
  FOREIGN KEY(owner,epoch) REFERENCES resource_streams(owner,epoch) ON DELETE CASCADE
 );
 COMMIT;
+CREATE TABLE IF NOT EXISTS article_annotations (
+ owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, epoch TEXT NOT NULL, item TEXT NOT NULL,
+ generation INTEGER NOT NULL CHECK(generation BETWEEN 1 AND 4294967295), digest TEXT NOT NULL, id TEXT NOT NULL,
+ revision INTEGER NOT NULL CHECK(revision BETWEEN 1 AND 4294967295),
+ start INTEGER, end INTEGER, note TEXT, quote_bytes INTEGER,
+ CHECK((start IS NULL AND end IS NULL AND note IS NULL AND quote_bytes IS NULL) OR
+       (start IS NOT NULL AND end IS NOT NULL AND note IS NOT NULL AND quote_bytes IS NOT NULL AND
+        start >= 0 AND end BETWEEN start+1 AND 4294967295 AND quote_bytes BETWEEN 1 AND 16384
+        AND length(CAST(note AS BLOB)) <= 16384)),
+ PRIMARY KEY(owner,epoch,item,generation,digest,id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS article_annotation_revisions ON article_annotations(owner,epoch,item,generation,digest,revision);
+CREATE UNIQUE INDEX IF NOT EXISTS article_annotation_spans ON article_annotations(owner,epoch,item,generation,digest,start,end) WHERE start IS NOT NULL;
+CREATE TRIGGER IF NOT EXISTS version_annotation_insert AFTER INSERT ON article_annotations BEGIN
+ INSERT INTO export_versions VALUES (NEW.owner,1) ON CONFLICT(owner) DO UPDATE SET revision=revision+1;
+END;
+CREATE TRIGGER IF NOT EXISTS version_annotation_update AFTER UPDATE ON article_annotations BEGIN
+ UPDATE export_versions SET revision=revision+1 WHERE owner=NEW.owner;
+END;
