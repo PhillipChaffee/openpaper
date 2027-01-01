@@ -122,9 +122,13 @@ function choice(
 
 /** Build a distinct step for destructive moves and retire its action on every change.
  * @param send - Shared selection dispatcher.
+ * @param returnFocus - Focus the Trash action after dismissing its prompt.
  * @returns Trash action and confirmation controls.
  */
-function trashActions(send: Send) {
+function trashActions(
+  send: Send,
+  returnFocus: (trash: HTMLButtonElement) => void,
+) {
   const trash = command("Move to Trash");
   const confirm = command("Confirm move to Trash");
   const keep = command("Keep articles");
@@ -149,7 +153,7 @@ function trashActions(send: Send) {
       prompt.hidden = false;
       arm(keep, true, () => {
         dismiss();
-        trash.focus();
+        returnFocus(trash);
       });
       arm(confirm, true, () => send(choice(stories, "Trashed")));
       keep.focus();
@@ -160,26 +164,30 @@ function trashActions(send: Send) {
 
 /** Hold focus on the visible count while verification disables a native control.
  * @param count - Stable selection summary outside the tab order.
- * @param controls - Controls temporarily disabled by verification.
  * @returns Focus handling scoped to the current selection.
  */
-function verificationFocus(
-  count: HTMLElement,
-  controls: (HTMLButtonElement | HTMLSelectElement)[],
-) {
+function verificationFocus(count: HTMLElement) {
   count.tabIndex = -1;
-  let previous: (typeof controls)[number] | undefined;
+  type ActionControl = HTMLButtonElement | HTMLSelectElement;
+  let previous: ActionControl | undefined;
   const clear = () => {
     previous = undefined;
+  };
+  const hold = (target: ActionControl) => {
+    if (!document.hasFocus()) return;
+    previous = target;
+    count.focus({ preventScroll: true });
   };
   count.onblur = clear;
   return {
     clear,
-    pause: () => {
+    pause: (controls: ActionControl[]) => {
       const focused = controls.find((node) => node === document.activeElement);
-      if (!focused || !document.hasFocus()) return;
-      previous = focused;
-      count.focus({ preventScroll: true });
+      if (focused) hold(focused);
+    },
+    returnTo: (target: ActionControl) => {
+      if (target.disabled) hold(target);
+      else target.focus({ preventScroll: true });
     },
     resume: () => {
       if (
@@ -203,11 +211,14 @@ export function selectionActions(send: Send) {
   const archive = command("Archive");
   const inbox = command("Move to Inbox");
   const folder = filing(send);
-  const { trash, confirm, prompt, paint, dismiss } = trashActions(send);
   const count = label("span", "");
   count.setAttribute("role", "status");
+  const focus = verificationFocus(count);
+  const { trash, confirm, prompt, paint, dismiss } = trashActions(
+    send,
+    focus.returnTo,
+  );
   const commands = [archive, inbox, trash, confirm, ...folder.controls];
-  const focus = verificationFocus(count, commands);
   let verified = false;
   let repaint: (() => void) | undefined;
   const render = (stories: ArticleSummary[], folders: readonly Folder[]) => {
@@ -242,7 +253,7 @@ export function selectionActions(send: Send) {
       repaint();
     },
     ready: (value: boolean) => {
-      if (!value) focus.pause();
+      if (!value) focus.pause(commands);
       verified = value;
       repaint?.();
       if (value) focus.resume();

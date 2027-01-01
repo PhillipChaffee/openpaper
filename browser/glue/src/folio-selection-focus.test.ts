@@ -89,3 +89,36 @@ it("leaves focus alone when the reader loses window focus during the check", asy
   expect(archive.focus).toHaveBeenCalledTimes(1);
   expect(deliver).not.toHaveBeenCalled();
 });
+
+it.each([true, false])(
+  "returns from Keep articles to Trash after checking when focus stays: %s",
+  async (stays) => {
+    const { button, control, doc, refresh } = await editable();
+    await button(all).onclick();
+    const trashAction = control(trash);
+    await trashAction.onclick();
+    const keep = button("Keep articles");
+    const stale = control(confirmTrash).onclick;
+    expect(doc.activeElement).toBe(keep);
+    const snapshot = librarySnapshot(stories, [folder]);
+    let finish!: (value: typeof snapshot) => void;
+    list.mockReturnValueOnce(
+      new Promise<typeof snapshot>((done) => {
+        finish = done;
+      }),
+    );
+    const checking = refresh();
+    expect(trashAction.disabled).toBe(true);
+    await keep.onclick();
+    expect(keep.parent?.hidden).toBe(true);
+    expect(doc.activeElement?.textContent).toBe("3 selected");
+    const cancel = button("Cancel");
+    if (!stays) cancel.focus();
+    await stale();
+    finish(snapshot);
+    await checking;
+    expect(trashAction.disabled).toBe(false);
+    expect(doc.activeElement).toBe(stays ? trashAction : cancel);
+    expect(deliver).not.toHaveBeenCalled();
+  },
+);
