@@ -8,7 +8,9 @@ import { readTagNames, refreshTagNames } from "./tag-names";
 import { SessionRejected } from "./session";
 
 export type TagLookup =
-  "lookup" | "refresh" | { signal: AbortSignal; current: () => boolean };
+  | "lookup"
+  | "refresh"
+  | { signal: AbortSignal; current: () => boolean; allowOffline: boolean };
 type Selection = {
   binding: Binding;
   archive?: LibraryView | undefined;
@@ -28,7 +30,8 @@ function tagLookup(db: IDBDatabase, binding: Binding, archive?: LibraryView) {
     current: () => boolean,
   ) => {
     const manual = typeof mode === "object" ? mode.signal : undefined;
-    const reachable = () => !!manual || navigator.onLine;
+    const reachable = () =>
+      navigator.onLine || (typeof mode === "object" && mode.allowOffline);
     if (!archive || mode === "cache" || !missing.length || !reachable())
       return false;
     const check = () => {

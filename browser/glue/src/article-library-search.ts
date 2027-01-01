@@ -58,6 +58,7 @@ type SearchView = {
   panel: HTMLElement;
   selection?:
     | {
+        currentRevision: () => number | undefined;
         verify: (phase: "checking" | "ready" | "failed") => void;
         render: () => void;
         leave: () => void;
@@ -83,30 +84,19 @@ type Find = (
  * @param options - Post-read rendering and optional label refresh.
  * @param options.render - Reapply lifecycle visibility to the reconciled rows.
  * @param options.names - Label lookup permitted for this snapshot.
- * @param options.manual - Connectivity fence for an unfiltered download button refresh.
  */
 async function readUnfiltered(
   view: SearchView,
   current: () => boolean,
   options: {
     render: () => void;
-    names: "refresh" | "lookup";
-    manual?: AbortSignal | undefined;
+    names: TagLookup;
   },
 ) {
-  const revision =
-    options.manual && !navigator.onLine ? view.unfilteredRevision() : undefined;
-  const names =
-    options.manual && revision !== undefined
-      ? {
-          signal: options.manual,
-          current: () => current() && revision === view.unfilteredRevision(),
-        }
-      : options.names;
   try {
     const snapshot = await view.readList();
     if (!current()) return;
-    const updating = view.reconcile(snapshot, false, names);
+    const updating = view.reconcile(snapshot, false, options.names);
     options.render();
     view.selection?.verify("ready");
     await updating;
@@ -120,14 +110,25 @@ async function readUnfiltered(
 }
 
 /** Bind the explicit submit and clear actions to the same search.
- * @param controls - Search form and its clear action.
+ * @param view - Reader owning the search and lifecycle controls.
  * @param apply - Replace the submitted query and refresh visible rows.
+ * @param handlers - Current query and render callbacks.
+ * @param handlers.submitted - Current trimmed query before the next input event.
+ * @param handlers.render - Reapply lifecycle filters to the existing results.
  */
 function bindSearch(
-  controls: SearchControls,
+  view: SearchView,
   apply: (value: string) => Promise<void>,
+  handlers: { submitted: () => string; render: () => void },
 ) {
-  const { form, input, clear } = controls;
+  const { form, input, clear } = view.controls;
+  const { submitted, render } = handlers;
+  view.library.lifecycle.onchange = () => {
+    view.selection?.leave();
+    view.library.syncLifecycle();
+    render();
+  };
+  input.oninput = () => (submitted() && !input.value ? apply("") : undefined);
   form.onsubmit = (event) => {
     event.preventDefault();
     return apply(input.value.trim());
@@ -139,6 +140,37 @@ function bindSearch(
   };
 }
 
+/** Keep the click lifetime independent of the permission to use a local server offline.
+ * @param view - Selected reader and library navigation revision.
+ * @param current - Liveness of this submitted search or unfiltered read.
+ * @param options - Refresh intent, captured before reading any snapshots.
+ * @param options.manual - Click lifetime after a verified download.
+ * @param options.refresh - Whether to retry previously unavailable labels.
+ * @param options.query - Active text filter, if any.
+ * @returns The allowed lookup and its publication guard.
+ */
+function tagLookupMode(
+  view: SearchView,
+  current: () => boolean,
+  options: {
+    manual: AbortSignal | undefined;
+    refresh: boolean;
+    query: string;
+  },
+): TagLookup {
+  if (!options.manual) return options.refresh ? "refresh" : "lookup";
+  const offline = !options.query && !navigator.onLine;
+  const revision = offline
+    ? view.unfilteredRevision
+    : () => view.selection?.currentRevision();
+  const initial = revision();
+  return {
+    signal: options.manual,
+    current: () => current() && initial === revision(),
+    allowOffline: offline && initial !== undefined,
+  };
+}
+
 /** Own search and lifecycle selection for a single verified library view.
  * @param view - Scoped reader, list controls and snapshot reconciliation callback.
  * @param find - Read matching IDs and summaries from a selected checkpoint.
@@ -146,7 +178,7 @@ function bindSearch(
  */
 export function articleSearch(view: SearchView, find: Find) {
   const { panel, library, controls, reconcile } = view;
-  const { notice, input } = controls;
+  const { notice } = controls;
   let query = "";
   let matches: Set<string> | undefined;
   let phase: SearchPhase = "idle";
@@ -157,17 +189,17 @@ export function articleSearch(view: SearchView, find: Find) {
     notice.textContent = searchNotice(phase, library.filter(matches));
     view.selection?.render();
   };
-  const search = async (refreshSources = false, manual?: AbortSignal) => {
+  const search = async (refresh = false, manual?: AbortSignal) => {
     const now = ++revision;
     pending?.abort();
     const current = () => panel.isConnected && now === revision;
-    const names = refreshSources ? "refresh" : "lookup";
+    const names = tagLookupMode(view, current, { manual, refresh, query });
     view.selection?.verify("checking");
     if (!query) {
       matches = undefined;
       phase = "idle";
       render();
-      return readUnfiltered(view, current, { render, names, manual });
+      return readUnfiltered(view, current, { render, names });
     }
     phase = "searching";
     render();
@@ -175,11 +207,14 @@ export function articleSearch(view: SearchView, find: Find) {
     try {
       const result = await find(query, pending.signal);
       if (!current()) return;
-      if (result) void reconcile(result, true, names);
+      const updating = result && reconcile(result, true, names);
       matches = new Set(result?.matches);
       phase = result ? "results" : "invalid";
       render();
-      if (result) return view.selection?.verify("ready");
+      if (result) {
+        view.selection?.verify("ready");
+        return await updating;
+      }
     } catch {
       if (!current()) return;
       matches = new Set();
@@ -188,7 +223,7 @@ export function articleSearch(view: SearchView, find: Find) {
     }
     view.selection?.verify("failed");
     // Notes still needs the newly downloaded source rows after a failed article query.
-    if (refreshSources) return readUnfiltered(view, current, { render, names });
+    if (refresh) return readUnfiltered(view, current, { render, names });
   };
   const apply = (next: string) => {
     view.selection?.leave();
@@ -196,12 +231,6 @@ export function articleSearch(view: SearchView, find: Find) {
     query = next;
     return search();
   };
-  bindSearch(controls, apply);
-  input.oninput = () => (query && !input.value ? apply("") : undefined);
-  library.lifecycle.onchange = () => {
-    view.selection?.leave();
-    library.syncLifecycle();
-    render();
-  };
+  bindSearch(view, apply, { submitted: () => query, render });
   return { search, render };
 }

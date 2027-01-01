@@ -1,126 +1,21 @@
-import "fake-indexeddb/auto";
 import { expect, it, vi } from "vitest";
-import { browserStoreBinary } from "../../../tests/platform/web-offline/wasm.mjs";
-import { initializeStore } from "./web";
-import { openStore } from "./storage";
-import { first, list, search } from "./articles-fixture";
-import { downloadArticles } from "./article-download";
-import { enableDownload } from "./download-action";
-import { showArticles } from "./articles";
-import { installed } from "./folio-fixture";
-import { binding, identity, remote } from "./favorites-transport-fixture";
-import { csrfFor, currentSession } from "./session";
-import * as tagNames from "./tag-names";
-
-vi.mock("./article-download", () => ({ downloadArticles: vi.fn() }));
-vi.mock("./folder-names", async (original) => ({
-  ...(await original<typeof import("./folder-names")>()),
-  refreshFolderNames: async () => {},
-}));
-vi.mock("./session", () => ({
-  csrfFor: vi.fn(),
-  currentSession: vi.fn(),
-  SessionRejected: class extends Error {},
-}));
-await initializeStore({ module_or_path: browserStoreBinary() });
-
-const firstTag = "tag:550e8400-e29b-41d4-a716-000000000001";
-const folder = "folder:550e8400-e29b-41d4-a716-000000000002";
-const tags = [
+import {
+  mount,
+  attachDownload,
+  tagLookupService,
   firstTag,
-  ...Array.from(
-    { length: 64 },
-    (_, i) => "tag:550e8400-e29b-41d4-a716-" + String(i + 2).padStart(12, "0"),
-  ),
-];
-const saved = tags.slice(0, 64).map((tag, i) => ({
-  tag,
-  name: "Field " + String(i + 1),
-}));
-
-/** Open a new Folio reader on the same saved library, including without a session.
- * @param database - Local store retained across reader mounts.
- * @param signedIn - Whether a signed-in editor is available.
- * @param online - Browser connectivity hint independent of the session.
- * @returns Visible tag options and the story list.
- */
-async function mount(database: string, signedIn: boolean, online = signedIn) {
-  const ui = installed();
-  const { root } = ui;
-  vi.stubGlobal("navigator", { onLine: online });
-  list.mockResolvedValue({
-    summaries: [first],
-    folders: [folder],
-    organization: {
-      tags,
-      memberships: [
-        { item: first.id, tag: firstTag, observed: ["membership:x"] },
-      ],
-      order: [first.id],
-    },
-  });
-  const db = await openStore(database, () => {});
-  const active = vi.fn(() => true);
-  const archive = {
-    binding,
-    identity,
-    active,
-    refresh: vi.fn(async () => {}),
-    download: vi.fn(() => Promise.resolve(true)),
-    recheck: vi.fn(() => {
-      root.replaceChildren();
-      return Promise.resolve();
-    }),
-  };
-  const refresh = await showArticles(root as unknown as HTMLElement, db, {
-    binding,
-    archive: signedIn ? archive : undefined,
-  });
-  const picker = ui.filter("tag");
-  return {
-    ...ui,
-    db,
-    refresh,
-    active,
-    picker,
-    choose(filter: string, reset = false) {
-      if (filter !== "folder" && filter !== "tag")
-        return ui.button(filter).onclick();
-      const select = ui.filter(filter);
-      select.value = reset ? "all" : filter === "tag" ? firstTag : folder;
-      select.onchange();
-    },
-    recheck: archive.recheck,
-    labels: () => picker.children.slice(2).map((option) => option.textContent),
-  };
-}
-
-/** Respond to the first lookup, then interrupt the last batch.
- * @param status - Failure returned for the 65th tag.
- * @returns Captured requests across the live and disconnected views.
- */
-function interruptedLookup(status: number) {
-  vi.mocked(currentSession)
-    .mockResolvedValueOnce(identity)
-    .mockResolvedValue(null);
-  vi.mocked(csrfFor).mockReturnValue("grant");
-  const post = vi
-    .fn<typeof fetch>()
-    .mockResolvedValueOnce(
-      Response.json({
-        destination: remote,
-        epoch: binding.epoch,
-        names: saved,
-      }),
-    )
-    .mockResolvedValueOnce(new Response(null, { status }));
-  vi.stubGlobal("fetch", post);
-  return post;
-}
+  tags,
+  saved,
+} from "./folio-tag-cache-fixture";
+import { first, search } from "./articles-fixture";
+import { downloadArticles } from "./article-download";
+import { identity } from "./favorites-transport-fixture";
+import { currentSession } from "./session";
+import * as tagNames from "./tag-names";
 
 it("paints the first verified batch when the next lookup fails and reopens it offline", async () => {
   const database = "folio-tags-" + crypto.randomUUID();
-  const post = interruptedLookup(503);
+  const post = tagLookupService(503);
   const expected = [
     ...saved.map(({ name }, i) => name + " · Tag " + String(i + 1)),
     "Tag 65",
@@ -143,7 +38,7 @@ it("paints the first verified batch when the next lookup fails and reopens it of
 });
 
 it("rechecks a rejected session and leaves the retired picker unchanged", async () => {
-  const post = interruptedLookup(401);
+  const post = tagLookupService(401);
   const { db, picker, labels, recheck } = await mount(
     "rejected-" + crypto.randomUUID(),
     true,
@@ -160,35 +55,10 @@ it("rechecks a rejected session and leaves the retired picker unchanged", async 
   }
 });
 
-/** Attach the production download button to the retained offline-hint reader.
- * @param reader - Mounted library and scoped controls.
- * @returns Explicit manual click and internal refresh entry points.
- */
-function attachDownload(reader: Awaited<ReturnType<typeof mount>>) {
-  const button = { disabled: true, isConnected: true, onclick: async () => {} };
-  const view = enableDownload(
-    reader.db,
-    {
-      download: button as unknown as HTMLButtonElement,
-      downloadStatus: { value: "" } as HTMLOutputElement,
-    },
-    {
-      identity,
-      binding,
-      current: reader.active,
-      reader: () => Promise.resolve(reader.refresh),
-      refresh: async () => {},
-      recheck: reader.recheck,
-    },
-  );
-  if (!view) throw Error("Missing verified download control");
-  return { click: () => button.onclick(), internal: view.download };
-}
-
 it("keeps passive, failed, incomplete, automatic and filtered offline reads local", async () => {
   const reads = vi.spyOn(tagNames, "readTagNames");
   const lookup = vi.spyOn(tagNames, "refreshTagNames");
-  const post = interruptedLookup(503);
+  const post = tagLookupService(503);
   const reader = await mount("local-reads-" + crypto.randomUUID(), true, false);
   const local = async () => {
     await reads.mock.results.at(-1)?.value;
@@ -233,7 +103,7 @@ it("keeps passive, failed, incomplete, automatic and filtered offline reads loca
 
 it("gets missing names after an explicit LAN download and reopens the cache signed out", async () => {
   const database = "lan-tags-" + crypto.randomUUID();
-  const post = interruptedLookup(503);
+  const post = tagLookupService(503);
   const reader = await mount(database, true, false);
   try {
     vi.mocked(downloadArticles).mockResolvedValue(true);
@@ -263,7 +133,7 @@ it("gets missing names after an explicit LAN download and reopens the cache sign
 it.each(["tag", "folder", "Archive", "Unread", "Notes"])(
   "uses cached labels when %s is selected before the LAN download",
   async (filter) => {
-    const post = interruptedLookup(503);
+    const post = tagLookupService(503);
     const reader = await mount("filtered-" + crypto.randomUUID(), true, false);
     try {
       await reader.choose(filter);
@@ -286,7 +156,7 @@ it.each([
 ])(
   "retires a LAN name lookup during session verification on %s",
   async (reason) => {
-    const post = interruptedLookup(503);
+    const post = tagLookupService(503);
     const reader = await mount("retire-" + crypto.randomUUID(), true, false);
     let release!: () => void;
     const pending = new Promise<typeof identity>((resolve) => {
