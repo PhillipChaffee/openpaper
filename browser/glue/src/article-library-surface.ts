@@ -21,6 +21,7 @@ export type Selection = {
   annotations?: Pick<AnnotationReader, "identity" | "verified"> | undefined;
   positions?: PositionReader | undefined;
   current?: (() => boolean) | undefined;
+  queueChanged?: () => Promise<void>;
   bindQueue?: (refresh: () => Promise<void>) => void;
 };
 /** Install the selected library controls before reading its checkpoint.
@@ -39,7 +40,8 @@ export function librarySurface(
   const { selection, reloadTags } = options;
   const base = mountList(host, db, selection);
   const { panel, list, library, archive, title, notes, active } = base;
-  if (archive && base.folio) selection.bindQueue?.(archive.refresh);
+  if (archive && base.folio)
+    selection.bindQueue?.(() => archive.refresh("", "settings"));
   const tags =
     library.tags &&
     folioArticleTags(selection, {
@@ -84,6 +86,7 @@ function mountList(host: HTMLElement, db: IDBDatabase, selection: Selection) {
     articleArchive(db, selection.archive, {
       title,
       folio: !!folio,
+      queueChanged: selection.queueChanged,
       folders: library.folders,
     });
   const active = () =>

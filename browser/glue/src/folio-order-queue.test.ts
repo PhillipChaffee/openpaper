@@ -1,12 +1,21 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { binding, change, publish } from "./resource-page-fixture";
-import { expected, items, read, reply, stage } from "./order-outbox-fixture";
+import {
+  confirm,
+  expected,
+  items,
+  read,
+  reply,
+  stage,
+} from "./order-outbox-fixture";
 import {
   db,
   reopen,
   tagService,
   queueFolder,
   snapshot,
+  stage as stageTag,
+  confirm as confirmTag,
 } from "./tag-outbox-fixture";
 import { pendingEditStatus, type ArchiveState } from "./folio-edit-head";
 import { actions } from "./folio-edit-actions";
@@ -99,21 +108,31 @@ it("refuses a changed durable order between the gesture and reservation", async 
   expect(await read()).toBeUndefined();
 });
 
-it("keeps authenticated Create folder behind a pending order and updates the retained list", async () => {
-  const original = await stage();
-  const { live, fetcher } = tagService();
-  vi.stubGlobal("Option", vi.fn());
+const pickerControls = () => {
   const status = { value: "" };
   const create = { disabled: true, onclick: async () => {} };
-  const controls = {
+  return {
     picker: settingsPicker().picker,
     articles: { replaceChildren: vi.fn() },
+    folders: {
+      panel: { isConnected: false },
+      status: {},
+      send: { ownerDocument: {} },
+    },
     items: {},
     create,
     download: { isConnected: true },
     downloadStatus: {},
     status,
   };
+};
+
+it("keeps authenticated Create folder behind a pending order and updates the retained list", async () => {
+  const original = await stage();
+  const { live, fetcher } = tagService();
+  vi.stubGlobal("Option", vi.fn());
+  const controls = pickerControls();
+  const { status, create } = controls;
   const refresh = vi.fn(async () => {});
   vi.mocked(showArticles).mockImplementationOnce((_host, _db, selection) => {
     selection.bindQueue?.(refresh);
@@ -136,3 +155,57 @@ it("keeps authenticated Create folder behind a pending order and updates the ret
   expect(await read()).toEqual(original);
   expect(fetcher).not.toHaveBeenCalled();
 });
+
+it.each(["order", "tag"])(
+  "refreshes retained Settings and the authoring generation after passive %s resolution",
+  async (kind) => {
+    const resolve =
+      kind === "order"
+        ? await stage().then((saved) => () => confirm(saved))
+        : await stageTag().then((saved) => () => confirmTag(saved));
+    const { live, fetcher } = tagService();
+    vi.stubGlobal("Option", vi.fn());
+    const controls = pickerControls();
+    const { status, create } = controls;
+    let queue: ReturnType<typeof actions> | undefined;
+    let latest: ArchiveState | undefined;
+    vi.mocked(showArticles).mockImplementationOnce((_host, _db, selection) => {
+      if (!selection.archive) throw Error("Missing signed-in reader");
+      queue = actions(db, selection.archive, {
+        queueChanged: selection.queueChanged,
+        owner: () => undefined,
+        latest: () => latest,
+        paint: (state) => {
+          latest = state;
+        },
+        folio: true,
+      });
+      const { refresh } = queue;
+      selection.bindQueue?.(() => refresh("", "settings"));
+      return Promise.resolve(queue.refresh);
+    });
+    await mountAccountPicker(db, controls as unknown as Controls, {
+      local: binding.local,
+      destination: binding.remote,
+      identity: live,
+      recheck: async () => {},
+    });
+    if (!queue) throw Error("Missing queue");
+    await queue.refresh();
+    expect(status.value).toContain(kind + " change");
+    await resolve();
+    await queue.refresh();
+    expect(latest?.order).toBeUndefined();
+    expect(latest?.tag).toBeUndefined();
+    await vi.waitFor(() => {
+      expect(status.value).toContain("No pending edits");
+    });
+    expect(status.value).not.toContain(binding.remote.account);
+    await create.onclick();
+    await vi.waitFor(() => {
+      expect(latest?.folder).toBe(true);
+    });
+    expect(status.value).toContain("Create folder");
+    expect(fetcher).not.toHaveBeenCalled();
+  },
+);

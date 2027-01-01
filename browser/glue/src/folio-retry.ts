@@ -50,6 +50,7 @@ function retryButton<T>(
   const reconcile = (pending: T | undefined, busy: boolean) => {
     const key = pending && action.key(pending);
     const changed = previous !== key;
+    const disabled = busy || !navigator.onLine;
     if (changed) {
       const focused =
         retry === document.activeElement || status === document.activeElement;
@@ -65,9 +66,9 @@ function retryButton<T>(
         notice.replaceChildren(status, retry);
       } else notice.replaceChildren(status);
       previous = key;
-      if (focused) (retry ?? status).focus();
+      if (focused) (disabled ? status : (retry ?? status)).focus();
     }
-    if (retry) retry.disabled = busy || !navigator.onLine;
+    if (retry) retry.disabled = disabled;
     return changed;
   };
   return {

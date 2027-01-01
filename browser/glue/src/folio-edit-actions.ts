@@ -61,7 +61,18 @@ type Coordinator = {
   owner: () => unknown;
   latest: () => ArchiveState | undefined;
   folio: boolean;
+  queueChanged?: (() => Promise<void>) | undefined;
 };
+/** Identify a passive queue transition that also invalidates the authoring snapshot.
+ * @param state - Last verified owner or unavailable queue.
+ * @returns Operation key for local comparison only.
+ */
+function ownerKey(state: ArchiveState) {
+  if (state.unavailable) return "unavailable";
+  if (state.folder) return "folder";
+  return (state.order ?? state.tag ?? state.pending)?.operation;
+}
+
 /** Ignore reads superseded by a newer read or the beginning of a write.
  * @param db - Authoritative local store.
  * @param view - Active account owner.
@@ -75,14 +86,27 @@ function queueReader(
 ) {
   let version = 0;
   const { paint } = ui;
-  const refresh = async (message = "") => {
+  const refresh = async (
+    message = "",
+    origin: "reader" | "settings" = "reader",
+  ) => {
     const revision = ++version;
     if (ui.busy() || !view.active()) return;
     try {
       const read = ui.folio ? folioEditHead : readPendingArchive;
       const head = await read(db, view.binding, guardFor(view));
       if (revision !== version || !view.active()) return;
-      paint(checked(head, message));
+      const previous = ui.latest();
+      const next = checked(head, message);
+      paint(next);
+      if (
+        ui.folio &&
+        origin === "reader" &&
+        previous &&
+        !previous.busy &&
+        ownerKey(previous) !== ownerKey(next)
+      )
+        await ui.queueChanged?.().catch(() => {});
     } catch {
       if (revision !== version || !view.active()) return;
       paint({ message: unavailable, busy: false, unavailable: true });

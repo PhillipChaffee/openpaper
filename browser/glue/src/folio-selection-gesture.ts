@@ -65,6 +65,7 @@ export function storyGesture(
 /** Retire the active presentation on navigation and restore focus on cancellation.
  * @param source - Retained view and ordering control.
  * @param source.list - List hidden during a reading session.
+ * @param source.connection - Recheck order controls without leaving the current shelf.
  * @param source.panel - Persistent owner of the selected replica.
  * @param source.library - Native order picker.
  * @param source.library.order - Stable select element.
@@ -75,6 +76,7 @@ export function selectionNavigation(
   source: {
     list: HTMLElement;
     panel: HTMLElement;
+    connection: () => void;
     library: { order: HTMLSelectElement };
   },
   cancel: (focus: boolean) => void,
@@ -91,15 +93,17 @@ export function selectionNavigation(
     reorder?.call(order, event);
   };
   let attached = true;
-  for (const event of ["hashchange", "offline", "online"])
-    window.addEventListener(event, leave);
+  window.addEventListener("hashchange", leave);
+  window.addEventListener("offline", source.connection);
+  window.addEventListener("online", source.connection);
   const observer = new MutationObserver(() => {
     if (attached && !list.isConnected) leave();
     attached = list.isConnected;
     if (panel.isConnected) return;
     observer.disconnect();
-    for (const event of ["hashchange", "offline", "online"])
-      window.removeEventListener(event, leave);
+    window.removeEventListener("hashchange", leave);
+    window.removeEventListener("offline", source.connection);
+    window.removeEventListener("online", source.connection);
   });
   observer.observe(document.body, { subtree: true, childList: true });
 }

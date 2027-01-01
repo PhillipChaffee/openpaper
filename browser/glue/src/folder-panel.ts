@@ -117,7 +117,7 @@ function installEditor(
   const editor = folderNameForm(library.folderAnchor, {
     ...actions,
     filter: library.folder,
-    eligible: (id) => !blocked && actions.eligible(id),
+    blocked: () => blocked,
     valid: (value) => valid(binding, value),
   });
   view.watch?.(({ order, busy, unavailable }) => {

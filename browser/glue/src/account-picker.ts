@@ -5,7 +5,7 @@ import {
   createReplicaFolder,
   valid_replica,
 } from "./account-actions";
-import { pendingEditStatus } from "./folio-edit-head";
+import { selectedEditStatus } from "./folio-edit-head";
 import { showArticles } from "./articles";
 import {
   folderRecovery,
@@ -81,9 +81,10 @@ function keys(
  * Read the first pending edit for the selected saved account.
  * @param db - Reader database.
  * @param choice - Account and local replica selected by the user.
+ * @param passive - A verified external change to the retained Folio queue.
  * @returns Local queue status and whether the binding has all valid identifiers.
  */
-async function selectedView(db: IDBDatabase, choice: Choice) {
+async function selectedView(db: IDBDatabase, choice: Choice, passive: boolean) {
   const scope = ["library", choice.local];
   const [first] = await keys(
     db.transaction("rows").objectStore("rows"),
@@ -100,9 +101,7 @@ async function selectedView(db: IDBDatabase, choice: Choice) {
       ? first[2].slice("outbox/".length)
       : "";
   const replica = await selectReplica(db, choice, operation);
-  const status = replica.pending
-    ? await pendingEditStatus(db, replica.binding)
-    : `No pending edits for ${replica.binding.remote.account}.`;
+  const status = await selectedEditStatus(db, replica, passive);
   const complete = valid_replica(choice.local, JSON.stringify(replica.binding));
   return { replica, status, complete };
 }
@@ -248,7 +247,7 @@ function mountReader(
     active: ActiveChoice | undefined;
     binding: Binding;
     current: () => boolean;
-    refresh: () => Promise<void>;
+    refresh: (passive?: boolean) => Promise<void>;
   },
 ) {
   const { active, binding, current, refresh } = selection;
@@ -275,6 +274,7 @@ function mountReader(
       : undefined;
   let refreshQueue: (() => Promise<void>) | undefined;
   const reader = showArticles(controls.articles, db, {
+    queueChanged: () => refresh(true),
     bindQueue: (check) => {
       refreshQueue = check;
     },
@@ -310,29 +310,29 @@ function selectionRefresher(
   let refreshEdits: ReturnType<typeof mountReader>;
   let generation = 0;
   let latestRead = 0;
-  const refresh = async (choice: Choice | undefined, reading?: Binding) => {
-    const current = reading ? generation : ++generation;
+  const refresh = async (choice?: Choice, prior?: Binding, passive = false) => {
+    const current = prior ? generation : ++generation;
     const revision = ++latestRead;
-    if (!reading) resetSelection(controls, showDetails);
+    if (!prior) resetSelection(controls, showDetails);
     if (!choice) return;
     try {
-      const view = await selectedView(db, choice);
+      const view = await selectedView(db, choice, passive);
       if (revision !== latestRead) return;
       const { binding } = view.replica;
-      if (scopeChanged(reading, binding)) {
+      if (scopeChanged(prior, binding)) {
         await refresh(choice);
         return;
       }
       const selected = !active || active.local === choice.local;
-      const update = () => refresh(choice, binding);
-      if (!reading)
+      const update = (external = false) => refresh(choice, binding, external);
+      if (!prior)
         refreshEdits = mountReader(db, controls, {
           active: selected ? active : undefined,
           binding,
           current: () => current === generation,
           refresh: update,
         });
-      refreshEdits(!!reading);
+      refreshEdits(!!prior);
       items.textContent = confirmedLibraryItems(view.replica).join("\n");
       status.value = view.status;
       showDetails(view.complete ? choice : undefined);
@@ -348,7 +348,7 @@ function selectionRefresher(
         });
     } catch (error) {
       if (revision !== latestRead) return;
-      if (reading) {
+      if (prior) {
         ++generation;
         resetSelection(controls, showDetails);
       }

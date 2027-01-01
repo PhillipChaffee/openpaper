@@ -10,6 +10,7 @@ import { actions, unavailable } from "./folio-edit-actions";
 type Article = { summary: ArticleSummary };
 type Names = {
   folio?: boolean;
+  queueChanged?: (() => Promise<void>) | undefined;
   title: (id: string) => string;
   folders: () => readonly { id: string; title: string }[];
 };
@@ -219,6 +220,7 @@ export function articleArchive(
     owner: () => render,
     latest: () => last,
     folio: !!names.folio,
+    queueChanged: names.queueChanged,
   });
   const open = (article: Article, before: HTMLElement, tools?: HTMLElement) => {
     render = editButtons(article, before, {

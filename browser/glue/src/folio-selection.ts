@@ -111,7 +111,11 @@ export function folioSelection(
     surface.tags?.leave?.();
     cancel(false);
   };
-  selectionNavigation(source, cancel, leave);
+  selectionNavigation(
+    { ...source, connection: state.manual.connection },
+    cancel,
+    leave,
+  );
   return {
     leave,
     onChange: (render: () => void) => () => {
@@ -212,6 +216,7 @@ function selectionState(source: Source) {
   const { start, status, bar, actions } = controls;
   const manual = folioManualOrder({
     rows: library.rows,
+    cancel: controls.cancel,
     current,
     ready: (): boolean => state.ready,
     snapshot: () => read().snapshot,

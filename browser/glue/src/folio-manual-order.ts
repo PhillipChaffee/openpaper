@@ -4,12 +4,12 @@ import { folioPosition, type PositionState } from "./folio-position";
 import { retryNotice } from "./folio-retry";
 import type { Draft } from "./folio-selection-draft";
 import type { OrderAction, PendingOrder } from "./order-outbox";
-
 import { displayTitle } from "./resources";
 
 type Source = {
   rows: HTMLElement;
   current: () => boolean;
+  cancel: HTMLButtonElement;
   ready: () => boolean;
   snapshot: () => string;
   perform: ReturnType<typeof articleArchive>["performOrder"];
@@ -82,8 +82,33 @@ function recovery(
     paint,
     report,
     leave,
-    pending: () => state?.order,
+    reconnect: () => {
+      notice.renew();
+      paint();
+    },
+    accepts: (action: OrderAction, terminal: boolean) => {
+      const pending = state?.order;
+      if (pending) return pending.operation === action.retryOperation;
+      return terminal || !action.retryOperation;
+    },
   };
+}
+
+/** Describe a verified outcome without implying that a failed refresh lost the edit.
+ * @param result - Delivery and download result from the current action.
+ * @param ready - Whether the retained list could be verified.
+ * @returns Safe instructions for this outcome.
+ */
+function outcomeMessage(
+  result: Awaited<ReturnType<Source["perform"]>>,
+  ready: boolean,
+) {
+  let message =
+    result?.message ??
+    "Could not confirm the order. Check the list and download again.";
+  if (result?.downloaded !== undefined && (!result.downloaded || !ready))
+    message += " Download again to see the latest library.";
+  return message;
 }
 
 /** Bind each explicit gesture to the current view. The busy transition retires
@@ -93,35 +118,25 @@ function recovery(
  */
 export function folioManualOrder(source: Source) {
   let revision = 0;
+  let permission = 0;
   let draft: Draft | undefined;
   const dispatch = async (action: OrderAction, valid: () => boolean) => {
     const version = revision;
+    const grant = permission;
     const hash = location.hash;
     const mounted = () =>
       version === revision && hash === location.hash && source.current();
-    const current = () => mounted() && navigator.onLine && valid();
+    const current = () =>
+      mounted() && grant === permission && navigator.onLine && valid();
     if (!current()) return;
     notice.report("Saving the order change…");
     notice.status.focus();
     const result = await source
       .perform({ action, current })
       .catch(() => undefined);
-    if (!mounted()) return;
-    if (
-      action.retryOperation &&
-      result?.downloaded === undefined &&
-      action.retryOperation !== notice.pending()?.operation
-    )
+    if (!mounted() || !notice.accepts(action, result?.downloaded !== undefined))
       return;
-    let message =
-      result?.message ??
-      "Could not confirm the order. Check the list and download again.";
-    if (
-      result?.downloaded !== undefined &&
-      (!result.downloaded || !source.ready())
-    )
-      message += " Download again to see the latest library.";
-    notice.report(message);
+    notice.report(outcomeMessage(result, source.ready()));
   };
   const notice = recovery(source.rows, ({ operation, items, expected }) =>
     dispatch({ items, expected, retryOperation: operation }, () => true),
@@ -136,6 +151,13 @@ export function folioManualOrder(source: Source) {
     await dispatch(action, valid);
   });
   return {
+    connection: () => {
+      permission++;
+      if (!navigator.onLine && picker.element.contains(document.activeElement))
+        source.cancel.focus({ preventScroll: true });
+      picker.paint(position(draft, source.ready()));
+      notice.reconnect();
+    },
     element: picker.element,
     paint: notice.paint,
     update: (selection?: Draft) => {

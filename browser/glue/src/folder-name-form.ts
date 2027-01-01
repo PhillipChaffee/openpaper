@@ -3,6 +3,7 @@ type Naming = {
   filter: HTMLSelectElement;
   active: () => boolean;
   eligible: (id: string) => boolean;
+  blocked: () => boolean;
   valid: (assignment: Assignment) => boolean;
   save: (assignment: Assignment) => Promise<void>;
 };
@@ -57,14 +58,20 @@ export function folderNameForm(anchor: HTMLElement, naming: Naming) {
       input.value = "";
       status.textContent = "";
     }
-    form.hidden = !visible;
-    input.disabled = button.disabled = !visible || saving;
-    if (!visible && focused) filter.focus();
+    form.hidden = !visible || naming.blocked();
+    input.disabled = button.disabled = form.hidden || saving;
+    if (form.hidden && focused) filter.focus();
   };
   form.onsubmit = async (event) => {
     event.preventDefault();
     const id = selected;
-    if (saving || !form.isConnected || filter.value !== id || !eligible(id))
+    if (
+      saving ||
+      naming.blocked() ||
+      !form.isConnected ||
+      filter.value !== id ||
+      !eligible(id)
+    )
       return;
     const assignment = { id, name: input.value };
     if (!valid(assignment)) {
