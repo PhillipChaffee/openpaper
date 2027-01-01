@@ -131,7 +131,8 @@ async function browseAtWidth(page, expected, compact) {
     page,
     search,
     titles,
-    [notebook, handbook, later],
+    expected.exampleDomainTitles,
+    notebook,
     compact,
   );
 

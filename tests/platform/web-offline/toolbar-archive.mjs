@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { checkToolbarFolder, folderArticle } from "./toolbar-folder.mjs";
 import { join } from "node:path";
 import { withinBrowserTimeout } from "../extension-capture/browser-timeout.mjs";
 import { expect } from "../../../browser/glue/node_modules/playwright/test.mjs";
@@ -143,6 +144,7 @@ async function archiveFromToolbar(sender, url, credentials, options) {
   );
   assert.deepEqual(posts[1].postDataBuffer(), posts[0].postDataBuffer());
   await checkSnapshot(posts[1], url);
+  return { sender, reader, extension, page };
 }
 
 async function readingListTitles(page) {
@@ -184,15 +186,29 @@ export async function checkToolbarArchive(
   const inboxTitles = await titles.allTextContents();
   assert.deepEqual(inboxTitles, expectedInboxTitles);
   const profile = join(options.directory, "archive-extension-profile");
-  const archiveUrl = await withToolbarFixture(
+  await withToolbarFixture(
     profile,
     options.origin,
-    source,
+    { "/article": source, "/folder-story": folderArticle },
     async (sender, url) => {
-      await archiveFromToolbar(sender, url, credentials, options);
-      return url;
+      const toolbar = await archiveFromToolbar(
+        sender,
+        url,
+        credentials,
+        options,
+      );
+      await checkDownloadedArchive(page, inboxTitles, url, options);
+      await checkToolbarFolder(
+        toolbar,
+        page,
+        new URL("/folder-story", url).href,
+        options,
+      );
     },
   );
+}
+
+async function checkDownloadedArchive(page, inboxTitles, archiveUrl, options) {
   const download = page.getByRole("button", { name: "Download articles" });
   await download.click();
   await expect(page.locator("#download-status")).toHaveText(

@@ -1,185 +1,51 @@
+import {
+  readPopupState,
+  requireSameSelection,
+  requireReader,
+  type Snapshot,
+} from "./reader-popup-state";
 import { api, openLibrary } from "./client";
-import { CaptureConsentError, requestCaptureConsent } from "./capture-consent";
+import { requestCaptureConsent } from "./capture-consent";
+import { isCaptureFolderId } from "./connected-capture-filing";
+import { FolderPicker } from "./reader-popup-folders";
+import { publish } from "./reader-popup-delivery";
 import {
-  discardConnectedCapture,
-  readPendingCapture,
-  sendLinkedCapture,
-  stageConnectedCapture,
-  type LinkedCaptureView,
-} from "./connected-capture";
-import {
-  deliverToReader,
   inspectReader,
-  readerInvitationMatches,
-  readerSetting,
   setReaderLink,
   type ReaderLink,
 } from "./extension-reader-link";
+import { changed, pendingHelp, confirmReader } from "./reader-popup-link";
 import type { PageSnapshot } from "./extension-page";
 
 type Collect = (readerTab: number) => Promise<PageSnapshot>;
-const actions = ["link", "disconnect", "send", "archive", "remove"] as const;
+const actions = [
+  "link",
+  "disconnect",
+  "send",
+  "archive",
+  "remove",
+  "choose",
+  "previous",
+  "next",
+  "save",
+  "cancel",
+] as const;
 type Action = "open" | (typeof actions)[number];
 const libraryCodeLength = 6;
 const closed = "The popup closed.";
-const changed =
-  "The reader or pending article changed. Review the destination and try again.";
 const guidance =
   "In your signed-in reader, allow extension saves in that tab. Then open this extension there.";
-const pendingHelp =
-  "Retry or remove the pending copy before switching libraries.";
-
-/** Select a single delivery destination with a liveness fence owned by this popup.
- * @param panel - Extension popup root.
- * @param link - Confirmed origin and reader invitation.
- * @returns Extension-local outbox address.
- */
-function view(panel: HTMLElement, link: ReaderLink): LinkedCaptureView {
-  return {
-    identity: link.identity,
-    linkedOrigin: link.origin,
-    check: () => {
-      if (!panel.isConnected) throw Error(closed);
-    },
-  };
-}
-
-/** Read both the current link and the frozen draft without delivering anything.
- * @param panel - Popup owning the reader controls.
- * @param db - Extension profile database.
- * @param checkInvitation - Check the live document only when offering or starting a new Archive save.
- * @returns Destination, pending identity and availability of fresh Archive filing.
- */
-async function state(
-  panel: HTMLElement,
-  db: IDBDatabase,
-  checkInvitation: boolean,
-) {
-  const { generation, link } = await readerSetting(db);
-  const pending = link
-    ? await readPendingCapture(db, view(panel, link))
-    : undefined;
-  const archiveAvailable =
-    checkInvitation &&
-    !!link &&
-    !pending &&
-    (await readerInvitationMatches(link));
-  return { generation, link, pending, archiveAvailable };
-}
-
-type Snapshot = Awaited<ReturnType<typeof state>>;
-
-/** Permit a new sign-in to recover its own queue without redirecting a draft.
- * @param old - Previous reader.
- * @param next - Reader selected for linking.
- * @returns Whether the pending copy has exactly the same destination and epoch.
- */
-function sameQueue(old: ReaderLink, next: ReaderLink) {
-  return (
-    old.origin === next.origin &&
-    old.identity.server === next.identity.server &&
-    old.identity.account === next.identity.account &&
-    old.identity.library === next.identity.library &&
-    old.identity.epoch === next.identity.epoch
-  );
-}
-
-/** Validate the tab a second time after the user has seen its origin.
- * @param db - Extension database.
- * @param snapshot - Destination and version displayed by the popup.
- * @param proposal - User-visible invitation from the first click.
- */
-async function confirm(
-  db: IDBDatabase,
-  snapshot: Snapshot,
-  proposal: ReaderLink,
-) {
-  const fresh = await inspectReader();
-  if (
-    proposal.tabId !== fresh.tabId ||
-    proposal.documentId !== fresh.documentId ||
-    proposal.origin !== fresh.origin ||
-    proposal.marker !== fresh.marker
-  )
-    throw Error(changed);
-  if (snapshot.pending && snapshot.link && !sameQueue(snapshot.link, fresh))
-    throw Error(pendingHelp);
-  await setReaderLink(db, snapshot.generation, fresh);
-}
-
-/** Remove only the displayed draft with its original filing.
- * @param db - Extension profile database.
- * @param selected - Confirmed reader destination.
- * @param pending - Draft revalidated inside the popup lock.
- * @returns Status after the removal commits.
- */
-async function removePending(
-  db: IDBDatabase,
-  selected: LinkedCaptureView,
-  pending: Snapshot["pending"],
-) {
-  if (!pending) throw Error(changed);
-  if (pending.filing)
-    await discardConnectedCapture(db, selected, pending.id, pending.filing);
-  else await discardConnectedCapture(db, selected, pending.id);
-  return "Pending copy removed.";
-}
-
-/** Deliver a new capture or retry just the ID shown in the popup.
- * @param db - Extension profile database.
- * @param snapshot - Selection rechecked inside the popup lock.
- * @param operation - Action context for collecting and delivering page text.
- * @param operation.panel - Controls belonging to this popup instance.
- * @param operation.collect - Toolbar-authorized top-level page reader.
- * @param operation.action - Explicitly chosen action.
- * @returns Outcome to display after the queue has been reread.
- */
-async function publish(
-  db: IDBDatabase,
-  snapshot: Snapshot,
-  operation: { panel: HTMLElement; collect: Collect; action: Action },
-) {
-  const { link, pending } = snapshot;
-  if (!link) throw Error(changed);
-  const selected = view(operation.panel, link);
-  if (operation.action === "remove")
-    return removePending(db, selected, pending);
-  let draft = pending;
-  if (!draft) {
-    const { text, url, title } = await operation.collect(link.tabId);
-    const article = {
-      title: title || new URL(url).hostname,
-      text,
-      url,
-    };
-    draft =
-      operation.action === "archive"
-        ? await stageConnectedCapture(db, selected, article, "archive")
-        : await stageConnectedCapture(db, selected, article);
-  }
-  try {
-    await sendLinkedCapture(db, selected, {
-      id: draft.id,
-      ...(draft.filing ? { filing: draft.filing } : {}),
-      deliver: (body) => deliverToReader(link, body),
-    });
-    if (pending?.filing) return "Original Archive save confirmed.";
-    return draft.filing ? "Saved to Archive." : "Saved to your reader.";
-  } catch (error) {
-    if (error instanceof CaptureConsentError) throw error;
-    if (draft.filing)
-      return "Archive save pending. Keep the same reader open or link it again, then retry. An older reader may need an update.";
-    return "Save not confirmed. Check the reader tab and link it again if needed, then retry.";
-  }
-}
-
 /** Bind the popup markup independently from the existing local and desktop queue.
  * @param root - Reader section in the extension.
  * @returns Named controls for the linked reader.
  */
 function controls(root: HTMLElement) {
   const button = (id: string) => root.querySelector(id) as HTMLButtonElement;
+  const folders = new FolderPicker(root);
   return {
+    folders,
+    ...folders.buttons,
+    choose: button("#reader-choose-folder"),
     send: button("#reader-send"),
     archive: button("#reader-archive"),
     link: button("#reader-link"),
@@ -222,22 +88,43 @@ function render(popup: Popup) {
   ui.identifier.textContent = library ? "Library " + library : "";
   ui.link.textContent = proposal ? "Confirm link" : "Link this reader";
   ui.disconnect.textContent = proposal ? "Cancel" : "Disconnect";
-  ui.disconnect.hidden = !proposal && (!link || !!pending);
-  ui.send.hidden = !link || !!proposal;
-  ui.archive.hidden = ui.send.hidden || !snapshot?.archiveAvailable;
-  ui.send.textContent = pending?.filing
-    ? "Retry archive"
-    : pending
-      ? "Retry send"
-      : "Send page text to reader";
-  ui.stop.hidden = !pending || !!proposal;
+  const picking = ui.folders.show(
+    !proposal && snapshot?.filingAvailable ? snapshot : undefined,
+  );
+  ui.link.hidden = picking;
+  ui.disconnect.hidden = picking || (!proposal && (!link || !!pending));
+  ui.send.hidden = picking || !link || !!proposal;
+  ui.archive.hidden = ui.send.hidden || !snapshot?.filingAvailable;
+  ui.choose.hidden = ui.archive.hidden;
+  renderPending(ui, proposal ? undefined : pending);
+  bind(popup);
+}
+
+/** Describe the original article and filing on the explicit retry controls.
+ * @param ui - Linked reader controls.
+ * @param pending - Draft shown for this reader when no confirmation is open.
+ */
+function renderPending(ui: Popup["ui"], pending: Snapshot["pending"]) {
+  ui.send.textContent = isCaptureFolderId(pending?.filing)
+    ? "Retry folder save"
+    : pending?.filing
+      ? "Retry archive"
+      : pending
+        ? "Retry send"
+        : "Send page text to reader";
+  ui.stop.hidden = !pending;
   ui.stop.open = false;
-  if (pending && !proposal)
+  if (pending)
     ui.target.textContent +=
-      (pending.filing ? " — Pending Archive save “" : " — Pending article “") +
+      (isCaptureFolderId(pending.filing)
+        ? " — Pending save to “" +
+          (pending.folderTitle ?? "") +
+          "” for article “"
+        : pending.filing
+          ? " — Pending Archive save “"
+          : " — Pending article “") +
       pending.title +
       "”";
-  bind(popup);
 }
 
 /** Bind each button to the exact selection it displayed at render time.
@@ -277,22 +164,29 @@ function bind(popup: Popup) {
 async function perform(popup: Popup, db: IDBDatabase, action: Action) {
   const { proposal, panel, snapshot } = popup;
   if (action === "open") return "";
-  const fresh = await state(panel, db, action === "archive");
-  if (
-    fresh.generation !== snapshot?.generation ||
-    fresh.pending?.id !== snapshot.pending?.id ||
-    fresh.pending?.filing !== snapshot.pending?.filing ||
-    (action === "archive" && !fresh.archiveAvailable)
-  )
-    throw Error(changed);
+  const folderPage =
+    action === "choose" || action === "previous" || action === "next";
+  const needsInvitation =
+    action === "archive" || action === "save" || folderPage;
+  const fresh = await readPopupState(panel, db, needsInvitation);
+  requireSameSelection(fresh, snapshot);
+  if (needsInvitation && !fresh.filingAvailable) throw Error(changed);
   popup.proposal = undefined;
+  if (folderPage) {
+    await popup.ui.folders.load(requireReader(fresh), fresh, action);
+    return "";
+  }
+  if (action === "cancel") {
+    popup.ui.folders.clear();
+    return "";
+  }
+  if (action === "save") {
+    return saveToFolder(popup, db, requireReader(fresh));
+  }
   if (action === "link") {
-    if (!proposal) {
-      popup.proposal = await inspectReader();
-      return "Check the reader address above before confirming.";
-    }
-    await confirm(db, fresh, proposal);
-    return "Linked. Leave the reader tab open and choose an article in another tab.";
+    if (proposal) return confirmReader(db, fresh, proposal);
+    popup.proposal = await inspectReader();
+    return "Check the reader address above before confirming.";
   }
   if (action === "disconnect") {
     if (proposal) return "";
@@ -301,6 +195,27 @@ async function perform(popup: Popup, db: IDBDatabase, action: Action) {
     return "Reader disconnected.";
   }
   return publish(db, fresh, { panel, collect: popup.collect, action });
+}
+
+/** Recheck the reviewed folder and queue before capturing.
+ * @param popup - Controls holding the explicit selection.
+ * @param db - Profile database under the linked-reader lock.
+ * @param link - Live reader whose local folders were shown.
+ * @returns Verified delivery outcome for the selected folder.
+ */
+async function saveToFolder(popup: Popup, db: IDBDatabase, link: ReaderLink) {
+  const folder = await popup.ui.folders.verify(link);
+  const confirmed = await readPopupState(popup.panel, db, true);
+  requireSameSelection(confirmed, popup.snapshot);
+  if (!confirmed.filingAvailable) throw Error(changed);
+  popup.ui.folders.requireDisplayed(folder);
+  popup.ui.folders.clear();
+  return publish(db, confirmed, {
+    panel: popup.panel,
+    collect: popup.collect,
+    action: "save",
+    folder,
+  });
 }
 
 /** Request reader sharing during the click and retain any denial for the locked refresh.
@@ -317,6 +232,27 @@ async function readerConsentMessage() {
   }
 }
 
+/** Restore keyboard navigation after a picker action and reveal its feedback.
+ * @param ui - Controls rendered from the latest queue snapshot.
+ * @param action - Finished user gesture.
+ */
+function finishFolderAction(ui: Popup["ui"], action: Action) {
+  if (!ui.cancel.hidden) {
+    if (action === "save" && !ui.save.disabled) ui.save.focus();
+    else ui.folders.focus();
+  } else {
+    const control = [ui.choose, ui.send, ui.link].find(
+      (button) => !button.hidden && !button.disabled,
+    );
+    if (control) control.focus();
+    else {
+      ui.message.tabIndex = -1;
+      ui.message.focus();
+    }
+  }
+  if (ui.message.textContent) ui.message.scrollIntoView({ block: "nearest" });
+}
+
 /** Serialize profile-wide selection changes and close storage on every outcome.
  * @param popup - User-visible state.
  * @param action - Requested action or initial load.
@@ -324,7 +260,9 @@ async function readerConsentMessage() {
 async function run(popup: Popup, action: Action) {
   const { ui } = popup;
   const buttons = actions.map((name) => ui[name]);
-  const sending = action === "send" || action === "archive";
+  const sending =
+    action === "send" || action === "archive" || action === "save";
+  ui.folders.select.disabled = true;
   for (const button of buttons) button.disabled = true;
   ui.message.textContent = sending ? "Sending…" : "";
   try {
@@ -333,13 +271,20 @@ async function run(popup: Popup, action: Action) {
     ui.message.textContent = await navigator.locks.request(
       "openpaper-linked-reader",
       async () => {
+        const displayed = popup.snapshot;
         const { db } = await openLibrary();
         try {
           return denial ?? (await perform(popup, db, action));
         } finally {
           try {
             popup.snapshot = undefined;
-            popup.snapshot = await state(popup.panel, db, !popup.proposal);
+            popup.snapshot = await readPopupState(
+              popup.panel,
+              db,
+              !popup.proposal,
+            );
+            if (["choose", "next", "previous"].includes(action))
+              requireSameSelection(popup.snapshot, displayed);
           } finally {
             db.close();
           }
@@ -348,14 +293,17 @@ async function run(popup: Popup, action: Action) {
     );
   } catch (error) {
     popup.proposal = undefined;
+    ui.folders.clear();
     ui.message.textContent =
       error instanceof Error
         ? error.message
         : "Could not open the linked reader.";
   } finally {
-    render(popup);
     for (const button of buttons) button.disabled = !popup.snapshot;
-    if (sending) ui.message.scrollIntoView({ block: "nearest" });
+    render(popup);
+    if (["choose", "next", "previous", "cancel", "save"].includes(action))
+      finishFolderAction(ui, action);
+    else if (sending) ui.message.scrollIntoView({ block: "nearest" });
   }
 }
 

@@ -1,4 +1,14 @@
 import { api } from "./client";
+import { folderPageInFrame } from "./extension-folder-frame";
+import {
+  checkedFolderPage,
+  folderReplyLimit,
+  folderReplyPrefix,
+  folderRequestEvent,
+  foldersUnavailable,
+  folderTimeout,
+  validFolderOffset,
+} from "./linked-folder-protocol";
 import { LinkedReplyTimeout } from "./connected-delivery";
 import { requireCaptureConsent, requireNormalTab } from "./capture-consent";
 import { verifiedIdentity, type SessionIdentity } from "./session";
@@ -20,16 +30,36 @@ const maxMarker = 1024;
 
 /** Inspect only the visible link invitation in the active top-level document.
  * This function runs in the extension's isolated world with no outer bindings.
+ * @param limit - Maximum invitation length that may leave the reader frame.
  * @returns Independently observed origin and the public invitation, if enabled.
  */
-function probeReader() {
+function probeReader(limit: number) {
+  const marker =
+    document.getElementById("extension-receiver")?.dataset["openpaperReceiver"];
   return {
     origin: location.origin,
-    marker:
-      document.getElementById("extension-receiver")?.dataset[
-        "openpaperReceiver"
-      ],
+    marker: marker && marker.length > limit ? null : marker,
   };
+}
+
+/** Inspect the exact linked top-level invitation, retaining the browser's document identity.
+ * @param link - Previously verified address and public invitation.
+ * @returns The observed matching frame, or undefined when it was replaced.
+ */
+async function invitedFrame(link: ReaderLink) {
+  const { tabId, documentId, origin, marker } = link;
+  const [frame] = await api.scripting.executeScript({
+    target: { tabId, ...(documentId ? { documentIds: [documentId] } : {}) },
+    func: probeReader,
+    args: [maxMarker],
+  });
+  if (
+    frame?.result?.origin === origin &&
+    frame.result.marker === marker &&
+    (!documentId || frame.documentId === documentId)
+  )
+    return frame;
+  return;
 }
 
 /** Check the stored invitation in its linked document without sending page text.
@@ -37,17 +67,8 @@ function probeReader() {
  * @returns Whether the linked reader still exposes the exact opt-in.
  */
 export async function readerInvitationMatches(link: ReaderLink) {
-  const { tabId, documentId, origin, marker } = link;
   try {
-    const [frame] = await api.scripting.executeScript({
-      target: { tabId, ...(documentId ? { documentIds: [documentId] } : {}) },
-      func: probeReader,
-    });
-    return (
-      frame?.result?.origin === origin &&
-      frame.result.marker === marker &&
-      (!documentId || frame.documentId === documentId)
-    );
+    return !!(await invitedFrame(link));
   } catch {
     return false;
   }
@@ -112,7 +133,9 @@ export async function inspectReader() {
   const [frame] = await api.scripting.executeScript({
     target: { tabId: tab.id },
     func: probeReader,
+    args: [maxMarker],
   });
+  if (frame?.result?.marker === null) throw Error(invalid);
   if (!frame?.result?.marker) throw Error(missing);
   const { origin, marker } = frame.result;
   return verify({
@@ -202,6 +225,7 @@ export async function deliverToReader(link: ReaderLink, body: string) {
   const [preflight] = await api.scripting.executeScript({
     target,
     func: probeReader,
+    args: [maxMarker],
   });
   if (
     preflight?.result?.origin !== origin ||
@@ -225,4 +249,104 @@ export async function deliverToReader(link: ReaderLink, body: string) {
     throw new LinkedReplyTimeout(missingReply);
   if (!result || typeof result !== "string") throw Error(missingReply);
   return new TextEncoder().encode(result);
+}
+
+/** Match the address, nonce and independently supplied identity against the canonical invitation.
+ * @param link - Popup-owned linked reader selection.
+ * @param pinned - Detached canonical selection captured at lookup start.
+ * @returns Whether every field still identifies the original reader.
+ */
+function sameFolderLink(link: ReaderLink, pinned: ReaderLink) {
+  return (
+    link.tabId === pinned.tabId &&
+    link.documentId === pinned.documentId &&
+    link.origin === pinned.origin &&
+    link.marker === pinned.marker &&
+    link.nonce === pinned.nonce &&
+    JSON.stringify(verifiedIdentity(link.identity)) ===
+      JSON.stringify(pinned.identity)
+  );
+}
+
+/** Resolve a single verified page within the caller's deadline.
+ * @param link - Live caller selection.
+ * @param offset - Validated page boundary.
+ * @param deadline - Shared expiry for both sides of the injected exchange.
+ * @returns Literal choices from the same registered reader.
+ */
+async function lookupFolderPage(
+  link: ReaderLink,
+  offset: number,
+  deadline: number,
+) {
+  const pinned = verify(link);
+  const check = () => {
+    if (Date.now() >= deadline || !sameFolderLink(link, pinned))
+      throw Error(foldersUnavailable);
+  };
+  check();
+  const { tabId, origin, marker, nonce } = pinned;
+  const preflight = await invitedFrame(pinned);
+  if (!preflight) throw Error(foldersUnavailable);
+  check();
+  const documentId = preflight.documentId;
+  const [frame] = await api.scripting.executeScript({
+    target: { tabId, ...(documentId ? { documentIds: [documentId] } : {}) },
+    func: folderPageInFrame,
+    args: [
+      {
+        origin,
+        marker,
+        nonce,
+        offset,
+        requestEvent: folderRequestEvent,
+        replyPrefix: folderReplyPrefix,
+        limit: folderReplyLimit,
+        deadline,
+      },
+    ],
+  });
+  check();
+  if (
+    (documentId && frame?.documentId !== documentId) ||
+    typeof frame?.result !== "string" ||
+    !frame.result ||
+    frame.result.length > folderReplyLimit
+  )
+    throw Error(foldersUnavailable);
+  const finalDocument = frame.documentId ?? documentId;
+  if (
+    !(await readerInvitationMatches({
+      ...pinned,
+      ...(finalDocument ? { documentId: finalDocument } : {}),
+    }))
+  )
+    throw Error(foldersUnavailable);
+  check();
+  return checkedFolderPage(JSON.parse(frame.result) as unknown, offset);
+}
+
+/** Request local folder choices only when the user opens or pages the chooser.
+ * @param link - Explicitly linked reader tab and invitation.
+ * @param offset - Creation-order page boundary, starting at zero and increasing by sixteen.
+ * @returns At most sixteen folder IDs and literal titles, plus whether another page exists.
+ */
+export async function readerFolderPage(link: ReaderLink, offset: number) {
+  if (!validFolderOffset(offset)) throw Error(foldersUnavailable);
+  const deadline = Date.now() + folderTimeout;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      lookupFolderPage(link, offset, deadline),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(Error(foldersUnavailable));
+        }, folderTimeout);
+      }),
+    ]);
+  } catch {
+    throw Error(foldersUnavailable);
+  } finally {
+    clearTimeout(timer);
+  }
 }

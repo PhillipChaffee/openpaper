@@ -18,14 +18,16 @@ export function option(value: string, title: string) {
 /** Pair confirmed folder IDs with optional names in creation order.
  * @param ids - Current folder identities.
  * @param labels - Known names keyed by identity.
+ * @param offset - Number of earlier folders omitted from this slice.
  * @returns Picker entries with stable ordinal labels.
  */
-function folderEntries(
+export function folderEntries(
   ids: readonly string[],
   labels?: ReadonlyMap<string, string>,
+  offset = 0,
 ) {
   return ids.map((id, index) => {
-    const fallback = `Folder ${String(index + 1)}`;
+    const fallback = `Folder ${String(offset + index + 1)}`;
     const title = labels?.get(id);
     return { id, title: title ? title + " · " + fallback : fallback };
   });
