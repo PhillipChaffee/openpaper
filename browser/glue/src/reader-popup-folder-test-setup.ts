@@ -26,6 +26,7 @@ vi.mock("./client", () => ({
 }));
 vi.mock("./extension-reader-link", () => ({
   readerFolderPage: vi.fn(),
+  readerTagPage: vi.fn(),
   readerInvitationMatches: vi.fn(),
   inspectReader: vi.fn(),
   readerSetting: vi.fn(),

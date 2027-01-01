@@ -1,0 +1,147 @@
+import { expect, it, vi } from "vitest";
+import {
+  collect,
+  db,
+  firefox,
+  getAll,
+  link,
+  permission,
+  request,
+} from "./reader-popup-folder-test-setup";
+import { readerPopupFixture } from "./reader-popup-test-fixture";
+import { first, last, taggedReceipt } from "./linked-tagged-test-fixture";
+import { linked, source } from "./linked-archive-test-fixture";
+import {
+  readerTagPage,
+  deliverToReader,
+  readerInvitationMatches,
+} from "./extension-reader-link";
+import { readPendingCapture } from "./connected-capture";
+
+const name = "<b>فقرة 🧪</b>" + "ø".repeat(40);
+const pageOne = { id: last, title: name + " · Tag 1" };
+const pageTwo = { id: first, title: name + " · Tag 17" };
+const saved = "Saved with tags.";
+const retry = "Retry tagged save";
+const lookup = vi.mocked(readerTagPage);
+
+async function open() {
+  lookup.mockImplementation((_link, offset) =>
+    Promise.resolve({ choices: [offset ? pageTwo : pageOne], more: !offset }),
+  );
+  const ui = readerPopupFixture(collect);
+  await ui.mount();
+  expect(lookup).not.toHaveBeenCalled();
+  await ui.tags.choose.onclick();
+  return ui;
+}
+
+it("preserves explicit choices across pages and submits tagged Inbox IDs in one consent gesture", async () => {
+  vi.stubGlobal("location", firefox);
+  const ui = await open();
+  const t = ui.tags;
+  expect(t.save.disabled).toBe(true);
+  expect(t.row().title.textContent).toBe(pageOne.title);
+  expect(t.row().input.value).toBe(last);
+  expect([ui.choose, ui.send, ui.archive].every((b) => b.hidden)).toBe(true);
+  t.toggle();
+  await t.next.onclick();
+  expect(t.row().title.textContent).toBe(pageTwo.title);
+  t.toggle();
+  expect(t.count.textContent).toMatch(/2 selected/u);
+  await t.previous.onclick();
+  expect(t.row().input.checked).toBe(true);
+  t.toggle();
+  expect(t.count.textContent).toMatch(/1 selected/u);
+  t.toggle();
+  expect(request).not.toHaveBeenCalled();
+  expect(collect).not.toHaveBeenCalled();
+  lookup.mockClear();
+  request.mockResolvedValue(true);
+  getAll.mockResolvedValue(permission);
+  vi.mocked(deliverToReader).mockImplementation((_link, body) =>
+    taggedReceipt(body),
+  );
+  const saving = t.save.onclick();
+  expect(request).toHaveBeenCalledExactlyOnceWith(permission);
+  await saving;
+  expect(
+    lookup.mock.calls.map(([reader, offset]) => ({ reader, offset })),
+  ).toEqual(
+    expect.arrayContaining([
+      { reader: link, offset: 0 },
+      { reader: link, offset: 16 },
+    ]),
+  );
+  expect(lookup).toHaveBeenCalledTimes(2);
+  expect(collect).toHaveBeenCalledOnce();
+  expect(ui.message.textContent).toBe(saved);
+  expect(await readPendingCapture(db, linked)).toBeUndefined();
+  expect(ui.focused()).toBe(t.choose);
+});
+
+it("starts empty after cancellation and returns focus on denial and an empty reader", async () => {
+  vi.stubGlobal("location", firefox);
+  const ui = await open();
+  const t = ui.tags;
+  t.toggle();
+  await t.cancel.onclick();
+  expect(ui.focused()).toBe(t.choose);
+  await t.choose.onclick();
+  expect(t.save.disabled).toBe(true);
+  expect(t.row().input.checked).toBe(false);
+  t.toggle();
+  request.mockResolvedValue(false);
+  await t.save.onclick();
+  expect(ui.focused()).toBe(t.save);
+  expect(ui.message.textContent).toContain("Firefox");
+  await t.cancel.onclick();
+  lookup.mockResolvedValue({ choices: [], more: false });
+  await t.choose.onclick();
+  expect(t.count.textContent).toContain("Download articles");
+  expect(ui.focused()).toBe(t.cancel);
+  expect(collect).not.toHaveBeenCalled();
+});
+
+it.each(["retry", "remove"])(
+  "discloses the frozen tags after reopening and supports explicit %s",
+  async (action) => {
+    const ui = await open();
+    ui.tags.toggle();
+    await ui.tags.next.onclick();
+    ui.tags.toggle();
+    vi.mocked(deliverToReader).mockRejectedValueOnce(Error("interrupted"));
+    await ui.tags.save.onclick();
+    expect(ui.message.textContent).toMatch(/tagged inbox save pending/i);
+    const draft = await readPendingCapture(db, linked);
+    expect(draft?.tagTitles).toEqual([pageTwo.title, pageOne.title]);
+    const next = readerPopupFixture(collect);
+    await next.mount();
+    expect(next.tags.pending.hidden).toBe(false);
+    expect(next.tags.pending.open).toBe(false);
+    expect(next.tags.names.children.map((n) => n.textContent)).toEqual(
+      draft?.tagTitles,
+    );
+    expect(next.send.textContent).toBe(retry);
+    expect(next.target.textContent).toContain(source.title);
+    expect(next.tags.choose.hidden).toBe(true);
+    lookup.mockClear();
+    vi.mocked(readerInvitationMatches).mockResolvedValue(false);
+    vi.mocked(deliverToReader).mockImplementation((_link, body) =>
+      taggedReceipt(body),
+    );
+    if (action === "retry") {
+      await next.send.onclick();
+      expect(next.message.textContent).toBe("Original tagged save confirmed.");
+      const calls = vi.mocked(deliverToReader).mock.calls;
+      expect(calls[1]).toEqual(calls[0]);
+    } else {
+      next.stop.open = true;
+      await next.remove.onclick();
+      expect(next.message.textContent).toBe("Pending copy removed.");
+    }
+    expect(next.tags.pending.hidden).toBe(true);
+    expect(lookup).not.toHaveBeenCalled();
+    expect(collect).toHaveBeenCalledOnce();
+  },
+);
