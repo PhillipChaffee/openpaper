@@ -16,6 +16,7 @@ import {
   passageLayoutKeys,
   readJoins,
 } from "./passage-joins";
+import { savedCopyReader } from "./saved-note-store";
 import { readCheckpoint } from "./storage";
 
 type Receipt = Pick<
@@ -260,13 +261,13 @@ type VerifiedBody = {
 /** Read only the named primary blob, then recheck the publication after asynchronous I/O.
  * @param db - Open extension database.
  * @param saved - Verified publication and live Wasm plan.
- * @param current - Optional caller check completed before the final publication snapshot.
+ * @param current - Optional check of the verified selection before the final publication snapshot.
  * @returns Verified page, or null on missing, inconsistent or stale input.
  */
 async function readBody(
   db: IDBDatabase,
   saved: Verified,
-  current?: () => Promise<boolean>,
+  current?: (selection: Details["selection"]) => Promise<boolean>,
 ): Promise<VerifiedBody | null> {
   const {
     generation,
@@ -305,17 +306,24 @@ async function readBody(
     );
   }
   if (
-    page?.selection &&
-    page.text.slice(page.selection.start, page.selection.end) !== metadata.quote
+    !page ||
+    (page.selection &&
+      page.text.slice(page.selection.start, page.selection.end) !==
+        metadata.quote)
   )
     return null;
-  if (current && !(await current())) return null;
+  if (current && !(await current(selection))) return null;
   const latest = await snapshot(db, saved);
   if (!latest || !samePublication(saved, latest)) return null;
   const joins = readJoins(latest.layout, saved.hash, metadata.quote);
   const stableJoins = saved.joins === joins ? joins : null;
-  return page && { page, selection, joins: stableJoins };
+  return { page, selection, joins: stableJoins };
 }
+
+/** Read the verified page and an optional action for its original passage.
+ * The action reopens the extension database each time. Initial page reads omit all note data.
+ */
+export const readSavedCopy = savedCopyReader(verified, readBody);
 
 /** Load a verified local page without replay, repair or external reads.
  * @param db - Caller-owned extension database with Wasm already initialized.
@@ -327,10 +335,7 @@ export async function readSavedPage(
   db: IDBDatabase,
   capture: string,
 ): Promise<Page | null> {
-  return (
-    (await verified(db, { capture }, (saved) => readBody(db, saved)))?.page ??
-    null
-  );
+  return (await readSavedCopy(db, capture))?.page ?? null;
 }
 
 /** Exact source identity and half-open whole-page UTF-16 range for a saved selection. */
