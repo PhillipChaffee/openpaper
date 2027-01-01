@@ -41,7 +41,6 @@ class FixtureElement {
   parentElement: FixtureElement | null = null;
   getBoundingClientRect = () => ({ top: 0, left: 0 });
   scrollBy = vi.fn();
-  scrollIntoView = vi.fn();
   constructor(
     readonly excluded = false,
     readonly visible = true,
@@ -130,7 +129,7 @@ it("maps the second occurrence to the captured node and scrolls it into view", a
   await expect(selectSavedPassage(verified)).resolves.toBe(true);
   expect(selection.setBaseAndExtent).toHaveBeenCalledWith(second, 0, second, 5);
   expect(inline.scrollBy).toHaveBeenCalledWith({
-    top: 60,
+    top: 105,
     left: 0,
     behavior: "instant",
   });

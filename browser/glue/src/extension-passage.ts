@@ -139,16 +139,16 @@ async function verifiedText(text: string, target: Passage) {
   return hex.join("") === target.blob;
 }
 
-/** Scroll the range's first visible box into nested scrolling containers.
+type ScrollPositions = Map<Element, { left: number; top: number }>;
+
+/** Center the first line when it falls outside the middle half of a scrolling container.
  * @param range - A freshly mapped native range.
+ * @param positions - Original offsets for containers asked to scroll.
  */
-function revealRange(range: Range) {
+function revealRange(range: Range, positions: ScrollPositions) {
   const start = range.startContainer.parentElement;
-  start?.scrollIntoView({
-    block: "nearest",
-    inline: "nearest",
-    behavior: "instant",
-  });
+  const middle = 0.5;
+  const comfortRadius = 0.25;
   for (let container = start; container; container = container.parentElement) {
     const box = range.getClientRects()[0];
     if (!box) return;
@@ -156,14 +156,58 @@ function revealRange(range: Range) {
     const bounds = container.getBoundingClientRect();
     const top = viewport ? 0 : bounds.top + container.clientTop;
     const left = viewport ? 0 : bounds.left + container.clientLeft;
-    const dy =
-      Math.min(0, box.top - top) +
-      Math.max(0, box.bottom - top - container.clientHeight);
+    const height = container.clientHeight;
+    const distance = box.top + box.height * middle - (top + height * middle);
+    const dy = Math.abs(distance) > height * comfortRadius ? distance : 0;
     const dx =
       Math.min(0, box.left - left) +
       Math.max(0, box.right - left - container.clientWidth);
-    if (dy || dx)
+    if (dy || dx) {
+      positions.set(container, {
+        left: container.scrollLeft,
+        top: container.scrollTop,
+      });
       container.scrollBy({ top: dy, left: dx, behavior: "instant" });
+    }
+  }
+}
+
+/** Restore prior scroll positions if the verified native selection cannot be applied.
+ * @param range - Freshly verified source endpoints.
+ * @param selection - Native selection for the same document.
+ * @param stillCurrent - Recheck the document after revealing the range.
+ * @returns Whether the native selection and reading position were committed.
+ */
+function applyPassageRange(
+  range: Range,
+  selection: Selection,
+  stillCurrent: () => boolean,
+) {
+  const source = document;
+  const positions: ScrollPositions = new Map();
+  try {
+    revealRange(range, positions);
+    if (!stillCurrent()) return false;
+    selection.setBaseAndExtent(
+      range.startContainer,
+      range.startOffset,
+      range.endContainer,
+      range.endOffset,
+    );
+    positions.clear();
+    return true;
+  } finally {
+    if (document === source) {
+      for (const [element, position] of positions) {
+        if (
+          element.ownerDocument === source &&
+          element.isConnected &&
+          (element.scrollLeft !== position.left ||
+            element.scrollTop !== position.top)
+        )
+          element.scrollTo({ ...position, behavior: "instant" });
+      }
+    }
   }
 }
 
@@ -221,16 +265,7 @@ export async function selectSavedPassage(target: Passage): Promise<boolean> {
     const fresh = projectPassage(root, target);
     const selection = window.getSelection();
     if (!fresh || fresh.text !== first.text || !selection) return false;
-    const range = fresh.range;
-    revealRange(range);
-    if (!stillCurrent()) return false;
-    selection.setBaseAndExtent(
-      range.startContainer,
-      range.startOffset,
-      range.endContainer,
-      range.endOffset,
-    );
-    return true;
+    return applyPassageRange(fresh.range, selection, stillCurrent);
   } catch {
     return false;
   } finally {
