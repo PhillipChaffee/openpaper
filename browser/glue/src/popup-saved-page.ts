@@ -1,8 +1,10 @@
 /// <reference lib="dom" />
+import { decode_frame_json } from "../../../target/browser-store/openpaper_browser";
+import type { Wire } from "./generated/wire";
 import { withSavedLibrary } from "./saved-page-library";
 import { savedPageLabel } from "./saved-page-store";
 
-export type LocalReceipt = Parameters<typeof savedPageLabel>[1];
+type LocalReceipt = Parameters<typeof savedPageLabel>[1];
 type Row = { receipt: LocalReceipt; entry: HTMLLIElement; id: HTMLSpanElement };
 const action = document.querySelector("#read-saved-page") as HTMLAnchorElement;
 const details = document.querySelector(
@@ -25,18 +27,22 @@ function link(anchor: HTMLAnchorElement, receipt: LocalReceipt) {
 }
 
 /** Clear navigation before permission or collection, even for connected sends.
- * @returns A local result handler valid only until another capture starts.
+ * @returns A local result handler that tries matching candidates until one verifies or another capture starts.
  */
 export function beginCapture() {
   const current = ++captureRevision;
   action.hidden = true;
   action.removeAttribute("href");
-  return async (db: IDBDatabase, receipt: LocalReceipt) => {
-    if (current !== captureRevision) return;
-    const title = await savedPageLabel(db, receipt);
-    if (title && current === captureRevision) {
-      link(action, receipt);
-      action.hidden = false;
+  return async (db: IDBDatabase, candidates: LocalReceipt[]) => {
+    for (const receipt of candidates) {
+      if (current !== captureRevision) return;
+      const title = await savedPageLabel(db, receipt);
+      if (current !== captureRevision) return;
+      if (title) {
+        link(action, receipt);
+        action.hidden = false;
+        return;
+      }
     }
   };
 }
@@ -70,10 +76,31 @@ details.ontoggle = () => {
   void refreshTitles();
 };
 
-/** Render durable IDs synchronously, independently of optional page lookups.
- * @param receipts - Original acknowledgements from replay.
+/** Decode one stored acknowledgement without letting damaged UTF-8 or JSON block history.
+ * @param bytes - Original acknowledgement returned by replay.
+ * @returns Supported local or desktop receipt, or undefined if damaged.
  */
-export function renderReceipts(receipts: LocalReceipt[]) {
+function decodeReceipt(bytes: Uint8Array) {
+  try {
+    const json = decode_frame_json(bytes);
+    if (json === undefined) return undefined;
+    const { payload } = JSON.parse(json) as Wire["WireMessage"];
+    if ("Receipt" in payload && "Local" in payload.Receipt.destination)
+      return { ...payload.Receipt, destination: payload.Receipt.destination };
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Render readable durable IDs and a warning independently of optional page lookups.
+ * @param frames - Original acknowledgements from replay.
+ * @returns Receipts with supported acknowledgement fields and canonical IDs.
+ */
+export function renderReceipts(frames: Uint8Array[]) {
+  const receipts = frames
+    .map(decodeReceipt)
+    .filter((receipt) => receipt !== undefined);
   const history = document.createDocumentFragment();
   rows = receipts.map((receipt) => {
     const entry = document.createElement("li");
@@ -84,6 +111,12 @@ export function renderReceipts(receipts: LocalReceipt[]) {
     history.append(entry);
     return { receipt, entry, id };
   });
+  if (receipts.length !== frames.length) {
+    const warning = document.createElement("li");
+    warning.textContent = "Some saved receipts could not be read.";
+    history.append(warning);
+  }
   list.replaceChildren(history);
   void refreshTitles();
+  return receipts;
 }

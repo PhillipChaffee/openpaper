@@ -81,7 +81,12 @@ it.each([
     expect(ui.text.nodes).toEqual([]);
     expect(ui.jump.onclick).toBeNull();
     expect(ui.start.onclick).toBeNull();
-    expect(ui.status.textContent).toMatch(/unavailable/i);
+    expect(ui.status.textContent).toMatch(
+      /unavailable.*could not be verified/i,
+    );
+    expect(ui.status.textContent).toContain("another saved page");
+    expect(ui.status.textContent).toContain("save the original article again");
+    expect(ui.status.focus).toHaveBeenCalledOnce();
     showSavedPage(doc, page);
     expect(ui.article.hidden).toBe(false);
     expect(ui.text.textContent).toBe(page.text);

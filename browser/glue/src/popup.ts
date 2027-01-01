@@ -10,11 +10,7 @@ import {
 import { mountReaderPopup } from "./reader-popup";
 import { readRow } from "./storage";
 import { stagePage, type Draft } from "./extension-capture";
-import {
-  beginCapture,
-  renderReceipts,
-  type LocalReceipt,
-} from "./popup-saved-page";
+import { beginCapture, renderReceipts } from "./popup-saved-page";
 
 type Offer = ReturnType<typeof beginCapture>;
 type Page = { url: string } | PageSnapshot;
@@ -116,24 +112,21 @@ async function show(db: IDBDatabase, library: string, offer: Offer) {
     pending: [],
     full: false,
   };
-  const receipts = (
+  const receipts = renderReceipts(
     await replay(db, (id, error) => {
       failures.ids.push(id);
       failures.pending.push(
         id + (error ? " (" + describeFailure(error) + ")" : ""),
       );
       if (quotaBlocked(error)) failures.full = true;
-    })
-  ).map(
-    (bytes) =>
-      (
-        JSON.parse(new TextDecoder().decode(bytes)) as {
-          payload: { Receipt: LocalReceipt };
-        }
-      ).payload.Receipt,
+    }),
   );
-  renderReceipts(receipts);
-  const receipt = receipts.find((value) => value.capture === requested);
+  const matching = receipts.filter(
+    (value) =>
+      value.capture === requested &&
+      value.destination.Local === (desktopDestination || library),
+  );
+  const receipt = matching[0];
   (document.querySelector("#library-id") as HTMLElement).textContent =
     "Browser library ID: " + library;
   output.textContent = receipt
@@ -164,7 +157,7 @@ async function show(db: IDBDatabase, library: string, offer: Offer) {
         " has no confirmed receipt. " +
         failures.pending.join(", "),
     );
-  if (requested && receipt && !desktopDestination) await offer(db, receipt);
+  if (requested && receipt && !desktopDestination) await offer(db, matching);
 }
 
 /** Reconcile durable receipts and reopen capture controls when the queue permits it.

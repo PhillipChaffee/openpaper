@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, vi } from "vitest";
+import { browserStoreBinary } from "../../../tests/platform/web-offline/wasm.mjs";
 import type { openLibrary as open, replay as resume } from "./client";
 import type { stagePage as stage } from "./extension-capture";
 import type { readActivePage, PageSnapshot } from "./extension-page";
@@ -43,9 +44,11 @@ vi.mock("./extension-capture", () => ({ stagePage }));
 vi.mock("./storage", () => ({ readRow }));
 
 const sourceTab = 42;
-export const library = "library:extension";
-export const desktop = "library:desktop";
-export const id = "capture:current";
+const hashLength = 64;
+export const library = "library:11111111-1111-4111-8111-111111111111";
+export const desktop = "library:22222222-2222-4222-8222-222222222222";
+export const id = "capture:33333333-3333-4333-8333-333333333333";
+export const item = "item:44444444-4444-4444-8444-444444444444";
 export const permission = { permissions: ["nativeMessaging"] };
 export const desktopReceipt = `Saved in desktop library ${desktop}.`;
 export const snapshot: PageSnapshot = {
@@ -63,10 +66,12 @@ export const snapshot: PageSnapshot = {
 export function receipt(capture = id, destination = library) {
   const value = {
     capture,
-    item: `item:${capture}`,
+    item,
+    version: "v1",
+    payload_hash: "0".repeat(hashLength),
     destination: { Local: destination },
   };
-  const frame = { payload: { Receipt: value } };
+  const frame = { version: "v1", payload: { Receipt: value } };
   return new TextEncoder().encode(JSON.stringify(frame));
 }
 
@@ -185,9 +190,12 @@ export function fixture(reader?: object) {
   return { close, db, ...controls, ...view };
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.resetAllMocks();
   vi.resetModules();
+  const { default: initialize } =
+    await import("../../../target/browser-store/openpaper_browser");
+  await initialize({ module_or_path: browserStoreBinary() });
   replay.mockResolvedValue([]);
   stagePage.mockResolvedValue(id);
   readRow.mockResolvedValue(undefined);
