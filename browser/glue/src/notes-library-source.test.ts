@@ -305,14 +305,14 @@ it("rejects incomplete or corrupt resource checkpoints without exposing stored v
 
 it("refreshes note revisions and treats unavailable verification metadata as partial", async () => {
   const ref = await article(1);
-  await add(ref, 1, 0, 7, "initial");
+  const [original] = await add(ref, 1, 0, 7, "initial");
+  expect.assert(original);
   expect(await find("initial")).toMatchObject({
     rows: [{ highlight: { revision: 1 } }],
   });
   await articleHighlightStore(db, binding, ref, body, guard).change({
     op: "edit",
-    id: id("annotation", 1),
-    revision: 1,
+    original,
     note: "updated",
   });
   expect(await find("initial")).toEqual(empty);

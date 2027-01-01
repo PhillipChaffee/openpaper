@@ -39,7 +39,7 @@ fn never_enrolled_round_trips_the_original_image_and_view() -> Result {
             actual,
             json!({"image":original["image"],"highlights":original["highlights"],"journal":"","token":null})
         );
-        saved = image(&actual)?.to_owned();
+        image(&actual)?.clone_into(&mut saved);
     }
     Ok(())
 }

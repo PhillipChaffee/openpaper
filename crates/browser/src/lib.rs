@@ -113,7 +113,8 @@ pub use reading_positions::{
 
 mod highlights;
 pub use highlights::{
-    ArticleAnnotationPull, HighlightSearch, article_annotation_local, article_annotations_request,
-    article_highlight_export, article_highlights, prepare_annotation_pull,
-    prepare_highlight_search, supports_article_annotations, verify_article_annotations_reply,
+    ArticleAnnotationPull, HighlightSearch, article_annotation_local, article_annotation_reconcile,
+    article_annotations_request, article_highlight_export, article_highlights,
+    prepare_annotation_pull, prepare_highlight_search, supports_article_annotations,
+    verify_article_annotations_reply,
 };

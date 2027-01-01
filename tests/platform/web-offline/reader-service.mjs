@@ -12,6 +12,7 @@
 // Add --favorites to synchronize voluntary stars across isolated readers.
 // Add --positions to synchronize deliberately shared reading positions.
 // Add --highlights to verify local highlights and the Notes shelf across offline visits.
+// Add --annotation-sync to synchronize explicitly shared notes across isolated readers.
 import { checkArchiveRoundTrip, checkTrashRoundTrip } from "./archive-delivery.mjs";
 import { checkFolderDelivery } from "./folder-delivery.mjs";
 import { checkFavoritesDelivery, holdFavoriteReply } from "./favorites-delivery.mjs";
@@ -25,6 +26,10 @@ import {
   checkHighlightsOffline,
   highlightFixture,
 } from "./article-highlights.mjs";
+import {
+  checkAnnotationSync,
+  observeAnnotations,
+} from "./article-annotation-delivery.mjs";
 import { deliverSnapshot } from "./capture-delivery.mjs";
 import { registerInReader } from "./registration.mjs";
 import { checkFolioLayout, checkShelfOrder } from "./folio.mjs";
@@ -74,6 +79,7 @@ const automatic = process.argv.includes("--automatic");
 const favorites = process.argv.includes("--favorites");
 const positions = process.argv.includes("--positions");
 const highlights = process.argv.includes("--highlights");
+const annotationSync = process.argv.includes("--annotation-sync");
 const favoriteReply = favorites ? holdFavoriteReply() : null;
 const rejected = automatic ? rejectAndStall() : null;
 const extension = automatic || process.argv.includes("--extension");
@@ -214,6 +220,9 @@ try {
         ? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
         : "chromium"),
   });
+  const annotationRequests = annotationSync
+    ? observeAnnotations(context, origin)
+    : null;
   const initial = await context.newPage();
   await initial.goto(origin, { timeout: 15_000 });
   await expect
@@ -500,6 +509,19 @@ try {
     "Signed in as " + owner,
   );
   await expect(download).toBeEnabled();
+  if (annotationSync) {
+    await openArticle();
+    await checkAnnotationSync(page, {
+      origin,
+      credentials,
+      device,
+      article,
+      requests: annotationRequests,
+      destination: pages[0].destination,
+      epoch: pages[0].epoch,
+      generation: published.generation,
+    });
+  }
   if (automatic) {
     await verifyOptOut({ page, context, refresh, articles, download, feeds });
     await rejected.verify(page, refresh);

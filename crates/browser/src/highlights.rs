@@ -6,6 +6,7 @@ use wasm_bindgen::prelude::*;
 mod export;
 mod input;
 mod journal;
+mod reconcile;
 mod record;
 mod search;
 mod snapshot;
@@ -13,6 +14,7 @@ mod state;
 mod wire;
 
 pub use journal::article_annotation_local;
+pub use reconcile::article_annotation_reconcile;
 pub use wire::{
     article_annotations_request, supports_article_annotations, verify_article_annotations_reply,
 };

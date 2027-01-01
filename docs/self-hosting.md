@@ -587,9 +587,84 @@ article open. **Print article** and **Save article JSON** leave out notes.
 
 Your saved highlights and notes work offline and belong to the selected
 library, this browser or installation and this exact article version.
-They stay on this device. Clearing browser or site storage removes
-local notes. Each notes download creates a separate, portable file
+They stay in this browser by default. Clearing browser or site storage
+removes local notes and highlights. Copies already synced to the server
+remain there. Each notes download creates a separate, portable file
 that you can keep or share yourself.
+
+## Sync highlights and notes
+
+In both browsers, sign in to the same library and download the same exact
+article version. In **Highlights and notes**, open **Note sync** and
+choose **Enable note sync** for that article in each browser separately.
+The browser must allow Openpaper to record this permission in site storage.
+Enabling shares existing and future saved highlights, their selected passages,
+notes and removals for this article with the library’s server. Unsaved drafts
+and Notes search queries stay local. Favorites and reading position sync
+have their own settings.
+
+With note sync enabled, the reader checks for changes when you open the article
+online with a verified sign-in, after saving highlights, notes or removals in
+that opening and on reconnect while the article is open. Choose **Sync now**
+to check manually. If the reader opened from its offline cache, use
+**Sync now** or reconnect while the article is open to verify the session
+and start syncing. Note sync has no periodic checks or background sync.
+You can keep editing and removing highlights offline. Older services
+without note sync support still allow local highlights and notes.
+
+If your session expires, unsent changes stay in the old saved copy on this
+browser. Signing in again creates a separate local copy. It cannot send
+the old copy’s unsent changes or inherit its note sync permission.
+
+1. Copy any drafts. In **Highlights and notes**, choose **Export notes**
+   for each affected article. Exports include saved notes and highlights
+   only. Make a separate record of any removals. In **Settings**, open
+   **Library details** and note the **Local copy** identifier.
+2. Reload and sign in to the same account and library in the same browser
+   profile or installation. To find the old copy later, open **Settings**.
+   Use **Saved account and library** to select it and check the identifier
+   in **Library details**. Open the downloaded article to copy or export
+   your saved notes. This copy has local tools only.
+3. In the new signed-in copy, choose **Download articles** in **Settings**.
+   Open the same article version. To sync it, choose **Enable note sync**
+   and review the server’s notes. Reapply any unsent edits or removals you
+   still want by hand.
+
+Choose **Pause note sync** to stop syncing this article in this browser.
+Choose **Resume note sync** to restart sync and share changes made during
+the pause, including removals. Pending requests may already have reached
+the server. Copies already saved there remain in place.
+
+If the browser cannot record permission, you can still save highlights and
+notes locally as long as the library's browser storage remains available.
+If the permission alone was lost, sync stops and saved local notes remain.
+Allow this site's storage again if blocked, then reopen the article. If
+**Pause note sync** is still shown, choose it. Choose **Enable note sync**
+or **Resume note sync**, as offered. Keep your stored data intact while
+recovering note sync. Clearing all site data can erase local notes and
+downloaded articles. Copies already saved on the server remain there.
+
+If the reader reports that the server is limiting requests, your saved
+changes and any saved review choice stay in this browser. Wait a minute,
+then choose **Sync now**. The reader does not schedule a timed retry.
+
+If you remove a highlight before the server confirms its creation, the reader
+may report **No changes to send**. The last sync found no server entry for
+that request. Future syncs check for a late copy without resending the
+removed text.
+
+If **Note sync** shows **Review changes**, compare the two versions of the
+highlight, including any removal. Copy any note text you want to preserve
+before making a choice.
+
+- **Keep this browser’s version** shares your saved version with the server.
+- **Keep the server’s version** replaces your saved version here.
+
+Either choice replaces the other version, and keeping a removal removes
+the highlight and its note. If the displayed versions have changed, choose
+**Sync now** and review the latest versions before choosing again. If sync
+is interrupted or unavailable, keep your local work and try syncing again
+when the connection or service recovers.
 
 ## Find saved passages in Notes
 
@@ -605,7 +680,8 @@ that you can keep or share yourself.
 Notes searches saved highlights from the selected library and this browser or
 installation, for the exact verified article versions available here. Articles
 in Trash and unsaved note drafts are excluded. Search works offline when you
-have verified downloads. Queries and notes stay on this device.
+have verified downloads. Search queries stay in this browser. Synced notes
+appear here once they have been saved locally.
 
 ## Read at a steady pace
 

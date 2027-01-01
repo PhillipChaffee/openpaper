@@ -47,15 +47,17 @@ it("stores only the opaque image and derives sorted exact scalar quotes after re
   expect(await checkpoint()).toEqual(saved);
   const updated = await reopened.change(edit);
   expect(updated[0]).toEqual({ ...row, note: "updated", revision: 2 });
-  expect(await reopened.change({ ...edit, revision: 2 })).toEqual(updated);
-  expect(await reopened.change({ ...edit, revision: 2, note: "" })).toEqual([
-    { ...row, revision: 3, note: "" },
-    result[1],
+  const [original, other] = updated;
+  expect.assert(original);
+  expect.assert(other);
+  expect(await reopened.change({ ...edit, original })).toEqual(updated);
+  const cleared = { ...row, revision: 3, note: "" };
+  expect(await reopened.change({ ...edit, original, note: "" })).toEqual([
+    cleared,
+    other,
   ]);
-  await reopened.change({ op: "remove", id: first, revision: 3 });
-  expect(
-    await reopened.change({ op: "remove", id: second, revision: 1 }),
-  ).toEqual([]);
+  await reopened.change({ op: "remove", original: cleared });
+  expect(await reopened.change({ op: "remove", original: other })).toEqual([]);
   expect(await reopened.read()).toEqual([]);
   expect((await checkpoint()).values[0]).toEqual(expect.any(String));
 });
@@ -154,8 +156,10 @@ it("rejects malformed transitions and stale edits while preserving overlapping s
     { ...edit, [Symbol("extra")]: "unexpected" },
     Object.defineProperty({ ...edit }, "extra", { value: "hidden" }),
     { op: "show" },
-    { ...edit, revision: 2 },
-    { op: "remove", id: first, revision: 2 },
+    { ...edit, original: { ...row, revision: 2 } },
+    { ...edit, original: { ...row, start: 12, end: 18 } },
+    { ...edit, original: { ...row, quote: "wrong" } },
+    { op: "remove", id: first, revision: 1 },
   ]) {
     await expect(
       store.change(invalid as HighlightAction),
@@ -165,7 +169,7 @@ it("rejects malformed transitions and stale edits while preserving overlapping s
   await store.change(edit);
   await expect(store.change(edit)).rejects.toBeDefined();
   await expect(
-    store.change({ op: "remove", id: first, revision: 1 }),
+    store.change({ op: "remove", original: row }),
   ).rejects.toBeDefined();
   expect((await store.read())[1]).toEqual({
     ...row,

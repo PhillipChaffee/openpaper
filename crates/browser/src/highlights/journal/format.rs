@@ -79,7 +79,7 @@ impl Tracked {
         })
     }
 
-    fn encode(&self) -> Value {
+    pub(in crate::highlights) fn encode(&self) -> Value {
         let base = self
             .base
             .as_ref()

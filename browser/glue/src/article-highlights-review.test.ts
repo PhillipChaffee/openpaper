@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import {
   add,
   store,
-  first,
+  row,
   digest,
   ref,
 } from "./article-highlight-store-fixture";
@@ -228,7 +228,7 @@ it("revalidates a cached duplicate which another opening has removed", async () 
   await vi.waitFor(() => {
     expect(f.host.get(editLabel)).toBeDefined();
   });
-  await store.change({ op: "remove", id: first, revision: 1 });
+  await store.change({ op: "remove", original: row });
   f.host.get(actionLabel).click();
   await vi.waitFor(() => {
     expect(f.host.get(savedLabel)).toBeDefined();

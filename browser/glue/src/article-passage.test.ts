@@ -33,7 +33,8 @@ const back = "← Back to articles";
 async function library(offline = false) {
   const f = installed();
   await store.change(add);
-  await store.change(later);
+  const [, original] = await store.change(later);
+  expect.assert(original);
   const current = vi.fn(() => true);
   const session = vi.fn(() => true);
   const favorites = {
@@ -65,6 +66,7 @@ async function library(offline = false) {
   return {
     ...f,
     request,
+    original,
     session,
     favorites,
     replica,
@@ -185,7 +187,7 @@ it.each([
         f.entry.update({ ...summary, lifecycle: "Trashed" });
       if (reason === "reload") await f.refresh();
       if (reason === "removed")
-        await store.change({ op: "remove", id: later.id, revision: 1 });
+        await store.change({ op: "remove", original: f.original });
       if (reason === "reopened") {
         await f.button("Archive").onclick();
         await f.root.at("li").at("button").onclick();

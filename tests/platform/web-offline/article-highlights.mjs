@@ -27,10 +27,10 @@ function reader(page) {
     body,
     progress: page.locator(".article-progress"),
     panel,
-    summary: panel.locator("summary"),
+    summary: panel.locator(":scope > summary"),
     rows: panel.getByRole("listitem"),
     add: button(page, "Highlight selection"),
-    status: panel.locator(".article-highlights-status"),
+    status: panel.locator(":scope > .article-highlights-status"),
     outcome: page.locator(".article-highlight-context").getByRole("status"),
   };
 }
