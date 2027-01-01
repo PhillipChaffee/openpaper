@@ -16,7 +16,7 @@ export type Page = Details & {
   };
 };
 type Point = { byte: number; units: number };
-type Block = { end: Point; line: Point | null };
+type Block = { end: Point; line: Point | null; startsWithLF: boolean };
 const origin = { byte: 0, units: 0 };
 const blockLimit = 65536;
 const partSize = 524288;
@@ -72,7 +72,7 @@ const scan = async (blob: Blob, reader: LocalPageReader) => {
             byte: start.byte + newline + 1,
             units: start.units + text.lastIndexOf("\n") + 1,
           };
-    blocks.push({ end, line });
+    blocks.push({ end, line, startsWithLF: bytes[0] === lineFeed });
     start = end;
   }
   return blocks;
@@ -91,7 +91,11 @@ const boundaries = (
   for (const [index, { end, line }] of blocks.entries()) {
     if (size - previous.byte <= partSize + blockLimit) break;
     if (end.byte - previous.byte <= partSize - blockLimit) continue;
-    const cut = [line, blocks[index + 1]?.line, end].find(
+    const next = blocks[index + 1];
+    const fallback = next?.startsWithLF
+      ? { byte: end.byte + 1, units: end.units + 1 }
+      : end;
+    const cut = [line, next?.line, fallback].find(
       (point) =>
         point &&
         point.byte - previous.byte >= partSize - blockLimit &&

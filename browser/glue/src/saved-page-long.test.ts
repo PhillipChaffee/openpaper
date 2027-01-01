@@ -135,14 +135,17 @@ it("chooses a nearby line ending and preserves the BOM that starts the next part
   expect((await parts.open(1)).text).toBe("\ufeff" + "z".repeat(part));
 });
 
-it("keeps a CRLF together when its newline starts the next verification block", async () => {
-  const line = "a".repeat(part - 1) + "\r\n";
-  const { capture } = await publish(line + "b".repeat(part));
-  const { page, parts } = await multipart(capture);
-  expect(page.text.length).toBe(line.length);
-  expect(page.text.endsWith("\r\n")).toBe(true);
-  expect((await parts.open(1)).text).toBe("b".repeat(part));
-});
+it.each(["b".repeat(part), "b".repeat(block - 2) + "\nxy"])(
+  "keeps a CRLF together when its newline starts the next verification block",
+  async (tail) => {
+    const line = "a".repeat(part - 1) + "\r\n";
+    const { capture } = await publish(line + tail);
+    const { page, parts } = await multipart(capture);
+    expect(page.text.length).toBe(line.length);
+    expect(page.text.endsWith("\r\n")).toBe(true);
+    expect((await parts.open(1)).text).toBe(tail);
+  },
+);
 
 it.each(["corrupt", "truncated", "unreadable", "invalid UTF-8"])(
   "withholds all text and releases the verifier on %s final bytes",
