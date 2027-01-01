@@ -24,7 +24,7 @@ use openpaper_core::{
     resource_feed::{ResourceChange, ResourcePageV2},
     wire::{ChangeBatch, ChangeBatchV1, ReplicaBinding, WireMessage},
 };
-use openpaper_search::{Field, Query, matches_plaintext};
+use openpaper_search::LibraryQuery;
 use sha2::{Digest as _, Sha256};
 use std::collections::HashMap;
 use unicode_normalization::UnicodeNormalization;
@@ -366,10 +366,10 @@ pub fn restore_resources(
 
 /// Search a single verified checkpoint in feed order.
 ///
-/// The existing V2 prefix bounds
-/// the scan to 256 articles and a 4 MiB image. Only confirmed title and body fields
-/// participate. An invalid literal query returns no value; no matches return an empty
-/// match list with the same checkpoint's metadata.
+/// The V2 prefix bounds the scan to 256 articles and a 4 MiB image.
+/// [`LibraryQuery`] matches confirmed title and body text and optionally the
+/// hostname of the saved source. An invalid query returns no value. No matches
+/// return an empty match list with the same checkpoint's metadata.
 ///
 /// # Errors
 /// Rejects invalid bindings and incomplete, corrupt, foreign or unsupported checkpoints.
@@ -380,7 +380,7 @@ pub fn search_resources(
     image: &[u8],
     raw: &str,
 ) -> Result<Option<ResourceSearch>, String> {
-    let Ok(query) = Query::parse(raw, Field::Any, None) else {
+    let Ok(query) = LibraryQuery::parse(raw) else {
         return Ok(None);
     };
     let scope = binding(binding_json)?;
@@ -398,7 +398,11 @@ pub fn search_resources(
     let mut summaries = Vec::with_capacity(view.summaries.len());
     for summary in &view.summaries {
         let body = view.text.get(&summary.id).ok_or("Missing confirmed text")?;
-        if matches_plaintext(summary.title.as_deref().unwrap_or_default(), body, &query) {
+        if query.matches(
+            summary.title.as_deref().unwrap_or_default(),
+            body,
+            summary.url.as_deref(),
+        ) {
             hits.push(summary.id.to_string());
         }
         summaries.push(summary.with_plaintext_metadata(body));

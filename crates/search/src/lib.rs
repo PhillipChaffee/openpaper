@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 pub mod native;
 mod query;
 pub mod tokenize;
-pub use query::{Cursor, Query};
+pub use query::{Cursor, LibraryQuery, Query};
 use tokenize::tokens;
 
 /// The searchable fields of one immutable reader revision.

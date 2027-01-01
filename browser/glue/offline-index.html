@@ -248,6 +248,25 @@
         >
           <div class="library-picker">
             <h2>Library settings</h2>
+            <details class="library-search-tips">
+              <summary>Search tips</summary>
+              <p>
+                In the article list, separate words with spaces to find articles
+                containing every term. Use double quotes for an exact phrase,
+                like <code>"summer reading"</code>.
+              </p>
+              <p>
+                Use <code>title:"summer reading"</code> to search titles or
+                <code>body:harbor</code> to search article text. Each prefix
+                applies only to the word or quoted phrase immediately after it.
+              </p>
+              <p>
+                Add <code>domain:example.org</code> to include that host and its
+                subdomains. Use one host name without a scheme or path. It
+                counts as one of the 32 terms allowed per search. The whole
+                search can use up to 1,024 UTF-8 bytes.
+              </p>
+            </details>
             <label
               >Saved account and library
               <select id="saved-account" disabled>

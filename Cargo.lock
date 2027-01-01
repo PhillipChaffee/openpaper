@@ -2903,6 +2903,7 @@ dependencies = [
  "serde_json",
  "unicode-normalization",
  "unicode-segmentation",
+ "url",
  "wasm-bindgen",
  "wasm-bindgen-test",
 ]
