@@ -404,9 +404,10 @@ enter its ID and grant the requested permissions.
    - **Send page text to reader** saves it to Inbox. Wait for **Saved to your
      reader**.
    - **Save to Archive** files it directly in Archive. Wait for **Saved to
-     Archive**. Choose this for each article you want to archive. The button
-     appears only while the linked reader tab still has the matching invitation
-     and no send is pending.
+     Archive**. Choose this for each article you want to archive. When you open
+     the popup, the button appears if the linked reader tab's invitation still
+     matches and no delivery is pending. When you click it, Openpaper checks
+     both conditions again before reading the page.
 4. On your phone or another computer, sign in to the same library. In
    **Settings**, choose **Download articles** or turn on automatic downloads.
 
@@ -415,7 +416,8 @@ through the linked tab. They omit the URL query and fragment, forms, hidden
 or editable content, files and selection annotations. The stored article,
 including its metadata, must fit in 256 KiB. Review the page first. Text on
 a page you signed in to may contain private information. The reader handles
-authentication. The extension asks for temporary access to the tabs you select.
+authentication. Opening Openpaper from the toolbar gives it temporary access
+to that tab.
 
 Firefox requests [permission to send page addresses and
 content](../tests/platform/extension-capture/firefox-consent.md) when you
