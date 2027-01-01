@@ -5,7 +5,7 @@ import {
 } from "./resources";
 import { articleLibraryRows, type LibraryRow } from "./article-library";
 import { passageLibrary } from "./article-passage";
-import { articleSearch } from "./article-library-search";
+import { articleSearch, searchControls } from "./article-library-search";
 import { searchInWorker } from "./article-search-client";
 import type { Binding } from "./confirmed";
 import { loadArticle } from "./article-opening";
@@ -13,6 +13,7 @@ import type { PositionReader } from "./reading-position-prompt";
 import { label } from "./reading-controls";
 import { openArticle, lifecycleMarker, type Article } from "./article-reader";
 import { observePreferences } from "./folio-storage-events";
+import { folioNotes } from "./folio-notes";
 import { folioControls } from "./folio-controls";
 import { folioRow } from "./folio-row";
 import {
@@ -133,27 +134,6 @@ function articleRow(
   return entry;
 }
 
-/**
- * Build the keyboard-accessible search controls once per selected reader.
- * @returns Search form, input, clear button and live status region.
- */
-function searchControls() {
-  const form = document.createElement("form");
-  form.className = "article-search";
-  const input = document.createElement("input");
-  input.type = "search";
-  const caption = label("label", "Search offline articles");
-  caption.append(input);
-  const submit = label("button", "Search");
-  submit.type = "submit";
-  const clear = label("button", "Clear search");
-  clear.type = "button";
-  const notice = label("p", "");
-  notice.setAttribute("role", "status");
-  form.append(caption, submit, clear);
-  return { form, input, clear, notice };
-}
-
 /** Retain an open row while applying a complete verified library snapshot.
  * @param surface - Selected panel and search field.
  * @param surface.panel - Root retained while an article is open.
@@ -246,7 +226,7 @@ function librarySurface(
   const controls = searchControls();
   const folio =
     host.id === "offline-articles" && document.getElementById("appearance")
-      ? folioControls(panel)
+      ? folioControls(panel, host.previousElementSibling)
       : undefined;
   const library = articleLibraryRows(controls.input, folio);
   const { displayed, elements } = library;
@@ -256,17 +236,28 @@ function librarySurface(
       title: (id) => displayTitle(displayed.get(id)?.summary.title ?? null),
       folders: library.folders,
     });
-  if (folio) {
+  const active = () =>
+    (!selection.archive || selection.archive.active()) &&
+    (!selection.favorites || selection.favorites.current());
+  const notes =
+    folio &&
+    folioNotes(panel, displayed, {
+      database: db.name,
+      binding: selection.binding,
+      active: () => active() && (selection.current?.() ?? true),
+    });
+  if (folio && notes) {
     list.className = "folio-list";
     list.append(
       folio.nav,
       folio.trash,
-      folioSearch(panel, controls),
+      folioSearch(panel, controls, notes.element),
       folio.group,
     );
   } else list.append(label("h2", "Offline articles"));
   if (archive) list.append(archive.notice);
   list.append(controls.form, controls.notice, ...elements);
+  if (notes) list.append(notes.element);
   panel.append(list);
   host.replaceChildren(panel);
   const passages =
@@ -275,7 +266,8 @@ function librarySurface(
       { panel, list, displayed },
       { db, binding: selection.binding },
     );
-  return { panel, list, controls, library, archive, folio, passages };
+  const surface = { panel, list, controls, library, archive, folio };
+  return { ...surface, passages, notes, active };
 }
 
 /**
@@ -308,9 +300,7 @@ export async function showArticles(
       render: () => {
         render();
       },
-      active: () =>
-        (!selection.archive || selection.archive.active()) &&
-        (!selection.favorites || selection.favorites.current()),
+      active: surface.active,
       fallback: folio.group,
       favorites: selection.favorites,
     },
@@ -325,6 +315,7 @@ export async function showArticles(
         folders.update(snapshot.folders);
         if (folio)
           selection.favorites?.present([...library.displayed.values()], render);
+        void surface.notes?.refresh();
       },
       readList: () => listResourceSnapshot(db, binding),
     },
@@ -340,10 +331,10 @@ export async function showArticles(
     },
   });
   if (folio) observePreferences(panel, library.displayed, render);
-  folio?.bind(render, library);
+  folio?.bind(render, library, surface.notes);
   const refresh = async () => {
     surface.passages?.invalidate();
-    await search();
+    await search(!!surface.notes);
     void folders.refresh();
   };
   await refresh();

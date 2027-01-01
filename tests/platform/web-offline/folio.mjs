@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 
 export async function checkShelfOrder(page, expect, nav, mobile) {
   const names = mobile
-    ? ["Library", "Folders", "Favorites", "Archive"]
-    : ["Reading list", "Favorites", "Archive", "Trash", "Folders"];
+    ? ["Library", "Folders", "Favorites", "Archive", "Notes"]
+    : ["Reading list", "Favorites", "Archive", "Notes", "Trash", "Folders"];
   const buttons = names.map((name) =>
     nav.getByRole("button", { name, exact: true }),
   );
@@ -18,22 +18,30 @@ export async function checkShelfOrder(page, expect, nav, mobile) {
   const settings = page.getByRole("link", { name: "Library settings" });
   const settingsBox = await settings.boundingBox();
   assert.ok((mobile ? settingsBox.x : settingsBox.y) > coordinates.at(-1));
+  const targets = [...boxes, settingsBox];
+  for (const box of targets) assert.ok(box.width >= 44 && box.height >= 44);
+  if (mobile) {
+    const slot = targets[0].width;
+    let right = 0;
+    for (const box of targets) {
+      assert.ok(Math.abs(box.width - slot) <= 1);
+      assert.ok(box.x >= right - 1);
+      right = box.x + box.width;
+    }
+    assert.ok(right <= page.viewportSize().width + 1);
+  }
   await expect(nav.getByRole("button")).toHaveCount(names.length);
   for (const [index, name] of names.entries())
     await expect(nav.getByRole("button").nth(index)).toHaveAccessibleName(name);
   await buttons[0].focus();
-  for (const button of buttons.slice(1)) {
+  for (const button of [...buttons.slice(1), settings]) {
     await page.keyboard.press("Tab");
     await expect(button).toBeFocused();
   }
-  for (const button of buttons.slice(0, -1).reverse()) {
+  for (const button of [...buttons].reverse()) {
     await page.keyboard.press("Shift+Tab");
     await expect(button).toBeFocused();
   }
-  await page.keyboard.press("Shift+Tab");
-  await expect(settings).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(buttons[0]).toBeFocused();
 }
 
 async function checkResponsiveShelves(page, expect, nav, filters, lead) {
@@ -52,7 +60,7 @@ async function checkResponsiveShelves(page, expect, nav, filters, lead) {
     await page.setViewportSize({ ...viewport, width });
     await expect(folders).toBeFocused();
     await expect(
-      nav.getByRole("button").nth(width === 760 ? 1 : 4),
+      nav.getByRole("button").nth(width === 760 ? 1 : 5),
     ).toHaveAccessibleName("Folders");
     assert.ok(
       await folders.evaluate(
@@ -81,7 +89,7 @@ async function checkResponsiveShelves(page, expect, nav, filters, lead) {
   );
   await page.setViewportSize(viewport);
   await expect(archive).toBeFocused();
-  await expect(nav.locator("[data-shelf]")).toHaveCount(5);
+  await expect(nav.locator("[data-shelf]")).toHaveCount(6);
   await expect(
     page.getByRole("link", { name: "Library settings" }),
   ).toHaveCount(1);

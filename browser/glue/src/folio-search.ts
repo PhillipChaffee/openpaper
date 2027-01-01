@@ -47,6 +47,7 @@ function bindShortcut(
  * @param controls.form - Accessible search form shared by both layouts.
  * @param controls.input - Native input for the active query.
  * @param controls.clear - Existing reset control which reapplies the list.
+ * @param notes - Private search surface that owns the shortcut while visible.
  * @returns Search trigger for the compact toolbar.
  */
 export function folioSearch(
@@ -56,6 +57,7 @@ export function folioSearch(
     input: HTMLInputElement;
     clear: HTMLButtonElement;
   },
+  notes: HTMLElement,
 ) {
   const { form, input, clear } = controls;
   const trigger = label("button", "Search library");
@@ -89,6 +91,9 @@ export function folioSearch(
       close();
     }
   };
-  bindShortcut(panel, form, open);
+  bindShortcut(panel, form, () => {
+    if (notes.hidden) open();
+    else notes.querySelector("input")?.focus();
+  });
   return trigger;
 }
