@@ -3,6 +3,7 @@ import {
   applyResourcePage,
   prepareResourcePoll,
   readResources,
+  ResourceCapacityError,
 } from "./resources";
 
 const maxPages = 64;
@@ -21,13 +22,29 @@ export async function downloadArticles(
 ) {
   const { binding } = request;
   const { guard, send } = await articleTransport(request, timedOut);
+  let retry: Awaited<ReturnType<typeof prepareResourcePoll>> | undefined;
   for (let page = 0; page < maxPages; page++) {
     guard();
     const poll = await prepareResourcePoll(db, binding);
     guard();
-    const frame = await send("/v2/changes", poll.body);
+    if (
+      retry &&
+      (poll.expectedGeneration !== retry.expectedGeneration ||
+        poll.expectedCursor !== retry.expectedCursor)
+    )
+      throw Error("V2 checkpoint changed");
+    const body = retry?.body ?? poll.body;
+    const frame = await send("/v2/changes", body);
     guard();
-    await applyResourcePage(db, { ...poll, frame }, guard);
+    try {
+      await applyResourcePage(db, { ...poll, frame }, guard);
+    } catch (error) {
+      if (!(error instanceof ResourceCapacityError)) throw error;
+      guard();
+      retry = { ...poll, body: error.smallerPoll(body) };
+      continue;
+    }
+    retry = undefined;
     guard();
     const checkpoint = await readResources(db, binding);
     guard();
