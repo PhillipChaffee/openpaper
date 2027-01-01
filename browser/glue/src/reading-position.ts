@@ -143,6 +143,8 @@ function observePosition(
  * @param controls.words - Precomputed word ends from the exact confirmed body.
  * @param controls.style - Local typography choices, if provided.
  * @param controls.navigate - Bind tools to the active article's original coordinates.
+ * @param controls.meter - Visual counterpart of the current viewport percentage, including temporary passages.
+ * @param controls.onProgress - Report progress for the library card outside temporary inspections.
  * @param controls.initial - Verified highlight start in scalars, taking precedence over the local bookmark for this opening.
  * @param controls.connect - Optional subscriber for intentional scalar movement only.
  * @returns Cleanup that checkpoints the scoped article before or after detachment.

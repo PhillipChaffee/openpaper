@@ -291,8 +291,8 @@ export function mountArticle(
       indicator,
       estimate,
       words: result.wordEnds,
+      meter,
       onProgress: (percent) => {
-        if (meter) meter.value = percent;
         if (active()) state?.record(percent);
       },
       style,

@@ -1,7 +1,7 @@
 import { readingTime } from "./reading-time";
 import { firstVisible, textGeometry } from "./reading-geometry";
+import { remembered, positionWriter } from "./reading-bookmark";
 
-const saveDelay = 250;
 const complete = 100;
 
 /**
@@ -24,30 +24,6 @@ function showProgress(body: HTMLElement, indicator: HTMLElement) {
   return percent;
 }
 
-/**
- * Read a bounded Unicode scalar offset from the preference store.
- * @param key - Isolated preference namespace.
- * @param length - Scalar count in this exact revision.
- * @returns Previous anchor or the beginning of the text.
- */
-function remembered(key: string | undefined, length: number) {
-  if (!key) return 0;
-  try {
-    const value = localStorage.getItem(key);
-    const offset = Number(value);
-    if (
-      value === String(offset) &&
-      Number.isSafeInteger(offset) &&
-      offset >= 0 &&
-      offset < length
-    )
-      return offset;
-  } catch {
-    // The plaintext remains available when preferences are blocked.
-  }
-  return 0;
-}
-
 export type ReadingNavigation = {
   text: string;
   current: () => number;
@@ -59,10 +35,12 @@ export type ReadingNavigation = {
 /** Observe persisted, intentional scalar movements in the active reader.
  * Reading the current anchor can flush a pending local movement. Resume returns
  * false for invalid targets or when that pending movement takes precedence.
+ * While inspecting a temporary passage, bookmark supplies the persisted scalar for journal recovery.
  * Stop follows the final checkpoint, including any paced-reader cleanup.
  */
 export type PositionConnector = (source: {
   length: number;
+  bookmark?: () => number | undefined;
   current: () => number;
   resume: (offset: number) => boolean;
 }) => {
@@ -77,62 +55,9 @@ export type Readouts = {
   indicator: HTMLElement;
   estimate: HTMLElement;
   words: Uint32Array;
+  meter?: HTMLProgressElement | undefined;
   onProgress?: ((percent: number) => void) | undefined;
 };
-
-/**
- * Update the non-live readouts together using the current viewport and passage.
- * @param body - Current scroll viewport.
- * @param display - Readouts and precomputed word-end offsets.
- * @param start - First visible scalar after scrolling or restoring layout.
- */
-function updateDisplay(
-  body: HTMLElement,
-  display: Readouts & { print: MediaQueryList },
-  start: number,
-) {
-  // Print expands the viewport to the full text, which would imply completion.
-  if (body.clientHeight > 0 && !display.print.matches) {
-    const percent = showProgress(body, display.indicator);
-    display.onProgress?.(percent);
-  }
-  const time = readingTime(display.words, start);
-  if (display.estimate.textContent !== time)
-    display.estimate.textContent = time;
-}
-
-/** Save the latest scalar position once per scroll burst or explicit jump.
- * @param key - Exact article revision in this replica.
- * @param current - Current position, including any intervening reflow.
- * @param move - Notify the movement subscriber after an intentional change.
- * @returns Scheduled and immediate writes, both deduplicated.
- */
-function positionWriter(
-  key: string | undefined,
-  current: () => number,
-  move: (offset: number) => void,
-) {
-  let saved = current();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const persist = (intentional = true) => {
-    if (timer !== undefined) clearTimeout(timer);
-    timer = undefined;
-    const anchor = current();
-    if (!key || saved === anchor) return false;
-    saved = anchor;
-    try {
-      localStorage.setItem(key, String(anchor));
-    } catch {
-      /* A blocked preference store cannot block reading. */
-    }
-    if (intentional) move(anchor);
-    return true;
-  };
-  const schedule = () => {
-    timer ??= setTimeout(persist, saveDelay);
-  };
-  return { persist, schedule };
-}
 
 type PositionReadouts = Readouts & {
   initial?: number;
@@ -157,6 +82,7 @@ export class PositionTracking {
   private readonly display: PositionReadouts;
   private readonly geometry: ReturnType<typeof textGeometry>;
   private readonly writer: ReturnType<typeof positionWriter>;
+  private inspecting: boolean;
   private anchor: number;
   private top = 0;
   private width = 0;
@@ -172,11 +98,12 @@ export class PositionTracking {
     this.body = body;
     this.display = display;
     this.geometry = textGeometry(node);
+    this.inspecting = display.initial !== undefined;
     this.anchor =
-      display.initial ?? remembered(display.key, this.geometry.length);
+      display.initial ?? remembered(display.key, this.geometry.length) ?? 0;
     this.writer = positionWriter(
       display.key,
-      () => this.anchor,
+      () => (this.inspecting ? undefined : this.anchor),
       (offset) => this.subscription?.move(offset),
     );
     this.navigation = {
@@ -189,6 +116,7 @@ export class PositionTracking {
     if (this.canConnect())
       this.subscription = display.connect?.({
         length: this.geometry.length,
+        ...(this.inspecting && { bookmark: this.bookmark }),
         current: this.flush,
         resume: this.resume,
       });
@@ -271,10 +199,35 @@ export class PositionTracking {
     this.contentHeight = body.scrollHeight;
   }
 
+  private updateDisplay(start: number) {
+    const { body, display } = this;
+    // Print expands the viewport to the full text, which would imply completion.
+    if (body.clientHeight > 0 && !display.print.matches) {
+      const percent = showProgress(body, display.indicator);
+      if (display.meter) display.meter.value = percent;
+      if (!this.inspecting) display.onProgress?.(percent);
+    }
+    const time = readingTime(display.words, start);
+    if (display.estimate.textContent !== time)
+      display.estimate.textContent = time;
+  }
+
+  private bookmark = () => {
+    const current = this.flush();
+    return this.inspecting
+      ? remembered(this.display.key, this.geometry.length)
+      : current;
+  };
+
+  private moveTo(start: number) {
+    if (start !== this.anchor) this.inspecting = false;
+    this.anchor = start;
+  }
+
   private recordScroll() {
-    this.anchor = this.visible();
+    this.moveTo(this.visible());
     this.captureLayout();
-    updateDisplay(this.body, this.display, this.anchor);
+    this.updateDisplay(this.anchor);
     if (this.subscription?.immediate?.()) this.writer.persist();
     else this.writer.schedule();
   }
@@ -287,7 +240,7 @@ export class PositionTracking {
       body.scrollTop += this.geometry.rect(this.anchor).top - this.edge();
     else body.scrollTop = 0;
     this.captureLayout();
-    updateDisplay(body, display, this.visible());
+    this.updateDisplay(this.visible());
   };
 
   private screen() {
@@ -341,14 +294,14 @@ export class PositionTracking {
   private advance = (start: number) => {
     if (!this.active() || !this.valid(start)) return;
     this.movementDuringLayout = false;
-    this.anchor = start;
+    this.moveTo(start);
     this.writer.persist();
   };
 
   private seek = (start: number) => {
     if (!canSeek(this.body, this.display.phase()) || !this.valid(start)) return;
     this.movementDuringLayout = false;
-    this.anchor = start;
+    this.moveTo(start);
     this.restore();
     this.writer.persist();
   };
@@ -362,7 +315,7 @@ export class PositionTracking {
     this.movementDuringLayout = false;
     if (this.writer.persist() || movedDuringLayout || previous !== this.anchor)
       return false;
-    this.anchor = start;
+    this.moveTo(start);
     this.writer.persist(false);
     this.restore();
     return true;
