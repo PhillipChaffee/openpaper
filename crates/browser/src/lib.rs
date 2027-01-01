@@ -111,6 +111,7 @@ pub use reading_positions::{
 
 mod highlights;
 pub use highlights::{
-    HighlightSearch, article_annotations_request, article_highlight_export, article_highlights,
-    prepare_highlight_search, supports_article_annotations, verify_article_annotations_reply,
+    HighlightSearch, article_annotation_local, article_annotations_request,
+    article_highlight_export, article_highlights, prepare_highlight_search,
+    supports_article_annotations, verify_article_annotations_reply,
 };
