@@ -37,8 +37,10 @@ type Checked<T> = Result<T, &'static str>;
 /// sequence advancement does not invalidate the image.
 ///
 /// # Errors
-/// Rejects malformed or foreign inputs, invalid selections, duplicate records,
-/// stale revisions, and values outside the capture or highlight limits.
+/// A valid addition beyond 512 records returns `Highlight count limit`.
+/// A valid addition or edit exceeding 1 MiB of combined UTF-8 excerpts and
+/// notes returns `Highlight byte limit`. Other failures, including stale edits,
+/// invalid selections and over-limit saved images, return `Invalid article highlights`.
 #[wasm_bindgen]
 pub fn article_highlights(
     binding_json: &str,

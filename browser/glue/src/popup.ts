@@ -1,6 +1,7 @@
 /// <reference lib="dom" />
 import { api, openLibrary, replay } from "./client";
-import { readActivePage } from "./extension-page";
+import { readActivePage, readerHelp } from "./extension-page";
+import type { PageSnapshot } from "./extension-page";
 import {
   nativePermission,
   requestCaptureConsent,
@@ -12,7 +13,7 @@ import { readRow } from "./storage";
 import { stagePage, type Draft } from "./extension-capture";
 import type { Wire } from "./generated/wire";
 
-type Page = { url: string } | ReturnType<typeof readActivePage>;
+type Page = { url: string } | PageSnapshot;
 type LocalReceipt = Omit<Wire["CaptureReceiptV1"], "destination"> & {
   destination: Draft["destination"];
 };
@@ -316,6 +317,7 @@ async function collectPage(readerTab?: number) {
       throw error;
     });
   if (!frame?.result) throw new Error(unavailable);
+  if (frame.result === "reader") throw Error(readerHelp);
   return frame.result;
 }
 

@@ -371,6 +371,13 @@ trust.
   Firefox removes temporary add-ons on restart. See the
   [Firefox consent and qualification notes](../tests/platform/extension-capture/firefox-consent.md).
 
+After rebuilding, reload the updated extension in your browser. Updating
+the reader alone leaves the previous capture code in place. To keep local
+notes private, the extension skips page text and selections on Openpaper
+reader tabs. Open the original article in another tab to save its text.
+You can still link or disconnect a reader, save an address with **Save URL**
+and [download your notes](#highlights-and-notes).
+
 ### Save to the extension on this device
 
 Open Openpaper from the toolbar on the article page and choose **Save visible

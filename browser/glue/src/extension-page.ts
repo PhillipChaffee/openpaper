@@ -1,15 +1,20 @@
 /// <reference lib="dom" />
 
 /** Extract visible article text and selected scalar offsets in an isolated browser world.
- * @returns Captured top-frame source and its selections.
+ * @returns A reader marker without page data, or the top-frame source and its selections.
  */
 export function readActivePage() {
   if (document.designMode === "on")
     throw new Error("Editable document: use Save URL.");
+  // Older open tabs and cached offline shells have both library elements.
+  const readers =
+    "html[data-openpaper-reader], #session-library ~ template#library-controls";
+  if (document.querySelector(readers)) return "reader" as const;
   const url = location.origin + location.pathname;
   const root = document.querySelector("article, main") ?? document.body;
-  const selection = window.getSelection();
-  const range = selection?.rangeCount ? selection.getRangeAt(0) : undefined;
+  const firstRange = (selection: Selection | null) =>
+    selection?.rangeCount ? selection.getRangeAt(0) : undefined;
+  const range = firstRange(window.getSelection());
   const selections: { quote: string; range: [string, string] }[] = [];
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const parts: string[] = [];
@@ -59,3 +64,8 @@ export function readActivePage() {
     });
   return { url, text, selections, title: document.title.trim() };
 }
+
+export type PageSnapshot = Exclude<ReturnType<typeof readActivePage>, "reader">;
+
+export const readerHelp =
+  "Openpaper reader tabs are private. Open the original article in another tab to save its text.";

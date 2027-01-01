@@ -14,11 +14,9 @@ import {
   setReaderLink,
   type ReaderLink,
 } from "./extension-reader-link";
-import type { readActivePage } from "./extension-page";
+import type { PageSnapshot } from "./extension-page";
 
-type Collect = (
-  readerTab: number,
-) => Promise<ReturnType<typeof readActivePage>>;
+type Collect = (readerTab: number) => Promise<PageSnapshot>;
 type Action = "open" | "link" | "disconnect" | "send" | "remove";
 const changed =
   "The reader or pending article changed. Review the destination and try again.";

@@ -145,10 +145,17 @@ function contextualTop(
   if (below <= last) return below;
   const above = rect.top - height;
   if (above >= first) return above;
-  // A visible first line may have a clear slot just below the window.
-  const shift = Math.ceil(below - last);
-  if (!scrollable && below + height <= bottom && shift < rect.top)
-    return { shift };
+  // Reveal an adjacent slot only when the selection stays in view.
+  const down = Math.ceil(below - last);
+  if (rect.bottom <= end && below + height <= bottom && down < rect.top)
+    return { shift: down, scrollable };
+  const up = Math.ceil(first - above);
+  if (
+    rect.top >= start &&
+    above >= top + clearance &&
+    rect.bottom + up < window.innerHeight
+  )
+    return { shift: -up, scrollable };
   return fallback;
 }
 
@@ -199,7 +206,7 @@ class SelectionActionState {
       window.scrollBy({ top: top.shift, behavior: "instant" });
       top = contextualTop(this.body, selection, height);
     }
-    if (typeof top === "object") top = "inline";
+    if (typeof top === "object") top = top.scrollable ? undefined : "inline";
     panel.classList.toggle(inlineClass, top === "inline");
     panel.classList.toggle(offscreenClass, top === undefined);
     if (top === "inline") {
