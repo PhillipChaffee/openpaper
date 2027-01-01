@@ -2,6 +2,11 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { expect } from "../../../browser/glue/node_modules/playwright/test.mjs";
 import { deliverSnapshot } from "./capture-delivery.mjs";
+import {
+  browseOfflineTags,
+  checkPopulatedToolbar,
+  tagName,
+} from "./organization-browsing.mjs";
 
 // A peer can author these service commands before the reader has editing controls.
 async function organize(
@@ -76,6 +81,13 @@ async function organize(
       assert.deepEqual(await reply.json(), outcome);
       records.push({ outcome, effect: result === "Accepted" ? command : null });
     }
+    const pairing = { destination, epoch, tag, name: tagName };
+    const named = await peer.request.post("/v2/tags/name", {
+      data: pairing,
+      headers: { "X-CSRF-Token": csrf },
+    });
+    assert.equal(named.status(), 200);
+    assert.deepEqual(await named.json(), pairing);
     return { tag, survivor, records };
   } finally {
     await peer.close();
@@ -167,7 +179,9 @@ export async function downloadOrganization(page, proof) {
       .map(({ outcome, effect }) => ({ outcome, effect: effect ?? null })),
     records,
   );
+  await checkPopulatedToolbar(page, tag, titles);
   return {
+    tag,
     titles,
     cursor: last.cursor,
     feedOrder: [article.id, secondId, laterId],
@@ -233,6 +247,7 @@ export async function checkOfflineOrganization(page, expected) {
     matches: expected.feedOrder.slice(0, 2),
     searched: organization,
   });
+  await browseOfflineTags(page, expected);
   console.log(
     "Organized feed: six peer receipts, later capture, newest-first shelf, and offline Wasm list and search verified.",
   );
