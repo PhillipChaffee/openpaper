@@ -1,3 +1,4 @@
+import type { ManualTagLookup } from "./article-library-panels";
 import { articleLibraryRows } from "./article-library";
 import { passageLibrary } from "./article-passage";
 import { searchControls } from "./article-library-search";
@@ -22,6 +23,8 @@ export type Selection = {
   positions?: PositionReader | undefined;
   current?: (() => boolean) | undefined;
   queueChanged?: () => Promise<void>;
+  bindDownload?:
+    ((capture: (signal: AbortSignal) => ManualTagLookup) => void) | undefined;
   bindQueue?: (refresh: () => Promise<void>) => void;
 };
 /** Install the selected library controls before reading its checkpoint.
@@ -59,7 +62,11 @@ export function librarySurface(
     () => active() && (selection.current?.() ?? true),
     selection,
   );
-  return { ...surface, choices };
+  const unfiltered = () =>
+    !!base.folio?.unfiltered() &&
+    library.folder.value === "all" &&
+    library.tags?.select.value === "all";
+  return { ...surface, choices, unfiltered };
 }
 
 /** Retain the selected library and its view controls while opening articles.

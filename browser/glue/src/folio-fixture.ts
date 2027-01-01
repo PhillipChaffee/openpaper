@@ -129,11 +129,20 @@ export function installed(favorites?: FavoriteControls) {
     if (!item) throw Error("Missing " + name);
     return item;
   };
+  const filter = (kind: "tag" | "folder") => {
+    const id = "article-" + kind + "-filter";
+    const select = root
+      .find("select")
+      .find((node) => (node as Element).id === id);
+    if (!select) throw Error("Missing " + id);
+    return select;
+  };
   const visibility = () => root.find("li").map((row) => !row.hidden);
   return {
     root,
     show,
     button,
+    filter,
     events,
     media,
     values,

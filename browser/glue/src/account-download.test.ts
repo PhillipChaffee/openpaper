@@ -25,6 +25,7 @@ const replica = {
 };
 const empty = "library:22222222-2222-4222-8222-222222222222";
 beforeEach(() => {
+  vi.stubGlobal("window", new EventTarget());
   vi.stubGlobal(
     "Option",
     class {
@@ -106,6 +107,7 @@ async function downloadControls(
     },
     { local: library, destination: remote, identity, recheck },
   );
+  expect(vi.mocked(showArticles).mock.lastCall?.[2].bindDownload).toBeDefined();
   return { ...view, repaint, recheck };
 }
 
