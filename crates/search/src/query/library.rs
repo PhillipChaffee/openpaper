@@ -2,6 +2,7 @@
 use super::{Field, Query, SearchError, check_count, segments, tokens};
 use crate::matches_plaintext;
 use std::cell::Cell;
+use unicode_segmentation::UnicodeSegmentation;
 use url::{Host, SyntaxViolation, Url};
 
 /// Conjunction of literal text groups and an optional saved source hostname.
@@ -46,9 +47,16 @@ impl LibraryQuery {
     }
 
     fn add_segment(&mut self, plain: &str, phrase: Option<&str>) -> Result<(), SearchError> {
-        // Keep a trailing separator to distinguish title:"words" from title: "words".
-        for part in plain.split_inclusive(char::is_whitespace) {
-            let term = part.trim_end();
+        // Only whitespace at a Unicode word boundary separates terms. For
+        // example, U+202F can occur inside a single numeric token.
+        let mut start = 0;
+        for (end, separator) in plain
+            .split_word_bound_indices()
+            .filter(|(_, part)| part.chars().all(char::is_whitespace))
+            .chain([(plain.len(), "")])
+        {
+            let term = plain.get(start..end).ok_or(SearchError("invalid term"))?;
+            start = end + separator.len();
             let (name, value) = term.split_once(':').unwrap_or(("", term));
             let field = if name.eq_ignore_ascii_case("title") {
                 &mut self.title
@@ -64,8 +72,11 @@ impl LibraryQuery {
                 self.any.add_words(tokens(term));
                 continue;
             };
+            if value.starts_with(char::is_whitespace) {
+                return Err(SearchError("missing field value"));
+            }
             if value.is_empty()
-                && part == term
+                && separator.is_empty()
                 && let Some(text) = phrase
             {
                 return field.add_phrase(text);

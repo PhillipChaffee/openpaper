@@ -522,6 +522,7 @@ fn library_search_bounds_the_whole_original_query() {
         "title:",
         "BODY: ",
         "title: body:word",
+        "title:\u{202f}word",
         "body: \"ok\"",
         "title:… word",
         "body:\"\"",
@@ -608,5 +609,42 @@ fn library_search_matches_only_saved_http_host_labels() -> Result<(), Box<dyn Er
         assert!(idn.matches("", "", Some("http://xn--bcher-kva.de")));
         assert!(!idn.matches("", "", Some("https://bucher.de")));
     }
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn library_search_preserves_whitespace_inside_unicode_tokens() -> Result<(), Box<dyn Error>> {
+    use openpaper_search::matches_plaintext;
+    let number = "1\u{202f}000";
+    assert_eq!(Query::parse(number, Field::Any, None)?.keys().len(), 1);
+    for (raw, literal, field) in [
+        (number, number, Field::Any),
+        ("title:1\u{202f}000", number, Field::Title),
+        ("body:1\u{202f}000", number, Field::Body),
+        ("units:1\u{202f}000", "units:1\u{202f}000", Field::Any),
+        ("1\u{202f}000\"units\"", "1\u{202f}000\"units\"", Field::Any),
+    ] {
+        let expected = Query::parse(literal, field, None)?;
+        let query = LibraryQuery::parse(raw)?;
+        for (title, body) in [
+            ("units:1\u{202f}000", ""),
+            ("units", number),
+            ("1", "000 units"),
+            ("1 000 units", ""),
+        ] {
+            assert_eq!(
+                query.matches(title, body, None),
+                matches_plaintext(title, body, &expected),
+                "{raw:?} in {title:?}, {body:?}"
+            );
+        }
+    }
+    let mixed = LibraryQuery::parse(&format!("title:units {number} body:total"))?;
+    assert!(mixed.matches("units", "total 1\u{202f}000", None));
+    assert!(!mixed.matches("units", "total 1 000", None));
+    let limit = format!("domain:news.org title:{number} {}", "x ".repeat(30));
+    assert!(LibraryQuery::parse(&limit).is_ok());
+    assert!(LibraryQuery::parse(&(limit + "y")).is_err());
     Ok(())
 }
