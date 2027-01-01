@@ -166,15 +166,32 @@ async function textSize(page, body, control, anchor, text, expect) {
   const select = page.locator("#article-style-size");
   await expect(select.locator("option")).toHaveText(textSizes.map(([, label]) => label));
   await checkSizeChoice(page, control, "large", expect);
+  const typography = () => body.evaluate((node) => {
+    const { fontSize, lineHeight } = getComputedStyle(node);
+    return { fontSize, lineHeight };
+  });
   for (const width of [320, 1280]) {
     await page.setViewportSize({ width, height: 740 });
     await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
     const fonts = [];
+    const printStyles = [];
     for (const [choice, label] of textSizes) {
       await select.selectOption({ label });
       await checkSizeChoice(page, control, choice, expect);
       await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
       fonts.push((await dimensions()).font);
+      if (width === 1280) {
+        const screen = await typography();
+        await page.emulateMedia({ media: "print" });
+        try {
+          printStyles.push(await typography());
+        } finally {
+          await page.emulateMedia({ media: null });
+        }
+        await checkSizeChoice(page, control, choice, expect);
+        assert.deepEqual(await typography(), screen, `${label} returned to its screen typography`);
+        await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
+      }
     }
     assert.ok(fonts.every((font, index) => index === 0 || font > fonts[index - 1]),
       `Strictly increasing text sizes at ${width}px: ${fonts.join(", ")}`);
@@ -182,6 +199,10 @@ async function textSize(page, body, control, anchor, text, expect) {
     if (width === 320) {
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       assert.ok(await body.evaluate((node) => node.scrollWidth <= node.clientWidth));
+    } else {
+      const standard = printStyles[textSizes.findIndex(([choice]) => choice === "standard")];
+      assert.deepEqual(printStyles, textSizes.map(() => standard),
+        "Every screen text size uses Standard print font size and line height");
     }
   }
   await control.click();
