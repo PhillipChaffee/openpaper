@@ -1,5 +1,5 @@
 import { mountReaderPopup } from "./reader-popup";
-import type { readActivePage } from "./extension-page";
+import type { PageSnapshot } from "./extension-page";
 import type { ReaderLink } from "./extension-reader-link";
 
 const link: ReaderLink = {
@@ -31,7 +31,7 @@ export const readerExample = { link, page, draft };
  * @returns Live controls plus a mount function for the current profile.
  */
 export function readerPopupFixture(
-  collect: (readerTab: number) => Promise<ReturnType<typeof readActivePage>>,
+  collect: (readerTab: number) => Promise<PageSnapshot>,
 ) {
   const button = () => ({
     onclick: async () => {},

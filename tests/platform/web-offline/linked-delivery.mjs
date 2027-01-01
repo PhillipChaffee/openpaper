@@ -129,6 +129,82 @@ async function retry(popup, source, { reader, post, sent, first }) {
   assert.deepEqual(permissions.permissions.sort(), ["activeTab", "scripting"]);
 }
 
+// Any staged local or linked copy advances its extension storage generation,
+// even when a fast replay clears the pending article before we inspect it.
+async function extensionRevisions() {
+  const { openLibrary } = await import("./client.js");
+  const { db } = await openLibrary();
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction("revisions");
+      const revisions = tx.objectStore("revisions").getAll();
+      tx.oncomplete = () => resolve(revisions.result);
+      tx.onabort = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+async function rejectReaderCapture(popup) {
+  const before = await popup.evaluate(extensionRevisions);
+  await popup.click("#reader-send");
+  await popup.waitFor(() =>
+    document
+      .querySelector("#reader-message")
+      .textContent.includes("Open the original article"),
+  );
+  await popup.click("#page");
+  await popup.waitFor(() =>
+    document
+      .querySelector("output")
+      .textContent.includes("Open the original article"),
+  );
+  assert.deepEqual(await popup.evaluate(extensionRevisions), before);
+}
+
+async function checkSecondReader(sender, extension, origin, source) {
+  const second = await withinBrowserTimeout(sender.newPage(), "second reader");
+  await second.goto(origin);
+  const articles = second.locator("#offline-articles");
+  await expect(articles).toContainText("1 confirmed article.");
+  await articles.getByRole("button", { name: source.title }).click();
+  const body = articles.locator(".article-text");
+  await expect(body).toHaveText(source.text);
+  await body.evaluate((node) => {
+    node.focus();
+    node.scrollIntoView({ block: "center" });
+    document
+      .getSelection()
+      .setBaseAndExtent(node.firstChild, 0, node.firstChild, 9);
+  });
+  const button = (name) => second.getByRole("button", { name, exact: true });
+  await button("Highlight selection").click();
+  const panel = second.locator(".article-highlights");
+  await panel.locator("summary").click();
+  await button("Add note").click();
+  const note = "Synthetic saved note in the second reader";
+  const editor = panel.getByRole("textbox", { name: "Note", exact: true });
+  await editor.fill(note);
+  await button("Save note").click();
+  const saved = panel.locator(".article-highlight-note");
+  await expect(saved).toHaveText(note);
+  await button("Edit note").click();
+  const draft = "Synthetic unsaved revision";
+  await editor.fill(draft);
+  await saved.evaluate((node) =>
+    document.getSelection().selectAllChildren(node),
+  );
+  await expect(saved).toBeVisible();
+  assert.equal(
+    await second.evaluate(() => document.getSelection().toString()),
+    note,
+  );
+  await usePopup(sender, second, extension, rejectReaderCapture);
+  await expect(editor).toHaveValue(draft);
+  await second.close();
+}
+
 async function exercise(sender, credentials, source, url, options) {
   const worker = await extensionWorker(sender);
   const extension = await withinBrowserTimeout(
@@ -138,7 +214,7 @@ async function exercise(sender, credentials, source, url, options) {
   const reader = await withinBrowserTimeout(sender.newPage(), "sending reader");
   const sent = [];
   const post = options.origin + "/v1/captures";
-  reader.on("request", (request) => {
+  sender.on("request", (request) => {
     if (request.url() === post) sent.push(request.postDataBuffer());
   });
   await signIn(reader, credentials, options);
@@ -159,6 +235,8 @@ async function exercise(sender, credentials, source, url, options) {
   await expect(reader.locator("#offline-articles")).toContainText(
     "1 confirmed article.",
   );
+  await checkSecondReader(sender, extension, options.origin, source);
+  assert.equal(sent.length, 2, "A reader tab cannot be sent as an article");
   await reader.bringToFront();
   const toggle = reader.locator("#extension-receiver button");
   await toggle.click();
