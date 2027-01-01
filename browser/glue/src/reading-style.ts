@@ -1,3 +1,5 @@
+import { sizePreset } from "./reading-size";
+
 const preference = "openpaper:browser:reading-style:1";
 const presets = [
   {
@@ -37,7 +39,7 @@ const presets = [
   },
 ] as const;
 
-type Preset = (typeof presets)[number];
+type Preset = (typeof presets)[number] | typeof sizePreset;
 
 /** Read only the known device-local preference record, tolerating blocked storage.
  * @returns The candidate values, individually checked against the available choices.
@@ -99,7 +101,8 @@ export function readingStyle(body: HTMLElement) {
   const reset = document.createElement("button");
   reset.type = "button";
   reset.textContent = "Reset reading style";
-  fields.append(...choices.map(({ caption }) => caption), reset);
+  const size = styleChoice(sizePreset, "standard");
+  fields.append(...choices.map(({ caption }) => caption), size.caption, reset);
   panel.append(summary, fields);
   const apply = () => {
     const values: Record<string, string> = {};
@@ -135,5 +138,5 @@ export function readingStyle(body: HTMLElement) {
       reset.onclick = null;
     };
   };
-  return { panel, bind };
+  return { panel, bind, size: size.select };
 }
