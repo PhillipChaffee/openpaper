@@ -143,6 +143,8 @@ function prepareEdit(
   if ("command" in choice) {
     if ("item" in choice.command)
       checkSelection([choice.command.item], displayed, resources);
+    else if (displayed?.[0])
+      checkSelection([displayed[0].id], displayed, resources);
   } else if (choice.items || displayed !== undefined)
     checkSelection(choice.items ?? [choice.item], displayed, resources);
   const intent: ArchiveIntent | TagIntent = {
