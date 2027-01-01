@@ -128,3 +128,83 @@ fn occupied_span_with_pending_delete_and_tombstoned_replacement_keeps_choice_saf
     same!(chosen["assignment"], set(1, 5, Some("replacement")));
     Ok(())
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn suppressed_creation_stays_removed_if_replacement_disappears_in_the_same_pull() -> Result {
+    for explicit_removal in [false, true] {
+        let mut saved = Replica::new(TEXT, 1)?;
+        saved.local(&add(1, "same"))?;
+        saved.pull(&[])?;
+        if explicit_removal {
+            saved.local(&remove(1, 1))?;
+        }
+        let imported = saved.pull(&[live(2, 7, "same")])?;
+        same!(imported["highlights"][0]["id"], id(2));
+        assert_eq!(imported["waiting"], true);
+        for note in ["same", "changed"] {
+            let mut separate = saved.clone();
+            separate.pull(&[deleted(2, 8)])?;
+            let mut combined = saved.clone();
+            let snapshot = [deleted(2, 8), live(1, 9, note)];
+            let result = combined.pull(&snapshot)?;
+            same!(result["highlights"], json!([]));
+            same!(result, separate.pull(&snapshot)?);
+            same!(result, combined.pull(&snapshot)?);
+            if note == "same" {
+                same!(result["assignment"], set(1, 9, None));
+                same!(result["conflicts"], json!([]));
+            } else {
+                assert!(result["assignment"].is_null());
+                assert!(result["conflicts"][0]["local"].is_null());
+                same!(result["conflicts"][0]["remote"], "changed");
+                let chosen = combined.step(&snapshot, &resolve(&result, "local"))?;
+                same!(chosen["assignment"], set(1, 9, None));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn restoring_a_base_after_an_uncertain_edit_requires_review() -> Result {
+    let mut saved = Replica::new(TEXT, 1)?;
+    let remote = [live(1, 2, "remote")];
+    saved.pull(&remote)?;
+    saved.local(&edit(1, 1, "local"))?;
+    let pending = saved.pull(&remote)?;
+    verify_restoration(saved, &pending)
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn restoring_a_base_after_an_uncertain_choice_requires_review() -> Result {
+    let mut saved = Replica::new(TEXT, 1)?;
+    saved.pull(&[live(1, 1, "initial")])?;
+    saved.local(&edit(1, 1, "local"))?;
+    let remote = [live(1, 2, "remote")];
+    let conflict = saved.pull(&remote)?;
+    let pending = saved.step(&remote, &resolve(&conflict, "local"))?;
+    verify_restoration(saved, &pending)
+}
+
+fn verify_restoration(mut saved: Replica<'_>, pending: &serde_json::Value) -> Result {
+    same!(pending["assignment"], set(1, 2, Some("local")));
+    same!(saved.pull(&[live(1, 2, "remote")])?, *pending);
+    let mut separate = saved.clone();
+    let acknowledged = separate.pull(&[live(1, 3, "local")])?;
+    assert!(acknowledged["assignment"].is_null());
+    let restored = [live(1, 4, "remote")];
+    let adopted = separate.pull(&restored)?;
+    same!(adopted["highlights"][0]["note"], "remote");
+    assert!(adopted["assignment"].is_null());
+    let conflict = saved.pull(&restored)?;
+    assert!(conflict["assignment"].is_null());
+    same!(conflict["conflicts"][0]["local"], "local");
+    same!(conflict["conflicts"][0]["remote"], "remote");
+    same!(saved.pull(&restored)?, conflict);
+    let retry = saved.step(&restored, &resolve(&conflict, "local"))?;
+    same!(retry["assignment"], set(1, 4, Some("local")));
+    Ok(())
+}

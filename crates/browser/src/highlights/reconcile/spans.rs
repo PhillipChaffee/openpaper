@@ -82,6 +82,9 @@ pub(super) fn index<'a>(
         }
         versions.history.push(row);
     }
+    for versions in spans.values_mut() {
+        versions.apply_replacement_deletion();
+    }
     Ok(spans)
 }
 
@@ -118,6 +121,25 @@ impl Versions<'_> {
         })
     }
 
+    // A single pull can show both a replacement's deletion and the late
+    // arrival of a suppressed create. Retire the unchanged replacement first,
+    // just as if its tombstone had arrived in a separate pull.
+    fn apply_replacement_deletion(&mut self) {
+        let Some(local) = &self.local else { return };
+        if self.deleted(local.id)
+            && self.unchanged(local)
+            && self
+                .remote
+                .as_ref()
+                .and_then(|service| self.tracked(service.record.id))
+                .is_some_and(|row| row.removed && row.base.is_none())
+        {
+            self.history.retain(|row| row.id != local.id);
+            self.tombstones.retain(|(id, _)| *id != local.id);
+            self.local = None;
+        }
+    }
+
     pub(super) fn deleting(&self) -> bool {
         self.remote.as_ref().is_some_and(|service| {
             self.tracked(service.record.id)
@@ -151,11 +173,14 @@ impl Versions<'_> {
         }
         if let Some(row) = history {
             let observed = fingerprint(&remote.note);
-            if row.base.as_ref().is_some_and(|base| base.hash == observed)
-                || row
-                    .sent
-                    .as_ref()
-                    .is_some_and(|sent| sent.hash == Some(observed))
+            // With a write in flight, a newer revision can represent another
+            // replica restoring the base after our write succeeded.
+            if row.base.as_ref().is_some_and(|base| {
+                base.hash == observed && (row.sent.is_none() || base.revision == service.revision)
+            }) || row
+                .sent
+                .as_ref()
+                .is_some_and(|sent| sent.hash == Some(observed))
             {
                 if row.removed
                     && let Some(local) = &self.local
