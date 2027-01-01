@@ -420,3 +420,6 @@ fn title_presence_and_order_share_unicode_whitespace_and_bom() {
 
 #[path = "transitions/folder_recovery.rs"]
 mod folder_recovery;
+
+#[path = "transitions/archive_receipts.rs"]
+mod archive_receipts;
