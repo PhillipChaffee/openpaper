@@ -674,6 +674,37 @@ This search works offline. It never sends the query to your server or
 changes the article. Closing the panel clears the query and highlight.
 The browser can still remember your reading position.
 
+## Read an article summary
+
+Open a downloaded article and expand **Summary** at the bottom. The reader
+ranks sentences by recurring words in the article in a dedicated background
+worker on your device. It works offline without an online model or sending
+the article anywhere for summarization. There are up to four excerpts, in
+ranked order. Each is matched to the exact downloaded article text, including
+its original spelling and punctuation.
+
+- Choose **Jump to sentence** to close Summary and move to that source passage.
+- Choose **Show in article**, if available, to mark the sentences in the text.
+  The marks remain visible when you close Summary. Reopen it and choose
+  **Show in article** again to clear them, or leave the article. Browsers
+  without support for these marks can still show the excerpts and jump to them.
+- Summary offers **Highlight** and **Add note** only when local highlighting
+  is available for this exact article. Choose **Highlight** to save a passage
+  or **Add note** to open its note editor. A new note is saved only when you
+  choose **Save note**. These [highlights and notes](#highlights-and-notes)
+  belong to this library, this browser or installation and this exact article
+  version. They stay local unless you enable [note sync](#sync-highlights-and-notes)
+  for the article. The temporary Summary marks are never saved or synced.
+
+Close Summary or press **Escape** while it is selecting key sentences to
+stop the request.
+Reopen it to try again. If the summary reports that it is unavailable,
+choose **Retry**. The reader cannot summarize articles over 256 KiB of
+text or if the required browser worker fails. Short or unpunctuated text
+may yield **No key sentences were found in this article.** Incomplete
+sentences, standalone links and very long sentences are skipped. You
+can still read and use the available article tools in these cases.
+
 ## Highlights and notes
 
 Open a downloaded article in the browser or installed reader. Select a

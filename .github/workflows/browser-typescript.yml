@@ -71,6 +71,10 @@ jobs:
           npm run anchors
       - name: Packaged offline reader proof (Chromium)
         run: npm run test:web-offline
+      - name: Check offline summary worker and reading controls (Chromium)
+        run: |
+          node --test ../../tests/platform/web-offline/article-summary-worker.smoke.mjs \
+            ../../tests/platform/web-offline/article-summary-panel.smoke.mjs
       - name: Verify real server downloads and repeated saves across sessions
         working-directory: .
         run: |
