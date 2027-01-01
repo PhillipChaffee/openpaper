@@ -218,6 +218,8 @@ export async function checkFolderDelivery(page, proof) {
     const viewport = page.viewportSize();
     for (const width of [320, 390, 761]) {
       await page.setViewportSize({ ...viewport, width });
+      // Let the breakpoint listener place the controls before measuring both boxes.
+      await page.evaluate(() => new Promise(requestAnimationFrame));
       const row = await story.boundingBox();
       const folder = await picker.boundingBox();
       assert.ok(row && folder, `Story and folder picker visible at ${width}px`);
