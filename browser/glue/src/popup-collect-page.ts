@@ -1,6 +1,6 @@
 import { api } from "./client";
 import { readActivePage, readerHelp } from "./extension-page";
-import { requireNormalTab } from "./capture-consent";
+import { requireCaptureConsent, requireNormalTab } from "./capture-consent";
 
 /** Read only the active page using its temporary toolbar-granted access.
  * @param readerTab - Destination tab excluded from its own source capture.
@@ -14,6 +14,7 @@ export async function collectPage(readerTab?: number) {
   requireNormalTab(tab);
   if (tab.id === readerTab)
     throw Error("Open an article in another tab to send it to this reader.");
+  if (readerTab !== undefined) await requireCaptureConsent(api, "reader");
   const [frame] = await api.scripting
     .executeScript({
       target: { tabId: tab.id },

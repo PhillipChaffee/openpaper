@@ -43,10 +43,11 @@ async function prepare(action: Action) {
   return { button: ui[action], message: ui.message };
 }
 
+const tabLookup = "tab lookup";
 const actions: Action[] = ["send", "archive", "folder", "tags"];
 it.each(
   actions.flatMap((action) =>
-    (["tab lookup", "page read"] as const).map((when) => ({ action, when })),
+    ([tabLookup, "page read"] as const).map((when) => ({ action, when })),
   ),
 )(
   "stops $action when Firefox sharing is revoked during $when",
@@ -57,27 +58,28 @@ it.each(
     const view = await prepare(action);
     const tabs = [{ id: 42 }];
     const frames = [{ result: { ...source, selections: [] } }];
-    const gate = Promise.withResolvers<void>();
+    let release = () => {};
+    const suspended = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     query.mockImplementationOnce(async () => {
-      if (when === "tab lookup") await gate.promise;
+      if (when === tabLookup) await suspended;
       return tabs;
     });
     executeScript.mockImplementationOnce(async () => {
-      if (when === "page read") await gate.promise;
+      if (when === "page read") await suspended;
       return frames;
     });
     const starting = await captures.readPendingCheckpoint(db, linked);
     const stage = vi.spyOn(captures, "stageConnectedCapture");
     const saving = view.button.onclick();
     await vi.waitFor(() => {
-      expect(
-        when === "tab lookup" ? query : executeScript,
-      ).toHaveBeenCalledOnce();
+      expect(when === tabLookup ? query : executeScript).toHaveBeenCalledOnce();
     });
     getAll.mockResolvedValue({});
-    gate.resolve();
+    release();
     await saving;
-    expect(executeScript).toHaveBeenCalledTimes(when === "tab lookup" ? 0 : 1);
+    expect(executeScript).toHaveBeenCalledTimes(when === tabLookup ? 0 : 1);
     expect(stage).not.toHaveBeenCalled();
     expect(deliverToReader).not.toHaveBeenCalled();
     expect(await captures.readPendingCheckpoint(db, linked)).toEqual(starting);
