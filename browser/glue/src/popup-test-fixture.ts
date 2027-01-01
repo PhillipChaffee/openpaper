@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, vi } from "vitest";
 import type { openLibrary as open, replay as resume } from "./client";
 import type { stagePage as stage } from "./extension-capture";
-import type { readActivePage } from "./extension-page";
+import type { readActivePage, PageSnapshot } from "./extension-page";
 import type { readRow as read } from "./storage";
 import type { CapturePermission } from "./capture-consent";
 
@@ -48,7 +48,7 @@ export const desktop = "library:desktop";
 export const id = "capture:current";
 export const permission = { permissions: ["nativeMessaging"] };
 export const desktopReceipt = `Saved in desktop library ${desktop}.`;
-export const snapshot: Snapshot = {
+export const snapshot: PageSnapshot = {
   title: "Page title",
   url: "https://example.org/article",
   text: "Selected text",

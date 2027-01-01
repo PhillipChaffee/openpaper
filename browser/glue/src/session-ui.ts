@@ -1,4 +1,4 @@
-import { mountAccountPicker } from "./account-picker";
+import { mountAccountPicker, type Controls } from "./account-picker";
 import { stopAutomaticDownloads } from "./automatic-downloads";
 import { stopFavorites } from "./favorite-controls";
 import {
@@ -11,6 +11,7 @@ import {
   cacheKey,
   csrfFor,
   sessionKey,
+  sameGrant,
   currentSession,
   knownService,
   sessionReplica,
@@ -66,11 +67,7 @@ async function readIdentity() {
     return { identity, offline: false };
   } catch (error) {
     if (!(error instanceof TypeError)) throw error;
-    const cached = savedIdentity();
-    return {
-      offline: true,
-      identity: cached,
-    };
+    return { offline: true, identity: savedIdentity() };
   }
 }
 
@@ -144,6 +141,7 @@ function libraryControls(fragment: DocumentFragment) {
  * @param db - Browser database.
  * @param view - Container for the current library.
  * @param selection - Active identity and session reconciliation callback, when available.
+ * @param selection.current - Original session guard shared with saved copies.
  * @param selection.identity - Authenticated or explicitly offline selection.
  * @param selection.offline - A cached identity can reopen local data but cannot start a download.
  * @param selection.recheck - Reconcile an explicitly rejected session.
@@ -152,6 +150,7 @@ async function showLibrary(
   db: IDBDatabase,
   view: HTMLElement,
   selection?: {
+    current: () => boolean;
     identity: SessionIdentity;
     offline: boolean;
     recheck: () => Promise<void>;
@@ -163,7 +162,8 @@ async function showLibrary(
     "#library-controls",
     "template",
   ).content.cloneNode(true) as DocumentFragment;
-  const controls = libraryControls(fragment);
+  const controls: Controls = libraryControls(fragment);
+  controls.sessionCurrent = selection?.current;
   const { status } = controls;
   const notice = fragment.querySelector<HTMLElement>("#library-session-notice");
   if (notice)
@@ -301,6 +301,7 @@ async function reconcileSession(
   session.setRegistration(!offline && identity === null);
   if (active)
     await showLibrary(db, view, {
+      current: () => current() && sameGrant(grant),
       identity: active,
       offline,
       recheck: session.recheck,

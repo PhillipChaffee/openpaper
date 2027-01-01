@@ -7,7 +7,7 @@ const downloadLifetime = 1000;
  * @param blob - Content and media type to save.
  * @param filename - Local download name.
  */
-function saveArticle(blob: Blob, filename: string) {
+export function saveArticle(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
   try {
     const link = document.createElement("a");

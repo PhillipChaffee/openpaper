@@ -25,6 +25,7 @@ import { folioSearch } from "./folio-search";
 import { articleArchive } from "./article-archive";
 import { folderPanel } from "./folder-panel";
 import type { LibraryView } from "./article-transport";
+import { articleHighlightStore } from "./article-highlight-store";
 
 const ordinalDigits = 2;
 
@@ -91,6 +92,7 @@ function articleRow(
   const current: Article = {
     archive: article.archive,
     positions: article.positions,
+    highlights: article.highlights,
     active: folio?.active,
     preferences: folio && rowPreferences(folio, summary),
     summary,
@@ -175,6 +177,7 @@ async function loadArticle(db: IDBDatabase, binding: Binding, id: string) {
  * @param source.folio - Optional local display preferences and shelf context.
  * @param source.archive - Optional verified editing session.
  * @param source.positions - Optional reading position subscriber.
+ * @param source.current - Liveness of the selected account and replica.
  * @returns Reconciler for successive downloads and searches.
  */
 function reconcileRows(
@@ -189,6 +192,7 @@ function reconcileRows(
     binding: Binding;
     archive: Article["archive"];
     positions?: PositionReader | undefined;
+    current?: (() => boolean) | undefined;
     folio?: FolioView | undefined;
   },
 ) {
@@ -206,6 +210,11 @@ function reconcileRows(
       const entry = articleRow(panel, list, {
         archive,
         positions: source.positions,
+        highlights: source.folio && {
+          current: () => panel.isConnected && (source.current?.() ?? true),
+          open: (ref, text, guard) =>
+            articleHighlightStore(db, binding, ref, text, guard),
+        },
         summary,
         index,
         fallback: controls.input,
@@ -225,6 +234,7 @@ type Selection = {
   archive?: LibraryView | undefined;
   favorites?: FavoriteControls | undefined;
   positions?: PositionReader | undefined;
+  current?: (() => boolean) | undefined;
 };
 /** Install the selected library controls before reading its checkpoint.
  * @param host - Root cleared on account changes.
@@ -293,6 +303,7 @@ export async function showArticles(
     binding,
     archive,
     positions: selection.positions,
+    current: selection.current,
     folio: folio && {
       binding,
       render: () => {

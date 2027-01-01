@@ -108,3 +108,6 @@ pub use reading_positions::{
     reading_position_request, reading_position_transition, supports_reading_positions,
     verify_reading_position_reply,
 };
+
+mod highlights;
+pub use highlights::{article_highlight_export, article_highlights};

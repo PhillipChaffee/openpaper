@@ -1,35 +1,37 @@
 import { displayTitle, type ArticleSummary } from "./resources";
 import { bindReadingPosition } from "./reading-position";
-import { positionPrompt, type PositionReader } from "./reading-position-prompt";
+import { prepareOpening, type ArticleSource } from "./article-opening";
 import { label, readingControls } from "./reading-controls";
 import { bindArticleEpub, bindArticleExport } from "./article-export";
 import { bindArticlePrint } from "./article-print";
 import type { articleArchive } from "./article-archive";
 import type { FolioPreferences } from "./folio-preferences";
 import { favoriteButton, folioSource } from "./folio-row";
+import { articleHighlights } from "./article-highlights";
+import type {
+  HighlightRef,
+  articleHighlightStore,
+} from "./article-highlight-store";
 
 type Summary = ArticleSummary;
-export type Article = {
-  summary: Summary;
+export type Article = ArticleSource & {
   preferences?: FolioPreferences | undefined;
   active?: (() => boolean) | undefined;
   leave?: () => void;
   openFavorite?: HTMLButtonElement;
   openLifecycle?: HTMLElement;
   archive: ReturnType<typeof articleArchive> | undefined;
-  positions?: PositionReader | undefined;
-  restoreFocus: () => void;
-  read: () => Promise<
+  highlights?:
     | {
-        text: string;
-        key: string | undefined;
-        digest: string | undefined;
-        generation: number | undefined;
-        portable: string | undefined;
-        wordEnds: Uint32Array;
+        current: () => boolean;
+        open: (
+          ref: HighlightRef,
+          text: string,
+          guard: () => void,
+        ) => ReturnType<typeof articleHighlightStore>;
       }
-    | undefined
-  >;
+    | undefined;
+  restoreFocus: () => void;
 };
 
 const unavailable = "This article is unavailable offline.";
@@ -169,86 +171,53 @@ function placeTools(
   return controls;
 }
 
-/** Count Unicode scalars without constructing another copy of the article.
- * @param text - Exact verified plaintext.
- * @returns Coordinate length matching the reading geometry.
+/** Bind the existing reading tools and the exact, device-local highlights independently.
+ * @param panel - Reader controls and article viewport.
+ * @param article - Selected article and its current replica guard.
+ * @param opening - Metadata pinned before reading and the bound reading tools.
+ * @param opening.summary - Original article identity and generation.
+ * @param opening.result - Verified article body and digest.
+ * @param opening.controls - Existing navigation and body controls.
+ * @returns Binder sharing the original scalar navigation for this opening.
  */
-function scalarLength(text: string) {
-  let length = text.length;
-  for (const scalar of text) {
-    if (scalar.length > 1) --length;
-  }
-  return length;
-}
-
-/** Bind a subscriber only if the body and the currently opened row agree.
- * @param panel - Retained article panel containing the progress readouts.
- * @param article - Selected row, which may have changed during the body read.
- * @param opening - Summary pinned before the read and its verified result.
- * @param opening.summary - Item metadata as it appeared when opened.
- * @param opening.result - Verified immutable body from one checkpoint.
- * @param opening.before - Body after both progress readouts and before secondary tools.
- * @returns Optional connector for the exact immutable content generation.
- */
-async function positionConnection(
+function navigationTools(
   panel: HTMLElement,
   article: Article,
   opening: {
     summary: Summary;
     result: NonNullable<Awaited<ReturnType<Article["read"]>>>;
-    before: HTMLElement;
+    controls: ReturnType<typeof readingControls>;
   },
 ) {
-  const { id: item, generation } = opening.summary;
-  const { digest } = opening.result;
-  if (
-    !article.positions ||
-    !digest ||
-    opening.result.generation !== generation ||
-    article.summary.generation !== generation
-  )
-    return {};
-  const positions = article.positions;
-  const reference = { item, generation, digest };
-  const length = scalarLength(opening.result.text);
-  if (!length) return {};
-  const prepared = await positions
-    .prepare?.({ ...reference, length })
-    .catch(() => undefined);
-  if (article.summary.generation !== generation) return {};
-  return {
-    connect: positionPrompt(
-      {
-        append: (...nodes) => {
-          for (const node of nodes) panel.insertBefore(node, opening.before);
-        },
-      },
-      reference,
-      prepared ? { connect: prepared } : positions,
-    ),
+  const { summary, result, controls } = opening;
+  const { id: item, generation } = summary;
+  const { digest } = result;
+  const source = article.highlights;
+  const current = () =>
+    !!source?.current() &&
+    article.summary.id === item &&
+    article.summary.generation === generation;
+  const bind: typeof controls.tools.bind = (navigation, words) => {
+    const stopTools = controls.tools.bind(navigation, words);
+    const stopHighlights =
+      source && digest && result.generation === generation && current()
+        ? articleHighlights(controls.body, navigation, {
+            host: panel,
+            title: displayTitle(summary.title),
+            current,
+            open: (guard) =>
+              source.open({ item, generation, digest }, navigation.text, guard),
+          })
+        : undefined;
+    return () => {
+      try {
+        stopHighlights?.();
+      } finally {
+        stopTools();
+      }
+    };
   };
-}
-
-/** Prepare the verified article and its optional local position snapshot together.
- * @param panel - Retained article panel.
- * @param article - Selected article and its independently scoped read.
- * @param opening - Exact article summary and eventual text viewport.
- * @param opening.summary - Summary pinned before the read.
- * @param opening.before - Viewport that follows the inline progress choices.
- * @returns Verified body and its position connection when the text is available.
- */
-async function prepareOpening(
-  panel: HTMLElement,
-  article: Article,
-  opening: { summary: Summary; before: HTMLElement },
-) {
-  const result = await article.read().catch(() => undefined);
-  if (!result) return { result, connection: {} };
-  const connection = await positionConnection(panel, article, {
-    ...opening,
-    result,
-  });
-  return { result, connection };
+  return bind;
 }
 
 /**
@@ -282,7 +251,7 @@ export async function openArticle(
   const active = () =>
     status.isConnected && article.preferences === state && !!article.active?.();
   const controls = placeTools(panel, article, active);
-  const { size, share, indicator, estimate, body, style, tools } = controls;
+  const { size, share, indicator, estimate, body, style } = controls;
   heading.focus();
   const { result, connection } = await prepareOpening(panel, article, {
     summary,
@@ -300,7 +269,7 @@ export async function openArticle(
   bindArticleExport(controls.save, status, result.portable);
   bindArticlePrint(controls.print, status);
   bindArticleEpub(controls.epub, status, result.portable);
-  void article.archive?.open(article, indicator, state && tools.panel);
+  void article.archive?.open(article, indicator, state && controls.tools.panel);
   close = bindReadingPosition(body, result.key, {
     button: size,
     indicator,
@@ -311,7 +280,7 @@ export async function openArticle(
       if (active()) state?.record(percent);
     },
     style,
-    navigate: tools.bind,
+    navigate: navigationTools(panel, article, { summary, result, controls }),
     ...connection,
   });
   if (document.activeElement === heading)

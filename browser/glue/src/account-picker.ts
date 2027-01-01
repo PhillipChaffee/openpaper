@@ -28,6 +28,7 @@ import {
 } from "./saved-library-picker";
 
 export type Controls = {
+  sessionCurrent?: (() => boolean) | undefined;
   picker: HTMLSelectElement;
   status: HTMLOutputElement;
   articles: HTMLElement;
@@ -273,6 +274,7 @@ function mountReader(
   const reader = showArticles(controls.articles, db, {
     binding,
     archive,
+    current: () => current() && (controls.sessionCurrent?.() ?? true),
     ...(favorites ? { favorites } : {}),
     positions,
   });
