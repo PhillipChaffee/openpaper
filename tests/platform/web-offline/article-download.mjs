@@ -113,6 +113,45 @@ async function readingPosition(page, body, sizeControl, expect, tabKey) {
   return { key, anchor };
 }
 
+async function checkFullscreen(page, body, anchor, text, expect) {
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
+  const reader = page.locator("#offline-articles .folio-reader");
+  const panel = reader.locator(".article-typography");
+  const summary = panel.getByText("Reading style", { exact: true });
+  await summary.press("Enter");
+  await panel.getByRole("button", { name: "Enter full screen" }).press("Space");
+
+  await expect.poll(() => reader.evaluate((node) => document.fullscreenElement === node)).toBe(true);
+  await expect(panel).not.toHaveAttribute("open");
+  await expect(body).toBeFocused();
+  await expect(body).toBeInViewport();
+  assert.ok(await body.evaluate((node) => node.matches(":focus-visible")));
+  assert.equal(await body.textContent(), text);
+  await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
+
+  const meter = reader.locator("progress.folio-progress");
+  await expect(meter).toBeVisible();
+  const bar = await meter.boundingBox();
+  assert.ok(Math.abs(bar.x) <= 1 && Math.abs(bar.x + bar.width - 390) <= 1,
+    "Full-screen progress spans the 390px viewport");
+  const bounds = await body.boundingBox();
+  assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 390,
+    "Article text fits inside the full-screen viewport");
+  await summary.press("Enter");
+  await panel.getByRole("button", { name: "Exit full screen" }).press("Enter");
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement === null)).toBe(true);
+  await expect(panel).not.toHaveAttribute("open");
+  await expect(summary).toBeFocused();
+  await expect(summary).toBeInViewport();
+  assert.ok(await summary.evaluate((node) => node.matches(":focus-visible")));
+  assert.equal(await body.textContent(), text);
+  await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
+  await page.setViewportSize(viewport);
+  await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
+}
+
 const textSizes = [
   ["small", "Small", "small", "false"],
   ["standard", "Standard", "false", "false"],
@@ -855,6 +894,7 @@ export async function checkArticleDownload({
     expect,
     tabKey,
   );
+  if (chromium) await checkFullscreen(page, body, anchor, text, expect);
   await textSize(page, body, sizeControl, anchor, text, expect);
   await checkTypography(page, body, anchor, expect);
   await page.getByText("Reading style", { exact: true }).click();
