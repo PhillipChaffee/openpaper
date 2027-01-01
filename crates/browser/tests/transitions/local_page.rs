@@ -169,3 +169,6 @@ mod stream;
 
 #[path = "local_passage_note.rs"]
 mod note;
+
+#[path = "local_page_highlights.rs"]
+mod highlights;
