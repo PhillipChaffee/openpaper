@@ -1,7 +1,10 @@
 //! Bounded literal query and opaque continuation contracts.
-use super::{Field, SearchError, tokens};
+use super::{Field, SearchError, tokenize::Token, tokens};
 use openpaper_core::ids::{ItemId, LibraryId, PayloadHash};
 use serde::{Deserialize, Serialize};
+
+mod library;
+pub use library::LibraryQuery;
 
 /// All groups must match. Quoted groups require adjacent tokens in one field.
 #[derive(Debug, Serialize)]
@@ -21,35 +24,64 @@ pub struct Cursor {
     after: ItemId,
 }
 
+fn segments(raw: &str) -> Result<impl Iterator<Item = (&str, Option<&str>)>, SearchError> {
+    if raw.len() > 1024 || !raw.matches('"').count().is_multiple_of(2) {
+        return Err(SearchError("invalid query length or quotes"));
+    }
+    // Pair each unquoted span with the phrase immediately following it.
+    let mut parts = raw.split('"');
+    Ok(std::iter::from_fn(move || {
+        Some((parts.next()?, parts.next()))
+    }))
+}
+
+fn check_count(count: usize) -> Result<(), SearchError> {
+    if !(1..=32).contains(&count) {
+        return Err(SearchError("expected 1 to 32 query tokens"));
+    }
+    Ok(())
+}
+
 impl Query {
+    const fn empty(field: Field, archived: Option<bool>) -> Self {
+        Self {
+            groups: Vec::new(),
+            field,
+            archived,
+        }
+    }
+
+    fn add_words(&mut self, words: impl Iterator<Item = Token>) {
+        self.groups.extend(words.map(|word| vec![word.term]));
+    }
+
+    fn add_phrase(&mut self, text: &str) -> Result<(), SearchError> {
+        let words: Vec<_> = tokens(text).map(|word| word.term).collect();
+        if words.is_empty() {
+            return Err(SearchError("empty phrase"));
+        }
+        self.groups.push(words);
+        Ok(())
+    }
+
+    fn count(&self) -> usize {
+        self.groups.iter().map(Vec::len).sum()
+    }
+
     /// Parses literal words and double-quoted phrases.
     ///
     /// # Errors
     /// Rejects empty, oversized or unbalanced input.
     pub fn parse(raw: &str, field: Field, archived: Option<bool>) -> Result<Self, SearchError> {
-        if raw.len() > 1024 || !raw.matches('"').count().is_multiple_of(2) {
-            return Err(SearchError("invalid query length or quotes"));
-        }
-        let mut groups = Vec::new();
-        for (i, text) in raw.split('"').enumerate() {
-            let words: Vec<_> = tokens(text).map(|token| token.term).collect();
-            if i % 2 == 1 {
-                if words.is_empty() {
-                    return Err(SearchError("empty phrase"));
-                }
-                groups.push(words);
-            } else {
-                groups.extend(words.into_iter().map(|word| vec![word]));
+        let mut query = Self::empty(field, archived);
+        for (plain, phrase) in segments(raw)? {
+            query.add_words(tokens(plain));
+            if let Some(text) = phrase {
+                query.add_phrase(text)?;
             }
         }
-        if groups.is_empty() || groups.iter().map(Vec::len).sum::<usize>() > 32 {
-            return Err(SearchError("expected 1 to 32 query tokens"));
-        }
-        Ok(Self {
-            groups,
-            field,
-            archived,
-        })
+        check_count(query.count())?;
+        Ok(query)
     }
 
     /// Distinct mandatory terms usable for candidate intersection.

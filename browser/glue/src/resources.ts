@@ -309,10 +309,10 @@ export function takeSummaries(rows: ResourceSummary[]): ArticleSummary[] {
 }
 
 /**
- * Search the verified title and body fields in one selected V2 checkpoint.
+ * Search the verified articles in one selected V2 checkpoint.
  * @param db - Authoritative browser store.
  * @param binding - Independently selected replica.
- * @param query - Literal words and double-quoted phrases.
+ * @param query - Required words or quoted phrases, with optional title, body or source domain selectors.
  * @returns Matching IDs and the complete article snapshot, or undefined for an invalid query.
  */
 export async function searchResources(

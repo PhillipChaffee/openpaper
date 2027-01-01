@@ -2,6 +2,8 @@ import { checkTabOrder } from "./list-tab-order.mjs";
 import assert from "node:assert/strict";
 import { expect } from "../../../browser/glue/node_modules/playwright/test.mjs";
 
+import { checkFieldSearch } from "./organization-search.mjs";
+
 export const tagName = "Field notes <Atlas> · Research reading group";
 const tagLabel = tagName + " · Tag 1";
 
@@ -124,6 +126,15 @@ async function browseAtWidth(page, expected, compact) {
   await tag.selectOption({ label: "Untagged" });
   await expect(titles).toHaveText([notebook]);
 
+  await tag.selectOption({ label: "All tags" });
+  await checkFieldSearch(
+    page,
+    search,
+    titles,
+    [notebook, handbook, later],
+    compact,
+  );
+
   if (compact) {
     await page
       .getByRole("button", { name: "Cancel search", exact: true })
@@ -135,6 +146,7 @@ async function browseAtWidth(page, expected, compact) {
       .getByRole("button", { name: "Clear search", exact: true })
       .click();
   }
+  await expect(titles).toHaveText([notebook, handbook, later]);
   await tag.selectOption({ label: "All tags" });
   await order.selectOption({ label: "Newest first" });
   await expect(titles).toHaveText(expected.titles);
