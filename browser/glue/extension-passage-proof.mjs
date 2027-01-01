@@ -494,6 +494,48 @@ test("serialized adapters on a synthetic HTTPS document in Chromium's isolated w
       );
     },
   );
+  for (const interrupt of [
+    "hidden document after scroll",
+    "selection error after scroll",
+  ]) {
+    await t.test(
+      "restores both scroll positions and prior selection on " + interrupt,
+      async () => {
+        await openStory(true);
+        await run(`{
+        const node = document.querySelector("p").firstChild;
+        getSelection().setBaseAndExtent(node,0,node,12);
+        document.getElementById("scroller").scrollTop = 72;
+        scrollTo(0, 100);
+        globalThis.offsets = () => [scrollX, scrollY, document.getElementById("scroller").scrollLeft, document.getElementById("scroller").scrollTop];
+        globalThis.originalScroll = Element.prototype.scrollBy;
+        globalThis.originalSelection = Selection.prototype.setBaseAndExtent;
+        Element.prototype.scrollBy = function(...args) {
+          originalScroll.apply(this, args);
+          if (this === document.scrollingElement) {
+            globalThis.movedOffsets = offsets();
+            ${interrupt.startsWith("hidden") ? hideDocument : ""}
+          }
+        };
+        ${interrupt.startsWith("selection") ? 'Selection.prototype.setBaseAndExtent = () => { throw new Error("synthetic selection error"); };' : ""}
+      }`);
+        try {
+          const before = await run("offsets()");
+          const result = await restore(storyTarget);
+          const moved = await run("movedOffsets");
+          assert.notEqual(moved[1], before[1]);
+          assert.notEqual(moved[3], before[3]);
+          assert.equal(result, false);
+          assert.equal(await selected(), "Story line 1");
+          assert.deepEqual(await run("offsets()"), before);
+        } finally {
+          await run(
+            "Element.prototype.scrollBy = originalScroll; Selection.prototype.setBaseAndExtent = originalSelection; delete document.visibilityState",
+          );
+        }
+      },
+    );
+  }
   await t.test(
     "shows a passage at the story end within the available scroll range",
     async () => {
