@@ -436,8 +436,8 @@ pub fn search_resources(
 /// Empty cursor and image start at the selected epoch with a null cursor.
 /// Subsequent polls use the verified checkpoint cursor, including mid-pair.
 /// Older servers use `limit` (2). Servers that support `bounded_limit` use
-/// up to 64 events within a 1 MiB frame. The verified history and remaining
-/// article slots bound each request. A full article list can still receive edits.
+/// up to 64 events within a 1 MiB frame. The remaining history bounds each
+/// request. Organization edits can fill a page at any article count.
 /// A single event that cannot fit yields HTTP 413 without skipping its cursor.
 ///
 /// # Errors
@@ -562,18 +562,11 @@ fn project_with_state(
         .map_err(error_text)?;
     // Capacity can be retried with a shorter server page only after its complete
     // sequence and typed effects have been verified.
-    let slots = ARTICLE_LIMIT
-        .checked_sub(text.len())
-        .ok_or("Resource article slots full")?;
     let pending = article_events.last().is_some_and(article_put);
-    let pair_events = (2 * slots)
-        .checked_sub(usize::from(pending))
-        .ok_or("Resource article slots full")?;
-    // A full article list can still accept a whole page of organization edits.
-    let count = if slots == 0 { POLL_LIMIT } else { pair_events };
-    let poll_limit = count
-        .min(HISTORY_LIMIT - article_events.len())
-        .clamp(1, POLL_LIMIT);
+    if text.len() + usize::from(pending) > ARTICLE_LIMIT {
+        return Err("Resource article slots full".into());
+    }
+    let poll_limit = (HISTORY_LIMIT - article_events.len()).clamp(1, POLL_LIMIT);
     if data.len() + 32 > IMAGE_LIMIT {
         return Err("Resource checkpoint full".into());
     }

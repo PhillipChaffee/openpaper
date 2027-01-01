@@ -39,15 +39,16 @@ async function capture(index: number, text = plaintext) {
   ];
 }
 
-/** Save the maximum number of confirmed articles in two valid resource pages.
+/** Save confirmed articles in two valid resource pages.
  * @param db - Synthetic reader store.
+ * @param count - Number of articles in the completed snapshot.
  */
-async function fillLibrary(db: IDBDatabase) {
+async function fillLibrary(db: IDBDatabase, count = 256) {
   const articles = (
-    await Promise.all(Array.from({ length: 256 }, (_, i) => capture(i + 1)))
+    await Promise.all(Array.from({ length: count }, (_, i) => capture(i + 1)))
   ).flat();
   await publish(db, "256", articles.slice(0, 256));
-  await publish(db, "512", articles.slice(256));
+  await publish(db, String(articles.length), articles.slice(256));
 }
 
 type Event = { position: number; [key: string]: unknown };
@@ -177,7 +178,10 @@ it("keeps a fitting capture before an oversized checkpoint and resumes from its 
     await expect(downloadArticles(db, request)).rejects.toBeDefined();
     expect(rejected).toHaveLength(1);
     const polls = serve(events, 32);
-    await expect(downloadArticles(db, request)).rejects.toBeDefined();
+    await expect(downloadArticles(db, request)).rejects.toThrow(
+      "Resource checkpoint full",
+    );
+    expect(polls.at(-1)).toMatchObject({ cursor: "34", bounded_limit: 1 });
     expect(
       await resources.readResources(db, binding, itemId(17)),
     ).toMatchObject({
@@ -188,6 +192,35 @@ it("keeps a fitting capture before an oversized checkpoint and resumes from its 
       (await resources.readResources(db, binding, itemId(18))).text,
     ).toBeUndefined();
     expect(polls.every((poll) => poll.limit === 2)).toBe(true);
+  } finally {
+    db.close();
+  }
+});
+
+it("downloads 129 edits in three requests with one article slot free", async () => {
+  const db = await openStore("nearly-full-library-edits", () => {});
+  try {
+    await fillLibrary(db, 255);
+    const edits = await Promise.all(
+      Array.from({ length: 129 }, (_, i) =>
+        change(
+          256 + i,
+          {
+            command: "SetLifecycle",
+            items: [itemId(i + 1)],
+            lifecycle: "Archived",
+          },
+          511 + i,
+        ),
+      ),
+    );
+    const polls = serve(edits, 510);
+    expect(await downloadArticles(db, request)).toBe(true);
+    expect(polls.map(({ cursor }) => cursor)).toEqual(["510", "574", "638"]);
+    const snapshot = await resources.listResourceSnapshot(db, binding);
+    expect(
+      snapshot.summaries.filter(({ lifecycle }) => lifecycle === "Archived"),
+    ).toHaveLength(129);
   } finally {
     db.close();
   }

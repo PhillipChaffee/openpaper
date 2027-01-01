@@ -1,6 +1,6 @@
 //! Counts negotiated from a verified prefix preserve the last available offline slots.
-use super::{Result, fixture, legacy_image, populate, registered_library};
-use openpaper_browser::{prepare_resources, resource_poll};
+use super::{Result, TEXT, fixture, legacy_image, populate, registered_library};
+use openpaper_browser::{prepare_resources, resource_poll, restore_resources};
 use serde_json::{Value, json};
 
 fn poll(binding: &Value, page: &Value) -> Result<Value> {
@@ -24,7 +24,7 @@ fn noop(template: &Value, position: u32, sequence: u32) -> Value {
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
-fn pending_final_add_and_interleaved_edit_leave_one_event_for_confirmation() -> Result {
+fn pending_final_capture_stays_hidden_until_its_add_after_an_interleaved_edit() -> Result {
     let (binding, mut page, _) = fixture()?;
     populate(&mut page, 1, 256)?;
     let add = page["events"][511].clone();
@@ -37,11 +37,19 @@ fn pending_final_add_and_interleaved_edit_leave_one_event_for_confirmation() -> 
     page["high_water"] = json!(515);
     let request = poll(&binding, &page)?;
     assert_eq!(request["limit"], 2);
-    assert_eq!(request["bounded_limit"], 1);
+    assert_eq!(request["bounded_limit"], 64);
+    let item = add["record"]["effect"]["item"]
+        .as_str()
+        .ok_or("item")?
+        .to_owned();
     let mut add = add;
     add["position"] = json!(513);
     add["record"]["position"] = json!(257);
     let image = legacy_image(&binding, &page)?;
+    assert_eq!(
+        restore_resources(&binding.to_string(), "cursor-1", &image)?.text(&item)?,
+        None
+    );
     page["events"] = json!([add]);
     page["start"] = json!(512);
     page["cursor"] = json!("confirmed");
@@ -52,6 +60,7 @@ fn pending_final_add_and_interleaved_edit_leave_one_event_for_confirmation() -> 
         &serde_json::to_vec(&page)?,
     )?;
     assert_eq!(saved.items.len(), 256);
+    assert_eq!(saved.text(&item)?.as_deref(), Some(TEXT));
     Ok(())
 }
 
