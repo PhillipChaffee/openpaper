@@ -407,7 +407,8 @@ export async function checkAfterShellUpdate({ page, expect, saved }) {
 
 const directionTitle = "مرحبا بالعالم 123";
 const directionUrl = "https://example.invalid/rtl?chapter=123";
-const directionText = "مرحبا بالعالم 123\n\nEnglish code = 456\n\nשלום עולם 789";
+const directionText = "مرحبا بالعالم 123\n\nEnglish code = 456\n\nשלום עולם 789\n\n" +
+  "إلى البحر في المساء. سكنت الرياح تحت السماء. 海辺までの旅。🌊";
 
 async function checkArticleDirection({ articles, expect, page }) {
   const row = articles.getByRole("button", { name: /example\.invalid\/rtl/u });
@@ -435,15 +436,15 @@ async function checkArticleDirection({ articles, expect, page }) {
   await expect(body).toHaveText(directionText);
   assert.equal(await body.textContent(), directionText);
   await expect(body).toHaveCSS("unicode-bidi", "plaintext");
-  // Each paragraph must align from its own first strong character. A single
-  // text node keeps selections and saved source offsets in the original order.
+  // The three numbered paragraphs align from their own first strong character.
+  // A single text node keeps selections and saved source offsets in source order.
   const paragraphs = await body.evaluate((node) => {
     if (node.childNodes.length !== 1 || node.firstChild.nodeType !== Node.TEXT_NODE)
       throw Error("Article text must remain one text node");
     const text = node.firstChild;
     const outer = node.getBoundingClientRect();
     const range = document.createRange();
-    const rectangles = text.data.split("\n\n").map((paragraph) => {
+    const rectangles = text.data.split("\n\n").slice(0, 3).map((paragraph) => {
       const start = text.data.indexOf(paragraph);
       range.setStart(text, start);
       range.setEnd(text, start + paragraph.length);
@@ -477,8 +478,29 @@ async function checkArticleDirection({ articles, expect, page }) {
   assert.ok(paragraphs.every((paragraph) => paragraph.numbersLtr));
   await page.emulateMedia({ media: "print" });
   await expect(body).toHaveCSS("unicode-bidi", "plaintext");
+  await expect(body).toHaveCSS("white-space", "pre-wrap");
   await page.emulateMedia({ media: null });
   await checkPacedDirection(page, body, expect);
+  const viewport = page.viewportSize();
+  const summary = page.getByText("Reading style", { exact: true });
+  await summary.click();
+  const select = page.locator("#article-style-size");
+  const previousSize = await select.inputValue();
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 740 });
+    for (const [choice, label] of textSizes) {
+      await select.selectOption(choice);
+      const { clientWidth, scrollWidth } = await body.evaluate((node) => ({
+        clientWidth: node.clientWidth, scrollWidth: node.scrollWidth,
+      }));
+      assert.ok(scrollWidth <= clientWidth,
+        `${label} at ${width}px: article width ${clientWidth}, scroll width ${scrollWidth}`);
+    }
+    assert.equal(await body.textContent(), directionText);
+  }
+  await select.selectOption(previousSize);
+  await page.setViewportSize(viewport);
+  await summary.click();
   await articles.getByRole("button", { name: /Back to articles/u }).click();
   await expect(row).toBeFocused();
 }

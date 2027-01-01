@@ -365,6 +365,9 @@
   color: inherit;
 }
 @media screen {
+  #offline-articles .article-text {
+    white-space: break-spaces;
+  }
   #offline-articles .article-text[data-reading-font="sans"] {
     font-family: system-ui, sans-serif;
   }
