@@ -4,6 +4,7 @@ import {
 } from "../../../target/browser-store/openpaper_browser";
 import { extensionOutbox, type Intake } from "./capture-integrity";
 import type { Wire } from "./generated/wire";
+import { readLongPage, type Details, type Page } from "./saved-page-parts";
 import { readCheckpoint } from "./storage";
 
 type Receipt = Pick<
@@ -13,12 +14,6 @@ type Receipt = Pick<
   destination: { Local: string };
   version?: string;
 };
-type Details = {
-  title: string | null;
-  url: string;
-  selection: { start: number; end: number } | null;
-};
-type Page = Details & { text: string };
 type Address = { library: string; capture: string };
 const configuration = ["extension-configuration"];
 const committedOutbox = 2;
@@ -97,7 +92,11 @@ async function snapshot(db: IDBDatabase, address: Address) {
 
 type Evidence = NonNullable<Awaited<ReturnType<typeof snapshot>>>;
 type Verified = Address &
-  Evidence & { plan: CapturePlan; blob: string; url: string; label: string };
+  Evidence & {
+    plan: CapturePlan;
+    blob: string;
+    metadata: NonNullable<ReturnType<typeof pageMetadata>>;
+  };
 
 /** Read the observed address and title only after Wasm verifies the exact Begin and its receipt.
  * @param begin - Frozen page frame.
@@ -107,14 +106,25 @@ function pageMetadata(begin: Uint8Array) {
   const frame = JSON.parse(decoder.decode(begin)) as {
     payload: { Capture: { Begin: Wire["CaptureEnvelopeV1"] } };
   };
-  const { observed_url: value, title } = frame.payload.Capture.Begin;
+  const {
+    observed_url: value,
+    title,
+    payload,
+    selections,
+  } = frame.payload.Capture.Begin;
   if (!value || /[?#\p{Cc}]/u.test(value)) return null;
   const url = new URL(value);
   return ["https:", "http:"].includes(url.protocol) &&
     !url.username &&
     !url.password &&
     url.href === value
-    ? { url: value, label: title?.trim() || url.hostname }
+    ? {
+        url: value,
+        title: title ?? null,
+        label: title?.trim() || url.hostname,
+        length: payload.length,
+        quote: selections[0]?.quote ?? null,
+      }
     : null;
 }
 
@@ -154,7 +164,7 @@ async function verified<T>(
         capture,
         plan,
         blob,
-        ...metadata,
+        metadata,
       });
     } finally {
       plan.free();
@@ -198,7 +208,7 @@ export async function savedPageLabel(
       item === saved.item &&
       payload_hash === saved.hash &&
       Local === saved.library
-        ? saved.label
+        ? saved.metadata.label
         : null,
     );
   } catch {
@@ -208,17 +218,22 @@ export async function savedPageLabel(
 
 /** Check the shape of the Wasm result and retain its UTF-16 offsets verbatim.
  * @param raw - JSON returned by the verifier for the same visible bytes.
- * @param url - Canonical observed URL in the verified Begin.
- * @param text - Strict UTF-8 decoding that retains a literal byte-order mark.
+ * @param expected - Frozen page metadata from the receipt-verified Begin.
+ * @param units - Total UTF-16 code units in the verified body.
  * @returns Only the fields displayed by the local reader, or null for inconsistent metadata.
  */
-function displayPage(raw: string, url: string, text: string): Page | null {
+function parseDetails(
+  raw: string,
+  expected: Verified["metadata"],
+  units: number,
+): Details | null {
   const details = JSON.parse(raw) as Details;
   const { title, selection } = details;
   if (
     !hasFields(details, "url", "title", "selection") ||
-    details.url !== url ||
-    !(title === null || typeof title === "string")
+    details.url !== expected.url ||
+    title !== expected.title ||
+    (selection === null) !== (expected.quote === null)
   )
     return null;
   if (
@@ -228,16 +243,17 @@ function displayPage(raw: string, url: string, text: string): Page | null {
       !Number.isSafeInteger(selection.end) ||
       selection.start < 0 ||
       selection.end <= selection.start ||
-      selection.end > text.length)
+      selection.end > units ||
+      selection.end - selection.start !== expected.quote?.length)
   )
     return null;
-  return { title, url, text, selection };
+  return details;
 }
 
 /** Read only the named primary blob, then recheck the publication after asynchronous I/O.
  * @param db - Open extension database.
  * @param saved - Verified publication and live Wasm plan.
- * @returns Verified page, or null on missing, oversized or stale input.
+ * @returns Verified page, or null on missing, inconsistent or stale input.
  */
 async function readBody(db: IDBDatabase, saved: Verified) {
   const {
@@ -254,16 +270,36 @@ async function readBody(db: IDBDatabase, saved: Verified) {
     generation !== saved.generation ||
     !(body instanceof Blob) ||
     !body.size ||
-    body.size > bodyLimit
+    body.size !== saved.metadata.length
   )
     return null;
-  const bytes = new Uint8Array(await body.arrayBuffer());
-  const details = saved.plan.local_page_details(
-    saved.receipt,
-    saved.item,
-    bytes,
-  );
-  const page = displayPage(details, saved.url, decoder.decode(bytes));
+  const { metadata, plan, receipt, item } = saved;
+  const parse = (raw: string, units: number) =>
+    parseDetails(raw, metadata, units);
+  let page: Page | null;
+  if (body.size <= bodyLimit) {
+    const bytes = new Uint8Array(await body.arrayBuffer());
+    const raw = plan.local_page_details(receipt, item, bytes);
+    const text = decoder.decode(bytes);
+    const details = parse(raw, text.length);
+    page = details && {
+      title: details.title,
+      url: details.url,
+      text,
+      selection: details.selection,
+    };
+  } else {
+    page = await readLongPage(
+      body,
+      plan.local_page_reader(receipt, item),
+      parse,
+    );
+  }
+  if (
+    page?.selection &&
+    page.text.slice(page.selection.start, page.selection.end) !== metadata.quote
+  )
+    return null;
   const current = await snapshot(db, saved);
   if (
     !current ||
@@ -280,7 +316,8 @@ async function readBody(db: IDBDatabase, saved: Verified) {
 /** Load a verified local page without replay, repair or external reads.
  * @param db - Caller-owned extension database with Wasm already initialized.
  * @param capture - Canonical capture ID selected in the extension.
- * @returns Exact text and optional title and UTF-16 selection, or null on any failure.
+ * @returns The selected or first part, with part-local UTF-16 selection and in-memory
+ * navigation for multipart copies. Returns null on verification or storage failure.
  */
 export async function readSavedPage(
   db: IDBDatabase,
