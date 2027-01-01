@@ -131,6 +131,7 @@ fn only_canonical_explicit_consent_is_accepted() -> Result {
     ] {
         assert!(local("", "", &consent("enable", &token)).is_err());
     }
+    assert!(local("", "", &json!({"op":"enable","token":true})).is_err());
     let enabled = enrollment()?;
     for raw in [
         format!(r#"{{"op":"pause","token":"{TOKEN}","\u0074oken":"{TOKEN}"}}"#),
@@ -138,7 +139,6 @@ fn only_canonical_explicit_consent_is_accepted() -> Result {
         format!(r#"{{"op":"pause","token":"{TOKEN}","id":null}}"#),
         r#"{"op":"show","token":null}"#.to_owned(),
         r#"{"enable":true,"token":null}"#.to_owned(),
-        r#"{"op":"enable","token":true}"#.to_owned(),
     ] {
         assert!(
             article_annotation_local(
