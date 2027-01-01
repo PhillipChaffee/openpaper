@@ -21,9 +21,17 @@ pub(super) enum Action<'a> {
 impl<'a> Action<'a> {
     pub(super) fn parse(text: &SelectionIndex<'a>, raw: &str) -> Checked<Self> {
         let value = input::decode(raw, ACTION_LIMIT)?;
-        match (value["op"].as_str(), members(raw.as_bytes())) {
+        Self::from_value(text, &value, members(raw.as_bytes()))
+    }
+
+    pub(super) fn from_value(
+        text: &SelectionIndex<'a>,
+        value: &Value,
+        fields: usize,
+    ) -> Checked<Self> {
+        match (value["op"].as_str(), fields) {
             (Some("show"), 1) => Ok(Self::Show),
-            (Some("add"), 5) => Ok(Self::Add(Record::parse(text, &value, 1)?)),
+            (Some("add"), 5) => Ok(Self::Add(Record::parse(text, value, 1)?)),
             (Some("edit"), 4) => Ok(Self::Edit(
                 input::annotation(&value["id"])?,
                 input::positive(&value["revision"])?,
@@ -129,13 +137,13 @@ impl<'a> State<'a> {
         &self.records
     }
 
-    pub(super) fn project(&self, scope: &Value) -> String {
+    pub(super) fn project(&self, scope: &Value) -> Value {
         let records: Vec<_> = self.records.iter().map(Record::saved).collect();
         let saved = json!({"version":1,"scope":scope,"records":records}).to_string();
         let highlights: Vec<_> = self.records.iter().map(Record::view).collect();
         // Escaping the saved image again costs at most twice IMAGE_LIMIT. The
         // view adds at most six times MAX_TOTAL_BYTES and 160 bytes per record, plus
         // its enclosing JSON fields and delimiters.
-        json!({"image":saved,"highlights":highlights}).to_string()
+        json!({"image":saved,"highlights":highlights})
     }
 }
