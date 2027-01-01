@@ -24,7 +24,6 @@ import {
   freeze,
   receiptItem,
   type CaptureFiling,
-  type ConnectedArticle,
   type ConnectedPendingCapture,
 } from "./connected-capture-wire";
 export type {
@@ -32,40 +31,17 @@ export type {
   ConnectedPendingCapture,
 } from "./connected-capture-wire";
 
-export type LinkedCaptureView = ConnectedCaptureView & { linkedOrigin: string };
-type FolderId = `folder:${string}`;
-type FolderSelection = [
-  article: ConnectedArticle,
-  filing: FolderId,
-  folderTitle: string,
-];
-type FolderDraft = ConnectedPendingCapture & {
-  filing: FolderId;
-  folderTitle: string;
-  beginHash: string;
-};
-type StageSelection<View> = View extends LinkedCaptureView
-  ? [article: ConnectedArticle, filing?: "archive"] | FolderSelection
-  : [article: ConnectedArticle, filing?: never];
-type DiscardSelection<View, Filing> = [
-  id: string,
-  filing?: View extends LinkedCaptureView ? Filing : never,
-  ...proof: [Filing] extends [FolderId]
-    ? [beginHash: string]
-    : [beginHash?: string],
-];
-type ExpectedCapture = Pick<
-  ConnectedPendingCapture,
-  "id" | "filing" | "beginHash"
->;
+import type {
+  LinkedCaptureView,
+  FolderSelection,
+  FolderDraft,
+  StageSelection,
+  DiscardSelection,
+  ExpectedCapture,
+  CaptureAction,
+} from "./connected-capture-selection";
+export type { LinkedCaptureView } from "./connected-capture-selection";
 const pendingChanged = "The selected pending save has changed.";
-type CaptureAction<Filing extends CaptureFiling = CaptureFiling> = {
-  id: string;
-  filing?: Filing;
-  deliver: (body: string) => Promise<Uint8Array>;
-} & ([Filing] extends [FolderId]
-  ? { beginHash: string }
-  : { beginHash?: string });
 
 /** A folder always requires proof of the exact Begin originally displayed.
  * @param plan - Verifier for the independently selected row.
@@ -128,9 +104,14 @@ function scope(view: ConnectedCaptureView) {
 /** Read the pending row and last receipt from the same destination checkpoint.
  * @param db - Authoritative reader store.
  * @param view - Current view and its independently selected identity.
+ * @param reviewed - Require the linked view’s optional queue generation before a mutation begins.
  * @returns Consistent revision, frozen pending row and last durable receipt.
  */
-async function checkpoint(db: IDBDatabase, view: ConnectedCaptureView) {
+async function checkpoint(
+  db: IDBDatabase,
+  view: ConnectedCaptureView,
+  reviewed = false,
+) {
   view.check();
   const key = scope(view);
   const device = view.identity.device;
@@ -150,6 +131,13 @@ async function checkpoint(db: IDBDatabase, view: ConnectedCaptureView) {
     true,
   );
   guard();
+  if (
+    reviewed &&
+    isLinked(view) &&
+    view.expectedQueueGeneration !== undefined &&
+    view.expectedQueueGeneration !== generation
+  )
+    throw Error(pendingChanged);
   const pending =
     values[0] === null
       ? undefined
@@ -176,32 +164,38 @@ export async function readPendingCapture(
   db: IDBDatabase,
   view: ConnectedCaptureView | LinkedCaptureView,
 ) {
-  const { pending } = await checkpoint(db, view);
-  if (!pending) return undefined;
+  return (await readPendingCheckpoint(db, view)).pending;
+}
+
+/** Read the queue revision and selected article from the same storage transaction.
+ * @param db - Authoritative reader store.
+ * @param view - Selected queue and independent reader identity.
+ * @returns The revision even when there is no pending article.
+ */
+export async function readPendingCheckpoint(
+  db: IDBDatabase,
+  view: ConnectedCaptureView | LinkedCaptureView,
+) {
+  const { generation, pending } = await checkpoint(db, view);
+  if (!pending) return { generation, pending: undefined };
   const plan = selectedPlan(view, pending.begin);
   try {
-    return inspect(plan, pending, kind(view));
+    return { generation, pending: inspect(plan, pending, kind(view)) };
   } finally {
     plan.free();
   }
 }
 
-/** Stage a linked folder snapshot and return its exact Begin digest for retry and removal.
- * @param db - Authoritative capture store.
- * @param view - Selected reader invitation and account.
- * @param selection - Article, canonical folder ID and original display title.
- * @returns The durable folder draft including its digest.
- */
-export function stageConnectedCapture(
-  db: IDBDatabase,
-  view: LinkedCaptureView,
-  ...selection: FolderSelection
-): Promise<FolderDraft>;
-export function stageConnectedCapture<View extends ConnectedCaptureView>(
+export function stageConnectedCapture<
+  View extends ConnectedCaptureView,
+  Selection extends StageSelection<View> = StageSelection<View>,
+>(
   db: IDBDatabase,
   view: View,
-  ...selection: StageSelection<View>
-): Promise<ConnectedPendingCapture>;
+  ...selection: Selection
+): Promise<
+  Selection extends FolderSelection ? FolderDraft : ConnectedPendingCapture
+>;
 /** Persist exactly one validated snapshot before it can be sent to the service.
  * @param db - Authoritative reader store.
  * @param view - Current view and its independently selected identity.
@@ -214,7 +208,7 @@ export async function stageConnectedCapture<View extends ConnectedCaptureView>(
   ...selection: StageSelection<View>
 ) {
   const [article, filing, folderTitle] = selection;
-  const { generation, pending, key, guard } = await checkpoint(db, view);
+  const { generation, pending, key, guard } = await checkpoint(db, view, true);
   const target = selectedTarget(isLinked(view), filing, folderTitle);
   if (pending) throw Error("Retry or discard the existing pending save first.");
   const frozen = { ...freeze(view.identity, article, kind(view)), ...target };
@@ -315,7 +309,7 @@ async function sendPending(
   view: ConnectedCaptureView,
   action: CaptureAction & { guard: () => void },
 ) {
-  const queue = await checkpoint(db, view);
+  const queue = await checkpoint(db, view, true);
   const { generation, pending, key, guard: selected } = queue;
   const prior = savedItem(view, queue, action);
   const guard = () => {
@@ -381,7 +375,7 @@ export async function discardConnectedCapture<
   Filing extends CaptureFiling,
 >(db: IDBDatabase, view: View, ...selection: DiscardSelection<View, Filing>) {
   const [id, filing, beginHash] = selection;
-  const { generation, pending, key, guard } = await checkpoint(db, view);
+  const { generation, pending, key, guard } = await checkpoint(db, view, true);
   if (!pending || pending.filing !== filing) throw Error(pendingChanged);
   const plan = selectedPlan(view, pending.begin);
   try {

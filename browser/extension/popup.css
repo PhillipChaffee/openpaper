@@ -140,9 +140,27 @@ button:disabled {
   border-color: var(--accent);
   background: var(--accent);
 }
-#reader-archive {
+.filing-actions {
+  display: flex;
+  gap: 0.4rem;
+}
+.filing-actions button {
+  flex: 1;
+  margin-block: 0.4rem;
+  padding-inline: 0.35rem;
+}
+#reader-folder {
   width: 100%;
-  margin-top: 0.4rem;
+  min-height: 44px;
+  font: inherit;
+  color: var(--ink);
+  background: var(--paper);
+}
+#reader-folder-selection {
+  white-space: pre-wrap;
+}
+#reader-folder-picker .options {
+  margin-block: 0.4rem;
 }
 .visually-hidden {
   position: absolute;
