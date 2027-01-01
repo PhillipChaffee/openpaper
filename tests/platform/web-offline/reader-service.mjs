@@ -20,7 +20,7 @@ import {
   downloadOrganization,
   checkOfflineOrganization,
 } from "./organization-delivery.mjs";
-import { checkArticleTagDelivery } from "./article-tag-delivery.mjs";
+import { checkArticleTagDelivery, isWritePost } from "./article-tag-delivery.mjs";
 import { checkArchiveRoundTrip, checkTrashRoundTrip } from "./archive-delivery.mjs";
 import { checkGroupDelivery } from "./group-delivery.mjs";
 import { checkFolderDelivery } from "./folder-delivery.mjs";
@@ -82,6 +82,7 @@ const articleTags = process.argv.includes("--article-tags");
 if (articleTags && process.argv.slice(2).length !== 1)
   throw new Error("Run --article-tags separately.");
 let tagLoss;
+let tagWriteCount = 0;
 const archiveLoss = archive || trash || groups ? loseFirstReply("/v2/mutations") : null;
 let interceptLifecycle = archive || groups;
 if ([archive, trash, groups].filter(Boolean).length > 1)
@@ -135,6 +136,8 @@ async function close(server) {
 function servePackage(apiPort) {
   return createServer(async (req, res) => {
     if (/^\/v[12]\//u.test(req.url)) {
+      if (articleTags && isWritePost(req.method, req.url.split("?")[0]))
+        tagWriteCount++;
       favoriteReply?.observe(req, res);
       if (rejected?.intercept(req, res)) return true;
       // Preserve the real service's cookies, CSRF headers, status, and body.
@@ -492,6 +495,7 @@ readerJourney: try {
       destination: pages[0].destination,
       epoch: pages[0].epoch,
       generation: published.generation,
+      proxyWrites: () => tagWriteCount,
       loseRemovalReply() {
         tagLoss = loseFirstReply("/v2/mutations");
         return tagLoss;

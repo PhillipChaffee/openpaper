@@ -16,15 +16,15 @@ const readOnlyPosts = new Set([
 const button = (scope, name) =>
   scope.getByRole("button", { name, exact: true });
 
+export function isWritePost(method, pathname) {
+  return method === "POST" && !readOnlyPosts.has(pathname);
+}
+
 function observeWrites(page, origin) {
   const writes = [];
   page.on("request", (request) => {
     const url = new URL(request.url());
-    if (
-      url.origin === origin &&
-      request.method() === "POST" &&
-      !readOnlyPosts.has(url.pathname)
-    )
+    if (url.origin === origin && isWritePost(request.method(), url.pathname))
       writes.push(request);
   });
   return writes;
@@ -86,6 +86,7 @@ async function checkFilters(page, tag, article, attached) {
 export async function checkArticleTagDelivery(page, proof) {
   const { article, origin, owner, feeds, openArticle } = proof;
   const writes = observeWrites(page, origin);
+  const beforeTagWrites = proof.proxyWrites();
   const paths = () => writes.map((write) => new URL(write.url()).pathname);
   const beforeCreate = feeds.length;
   const panel = page.locator(".article-tags");
@@ -158,12 +159,18 @@ export async function checkArticleTagDelivery(page, proof) {
   });
   assert.deepEqual(JSON.parse(loss.first()), removed.outcome);
   await expect(attached).toHaveText([label]);
+  assert.equal(
+    proof.proxyWrites(),
+    beforeTagWrites + 4,
+    "The proxy received four explicit tag writes",
+  );
   await back.click();
   const retry = button(page, "Retry tag change");
   await expect(retry).toBeEnabled();
   await page.reload();
   await expect(session).toHaveText("Signed in as " + owner);
   await expect(retry).toBeEnabled();
+  await checkFilters(page, tag, article, true);
   await page
     .getByRole("combobox", { name: "Filter by tag" })
     .selectOption({ label: "Untagged" });
@@ -175,6 +182,12 @@ export async function checkArticleTagDelivery(page, proof) {
     writes.length,
     4,
     "Reopening the pending removal did not send a write",
+  );
+
+  assert.equal(
+    proof.proxyWrites(),
+    beforeTagWrites + 4,
+    "Reload and filtering sent no write through the proxy",
   );
 
   const beforeRetry = feeds.length;
@@ -195,6 +208,11 @@ export async function checkArticleTagDelivery(page, proof) {
   await expect(attached).toHaveCount(0);
   await expect(button(panel, "Add tag")).toBeEnabled();
   await checkFeed(feeds.slice(beforeRetry), [removed]);
+  assert.equal(
+    proof.proxyWrites(),
+    beforeTagWrites + 5,
+    "Only the explicit retry reached the proxy",
+  );
   assert.deepEqual(paths(), [
     mutations,
     naming,
