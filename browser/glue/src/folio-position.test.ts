@@ -25,7 +25,20 @@ function mounted() {
     .mockResolvedValue(undefined);
   const { element, paint } = folioPosition(send);
   const panel = element as unknown as Element;
-  root.append(panel);
+  const list = doc.createElement("div");
+  list.className = "folio-list";
+  const toolbar = doc.createElement("div");
+  toolbar.className = "folio-selection";
+  toolbar.setAttribute("role", "group");
+  toolbar.setAttribute("aria-label", "Selected articles");
+  const cancel = Object.assign(doc.createElement("button"), {
+    type: "button",
+    textContent: "Cancel",
+    disabled: false,
+  });
+  toolbar.append(cancel, panel);
+  list.append(toolbar);
+  root.append(list);
   paint(state);
   const select = panel.at("select");
   const button = panel.at("button") as Element & { disabled: boolean };
@@ -33,7 +46,7 @@ function mounted() {
     select.value = String(index);
     select.onchange();
   };
-  return { send, paint, select, button, panel, doc, choose };
+  return { send, paint, select, button, panel, doc, choose, cancel };
 }
 
 it("names every native option by position, submits only explicitly and keeps hidden slots in both directions", async () => {
@@ -179,13 +192,16 @@ it("retires failed submissions and lets fresh verification enable another move",
 });
 
 it("preserves the selected slot across renamed titles and respects focus moved elsewhere", () => {
-  const { select, button, doc, paint, choose } = mounted();
+  const { select, button, doc, paint, choose, cancel } = mounted();
   select.focus();
   choose(3);
   paint({ ...state, ready: false });
-  button.focus();
+  expect(button.disabled).toBe(true);
+  expect(cancel.disabled).toBe(false);
+  cancel.focus();
+  expect(doc.activeElement).toBe(cancel);
   paint({ ...state, shown: shown.map((row) => ({ ...row, title: "新" })) });
-  expect(doc.activeElement).toBe(button);
+  expect(doc.activeElement).toBe(cancel);
   expect(select.value).toBe("3");
   expect(select.children[3]?.textContent).toContain("新");
 });
