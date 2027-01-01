@@ -5,10 +5,12 @@ import {
   delayed,
   done,
   enable,
+  fullBrowser,
   identity,
   off,
   pause,
   paused,
+  recipient,
   resume,
   sync,
   synced,
@@ -279,13 +281,31 @@ it("repaints a sibling edit discovered in the local save read before its delayed
   );
   a.changed();
   await a.see(synced);
-  const key = [...f.values.keys()].find((key) =>
-    key.includes("article-annotations:"),
-  );
-  if (!key) throw Error("Missing article notification");
-  a.storage(key);
+  a.storage(recipient(f.values, "article-annotations:"));
   await a.see(synced);
   expect(a.refresh).toHaveBeenCalledOnce();
   expect(a.deliver).toHaveBeenCalledTimes(2);
   expect(a.deliver.mock.calls[1]?.[0].checkpoint).toEqual(await api().read());
 });
+
+it.each(["marker", "ordinary"])(
+  "keeps an exact pause through ordinary wakes and a failed durable write under %s restrictions",
+  async (quota) => {
+    const { f, a } = await fullBrowser(quota);
+    const saved = await api().read();
+    vi.spyOn(storage, "commitRows").mockRejectedValueOnce(Error("Full"));
+    a.click(pause);
+    await a.see(unavailable);
+    await store.change(quota === "ordinary" ? edit : add);
+    a.changed();
+    await a.see(pause);
+    a.stop();
+    const b = f.mount();
+    await b.see(paused);
+    expect(b.deliver.mock.calls.length).toBe(0);
+    expect((await api().read()).token).toBeNull();
+    b.click(resume);
+    await b.see(synced);
+    expect((await api().read()).token).not.toBe(saved.token);
+  },
+);

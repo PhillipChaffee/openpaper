@@ -8,12 +8,15 @@ import type {
 import type { AnnotationOpening } from "./article-annotation-lifetime";
 import { articleAnnotationStore } from "./article-annotation-store";
 import {
+  add,
   binding,
   db,
+  store,
   guard,
   ref,
   text,
 } from "./article-highlight-store-fixture";
+import * as storage from "./storage";
 import { sessionKey } from "./session";
 
 export const pause = "Pause note sync";
@@ -150,3 +153,77 @@ afterEach(() => {
   for (const stop of retire.splice(0)) stop();
   vi.unstubAllGlobals();
 });
+
+/** Refuse marker allocation and optionally allow only same-sized replacement writes.
+ * @param f - Browser with the selected article mounted.
+ * @param sameSize - Require an existing value of the same size.
+ */
+export function limitStorage(f: ReturnType<typeof browser>, sameSize = false) {
+  const write = f.memory.setItem;
+  vi.spyOn(f.memory, "setItem").mockImplementation((key, value) => {
+    if (
+      key.includes("-revoke:") ||
+      (sameSize && f.values.get(key)?.length !== value.length)
+    )
+      throw Error("Full");
+    return write(key, value);
+  });
+}
+
+/** Enable an article with a notification slot that can be reused when storage fills up.
+ * @param quota - Deny just the marker or leave only one replaceable slot.
+ * @returns Selected browser, reader and writable key.
+ */
+export async function fullBrowser(quota: string) {
+  const f = browser();
+  const a = f.mount();
+  await a.see(off);
+  const ordinary = quota === "ordinary";
+  if (ordinary) {
+    await store.change(add);
+    a.changed();
+    await a.see(off);
+  }
+  a.click(enable);
+  await a.see(synced);
+  const keys = [...f.values.keys()].filter((key) =>
+    key.includes("article-annotations:"),
+  );
+  const slot = keys.find((key) => key.endsWith(":enrollment") !== ordinary);
+  if (!slot) throw Error("Missing notification");
+  for (const key of keys) if (key !== slot) f.values.delete(key);
+  limitStorage(f, quota !== "marker");
+  return { f, a, slot };
+}
+
+/** Stall an exact withdrawal write with the prior checkpoint still readable.
+ * @returns Entry and release signals for one IndexedDB commit.
+ */
+export function holdCommit() {
+  const commit = storage.commitRows;
+  let release = () => {};
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const writes = vi
+    .spyOn(storage, "commitRows")
+    .mockImplementationOnce(async (...args) => {
+      await hold;
+      return commit(...args);
+    });
+  return {
+    release,
+    entered: () => vi.waitUntil(() => writes.mock.calls.length),
+  };
+}
+
+/** Find the opaque notification slot for a simulated sibling event.
+ * @param values - Synthetic shared storage.
+ * @param suffix - Feature or signal discriminator.
+ * @returns Matching event key.
+ */
+export const recipient = (values: Map<string, string>, suffix: string) => {
+  const key = [...values.keys()].find((key) => key.includes(suffix));
+  if (!key) throw Error("No matching notification");
+  return key;
+};

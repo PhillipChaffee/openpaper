@@ -143,6 +143,68 @@ function delivery(
   };
 }
 
+/** Reuse one existing UUID-sized notification when a new marker will not fit.
+ * Normal wakes cannot erase a pending withdrawal. An older token may never
+ * replace a newer enrollment version. Only a durable transition releases it.
+ * @param events - Notification slots scoped to this replica and article.
+ * @returns Exact fallback markers and consent-aware wake operations.
+ */
+function articleNotices(events: ReturnType<typeof replicaEvents>) {
+  const { key, enrollmentKey } = events;
+  const active = (token: string) => "set:" + token.replaceAll("-", "");
+  const withdrawn = (token: string) => "off:" + token.replaceAll("-", "");
+  const mark = (token: string) => {
+    for (const slot of [enrollmentKey, key]) {
+      try {
+        const current = localStorage.getItem(slot);
+        if (current === withdrawn(token)) return;
+        if (current?.startsWith("off:")) continue;
+        if (
+          slot === enrollmentKey &&
+          (!current ||
+            (current.startsWith("set:") && current !== active(token)))
+        )
+          continue;
+        localStorage.setItem(slot, withdrawn(token));
+        return;
+      } catch {
+        // A sibling may have only the ordinary notification key available.
+      }
+    }
+  };
+  return {
+    ...events,
+    backup: {
+      mark,
+      marked: (token: string) =>
+        localStorage.getItem(enrollmentKey) === withdrawn(token) ||
+        localStorage.getItem(key) === withdrawn(token),
+    },
+    enable(token: string) {
+      try {
+        localStorage.setItem(enrollmentKey, active(token));
+      } catch {
+        // IndexedDB still decides consent.
+      }
+    },
+    notify() {
+      try {
+        if (!localStorage.getItem(key)?.startsWith("off:")) events.notify();
+      } catch {
+        // An unreadable slot may still contain a withdrawal.
+      }
+    },
+    settled(token: string, changed: boolean) {
+      if (changed) events.notify(true);
+      try {
+        if (localStorage.getItem(key) === withdrawn(token)) events.notify();
+      } catch {
+        // Exact obsolete markers cannot block another token.
+      }
+    },
+  };
+}
+
 /** Pin the original article and grant before mounting. Only exact retirement
  * may write after the reader closes. Delivery stores also fence each transaction
  * against cancellation and withdrawal, independently of the transport.
@@ -164,12 +226,15 @@ export function annotationLifetime(
   const store = (check: () => void) =>
     articleAnnotationStore(db, binding, ref, text, check);
   const scope = [ref.item, String(ref.generation), ref.digest];
-  const notifications = replicaEvents(binding, feature, { ...events, scope });
+  const notifications = articleNotices(
+    replicaEvents(binding, feature, { ...events, scope }),
+  );
   const independent = () => store(() => {});
   const revocations = replicaRevocations(binding, feature, {
     scope,
+    backup: notifications.backup,
     revoke: async (token) => {
-      if (await revoke(independent(), token)) notifications.notify(true);
+      notifications.settled(token, await revoke(independent(), token));
     },
     notify: () => {
       // The marker already fences its token. A stale pause still wakes readers

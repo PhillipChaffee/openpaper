@@ -28,6 +28,8 @@ export function replicaEvents(
     JSON.stringify([...confirmedScope(binding), ...(events.scope ?? [])]);
   const enrollmentKey = key + ":enrollment";
   return {
+    key,
+    enrollmentKey,
     enrollmentVersion() {
       try {
         return localStorage.getItem(enrollmentKey);

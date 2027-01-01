@@ -5,8 +5,13 @@ import {
   delayed,
   done,
   enable,
+  fullBrowser,
+  holdCommit,
+  limitStorage,
   off,
   pause,
+  recipient,
+  resume,
   paused,
   sync,
   synced,
@@ -31,11 +36,6 @@ const online = "online";
 const notification = "article-annotations:";
 const enrollment = ":enrollment";
 const revoke = "-revoke:";
-const recipient = (values: Map<string, string>, suffix: string) => {
-  const key = [...values.keys()].find((key) => key.includes(suffix));
-  if (!key) throw Error("No matching notification");
-  return key;
-};
 
 it("withdraws immediately and finishes exact retirement after a close and an interleaved edit", async () => {
   const before = await enroll();
@@ -53,9 +53,7 @@ it("withdraws immediately and finishes exact retirement after a close and an int
   a.click(pause);
   const { session, committed, store: guarded } = stalled.pass();
   expect(session.signal.aborted).toBe(true);
-  expect(() => {
-    session.check();
-  }).toThrow();
+  expect(session.check).toThrow();
   expect(recipient(f.values, revoke)).toContain(token);
   a.stop();
   committed(before, true);
@@ -68,33 +66,36 @@ it("withdraws immediately and finishes exact retirement after a close and an int
   expect(a.panel.text).toBe("");
 });
 
-it("never retires an intervening enrollment with a stale pause button", async () => {
-  await enroll();
-  const f = browser();
-  const a = f.mount();
-  await a.see(synced);
-  const next = crypto.randomUUID();
-  await api().consent(1, { op: "pause", token });
-  await api().consent(2, { op: "enable", token: next });
-  const stalled = delayed();
-  const b = f.mount({ deliver: stalled.deliver });
-  await vi.waitUntil(() => stalled.deliver.mock.calls.length);
-  const pass = stalled.pass();
-  expect(pass.checkpoint.token).toBe(next);
-  a.click(pause);
-  expect(() => {
-    pass.session.check();
-  }).not.toThrow();
-  await a.see(pause);
-  b.storage(recipient(f.values, notification));
-  await pass.store.check(3, next);
-  expect(pass.session.signal.aborted).toBe(false);
-  stalled.finish();
-  await b.see(synced);
-  expect(stalled.deliver).toHaveBeenCalledOnce();
-  expect((await api().read()).token).toBe(next);
-  expect(a.deliver).toHaveBeenCalledOnce();
-});
+it.each([false, true])(
+  "never retires an intervening enrollment with a stale pause button under quota %s",
+  async (full) => {
+    await enroll();
+    const f = browser();
+    const a = f.mount();
+    await a.see(synced);
+    await api().consent(1, { op: "pause", token });
+    const stalled = delayed();
+    const b = f.mount({ deliver: stalled.deliver });
+    await b.see(paused);
+    b.click(resume);
+    await vi.waitUntil(() => stalled.deliver.mock.calls.length);
+    const pass = stalled.pass();
+    const next = pass.checkpoint.token;
+    if (!next || next === token) throw Error("Missing replacement");
+    if (full) limitStorage(f, true);
+    a.click(pause);
+    expect(pass.session.check).not.toThrow();
+    await a.see(pause);
+    b.storage(recipient(f.values, notification));
+    await pass.store.check(3, next);
+    expect(pass.session.signal.aborted).toBe(false);
+    stalled.finish();
+    await b.see(synced);
+    expect(stalled.deliver).toHaveBeenCalledOnce();
+    expect((await api().read()).token).toBe(next);
+    expect(a.deliver).toHaveBeenCalledOnce();
+  },
+);
 
 it("repairs a failed retirement before any network on reopen and isolates the marker by article", async () => {
   await enroll();
@@ -164,9 +165,7 @@ it("a sibling can stop work before a pending retirement has reached IndexedDB", 
   await b.see(synced);
   const { session } = stalled.pass();
   b.click(pause);
-  expect(() => {
-    session.check();
-  }).toThrow();
+  expect(session.check).toThrow();
   a.storage(recipient(f.values, notification));
   expect(session.signal.aborted).toBe(true);
   await b.see(paused);
@@ -253,9 +252,7 @@ it.each(["selection", "grant", "panel", "stop", "body"])(
     if (reason === "panel") a.root.replaceChildren();
     if (reason === "stop") a.stop();
     if (reason === "body") reference.generation++;
-    expect(() => {
-      pass.session.check();
-    }).toThrow();
+    expect(pass.session.check).toThrow();
     expect(pass.session.signal.aborted).toBe(true);
     pass.committed(pass.checkpoint, true);
     stalled.finish();
@@ -280,3 +277,34 @@ it("reconciles a lost CAS without retrying a network operation behind the reader
   await store.change(edit);
   expect((await store.read())[0]?.note).toBe(edit.note);
 });
+
+it.each(["marker", "enrollment", "ordinary"])(
+  "fences the withdrawn pass before a stalled commit under %s quota restrictions",
+  async (quota) => {
+    const { f, a, slot } = await fullBrowser(quota);
+    const saved = await api().read();
+    const before = f.values.get(slot);
+    const stalled = delayed();
+    const b = f.mount({ deliver: stalled.deliver });
+    await vi.waitUntil(() => stalled.deliver.mock.calls.length);
+    const hold = holdCommit();
+    a.click(pause);
+    await hold.entered();
+    const { session } = stalled.pass();
+    try {
+      expect((await api().read()).token).toBe(saved.token);
+      expect(f.values.get(slot)).not.toBe(before);
+      expect(f.values.get(slot)?.length).toBe(before?.length);
+      expect(session.check).toThrow();
+      b.storage(slot);
+      expect(session.signal.aborted).toBe(true);
+      await b.see("unavailable");
+      expect(b.panel.button(sync).disabled).toBe(true);
+    } finally {
+      hold.release();
+      stalled.finish();
+    }
+    await a.see(paused);
+    expect(stalled.deliver).toHaveBeenCalledOnce();
+  },
+);

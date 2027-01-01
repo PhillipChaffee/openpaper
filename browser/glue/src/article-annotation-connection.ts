@@ -159,7 +159,7 @@ class Connection {
           op: "enable",
           token,
         });
-        this.scope.notifications.notify(true);
+        this.scope.notifications.enable(token);
         this.eligible = true;
         this.request = { token };
       }

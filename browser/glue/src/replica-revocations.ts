@@ -6,6 +6,9 @@ import type { ReplicaFeature } from "./replica-events";
  * @param feature - Isolated preference namespace.
  * @param operations - Durable retirement and sibling announcements.
  * @param operations.scope - Optional subkeys isolating one article's enrollment.
+ * @param operations.backup - Optional exact-token fallback when allocating a new key fails.
+ * @param operations.backup.mark - Signal this specific token through an existing slot.
+ * @param operations.backup.marked - Check whether that fallback still fences the token.
  * @param operations.revoke - Exact retirement independent of the mounted reader.
  * @param operations.notify - Wake sibling tabs after revocation is requested and committed.
  * @returns Immediate revocation fence and idempotent durable retirement.
@@ -15,6 +18,10 @@ export function replicaRevocations(
   feature: ReplicaFeature,
   operations: {
     scope?: readonly string[];
+    backup?: {
+      mark: (token: string) => void;
+      marked: (token: string) => boolean;
+    };
     revoke: (token: string) => Promise<void>;
     notify: () => void;
   },
@@ -30,7 +37,10 @@ export function replicaRevocations(
   const marked = (token: string) => {
     if (pending.has(token)) return true;
     try {
-      return localStorage.getItem(key(token)) === "off";
+      return (
+        localStorage.getItem(key(token)) === "off" ||
+        operations.backup?.marked(token) === true
+      );
     } catch {
       return undefined;
     }
@@ -41,7 +51,7 @@ export function replicaRevocations(
     try {
       localStorage.setItem(key(token), "off");
     } catch {
-      /* Start exact durable retirement even when the synchronous backup is unavailable. */
+      operations.backup?.mark(token);
     }
     notify();
     const task = revoke(token)
