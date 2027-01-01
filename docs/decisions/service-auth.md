@@ -227,13 +227,20 @@ item from the order. Recreating the key starts a new generation.
 
 Capabilities advertise `resource_changes_v2` and `generation_mutations_v2`.
 POST the current epoch, optional cursor and optional counts to `/v2/changes`.
-The reader sends `limit: 2` and `bounded_limit: 64`. Older servers ignore
-`bounded_limit` and return up to two changes. Servers supporting bounded
-pages validate each supplied count as an integer from 1 to 256. When present,
-`bounded_limit` takes precedence and the entire serialized frame, including
-metadata, must fit within 1 MiB. A single event that cannot fit returns HTTP
-413 without skipping its cursor. Readers that omit `bounded_limit` receive
-the same pages as before.
+The reader sends `limit: 2` for older servers and can request up to 64 changes
+with `bounded_limit`. Older servers ignore `bounded_limit` and return up to
+two changes. Servers supporting bounded pages validate each supplied count
+as an integer from 1 to 256. When present, `bounded_limit` takes precedence
+and the entire serialized frame, including metadata, must fit within 1 MiB.
+HTTP 413 can indicate a request size or account quota failure, or a single
+event that cannot fit in a bounded page with its metadata. Readers that omit
+`bounded_limit` receive the same pages as before.
+
+The reader can request fewer changes near its verified history limits, or
+retry with a smaller bounded count when an otherwise valid page exceeds
+local article or image capacity. Every changes request, including a retry,
+counts toward the 64-request download budget. The reader retains its last
+verified checkpoint when a download cannot continue, without skipping changes.
 
 Each owner-scoped fixed-boundary page includes complete puts, hard deletes
 and terminal typed outcomes in commit order. V1 finishes any
