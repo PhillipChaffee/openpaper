@@ -30,13 +30,18 @@ async function setup(t, options = {}) {
   await page.route("**/*", async (route) => {
     const url = new URL(route.request().url());
     if (url.origin !== origin) return route.abort();
+    if (["/dm-sans.woff2", "/newsreader.woff2"].includes(url.pathname))
+      return route.fulfill({
+        contentType: "font/woff2",
+        body: await readFile(new URL(url.pathname.slice(1), glue)),
+      });
     if (url.pathname === "/")
       return route.fulfill({
         contentType: "text/html",
         body: '<!doctype html><main id="offline-articles"><div class="folio-reader"><div class="article-text" tabindex="0"></div><details class="article-find"></details><details class="article-pace"></details><button id="editor">Editor</button></div></main>',
       });
     if (
-      !/^\/(?:article-summary(?:-[a-z-]+)?|article-search-client|reading-geometry)$/.test(
+      !/^\/(?:article-summary(?:-[a-z-]+)?|article-search-client|reading-geometry|paced-reading(?:-close)?)$/.test(
         url.pathname,
       )
     )
@@ -54,7 +59,10 @@ async function setup(t, options = {}) {
   await page.goto(origin);
   for (const name of [
     "reader",
+    "library-layout",
+    "fonts",
     "articles",
+    "folio-icons",
     "folio-library",
     "folio-reader",
     "folio-notes",
@@ -302,4 +310,214 @@ test("reveals the requested sentence inside the full-screen reader", async (t) =
   });
   assert.ok(visible);
   assert.deepEqual((await state(page)).seeks, [9]);
+});
+
+async function startPace(page) {
+  await page.evaluate(async () => {
+    const { pacedReading } = await import("/paced-reading");
+    const pace = pacedReading();
+    document.querySelector(".article-pace").replaceWith(pace.panel);
+    pace.panel.name = "article-reading-mode";
+    window.probe.reads = 0;
+    window.probe.freed = 0;
+    pace.bind({
+      current: () => {
+        window.probe.reads++;
+        return 0;
+      },
+      seek: (offset) => window.probe.seeks.push(offset),
+      open: () => {
+        let index = 0;
+        return {
+          index: () => index,
+          count: () => 1000,
+          word: () => String(index),
+          start: () => index,
+          seek: (i) => {
+            index = i;
+          },
+          advance: () => {
+            index++;
+            return true;
+          },
+          free: () => {
+            window.probe.freed++;
+          },
+        };
+      },
+    });
+  });
+  await page.clock.install();
+  await page.locator(".article-pace > summary").click();
+  await action(page, "Play").click();
+  await page.clock.runFor(250);
+  assert.equal(await page.locator(".article-pace-word").textContent(), "1");
+  return page.evaluate(() => window.probe.reads);
+}
+
+test("opening Summary releases active paced playback without seeking or checkpointing", async (t) => {
+  const page = await setup(t);
+  const before = await startPace(page);
+  await toggle(page).click();
+  await page.clock.runFor(300);
+  const result = await page.evaluate(() => ({
+    reads: window.probe.reads,
+    seeks: window.probe.seeks,
+    freed: window.probe.freed,
+    open: [...document.querySelectorAll("details[open]")].map(
+      (el) => el.className,
+    ),
+  }));
+  assert.deepEqual(result, {
+    reads: before,
+    seeks: [],
+    freed: 1,
+    open: ["article-summary"],
+  });
+});
+
+for (const directClose of [false, true]) {
+  test(
+    "coalesced disclosure mutations preserve the cause of the pace close, direct=" +
+      directClose,
+    async (t) => {
+      const page = await setup(t);
+      const before = await startPace(page);
+      await page.evaluate((directClose) => {
+        const pace = document.querySelector(".article-pace");
+        const summary = document.querySelector(".article-summary");
+        if (directClose) pace.open = false;
+        summary.open = true;
+        summary.open = false;
+      }, directClose);
+      await page.clock.runFor(300);
+      const result = await page.evaluate(() => ({
+        seeks: window.probe.seeks,
+        reads: window.probe.reads,
+        frees: window.probe.freed,
+        open: document.querySelectorAll("details[open]").length,
+      }));
+      assert.deepEqual(result, {
+        seeks: directClose ? [1] : [],
+        reads: directClose ? before + 1 : before,
+        frees: 1,
+        open: 0,
+      });
+    },
+  );
+}
+
+for (const outcome of ["saved", "failed"]) {
+  test(
+    "reopened Summary suppresses old " +
+      outcome +
+      " feedback while protecting an in-flight save",
+    async (t) => {
+      const page = await setup(t, { save: true });
+      await toggle(page).click();
+      await reply(page, 0, [9, 14]);
+      await action(page, "Show in article").click();
+      const highlight = action(page, "Highlight");
+      await highlight.click();
+      await toggle(page).click();
+      await toggle(page).click();
+      await highlight.evaluate((el) => el.click());
+      await page.evaluate((outcome) => {
+        if (outcome === "saved") window.probe.saved("Old save");
+        else window.probe.failed(Error("Old failure"));
+      }, outcome);
+      const message = page.getByRole("status", { name: "Summary status" });
+      assert.equal(await message.textContent(), "");
+      assert.equal((await state(page)).saves.length, 1);
+      assert.deepEqual((await state(page)).marks, ["openpaper-summary"]);
+      await highlight.click();
+      await page.evaluate(() => window.probe.saved("Current save"));
+      assert.equal(await message.textContent(), "Current save");
+    },
+  );
+}
+
+test("Retry preserves keyboard focus so Escape cancels the new request", async (t) => {
+  const page = await setup(t);
+  await toggle(page).click();
+  await reply(page, 0, [0, 999]);
+  await action(page, "Retry").focus();
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => window.probe.workers.length === 2);
+  assert.ok(await toggle(page).evaluate((el) => el === document.activeElement));
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => window.probe.workers[1].terminated);
+  assert.equal(await page.locator(".article-summary[open]").count(), 0);
+  assert.ok(await toggle(page).evaluate((el) => el === document.activeElement));
+});
+
+test("row actions fit their full labels at phone and narrow desktop widths", async (t) => {
+  const page = await setup(t, { save: true });
+  await toggle(page).click();
+  await reply(page, 0, [9, 14]);
+  for (const width of [320, 800]) {
+    await page.setViewportSize({ width, height: 640 });
+    for (const size of ["100%", "200%"]) {
+      await page.evaluate((size) => {
+        document.documentElement.style.fontSize = size;
+      }, size);
+      await page.evaluate(() => document.fonts.ready);
+      const buttons = await page
+        .locator(".article-summary li button")
+        .evaluateAll((els) =>
+          els.map((el) => {
+            const range = document.createRange();
+            const text = el.firstChild;
+            const bounds = el.getBoundingClientRect();
+            const intactWords = [...el.textContent.matchAll(/\S+/g)].every(
+              (word) => {
+                range.setStart(text, word.index);
+                range.setEnd(text, word.index + word[0].length);
+                const rects = [...range.getClientRects()];
+                return (
+                  rects.length === 1 &&
+                  rects[0].left >= bounds.left &&
+                  rects[0].right <= bounds.right
+                );
+              },
+            );
+            range.selectNodeContents(el);
+            const lines = range.getClientRects().length;
+            return {
+              label: el.textContent,
+              display: getComputedStyle(el).display,
+              width: bounds.width,
+              intactWords,
+              lines,
+              visible: bounds.right <= innerWidth && bounds.left >= 0,
+            };
+          }),
+        );
+      t.diagnostic(
+        JSON.stringify({
+          width,
+          size,
+          buttons: buttons.map(({ label, width, lines }) => ({
+            label,
+            width,
+            lines,
+          })),
+        }),
+      );
+      for (const button of buttons) {
+        assert.equal(
+          button.display,
+          "flex",
+          JSON.stringify({ width, size, button }),
+        );
+        assert.ok(
+          button.intactWords &&
+            button.visible &&
+            button.width >= 44 &&
+            button.lines <= (width === 320 && size === "200%" ? 2 : 1),
+          JSON.stringify({ width, size, button }),
+        );
+      }
+    }
+  }
 });

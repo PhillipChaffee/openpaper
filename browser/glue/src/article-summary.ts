@@ -39,13 +39,13 @@ function controls() {
 /** Render a complete set of ranked ranges into the disclosure.
  * @param opening - Revision and optional sentence editor.
  * @param view - Controls that own this presentation.
- * @param active - Whether this article can accept input.
+ * @param currentOpening - Identity of the presently open disclosure, if any.
  * @returns Result renderer and ownership of any temporary paint.
  */
 function renderSummary(
   opening: Opening,
   view: ReturnType<typeof controls>,
-  active: () => boolean,
+  currentOpening: () => number | undefined,
 ) {
   const { body, navigation, save } = opening;
   const { panel, result, status } = view;
@@ -54,7 +54,7 @@ function renderSummary(
     const rows = summaryPassages(navigation, body, pairs);
     if (rows.length) {
       const list = summaryRows(rows, {
-        active,
+        opening: currentOpening,
         status,
         save,
         jump: ({ start }) => {
@@ -64,7 +64,7 @@ function renderSummary(
           body.scrollIntoView({ block: "nearest" });
         },
       });
-      marks = summaryMarks(rows, active);
+      marks = summaryMarks(rows, () => currentOpening() !== undefined);
       result.append(list);
       if (marks) result.append(marks.button);
     }
@@ -73,6 +73,17 @@ function renderSummary(
       : "No key sentences were found in this article.";
     return marks;
   };
+}
+
+/** Keep the keyboard in the disclosure when replacing Retry with pending feedback.
+ * @param view - Footer result container, live status and stable focus target.
+ */
+function showLoading(view: ReturnType<typeof controls>) {
+  const { result, status } = view;
+  if (result.contains(document.activeElement))
+    view.trigger.focus({ preventScroll: true });
+  status.textContent = "Selecting key sentences…";
+  result.replaceChildren();
 }
 
 /** Resolve and present a summary only while its article and request are current.
@@ -92,8 +103,13 @@ function requestSummary(
   let marks: ReturnType<typeof summaryMarks>;
   let ready = false;
   const active = () => panel.open && owns();
-  const render = renderSummary(opening, view, active);
+  let generation = 0;
+  const render = renderSummary(opening, view, () =>
+    active() ? generation : undefined,
+  );
   const cancel = () => {
+    generation++;
+    if (ready && result.childElementCount) status.textContent = "";
     request?.abort();
     request = undefined;
   };
@@ -102,8 +118,7 @@ function requestSummary(
     const controller = new AbortController();
     request = controller;
     const live = () => !controller.signal.aborted && active();
-    status.textContent = "Selecting key sentences…";
-    result.replaceChildren();
+    showLoading(view);
     try {
       const pairs = await summaryInWorker(
         navigation.text,

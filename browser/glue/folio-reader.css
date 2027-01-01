@@ -762,6 +762,14 @@
     overflow-wrap: anywhere;
     white-space: normal;
   }
+  #offline-articles .folio-reader .article-summary li button {
+    display: inline-flex;
+    align-items: center;
+    width: auto;
+    min-width: 0;
+    border: 0;
+    overflow-wrap: normal;
+  }
   #offline-articles .folio-reader .article-summary [aria-pressed="true"] {
     background: var(--reader-accent);
     color: var(--reader-action-text);

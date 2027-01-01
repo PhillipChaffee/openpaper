@@ -5,7 +5,7 @@ import type {
 } from "./article-summary-passages";
 
 type Actions = {
-  active: () => boolean;
+  opening: () => number | undefined;
   jump: (passage: Passage) => void;
   save?: SavePassage | undefined;
   status: HTMLElement;
@@ -40,21 +40,22 @@ function saveButtons(passage: Passage, actions: Actions) {
     const button = summaryButton(
       action === "highlight" ? "Highlight" : "Add note",
       () => {
-        if (pending || !actions.active() || !button.isConnected) return;
+        const opening = actions.opening();
+        if (pending || opening === undefined || !button.isConnected) return;
         pending = true;
         for (const control of buttons)
           control.setAttribute("aria-disabled", "true");
         actions.status.textContent = "";
-        void submit();
+        void submit(opening);
       },
     );
-    const submit = async () => {
+    const submit = async (opening: number) => {
       try {
         const message = await save(passage, action);
-        if (actions.active() && button.isConnected)
+        if (actions.opening() === opening && button.isConnected)
           actions.status.textContent = message;
       } catch {
-        if (actions.active() && button.isConnected)
+        if (actions.opening() === opening && button.isConnected)
           actions.status.textContent = "This change could not be saved.";
       } finally {
         pending = false;
@@ -81,7 +82,8 @@ export function summaryRows(rows: SummaryRow[], actions: Actions) {
     quote.textContent = passage.quote;
     const controls = document.createElement("div");
     const jump = summaryButton("Jump to sentence", () => {
-      if (jump.isConnected && actions.active()) actions.jump(passage);
+      if (jump.isConnected && actions.opening() !== undefined)
+        actions.jump(passage);
     });
     const buttons = [jump, ...saveButtons(passage, actions)];
     for (const button of buttons)
