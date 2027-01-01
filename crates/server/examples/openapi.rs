@@ -481,7 +481,7 @@ fn protocol_paths(paths: &mut Value) {
                 "Maximum event count. Takes precedence over limit and caps the entire serialized response, including metadata, at 1 MiB (1048576 bytes). If omitted, or ignored by an older server, limit applies (default 64) without the 1 MiB cap."
             );
             op["responses"]["413"]["description"] = json!(
-                "With bounded_limit, the next event alone cannot fit in a page with its metadata."
+                "Request size or account quota exceeded. With bounded_limit, also returned when the next event and its metadata cannot fit within the page size."
             );
             op["responses"]["200"]["content"]["application/json"]["schema"] =
                 json!({"$ref":"#/components/schemas/ResourcePageV2"});
@@ -508,7 +508,10 @@ fn bounded_limit_is_optional_and_specific_to_v2_changes() -> io::Result<()> {
     let v1_responses = &operation("/v1/changes")["responses"];
     assert_eq!(v2_responses["426"], v1_responses["426"]);
     assert_eq!(v2_responses["413"]["$ref"], v1_responses["413"]["$ref"]);
-    assert!(v2_responses["413"]["description"].is_string());
+    assert_eq!(
+        v2_responses["413"]["description"],
+        "Request size or account quota exceeded. With bounded_limit, also returned when the next event and its metadata cannot fit within the page size."
+    );
     Ok(())
 }
 
