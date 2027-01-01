@@ -133,6 +133,21 @@ impl<'a> State<'a> {
         self.validate_size()
     }
 
+    pub(super) fn into_records(self) -> Vec<Record<'a>> {
+        self.records
+    }
+
+    /// Check the complete merged image so deletions can free capacity for imports.
+    pub(super) fn merged(records: Vec<Record<'a>>) -> Checked<Self> {
+        if records.len() > MAX_RECORDS {
+            return Err("Highlight count limit");
+        }
+        let state = Self { records };
+        state.validate_order()?;
+        state.validate_size()?;
+        Ok(state)
+    }
+
     pub(super) fn records(&self) -> &[Record<'a>] {
         &self.records
     }
