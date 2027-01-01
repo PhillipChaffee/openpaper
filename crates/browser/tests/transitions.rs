@@ -18,6 +18,9 @@ mod article_annotations;
 #[path = "transitions/article_find.rs"]
 mod article_find;
 
+#[path = "transitions/article_summary.rs"]
+mod article_summary;
+
 #[path = "transitions/favorite_capabilities.rs"]
 mod favorite_capabilities;
 
