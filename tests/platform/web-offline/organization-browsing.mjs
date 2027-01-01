@@ -9,6 +9,10 @@ function controls(page) {
   return {
     tag: shelf.getByRole("combobox", { name: "Filter by tag" }),
     order: shelf.getByRole("combobox", { name: "Order articles" }),
+    searchToggle: shelf.getByRole("button", {
+      name: "Search library",
+      exact: true,
+    }),
     titles: shelf.locator(".folio-stories .folio-title:visible"),
   };
 }
@@ -21,7 +25,7 @@ async function chooseNamedTag(picker, id) {
 }
 
 export async function checkPopulatedToolbar(page, id, newest) {
-  const { tag, order, titles } = controls(page);
+  const { tag, order, titles, searchToggle } = controls(page);
   const select = page.getByRole("button", {
     name: "Select articles",
     exact: true,
@@ -39,8 +43,11 @@ export async function checkPopulatedToolbar(page, id, newest) {
       await page.evaluate(() => document.documentElement.scrollWidth),
       width,
     );
-    const buttons = await status.getByRole("button").all();
+    const buttons = ["All saves", "Unread", "In progress"].map((name) =>
+      status.getByRole("button", { name, exact: true }),
+    );
     const actions = [...buttons, select, tag, order];
+    if (width === 390) actions.push(searchToggle);
     for (const control of actions) await control.click({ trial: true });
     const boxes = await Promise.all(
       actions.map((control) => control.boundingBox()),
@@ -70,7 +77,16 @@ export async function checkPopulatedToolbar(page, id, newest) {
 }
 
 export async function browseOfflineTags(page, expected) {
-  const { tag, order, titles } = controls(page);
+  const viewport = page.viewportSize();
+  for (const width of [1280, 320]) {
+    await page.setViewportSize({ width, height: viewport.height });
+    await browseAtWidth(page, expected, width === 320);
+  }
+  await page.setViewportSize(viewport);
+}
+
+async function browseAtWidth(page, expected, compact) {
+  const { tag, order, titles, searchToggle } = controls(page);
   const [later, notebook, handbook] = expected.titles;
   await expect(order.locator("option:checked")).toHaveText("Newest first");
   await order.selectOption({ label: "Manual" });
@@ -83,6 +99,11 @@ export async function browseOfflineTags(page, expected) {
   const search = page.getByRole("searchbox", {
     name: "Search offline articles",
   });
+  if (compact) {
+    await expect(search).toBeHidden();
+    await searchToggle.click();
+    await expect(search).toBeFocused();
+  }
   await search.fill('"synthetic article"');
   await search.press("Enter");
   await expect(titles).toHaveText([notebook]);
@@ -100,7 +121,17 @@ export async function browseOfflineTags(page, expected) {
   await tag.selectOption({ label: "Untagged" });
   await expect(titles).toHaveText([notebook]);
 
-  await page.getByRole("button", { name: "Clear search", exact: true }).click();
+  if (compact) {
+    await page
+      .getByRole("button", { name: "Cancel search", exact: true })
+      .click();
+    await expect(searchToggle).toHaveAttribute("aria-expanded", "false");
+    await expect(search).toBeHidden();
+  } else {
+    await page
+      .getByRole("button", { name: "Clear search", exact: true })
+      .click();
+  }
   await tag.selectOption({ label: "All tags" });
   await order.selectOption({ label: "Newest first" });
   await expect(titles).toHaveText(expected.titles);
