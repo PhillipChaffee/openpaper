@@ -754,6 +754,9 @@ mod plaintext;
 #[path = "protocol_faults/archive.rs"]
 mod archive;
 
+#[path = "protocol_faults/folder_capture.rs"]
+mod folder_capture;
+
 #[path = "protocol_faults/resource_integrity.rs"]
 mod resource_integrity;
 

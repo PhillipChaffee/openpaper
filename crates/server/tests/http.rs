@@ -3,6 +3,8 @@
 pub mod article_annotations;
 #[path = "http/favorites.rs"]
 pub mod favorites;
+#[path = "http/folder_capture.rs"]
+mod folder_capture;
 #[path = "http/folder_names.rs"]
 pub mod folder_names;
 #[path = "http/reading_positions.rs"]

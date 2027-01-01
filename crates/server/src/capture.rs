@@ -2,7 +2,7 @@
 use crate::{Failure, Reply, Request, Result, api, auth, ok, protocol};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use openpaper_core::{
-    ids::{BlobId, PayloadHash},
+    ids::{BlobId, FolderId, PayloadHash},
     wire::{
         AcquisitionKind, AttachmentStatus, CaptureEnvelopeV1, CaptureMessageV1, CaptureReceiptV1,
         Destination, WireMessage, WirePayload,
@@ -43,7 +43,12 @@ pub fn receive_plaintext(
             &principal,
             now,
             None,
-            Delivery { epoch, begin, body },
+            &Delivery {
+                epoch,
+                begin,
+                body,
+                filing: Filing::Inbox,
+            },
         )?;
         tx.commit()?;
         Ok(reply)
@@ -55,6 +60,60 @@ struct Delivery<'a> {
     epoch: &'a str,
     begin: &'a [u8],
     body: &'a [u8],
+    filing: Filing,
+}
+
+#[derive(Clone, Copy)]
+enum Filing {
+    Inbox,
+    Archive,
+    Folder(FolderId),
+}
+
+impl Filing {
+    fn parse(request: &Request<'_>) -> Result<Self> {
+        let body = &request.body;
+        let count = body.as_object().ok_or(Failure(400))?.len();
+        match (request.path, count, body["filing"].as_str()) {
+            ("/v1/captures", 3, None) => Ok(Self::Inbox),
+            ("/v2/captures", 4, Some("archive")) => Ok(Self::Archive),
+            ("/v2/captures", 5, Some("folder")) => {
+                let value = crate::field(body, "folder")?;
+                Ok(Self::Folder(value.parse().map_err(|_| Failure(400))?))
+            }
+            _ => Err(Failure(400)),
+        }
+    }
+
+    // Older servers compare the entire digest against the bare Begin hash.
+    fn key(self, hash: PayloadHash) -> String {
+        match self {
+            Self::Inbox => hash.to_string(),
+            Self::Archive => format!("archive:v1:{hash}"),
+            Self::Folder(folder) => format!("folder:v1:{folder}:{hash}"),
+        }
+    }
+
+    fn apply(
+        self,
+        tx: &Connection,
+        owner: &str,
+        epoch: &str,
+        receipt: &CaptureReceiptV1,
+    ) -> Result<()> {
+        let Destination::Connected(remote) = &receipt.destination else {
+            return Err(Failure(400));
+        };
+        let library = remote.library;
+        let item = receipt.item;
+        match self {
+            Self::Inbox => Ok(()),
+            Self::Archive => crate::projection::archive(tx, owner, epoch, library, item),
+            Self::Folder(folder) => {
+                crate::projection::move_to_folder(tx, owner, epoch, library, item, folder)
+            }
+        }
+    }
 }
 
 impl Request<'_> {
@@ -66,12 +125,7 @@ impl Request<'_> {
         incarnation: Option<&str>,
     ) -> Result<Reply> {
         principal.require("write")?;
-        let fields = self.body.as_object().ok_or(Failure(400))?;
-        match self.path {
-            "/v1/captures" if fields.len() == 3 => {}
-            "/v2/captures" if fields.len() == 4 && self.body["filing"] == "archive" => {}
-            _ => return Err(Failure(400)),
-        }
+        let filing = Filing::parse(self)?;
         let epoch = crate::field(&self.body, "epoch")?;
         let begin = self.body["frame"].as_str().ok_or(Failure(400))?.as_bytes();
         let encoded = self.body["data"].as_str().ok_or(Failure(400))?;
@@ -87,10 +141,11 @@ impl Request<'_> {
             principal,
             now,
             incarnation,
-            Delivery {
+            &Delivery {
                 epoch,
                 begin,
                 body: &body,
+                filing,
             },
         )
     }
@@ -102,8 +157,14 @@ fn publish(
     principal: &auth::Principal,
     now: i64,
     incarnation: Option<&str>,
-    Delivery { epoch, begin, body }: Delivery<'_>,
+    delivery: &Delivery<'_>,
 ) -> Result<Reply> {
+    let Delivery {
+        epoch,
+        begin,
+        body,
+        filing,
+    } = *delivery;
     let manifest = validate(tx, principal, epoch, begin)?;
     let text = verify_body(&manifest, body)?;
     let mut receipt = CaptureReceiptV1 {
@@ -115,13 +176,7 @@ fn publish(
             .parse()
             .map_err(|_| Failure(500))?,
     };
-    let archive = request.path == "/v2/captures";
-    // Older servers compare the entire digest against the bare Begin hash.
-    let key = if archive {
-        format!("archive:v1:{}", receipt.payload_hash)
-    } else {
-        receipt.payload_hash.to_string()
-    };
+    let key = filing.key(receipt.payload_hash);
     if let Some(item) = replay(tx, &principal.owner, epoch, &receipt, &key)? {
         receipt.item = item.parse().map_err(|_| Failure(500))?;
     } else {
@@ -138,12 +193,7 @@ fn publish(
         if reply.status != 200 {
             return Ok(reply);
         }
-        if archive {
-            let Destination::Connected(remote) = &receipt.destination else {
-                return Err(Failure(400));
-            };
-            crate::projection::archive(tx, &principal.owner, epoch, remote.library, receipt.item)?;
-        }
+        filing.apply(tx, &principal.owner, epoch, &receipt)?;
         tx.execute(
             "INSERT INTO capture_receipts(owner,capture,epoch,digest,item) VALUES (?1,?2,?3,?4,?5)",
             params![
@@ -161,10 +211,10 @@ fn publish(
         payload: WirePayload::Receipt(receipt),
     };
     let receipt = serde_json::to_value(frame).map_err(|_| Failure(500))?;
-    Ok(ok(if archive {
-        json!({"filing":"archive","receipt":receipt})
-    } else {
-        receipt
+    Ok(ok(match filing {
+        Filing::Inbox => receipt,
+        Filing::Archive => json!({"filing":"archive","receipt":receipt}),
+        Filing::Folder(folder) => json!({"filing":"folder","folder":folder,"receipt":receipt}),
     }))
 }
 
