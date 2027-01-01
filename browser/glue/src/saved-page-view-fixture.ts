@@ -39,6 +39,9 @@ export function savedReader() {
     text: new ReaderElement("div"),
     jump: new ReaderElement("a"),
     start: new ReaderElement("a"),
+    part: new ReaderElement("p"),
+    previous: new ReaderElement("button"),
+    next: new ReaderElement("button"),
   };
   const elements = new Map(
     Object.entries(ui).map(([key, element]) => ["saved-" + key, element]),

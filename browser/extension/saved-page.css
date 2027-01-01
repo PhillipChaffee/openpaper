@@ -127,6 +127,32 @@ footer {
   padding-block-start: 0.4rem;
 }
 
+#saved-part {
+  margin: 0.45rem 0 0;
+  color: var(--dim);
+  font-size: 0.875rem;
+}
+
+footer button {
+  appearance: none;
+  background: transparent;
+  color: var(--accent);
+  border: 1px solid var(--edge);
+  border-radius: 0.25rem;
+  min-block-size: 44px;
+  min-inline-size: 44px;
+  padding: 0.45rem 0.8rem;
+  margin-inline-end: 0.5rem;
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+footer button:hover {
+  border-color: var(--accent);
+}
+
 @media print {
   :root {
     color-scheme: light;

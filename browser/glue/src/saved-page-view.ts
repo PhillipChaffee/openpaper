@@ -5,6 +5,12 @@ type SavedPage = {
   url: string;
   text: string;
   selection: { start: number; end: number } | null;
+  parts?: {
+    index: number;
+    count: number;
+    passage: number | null;
+    open: (index: number) => Promise<SavedPage>;
+  };
 };
 
 /** Display only the source host, so the path and query never become navigation.
@@ -65,52 +71,129 @@ function renderBody(doc: Document, text: HTMLElement, page: SavedPage) {
   return mark;
 }
 
-/** Show a verified copy or clear its contents when the local reader cannot open it.
+/** Locate the static controls for the mounted reader.
+ * @param doc - Local reader document.
+ * @returns Reading surface and its controls.
+ */
+function controls(doc: Document) {
+  const element = (id: string) =>
+    doc.getElementById("saved-" + id) as HTMLElement;
+  return {
+    status: element("status"),
+    article: element("article"),
+    title: element("title"),
+    source: element("source"),
+    text: element("text"),
+    jump: element("jump"),
+    start: element("start"),
+    part: element("part"),
+    previous: element("previous"),
+    next: element("next"),
+  };
+}
+
+type Controls = ReturnType<typeof controls>;
+type Destination = "beginning" | "passage";
+type Navigate = (index: number, destination: Destination) => Promise<void>;
+const currentView = new WeakMap<Document, symbol>();
+
+/** Clear controls before rendering a replacement.
+ * @param ui - Static reader controls.
+ */
+function resetNavigation(ui: Controls) {
+  for (const control of [ui.jump, ui.previous, ui.next]) {
+    control.hidden = true;
+    control.onclick = null;
+  }
+  ui.start.onclick = null;
+  ui.part.hidden = true;
+  ui.part.replaceChildren();
+}
+
+/** Keep the extension URL when a native link or button activates.
+ * @param element - Control to expose.
+ * @param action - Reading action.
+ */
+function bind(element: HTMLElement, action: () => void) {
+  element.hidden = false;
+  element.onclick = (event) => {
+    event.preventDefault();
+    action();
+  };
+}
+
+/** Connect only destinations available from this part.
+ * @param ui - Static reader controls.
+ * @param page - Current verified page.
+ * @param navigate - Move within the saved copy.
+ */
+function bindNavigation(ui: Controls, page: SavedPage, navigate: Navigate) {
+  bind(ui.start, () => void navigate(0, "beginning"));
+  const parts = page.parts;
+  if (!parts) {
+    if (page.selection) bind(ui.jump, () => void navigate(0, "passage"));
+    return;
+  }
+  const { index, count, passage } = parts;
+  ui.part.textContent = `Part ${String(index + 1)} of ${String(count)}`;
+  ui.part.hidden = false;
+  if (passage !== null) bind(ui.jump, () => void navigate(passage, "passage"));
+  if (index > 0) bind(ui.previous, () => void navigate(index - 1, "beginning"));
+  if (index + 1 < count)
+    bind(ui.next, () => void navigate(index + 1, "beginning"));
+}
+
+/** Open the saved copy at its verified passage or beginning.
  * @param doc - The saved-page extension document.
  * @param page - The storage adapter's verified page, or null when unavailable.
+ * @param destination - Focus target when navigating between parts.
  */
-export function showSavedPage(doc: Document, page: SavedPage | null): void {
-  const element = (id: string) => doc.getElementById(id) as HTMLElement;
-  const status = element("saved-status");
-  const article = element("saved-article");
-  const title = element("saved-title");
-  const source = element("saved-source");
-  const text = element("saved-text");
-  const jump = element("saved-jump");
-  const start = element("saved-start");
+export function showSavedPage(
+  doc: Document,
+  page: SavedPage | null,
+  destination: Destination = "passage",
+): void {
+  const view = Symbol();
+  currentView.set(doc, view);
+  const ui = controls(doc);
+  resetNavigation(ui);
   const host = page && sourceHost(page.url);
-
-  jump.hidden = true;
-  jump.onclick = null;
-  start.onclick = null;
   if (!page || !host || !readableRange(page)) {
-    article.hidden = true;
-    title.replaceChildren();
-    source.replaceChildren();
-    text.replaceChildren();
-    status.textContent =
+    ui.article.hidden = true;
+    ui.title.replaceChildren();
+    ui.source.replaceChildren();
+    ui.text.replaceChildren();
+    ui.status.textContent =
       "Saved copy unavailable. This copy could not be verified. Open another saved page from the extension, or save the original article again.";
-    reveal(status);
+    reveal(ui.status);
     return;
   }
 
-  status.textContent = "Saved on this device";
-  title.textContent = page.title?.trim() ? page.title : host;
-  source.textContent = title.textContent === host ? "" : host;
-  const mark = renderBody(doc, text, page);
-  article.hidden = false;
-  start.onclick = (event) => {
-    event.preventDefault();
-    reveal(title, status);
+  ui.status.textContent = "Saved on this device";
+  ui.title.textContent = page.title?.trim() ? page.title : host;
+  ui.source.textContent = ui.title.textContent === host ? "" : host;
+  const mark = renderBody(doc, ui.text, page);
+  ui.article.hidden = false;
+  const focus = (where: Destination) => {
+    if (where === "passage" && mark) reveal(mark);
+    else reveal(ui.title, ui.status);
   };
-  if (mark) {
-    jump.hidden = false;
-    jump.onclick = (event) => {
-      event.preventDefault();
-      reveal(mark);
-    };
-    reveal(mark);
-  } else {
-    reveal(title, status);
-  }
+  let latest = 0;
+  bindNavigation(ui, page, async (index, where) => {
+    if (currentView.get(doc) !== view) return;
+    const request = ++latest;
+    if (!page.parts || index === page.parts.index) {
+      focus(where);
+      return;
+    }
+    let result: SavedPage | null;
+    try {
+      result = await page.parts.open(index);
+    } catch {
+      result = null;
+    }
+    if (request === latest && currentView.get(doc) === view)
+      showSavedPage(doc, result, where);
+  });
+  focus(destination);
 }
