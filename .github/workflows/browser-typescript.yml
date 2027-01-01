@@ -81,6 +81,7 @@ jobs:
           node tests/platform/web-offline/reader-service.mjs --multi
           node tests/platform/web-offline/reader-service.mjs --form
           node tests/platform/web-offline/reader-service.mjs --archive
+          node tests/platform/web-offline/reader-service.mjs --groups
           node tests/platform/web-offline/reader-service.mjs --trash
           node tests/platform/web-offline/reader-service.mjs --folders
           node tests/platform/web-offline/reader-service.mjs --favorites

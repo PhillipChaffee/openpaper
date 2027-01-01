@@ -38,13 +38,13 @@ const article: ArticleSummary = {
   folder: null,
   wordCount: 0,
 };
-const pending: PendingArchive = {
+const pending = {
   item,
   target: "Archived",
   operation: "original",
   bytes: Uint8Array.of(1),
   sequence: 1,
-};
+} satisfies PendingArchive;
 const message = "private error detail";
 
 beforeEach(() => {

@@ -890,3 +890,6 @@ mod trash;
 
 #[path = "favorites.rs"]
 mod favorites;
+
+#[path = "article_groups.rs"]
+mod article_groups;

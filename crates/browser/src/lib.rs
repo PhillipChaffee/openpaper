@@ -76,8 +76,8 @@ mod resources;
 pub use resources::{
     PreparedResources, ResourceSearch, ResourceSummary, article_display_title, article_title_order,
     article_title_present, prepare_article_request, prepare_resources, reserve_article_edit,
-    resource_poll, restore_resources, search_resources, validate_article_outcome,
-    verify_article_retry,
+    resource_poll, restore_resources, search_resources, validate_article_choice,
+    validate_article_group_outcome, validate_article_outcome, verify_article_retry,
 };
 
 mod epub;

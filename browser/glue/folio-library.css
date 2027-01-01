@@ -7,7 +7,7 @@
   #offline-articles .folio-list {
     position: relative;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto auto;
     grid-template-rows: 56px 54px;
     font: 400 0.875rem/1.5 var(--font-sans);
   }
@@ -112,11 +112,105 @@
   }
   #offline-articles .folio-list .folio-order {
     z-index: 1;
-    grid-area: 2 / 2;
+    grid-area: 2 / 3;
     align-self: center;
     justify-self: end;
     font-size: 0;
     gap: 0;
+  }
+  #offline-articles .folio-list .folio-select {
+    grid-area: 2 / 2;
+    z-index: 1;
+    align-self: center;
+    min-width: 44px;
+    padding-inline: 10px;
+    color: var(--reader-accent);
+  }
+  #offline-articles
+    .folio-list
+    :is(.folio-selection, .folio-confirm, .folio-recovery):not([hidden]) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 10px;
+    padding-block: 10px;
+    border-bottom: 1px solid var(--reader-border);
+  }
+  #offline-articles .folio-list :is(.folio-selection, .folio-recovery) button {
+    color: var(--reader-accent);
+    border: 1px solid var(--reader-control-border);
+    border-radius: 7px;
+    padding-inline: 10px;
+    min-height: 44px;
+  }
+  #offline-articles
+    .folio-list
+    :is(.folio-select, .folio-selection button):disabled {
+    opacity: 0.65;
+    cursor: default;
+  }
+  #offline-articles .folio-list .folio-selection .article-order:not([hidden]) {
+    position: relative;
+    margin: 0;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+  #offline-articles .folio-selection .article-order::before {
+    content: "";
+    position: absolute;
+    inset-inline-start: 12px;
+    top: 16px;
+    width: 8px;
+    height: 8px;
+    border: solid currentColor;
+    border-width: 0 2px 2px 0;
+    transform: rotate(45deg);
+    pointer-events: none;
+  }
+  #offline-articles .folio-list .folio-selection .article-order select {
+    appearance: none;
+    min-height: 44px;
+    padding-inline-start: 30px;
+  }
+  #offline-articles .folio-list .folio-confirm {
+    flex-basis: 100%;
+    border: none;
+  }
+  #offline-articles .folio-recovery summary {
+    min-height: 44px;
+    cursor: pointer;
+    padding-block: 12px;
+  }
+  #offline-articles .folio-selection-status:not(:empty) {
+    padding-block: 12px;
+  }
+  #offline-articles
+    .folio-list
+    .folio-row:has(.folio-open[aria-pressed="true"]) {
+    background: var(--reader-active);
+  }
+  #offline-articles .folio-list .folio-row .folio-open[aria-pressed] {
+    padding-inline-start: 36px;
+    min-height: 44px;
+  }
+  #offline-articles .folio-open[aria-pressed]::before {
+    content: "";
+    position: absolute;
+    inset-inline-start: 6px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 20px;
+    height: 20px;
+    border: 1px solid var(--reader-control-border);
+    border-radius: 6px;
+  }
+  #offline-articles .folio-open[aria-pressed="true"]::before {
+    content: "✓" / "";
+    text-align: center;
+    line-height: 20px;
+    color: var(--reader-page);
+    border-color: var(--reader-accent);
+    background: var(--reader-accent);
   }
   #offline-articles .folio-list .folio-order select {
     color: var(--reader-muted);
@@ -463,8 +557,18 @@
     button.folio-search-clear:not([hidden]) {
     display: none;
   }
-  #offline-articles .folio-list:has(.folio-empty:not(:empty)) .folio-order {
+  #offline-articles
+    .folio-list:has(.folio-empty:not(:empty))
+    :is(.folio-order, .folio-select) {
     display: none;
+  }
+  #offline-articles .folio-list .folio-select {
+    grid-area: auto / 2 / auto / -1;
+    order: 1;
+    margin-block: 1rem;
+  }
+  #offline-articles .folio-list:has(.folio-select:not([hidden])) .folio-order {
+    grid-column: 1;
   }
   #offline-articles .folio-list .folio-order {
     grid-row: auto;
