@@ -334,6 +334,16 @@ export async function readReceipt(response: Response, signal?: AbortSignal) {
   }
 }
 
+/** Enforce the wire limit before copying or verifying callback-owned bytes.
+ * @param receipt - Untrusted acknowledgement from the transport or saved row.
+ * @returns Original bounded receipt.
+ */
+export function boundedReceipt(receipt: Uint8Array) {
+  if (!(receipt instanceof Uint8Array) || receipt.length > frameBytes)
+    throw Error("Invalid capture receipt bytes.");
+  return receipt;
+}
+
 /** Extract an identifier only after the original receipt passes Wasm validation.
  * @param plan - Verifier bound to the frozen capture and destination.
  * @param receipt - Entire unmodified acknowledgement from the server.
@@ -345,8 +355,7 @@ export function receiptItem(
   receipt: Uint8Array,
   filing?: "archive",
 ) {
-  if (!(receipt instanceof Uint8Array) || receipt.length > frameBytes)
-    throw Error("Invalid capture receipt bytes.");
+  boundedReceipt(receipt);
   if (filing === "archive") return plan.verify_archive_receipt(receipt);
   plan.verify_receipt(receipt);
   const frame = JSON.parse(decoder.decode(receipt)) as {

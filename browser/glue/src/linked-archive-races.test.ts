@@ -1,12 +1,14 @@
 import "fake-indexeddb/auto";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   discardConnectedCapture,
   readPendingCapture,
   sendLinkedCapture,
   stageConnectedCapture,
 } from "./connected-capture";
-import { commitRows, openStore, readCheckpoint } from "./storage";
+import { SessionRejected } from "./session";
+import { CaptureConsentError } from "./capture-consent";
+import { commitRows, openStore, readCheckpoint, readRow } from "./storage";
 import { initializeStore } from "./web";
 import { browserStoreBinary } from "../../../tests/platform/web-offline/wasm.mjs";
 import {
@@ -21,6 +23,7 @@ import {
 
 await initializeStore({ module_or_path: browserStoreBinary() });
 const encode = new TextEncoder();
+const lostReply = "reply lost";
 let db: IDBDatabase;
 
 beforeEach(async () => {
@@ -31,23 +34,30 @@ afterEach(() => {
   db.close();
 });
 
-it("refuses a competing ordinary confirmation for the same ID", async () => {
-  const draft = await stageConnectedCapture(db, linked, source, filing);
-  const deliver = async (body: string) => {
-    const { archive, plain } = await responses(body);
-    const { frame } = JSON.parse(body) as Envelope;
-    const { generation } = await readCheckpoint(db, scope, []);
-    await commitRows(db, scope, {
-      expected: generation,
-      rows: [["saved", { begin: encode.encode(frame), receipt: plain }]],
-    });
-    return archive;
-  };
-  await expect(
-    sendLinkedCapture(db, linked, { ...draft, deliver }),
-  ).rejects.toBeDefined();
-  expect(await readPendingCapture(db, linked)).toEqual(draft);
-});
+it.each([false, true])(
+  "refuses a competing ordinary confirmation for the same ID (reply lost %s)",
+  async (lost) => {
+    const draft = await stageConnectedCapture(db, linked, source, filing);
+    const deliver = async (body: string) => {
+      const { archive, plain } = await responses(body);
+      const { frame } = JSON.parse(body) as Envelope;
+      const { generation } = await readCheckpoint(db, scope, []);
+      await commitRows(db, scope, {
+        expected: generation,
+        rows: [
+          ["pending", null],
+          ["saved", { begin: encode.encode(frame), receipt: plain }],
+        ],
+      });
+      if (lost) throw Error(lostReply);
+      return archive;
+    };
+    await expect(
+      sendLinkedCapture(db, linked, { ...draft, deliver }),
+    ).rejects.toThrow(lost ? lostReply : "changed");
+    expect(await readPendingCapture(db, linked)).toBeUndefined();
+  },
+);
 
 it("accepts the same archived item from concurrent tabs and rejects a changed reader", async () => {
   const draft = await stageConnectedCapture(db, linked, source, filing);
@@ -90,25 +100,32 @@ it("leaves a new ordinary draft intact when a discarded archive finally replies"
   expect(latest).not.toHaveProperty("filing");
 });
 
-it("rejects recovery of a competing archive for different bytes with the same ID and item", async () => {
-  const draft = await stageConnectedCapture(db, linked, source, filing);
-  const deliver = async (body: string) => {
-    const changed = body.replace(source.title, "Other title");
-    const { frame } = JSON.parse(changed) as Envelope;
-    const { archive } = await responses(changed);
-    const { generation } = await readCheckpoint(db, scope, []);
-    const snapshot = { begin: encode.encode(frame), receipt: archive };
-    await commitRows(db, scope, {
-      expected: generation,
-      rows: [["saved", { filing, snapshot }]],
-    });
-    return (await responses(body)).archive;
-  };
-  await expect(
-    sendLinkedCapture(db, linked, { ...draft, deliver }),
-  ).rejects.toThrow("changed");
-  expect(await readPendingCapture(db, linked)).toEqual(draft);
-});
+it.each([false, true])(
+  "rejects recovery of a competing archive for different bytes with the same ID and item (reply lost %s)",
+  async (lost) => {
+    const draft = await stageConnectedCapture(db, linked, source, filing);
+    const deliver = async (body: string) => {
+      const changed = body.replace(source.title, "Other title");
+      const { frame } = JSON.parse(changed) as Envelope;
+      const { archive } = await responses(changed);
+      const { generation } = await readCheckpoint(db, scope, []);
+      const snapshot = { begin: encode.encode(frame), receipt: archive };
+      await commitRows(db, scope, {
+        expected: generation,
+        rows: [
+          ["pending", null],
+          ["saved", { filing, snapshot }],
+        ],
+      });
+      if (lost) throw Error(lostReply);
+      return (await responses(body)).archive;
+    };
+    await expect(
+      sendLinkedCapture(db, linked, { ...draft, deliver }),
+    ).rejects.toThrow(lost ? lostReply : "changed");
+    expect(await readPendingCapture(db, linked)).toBeUndefined();
+  },
+);
 
 it("rejects a matching saved archive when the same ID is still pending as an ordinary draft", async () => {
   const draft = await stageConnectedCapture(db, linked, source, filing);
@@ -152,4 +169,95 @@ it("rejects a saved archive from a plaintext acquisition even when the ID and de
   const send = () => sendLinkedCapture(db, linked, { ...draft, deliver });
   await expect(send()).rejects.toThrow("lost reply");
   await expect(send()).rejects.toThrow("changed");
+});
+
+it("recovers a lost reply from the other tab without sending a third request", async () => {
+  const draft = await stageConnectedCapture(db, linked, source, filing);
+  const other = vi.fn(async (body: string) => (await responses(body)).archive);
+  const deliver = vi.fn(async () => {
+    await sendLinkedCapture(db, linked, { ...draft, deliver: other });
+    throw Error("connection lost");
+  });
+  expect(await sendLinkedCapture(db, linked, { ...draft, deliver })).toBe(item);
+  expect(deliver).toHaveBeenCalledOnce();
+  expect(other).toHaveBeenCalledOnce();
+  expect(await readPendingCapture(db, linked)).toBeUndefined();
+});
+
+it.each([new SessionRejected(), new CaptureConsentError()])(
+  "preserves %s even if another tab successfully delivers the same draft",
+  async (failure) => {
+    const draft = await stageConnectedCapture(db, linked, source, filing);
+    const deliver = async () => {
+      await sendLinkedCapture(db, linked, {
+        ...draft,
+        deliver: async (body) => (await responses(body)).archive,
+      });
+      throw failure;
+    };
+    await expect(
+      sendLinkedCapture(db, linked, { ...draft, deliver }),
+    ).rejects.toBe(failure);
+  },
+);
+
+it("refuses an unwrapped response even after a concurrent delivery succeeds", async () => {
+  const draft = await stageConnectedCapture(db, linked, source, filing);
+  const deliver = async (body: string) => {
+    const { archive, plain } = await responses(body);
+    await sendLinkedCapture(db, linked, {
+      ...draft,
+      deliver: () => Promise.resolve(archive),
+    });
+    return plain;
+  };
+  await expect(
+    sendLinkedCapture(db, linked, { ...draft, deliver }),
+  ).rejects.toBeDefined();
+});
+
+it("cannot recover a lost reply after switching linked destinations", async () => {
+  const draft = await stageConnectedCapture(db, linked, source, filing);
+  const stale = { ...linked };
+  const deliver = async () => {
+    await sendLinkedCapture(db, linked, {
+      ...draft,
+      deliver: async (body) => (await responses(body)).archive,
+    });
+    stale.linkedOrigin = "https://other.example";
+    throw Error("connection lost");
+  };
+  await expect(
+    sendLinkedCapture(db, stale, { ...draft, deliver }),
+  ).rejects.toThrow("changed");
+});
+
+it("stores the verified bytes even if the transport overwrites its reply during the commit", async () => {
+  const draft = await stageConnectedCapture(db, linked, source, filing);
+  let expected: Uint8Array | undefined;
+  let reply: Uint8Array | undefined;
+  const view = {
+    ...linked,
+    check: () => {
+      const original = reply;
+      if (!original) return;
+      reply = undefined;
+      queueMicrotask(() => {
+        original.fill(0);
+      });
+    },
+  };
+  const deliver = vi.fn(async (body: string) => {
+    const { archive } = await responses(body);
+    expected = archive.slice();
+    reply = archive;
+    return archive;
+  });
+  expect(await sendLinkedCapture(db, view, { ...draft, deliver })).toBe(item);
+  const saved = (await readRow(db, scope, "saved")) as {
+    snapshot: { receipt: Uint8Array };
+  };
+  expect(saved.snapshot.receipt).toEqual(expected);
+  expect(await sendLinkedCapture(db, linked, { ...draft, deliver })).toBe(item);
+  expect(deliver).toHaveBeenCalledOnce();
 });

@@ -1,4 +1,6 @@
 import { commitRows, readCheckpoint } from "./storage";
+import { CaptureConsentError } from "./capture-consent";
+import { SessionRejected } from "./session";
 import { captureRow, readCaptureRow } from "./connected-capture-rows";
 import { CapturePlan } from "../../../target/browser-store/openpaper_browser";
 import { liveDelivery, type ConnectedCaptureView } from "./connected-delivery";
@@ -7,6 +9,7 @@ export {
   type ConnectedCaptureView,
 } from "./connected-delivery";
 import {
+  boundedReceipt,
   captureManifest,
   destination,
   requestBody,
@@ -109,6 +112,15 @@ async function checkpoint(db: IDBDatabase, view: ConnectedCaptureView) {
   return { generation, pending, saved, key, guard };
 }
 
+/** Bind each original Begin to the independently selected destination.
+ * @param view - Live selection owning the queue.
+ * @param begin - Original bytes for a pending or acknowledged capture.
+ * @returns A verifier owned by the caller.
+ */
+function selectedPlan(view: ConnectedCaptureView, begin: Uint8Array) {
+  return new CapturePlan(begin, JSON.stringify(destination(view.identity)));
+}
+
 /** Recover the current draft after a reader reload without sending it.
  * @param db - Authoritative reader store.
  * @param view - Current view and its independently selected identity.
@@ -120,10 +132,7 @@ export async function readPendingCapture(
 ) {
   const { pending } = await checkpoint(db, view);
   if (!pending) return undefined;
-  const plan = new CapturePlan(
-    pending.begin,
-    JSON.stringify(destination(view.identity)),
-  );
+  const plan = selectedPlan(view, pending.begin);
   try {
     return inspect(plan, pending, kind(view));
   } finally {
@@ -149,10 +158,7 @@ export async function stageConnectedCapture<View extends ConnectedCaptureView>(
   if (pending) throw Error("Retry or discard the existing pending save first.");
   const frozen = freeze(view.identity, article, kind(view));
   if (filing) frozen.filing = filing;
-  const plan = new CapturePlan(
-    frozen.begin,
-    JSON.stringify(destination(view.identity)),
-  );
+  const plan = selectedPlan(view, frozen.begin);
   try {
     const selected = inspect(plan, frozen, kind(view));
     requestBody(view.identity, frozen);
@@ -181,10 +187,7 @@ function savedItem(
 ) {
   const { pending, saved } = queue;
   if (!saved) return undefined;
-  const plan = new CapturePlan(
-    saved.begin,
-    JSON.stringify(destination(view.identity)),
-  );
+  const plan = selectedPlan(view, saved.begin);
   try {
     if (plan.capture() !== selection.id) return undefined;
     if (
@@ -234,6 +237,19 @@ export async function sendLinkedCapture(
   return sendPending(db, view, { ...action, guard: view.check });
 }
 
+/** Only linked transport errors can stand for a lost reply.
+ * @param view - Selection that owns the pending capture.
+ * @param error - Failure raised by the delivery callback.
+ * @returns Whether a concurrent commit could resolve an ambiguous outcome.
+ */
+function lostReply(view: ConnectedCaptureView, error: unknown) {
+  return (
+    isLinked(view) &&
+    error instanceof Error &&
+    !(error instanceof CaptureConsentError || error instanceof SessionRejected)
+  );
+}
+
 /**
  * Replay a frozen capture through the selected transport and commit its receipt once.
  * @param db - Authoritative capture store.
@@ -261,14 +277,28 @@ async function sendPending(
   guard();
   if (prior) return prior;
   if (!pending || pending.filing !== action.filing) throw Error(pendingChanged);
-  const plan = new CapturePlan(
-    pending.begin,
-    JSON.stringify(destination(view.identity)),
-  );
+  const plan = selectedPlan(view, pending.begin);
   try {
     if (inspect(plan, pending, kind(view)).id !== id)
       throw Error(pendingChanged);
-    const receipt = await action.deliver(requestBody(view.identity, pending));
+    const recover = async () => {
+      guard();
+      const latest = await checkpoint(db, view);
+      guard();
+      return savedItem(view, latest, { ...action, hash: plan.hash() });
+    };
+    const body = requestBody(view.identity, pending);
+    let reply: Uint8Array;
+    try {
+      reply = await action.deliver(body);
+    } catch (error) {
+      if (!lostReply(view, error)) throw error;
+      const verified = await recover().catch(() => undefined);
+      guard();
+      if (verified) return verified;
+      throw error;
+    }
+    const receipt = new Uint8Array(boundedReceipt(reply));
     guard();
     const item = receiptItem(plan, receipt, pending.filing);
     guard();
@@ -282,10 +312,7 @@ async function sendPending(
         guard,
       });
     } catch (error) {
-      const latest = await checkpoint(db, view);
-      guard();
-      if (savedItem(view, latest, { ...action, hash: plan.hash() }) !== item)
-        throw error;
+      if ((await recover()) !== item) throw error;
     }
     guard();
     return item;
@@ -305,10 +332,7 @@ export async function discardConnectedCapture<
   const [id, filing] = selection;
   const { generation, pending, key, guard } = await checkpoint(db, view);
   if (!pending || pending.filing !== filing) throw Error(pendingChanged);
-  const plan = new CapturePlan(
-    pending.begin,
-    JSON.stringify(destination(view.identity)),
-  );
+  const plan = selectedPlan(view, pending.begin);
   try {
     if (plan.capture() !== id) throw Error(pendingChanged);
     if (isLinked(view)) inspect(plan, pending, kind(view));

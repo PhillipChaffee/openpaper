@@ -9,6 +9,7 @@ import {
   type LinkedCaptureView,
 } from "./connected-capture";
 import { commitRows, openStore, readCheckpoint, readRow } from "./storage";
+import { SessionRejected } from "./session";
 import { initializeStore } from "./web";
 import { browserStoreBinary } from "../../../tests/platform/web-offline/wasm.mjs";
 import {
@@ -265,4 +266,22 @@ it("refuses damaged or mixed queue formats without treating them as ordinary sna
     ).rejects.toBeDefined();
   }
   expect(deliver).not.toHaveBeenCalled();
+});
+
+it("refuses archive delivery after a device change without submitting the draft", async () => {
+  const { draft } = await staged();
+  fetcher.mockResolvedValueOnce(
+    Response.json({
+      ...identity,
+      device: "device:" + crypto.randomUUID(),
+    }),
+  );
+  await expect(
+    sendLinkedCapture(db, linked, {
+      ...draft,
+      deliver: (body) => receiveLinkedCapture(reader, body),
+    }),
+  ).rejects.toBeInstanceOf(SessionRejected);
+  expect(fetcher.mock.calls.map(([path]) => path)).toEqual([session]);
+  expect(await readPendingCapture(db, linked)).toEqual(draft);
 });
