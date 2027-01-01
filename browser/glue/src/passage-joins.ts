@@ -7,7 +7,7 @@ export const passageLayoutKeys = [codesKey, digestKey] as const;
 
 const maxJoins = 4096;
 
-/** Check the bounded collector alphabet.
+/** Accept within-node evidence or one collector code per interior line feed.
  * @param joins - Untrusted local value.
  * @param quote - Selected text in the frozen projection.
  * @returns Whether the codes are supported.
@@ -18,7 +18,10 @@ function validJoins(joins: unknown, quote: string | null): joins is string {
     joins.length <= maxJoins &&
     !/[^tsp]/u.test(joins) &&
     quote !== null &&
-    joins.length <= quote.split("\n").length - 1
+    (joins === "" ||
+      (!quote.startsWith("\n") &&
+        !quote.endsWith("\n") &&
+        joins.length === quote.split("\n").length - 1))
   );
 }
 

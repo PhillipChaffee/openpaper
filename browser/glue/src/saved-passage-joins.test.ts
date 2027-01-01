@@ -97,6 +97,26 @@ const checksum = async (hash: string, joins: string) => {
   ).join("");
 };
 
+it.each(["x\ny\nz", "\nx", "x\n"])(
+  "withholds an impossible boundary code for %j while preserving the saved passage",
+  async (quote) => {
+    const { outbox, receipt, capture } = await publish({
+      url,
+      text: quote,
+      selections: [{ quote, range: ["0", String(quote.length)] }],
+      passageJoins: "s",
+    });
+    expect(await readRow(db, outbox, layoutKey)).toBeUndefined();
+    replace([...outbox, layoutKey], "s");
+    replace([...outbox, digestKey], await checksum(receipt.payload_hash, "s"));
+    expect((await savedPageSummary(db, receipt))?.hasPassage).toBe(false);
+    expect(await readSavedPassage(db, receipt)).toBeNull();
+    const copy = await readSavedPage(db, capture);
+    expect(copy?.text).toBe(quote);
+    expect(copy?.selection).toEqual({ start: 0, end: quote.length });
+  },
+);
+
 it("declines damaged and swapped evidence while retaining the saved copy", async () => {
   const first = await publish(layoutSource);
   const key = [...first.outbox, layoutKey];
