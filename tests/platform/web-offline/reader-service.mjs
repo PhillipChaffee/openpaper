@@ -11,7 +11,7 @@
 // Add --automatic to reconnect a subscribed second reader after a toolbar save.
 // Add --favorites to synchronize voluntary stars across isolated readers.
 // Add --positions to synchronize deliberately shared reading positions.
-// Add --highlights to verify local highlights and notes across offline visits.
+// Add --highlights to verify local highlights and the Notes shelf across offline visits.
 import { checkArchiveRoundTrip, checkTrashRoundTrip } from "./archive-delivery.mjs";
 import { checkFolderDelivery } from "./folder-delivery.mjs";
 import { checkFavoritesDelivery, holdFavoriteReply } from "./favorites-delivery.mjs";
@@ -441,7 +441,7 @@ try {
     }
   }
   await openArticle();
-  if (highlights) await checkHighlightsOnline(page, article);
+  if (highlights) await checkHighlightsOnline(page, article, openArticle);
   if (positions)
     await checkPositionDelivery(page, {
       origin,
