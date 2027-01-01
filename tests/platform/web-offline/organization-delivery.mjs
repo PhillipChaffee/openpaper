@@ -183,6 +183,9 @@ export async function downloadOrganization(page, proof) {
   return {
     tag,
     titles,
+    exampleDomainTitles: [second, article, later]
+      .filter((story) => new URL(story.url).hostname === "example.invalid")
+      .map((story) => story.title),
     cursor: last.cursor,
     feedOrder: [article.id, secondId, laterId],
     organization: {

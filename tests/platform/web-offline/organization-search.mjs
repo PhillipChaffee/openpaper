@@ -35,12 +35,19 @@ async function checkInvalidNotice(shelf) {
   assert.ok(readable, "Every line of the invalid-search guidance fits");
 }
 
-export async function checkFieldSearch(page, search, titles, manual, compact) {
+export async function checkFieldSearch(
+  page,
+  search,
+  titles,
+  exampleDomainTitles,
+  notebook,
+  compact,
+) {
   const shelf = page.locator("#offline-articles");
   const status = shelf.getByRole("status");
   const noMatches = status.filter({ hasText: "No matching offline articles." });
   await submit(search, "domain:example.invalid");
-  await expect(titles).toHaveText(manual);
+  await expect(titles).toHaveText(exampleDomainTitles);
   await submit(search, "domain:xample.invalid");
   await expect(noMatches).toBeVisible();
   await expect(titles).toHaveCount(0);
@@ -59,7 +66,7 @@ export async function checkFieldSearch(page, search, titles, manual, compact) {
       exact: true,
     })
     .click();
-  await expect(titles).toHaveText([manual[0]]);
+  await expect(titles).toHaveText([notebook]);
   await submit(search, 'title:notebook body:"literal markup"');
   await expect(noMatches).toBeVisible();
   await expect(titles).toHaveCount(0);
@@ -72,7 +79,7 @@ export async function checkFieldSearch(page, search, titles, manual, compact) {
     ],
   ]) {
     await submit(search, correctField);
-    await expect(titles).toHaveText([manual[0]]);
+    await expect(titles).toHaveText([notebook]);
     await submit(search, wrongField);
     await expect(noMatches).toBeVisible();
     await expect(titles).toHaveCount(0);
