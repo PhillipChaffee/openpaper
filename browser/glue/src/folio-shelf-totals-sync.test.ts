@@ -1,5 +1,10 @@
 import { expect, it, vi } from "vitest";
-import { first as article, list, librarySnapshot } from "./articles-fixture";
+import {
+  first as article,
+  list,
+  librarySnapshot,
+  search,
+} from "./articles-fixture";
 import { installed, type Element } from "./folio-fixture";
 import { showArticles } from "./articles";
 import { mountFavorites } from "./favorite-controls";
@@ -10,6 +15,7 @@ import { sessionKey } from "./session";
 
 const story = { ...article, id: entry.item, generation: entry.generation };
 const description = "aria-description";
+const readingList = "Reading list";
 const one = "1 downloaded article";
 const zero = "0 downloaded articles";
 const mount = async (enrolled = true) => {
@@ -60,7 +66,7 @@ it("waits for the enrolled star's IndexedDB value on first mount and on a later 
     list.mockResolvedValue(librarySnapshot([story]));
     const refresh = await ui.show();
     const favorites = ui.button("Favorites") as Element;
-    expect(ui.badge("Reading list")).toBe("1");
+    expect(ui.badge(readingList)).toBe("1");
     expect(ui.badge("Favorites")).toBe("");
     expect(favorites.setAttribute).not.toHaveBeenCalledWith(description, zero);
     await vi.waitFor(() => {
@@ -93,7 +99,7 @@ it("keeps a failed enrollment read unknown until a successful recheck and counts
       expect(ui.status.value).toMatch(/unavailable/iu);
     });
     expect(ui.badge("Favorites")).toBe("");
-    expect(ui.badge("Reading list")).toBe("1");
+    expect(ui.badge(readingList)).toBe("1");
     await ui.button("Unread").onclick();
     expect(ui.button("Favorites").setAttribute).not.toHaveBeenCalledWith(
       description,
@@ -129,6 +135,98 @@ it("counts the local mirror once the consent read confirms this device is unenro
       description,
       one,
     );
+  } finally {
+    ui.stop();
+  }
+});
+
+it("preserves the confirmed total and description during searches of the same rows", async () => {
+  const ui = await mount();
+  try {
+    const snapshot = librarySnapshot([story]);
+    list.mockResolvedValue(snapshot);
+    await ui.show();
+    await vi.waitFor(() => {
+      expect(ui.badge("Favorites")).toBe("1");
+    });
+    const button = ui.button("Favorites") as Element;
+    button.setAttribute.mockClear();
+    const input = ui.root.at("input");
+    input.value = "other";
+    search.mockResolvedValueOnce({ ...snapshot, matches: [] });
+    await ui.root.at("form").onsubmit({ preventDefault: vi.fn() });
+    expect(ui.visibility()).toEqual([false]);
+    expect(ui.badge("Favorites")).toBe("1");
+    input.value = "";
+    await input.oninput();
+    expect(ui.visibility()).toEqual([true]);
+    expect(ui.badge("Favorites")).toBe("1");
+    expect(button.removeAttribute).not.toHaveBeenCalledWith(description);
+    expect(button.setAttribute).not.toHaveBeenCalledWith(description, one);
+  } finally {
+    ui.stop();
+  }
+});
+
+it("withdraws a previously confirmed total on a failed reread and across enrollment changes", async () => {
+  const ui = await mount();
+  try {
+    list.mockResolvedValue(librarySnapshot([story]));
+    const refresh = await ui.show();
+    await vi.waitFor(() => {
+      expect(ui.badge("Favorites")).toBe("1");
+    });
+    const read = vi.spyOn(ui.db, "transaction").mockImplementation(() => {
+      throw Error("Unavailable");
+    });
+    await refresh();
+    await vi.waitFor(() => {
+      expect(ui.badge("Favorites")).toBe("");
+    });
+    expect(
+      (ui.button("Favorites") as Element).removeAttribute,
+    ).toHaveBeenCalledWith(description);
+    read.mockRestore();
+    await refresh();
+    await vi.waitFor(() => {
+      expect(ui.badge("Favorites")).toBe("1");
+    });
+    ui.events.dispatchEvent(
+      Object.assign(new Event("storage"), {
+        key: null,
+        storageArea: localStorage,
+      }),
+    );
+    expect(ui.badge("Favorites")).toBe("");
+    await vi.waitFor(() => {
+      expect(ui.badge("Favorites")).toBe("1");
+    });
+  } finally {
+    ui.stop();
+  }
+});
+
+it("requires fresh favorite confirmation for a new identity or a remounted row", async () => {
+  const ui = await mount();
+  try {
+    list.mockResolvedValue(librarySnapshot([story]));
+    const refresh = await ui.show();
+    await vi.waitFor(() => {
+      expect(ui.badge("Favorites")).toBe("1");
+    });
+    const next = { ...story, id: story.id.replace(/0$/u, "1") };
+    list.mockResolvedValue(librarySnapshot([story, next]));
+    await refresh();
+    expect(ui.badge(readingList)).toBe("2");
+    expect(ui.badge("Favorites")).toBe("");
+    await vi.waitFor(() => {
+      expect(ui.badge("Favorites")).toBe("1");
+    });
+    await ui.show();
+    expect(ui.badge("Favorites")).toBe("");
+    await vi.waitFor(() => {
+      expect(ui.badge("Favorites")).toBe("1");
+    });
   } finally {
     ui.stop();
   }
