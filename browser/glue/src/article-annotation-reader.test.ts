@@ -4,6 +4,7 @@ import {
   enable,
   identity,
   off,
+  recipient,
   sync,
   unavailable,
 } from "./article-annotation-connection-fixture";
@@ -23,6 +24,7 @@ import {
   text,
 } from "./article-highlight-store-fixture";
 import { setup } from "./article-highlights-fixture";
+import * as storage from "./storage";
 
 const disclosure = "article-annotation-controls";
 const panel = "article-highlights";
@@ -35,9 +37,11 @@ const draft = "Only on this page";
 const empty = "No highlights yet.";
 const download = "highlight-download";
 
-/** Simulate the sibling storage signal that prompts a checked lookup. */
-function signal() {
-  window.dispatchEvent(Object.assign(new Event("storage"), { key: null }));
+/** Simulate the sibling storage signal that prompts a checked lookup.
+ * @param key - Exact article notification key or null for a storage clear.
+ */
+function signal(key: string | null = null) {
+  window.dispatchEvent(Object.assign(new Event("storage"), { key }));
 }
 
 /** Attach the real reader to the Wasm-backed store with an independent delivery scope.
@@ -147,28 +151,39 @@ it("keeps notes usable if the browser cannot construct a sync connection", async
   f.stop();
 });
 
-it("sees a sibling commit between the initial local read and sync startup", async () => {
-  browser();
-  const delayed = pause();
-  const captured = pause();
-  const f = reader((local) => ({
-    ...local,
-    read: async () => {
-      const rows = await local.read();
+it.each(["local", "connection"])(
+  "sees a sibling commit while the first %s checkpoint is pending",
+  async (stage) => {
+    const shared = browser();
+    const sibling = shared.mount();
+    await sibling.see(off);
+    const delayed = pause();
+    const captured = pause();
+    const read = storage.readCheckpoint;
+    const reads = vi.spyOn(storage, "readCheckpoint");
+    if (stage === "connection") reads.mockImplementationOnce(read);
+    reads.mockImplementationOnce(async (...args) => {
+      const rows = await read(...args);
       captured.finish();
       await delayed.pending;
       return rows;
-    },
-  }));
-  await captured.pending;
-  await store.change(add);
-  signal();
-  delayed.finish();
-  await f.see(off);
-  await f.see(add.note);
-  expect(f.host.get(download).hidden).toBe(false);
-  f.stop();
-});
+    });
+    const f = reader();
+    await captured.pending;
+    expect(f.host.get(download).hidden).toBe(true);
+    expect(
+      f.host.get(panel).children.some((item) => item.className === disclosure),
+    ).toBe(stage === "connection");
+    await store.change(add);
+    sibling.changed();
+    signal(recipient(shared.values, "article-annotations:"));
+    delayed.finish();
+    await f.see(off);
+    await f.see(add.note);
+    expect(f.host.get(download).hidden).toBe(false);
+    f.stop();
+  },
+);
 
 it("defers mounting through page suspension and discards a retired opening", async () => {
   browser();
