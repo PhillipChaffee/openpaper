@@ -95,7 +95,7 @@ it("ignores a folder reply with the exact tag ticket on an old reader", async ()
   expect(ui.tags).not.toHaveBeenCalled();
 });
 
-it("discards a tag page when consent is revoked during the read", async () => {
+it("completes a concurrent folder read independently and drops the pending tag page on revocation", async () => {
   const ui = reader();
   ui.button.onclick();
   const link = await inspectReader();
@@ -118,6 +118,8 @@ it("discards a tag page when consent is revoked during the read", async () => {
     Tag.unavailable,
   );
   await started.promise;
+  await expect(readerFolderPage(link, 0)).resolves.toEqual(page);
+  expect(replies).toEqual([]);
   ui.button.onclick();
   late.resolve(tags);
   await pending;

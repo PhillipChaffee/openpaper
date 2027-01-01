@@ -7,6 +7,7 @@ import { commitRows, openStore } from "./storage";
 import { readerChoiceSource } from "./reader-folder-source";
 import { cacheNames } from "./private-names-cache";
 import * as local from "./tag-names";
+import * as resources from "./resources";
 
 await initializeStore({ module_or_path: browserStoreBinary() });
 const ids = Array.from(
@@ -87,6 +88,31 @@ it("pages creation-ordered confirmed tags and reads verified names only for that
     ids.slice(16),
   ]);
   expect(network).not.toHaveBeenCalled();
+});
+
+it("stops before reading tag names when the durable binding changes during checkpoint retrieval", async () => {
+  await publish(db, "one", [
+    await change(1, { command: "CreateTag", tag: ids[0] }, 1),
+  ]);
+  const read = readerChoiceSource(db, { identity, binding }, "Tag");
+  const names = vi.spyOn(local, "readTagNames");
+  const original = resources.resourceCheckpoint;
+  vi.spyOn(resources, "resourceCheckpoint").mockImplementationOnce(
+    async (...args) => {
+      const checkpoint = await original(...args);
+      const replacement = {
+        ...binding,
+        epoch: "incarnation:" + crypto.randomUUID(),
+      };
+      await commitRows(db, ["library", binding.local], {
+        expected: 1,
+        rows: [["binding", JSON.stringify(replacement)]],
+      });
+      return checkpoint;
+    },
+  );
+  await expect(read(0, check)).rejects.toThrow("Tag choices are unavailable");
+  expect(names).not.toHaveBeenCalled();
 });
 
 it.each(["server", "account", "device", "library", "epoch"] as const)(

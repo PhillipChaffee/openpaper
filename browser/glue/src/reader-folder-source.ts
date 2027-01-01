@@ -111,6 +111,10 @@ export function readerChoiceSource(
     const { ids, more } = choiceIds(checkpoint, kind, offset);
     const readNames = kind === "Folder" ? readFolderNames : readTagNames;
     const entries = kind === "Folder" ? folderEntries : tagEntries;
+    if (kind === "Tag" && ids.length) {
+      await checkReplica();
+      check();
+    }
     const names = ids.length ? await readNames(db, binding, ids) : undefined;
     await checkReplica();
     check();
