@@ -1,7 +1,9 @@
 import { confirmedScope, type Binding } from "./confirmed";
 
-export type ReplicaFeature = "favorites" | "reading-positions";
+export type ReplicaFeature =
+  "favorites" | "reading-positions" | "article-annotations";
 export type Events = {
+  scope?: readonly string[];
   online: () => void;
   offline: () => void;
   enrollmentChanged: () => void;
@@ -20,7 +22,10 @@ export function replicaEvents(
   events: Events,
 ) {
   const key =
-    "openpaper:" + feature + ":1:" + JSON.stringify(confirmedScope(binding));
+    "openpaper:" +
+    feature +
+    ":1:" +
+    JSON.stringify([...confirmedScope(binding), ...(events.scope ?? [])]);
   const enrollmentKey = key + ":enrollment";
   return {
     enrollmentVersion() {
