@@ -1,5 +1,5 @@
 import "fake-indexeddb/auto";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { browserStoreBinary } from "../../../tests/platform/web-offline/wasm.mjs";
 import initializeStore from "../../../target/browser-store/openpaper_browser";
 import { resumePages, stagePage, type Draft } from "./extension-capture";
@@ -25,6 +25,7 @@ beforeEach(async () => {
   });
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   db.close();
 });
 
@@ -53,6 +54,7 @@ const layoutSource = {
   passageJoins: "tsp",
 };
 const layoutKey = "passage-joins";
+const digestKey = "passage-joins-digest";
 it.each(["tsp", ""])(
   "retains local joins %j through acknowledgement and reopen",
   async (passageJoins) => {
@@ -64,10 +66,8 @@ it.each(["tsp", ""])(
     db.close();
     db = await openStore(name, () => {});
     const row = await readRow(db, outbox, layoutKey);
-    expect(row).toEqual({
-      joins: passageJoins,
-      digest: expect.stringMatching(/^[0-9a-f]{64}$/u) as unknown,
-    });
+    expect(row).toBe(passageJoins);
+    expect(await readRow(db, outbox, digestKey)).toMatch(/^[0-9a-f]{64}$/u);
     expect(draft).not.toHaveProperty("passageJoins");
     expect(new TextDecoder().decode(draft.begin)).not.toContain("passageJoins");
     expect(await readSavedPassage(db, receipt)).toEqual({
@@ -87,15 +87,19 @@ it.each(["tsp", ""])(
   },
 );
 
+const checksum = async (hash: string, joins: string) => {
+  const bytes = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(hash + joins),
+  );
+  return Array.from(new Uint8Array(bytes), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+};
+
 it("declines damaged and swapped evidence while retaining the saved copy", async () => {
   const first = await publish(layoutSource);
-  const second = await publish(layoutSource);
   const key = [...first.outbox, layoutKey];
-  const row = (await readRow(db, first.outbox, layoutKey)) as {
-    digest: string;
-    joins: string;
-  };
-  expect(row).toBeDefined();
   const baseline = await readSavedPassage(db, first.receipt);
   if (!baseline) throw Error("Missing passage");
   expect(baseline.joins).toBe("tsp");
@@ -104,11 +108,10 @@ it("declines damaged and swapped evidence while retaining the saved copy", async
     undefined,
     [],
     new Date(),
-    { ...row, url },
-    { ...row, joins: "sss" },
-    { ...row, joins: "?" },
-    { ...row, joins: "s".repeat(4097) },
-    await readRow(db, second.outbox, layoutKey),
+    { joins: "sss", digest: await checksum(first.receipt.payload_hash, "sss") },
+    "sss",
+    "?",
+    "s".repeat(4097),
   ]) {
     replace(key, corruptRow);
     expect(await savedPageSummary(db, first.receipt)).toEqual({
@@ -126,32 +129,28 @@ it("rejects replacement, removal, and addition during the final tab check", asyn
   const first = await publish(layoutSource);
   const key = [...first.outbox, layoutKey];
   const row = await readRow(db, first.outbox, layoutKey);
-  const bytes = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(first.receipt.payload_hash + "sss"),
-  );
-  const digest = Array.from(new Uint8Array(bytes), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
-  const alternate = { digest, joins: "sss" };
-  replace(key, alternate);
-  expect((await readSavedPassage(db, first.receipt))?.joins).toBe("sss");
-  replace(key, row);
+  const digest = [...first.outbox, digestKey];
+  const initial = await readRow(db, first.outbox, digestKey);
+  const alternate = await checksum(first.receipt.payload_hash, "sss");
   expect(
     await readSavedPassage(db, first.receipt, () => {
-      replace(key, alternate);
+      replace(key, "sss");
+      replace(digest, alternate);
       return Promise.resolve(true);
     }),
   ).toBeNull();
   expect(
     await readSavedPassage(db, first.receipt, () => {
-      db.transaction("rows", "readwrite").objectStore("rows").delete(key);
+      const rows = db.transaction("rows", "readwrite").objectStore("rows");
+      rows.delete(key);
+      rows.delete(digest);
       return Promise.resolve(true);
     }),
   ).toBeNull();
   expect(
     await readSavedPassage(db, first.receipt, () => {
       replace(key, row);
+      replace(digest, initial);
       return Promise.resolve(true);
     }),
   ).toBeNull();
@@ -240,4 +239,54 @@ it("retains whole-page UTF-16 offsets for layout evidence in a later article par
     end: prefix.length + quote.length,
     joins: "p",
   });
+});
+
+it("requires each original row and rejects a swapped digest or an impossible count with matching checksum", async () => {
+  const first = await publish(layoutSource);
+  const other = await publish(layoutSource);
+  const joins = [...first.outbox, layoutKey];
+  const digest = [...first.outbox, digestKey];
+  const remove = (key: string[]) =>
+    db.transaction("rows", "readwrite").objectStore("rows").delete(key);
+  remove(joins);
+  expect(await readSavedPassage(db, first.receipt)).toBeNull();
+  replace(joins, "tsp");
+  remove(digest);
+  expect(await readSavedPassage(db, first.receipt)).toBeNull();
+  replace(digest, await readRow(db, other.outbox, digestKey));
+  expect(await readSavedPassage(db, first.receipt)).toBeNull();
+  replace(joins, "tttt");
+  replace(digest, await checksum(first.receipt.payload_hash, "tttt"));
+  expect(await readSavedPassage(db, first.receipt)).toBeNull();
+  expect((await savedPageSummary(db, first.receipt))?.hasPassage).toBe(false);
+  expect((await readSavedPage(db, first.capture))?.text).toBe(
+    layoutSource.text,
+  );
+});
+
+it("preserves the title and offline article when an optional layout read aborts", async () => {
+  const title = "Field notes";
+  const first = await publish({ ...layoutSource, title });
+  const original = Object.getOwnPropertyDescriptor(
+    IDBObjectStore.prototype,
+    "getAll",
+  )?.value as IDBObjectStore["getAll"];
+  const reads = vi
+    .spyOn(IDBObjectStore.prototype, "getAll")
+    .mockImplementation(function (this: IDBObjectStore, ...args) {
+      const request = original.apply(this, args);
+      if (Array.isArray(args[0]) && args[0].includes(layoutKey))
+        this.transaction.abort();
+      return request;
+    });
+  expect(await savedPageLabel(db, first.receipt)).toBe(title);
+  expect((await readSavedPage(db, first.capture))?.text).toBe(
+    layoutSource.text,
+  );
+  expect(reads.mock.calls.flat().flat()).not.toContain(layoutKey);
+  expect(await savedPageSummary(db, first.receipt)).toEqual({
+    label: title,
+    hasPassage: false,
+  });
+  expect(await readSavedPassage(db, first.receipt)).toBeNull();
 });

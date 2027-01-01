@@ -76,7 +76,7 @@ function snapshotTitle(value: unknown) {
  * @param begin - Serialized Begin frame.
  * @param destination - Recorded destination.
  * @param source - Frozen text, selections and optional local join codes.
- * @returns The optional local layout row.
+ * @returns The optional local layout rows.
  */
 function captureLayout(
   begin: Uint8Array,
@@ -168,7 +168,7 @@ export async function stagePage(
   };
   await commitRows(db, [...queue, id], {
     expected: 0,
-    rows: [["pending", draft], ...(layout ? [layout] : [])],
+    rows: [["pending", draft], ...(layout ?? [])],
   });
   return id;
 }

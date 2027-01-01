@@ -1,20 +1,24 @@
 import { SourceDigest } from "../../../target/browser-store/openpaper_browser";
 import type { Wire } from "./generated/wire";
-import { hasFields } from "./saved-page-details";
 
-export const passageJoinsKey = "passage-joins";
+const codesKey = "passage-joins";
+const digestKey = "passage-joins-digest";
+export const passageLayoutKeys = [codesKey, digestKey] as const;
 
 const maxJoins = 4096;
 
 /** Check the bounded collector alphabet.
  * @param joins - Untrusted local value.
+ * @param quote - Selected text in the frozen projection.
  * @returns Whether the codes are supported.
  */
-function validJoins(joins: unknown): joins is string {
+function validJoins(joins: unknown, quote: string | null): joins is string {
   return (
     typeof joins === "string" &&
     joins.length <= maxJoins &&
-    !/[^tsp]/u.test(joins)
+    !/[^tsp]/u.test(joins) &&
+    quote !== null &&
+    joins.length <= quote.split("\n").length - 1
   );
 }
 
@@ -35,7 +39,7 @@ function digest(hash: string, joins: string) {
  * @param source.text - Frozen visible text.
  * @param source.selections - V1 scalar ranges and selected text.
  * @param source.joins - Optional collector codes.
- * @returns A separate outbox row when the single selected quote matches its source.
+ * @returns Separate codes and checksum rows when the single selected quote matches its source.
  */
 export function stageJoins(
   hash: string,
@@ -47,19 +51,14 @@ export function stageJoins(
 ) {
   const { text, selections, joins } = source;
   const selection = selections[0];
-  if (
-    text === undefined ||
-    !validJoins(joins) ||
-    selections.length !== 1 ||
-    !selection
-  )
+  if (text === undefined || selections.length !== 1 || !selection)
     return undefined;
   const { quote, range } = selection;
   const start = Number(range[0]);
   if (
     !/[^\p{White_Space}]/u.test(quote) ||
-    Number(range[1]) - start !== Array.from(quote).length ||
-    joins.length > quote.split("\n").length - 1
+    !validJoins(joins, quote) ||
+    Number(range[1]) - start !== Array.from(quote).length
   )
     return undefined;
   let scalar = 0;
@@ -70,25 +69,40 @@ export function stageJoins(
     offset += ch.length;
   }
   if (!text.startsWith(quote, offset)) return undefined;
-  return [passageJoinsKey, { joins, digest: digest(hash, joins) }] as const;
+  return [
+    [codesKey, joins],
+    [digestKey, digest(hash, joins)],
+  ] as const;
 }
 
 /** Validate local-only spacing evidence against the reader's independently verified Begin hash.
- * @param value - Optional structured-cloned outbox row.
+ * @param rows - Codes and original digest from one strict outbox snapshot.
  * @param hash - Frozen Begin digest.
- * @returns The original join codes, or undefined for absent or inconsistent evidence.
+ * @param quote - Selected text from the verified Begin.
+ * @returns Codes for a matching pair, undefined if both were absent, or null for damaged evidence.
  */
-export function readJoins(value: unknown, hash: string) {
-  if (
-    !value ||
-    typeof value !== "object" ||
-    Object.getPrototypeOf(value) !== Object.prototype ||
-    !hasFields(value, "digest", "joins")
-  )
-    return undefined;
-  if (!/^[a-f0-9]{64}$/u.test(hash)) return undefined;
-  const row = value as { digest: unknown; joins: unknown };
-  return validJoins(row.joins) && row.digest === digest(hash, row.joins)
-    ? row.joins
-    : undefined;
+export function readJoins(
+  rows: readonly unknown[],
+  hash: string,
+  quote: string | null,
+) {
+  const [joins, original] = rows;
+  if (joins === undefined && original === undefined) return undefined;
+  return validJoins(joins, quote) && original === digest(hash, joins)
+    ? joins
+    : null;
+}
+
+/** Check whether the recorded projection has enough layout evidence for a source action.
+ * @param quote - Original nonblank quote, or null.
+ * @param joins - Verified codes, legacy absence or a damaged layout.
+ * @returns Whether to offer source selection in the receipt.
+ */
+export function canRestorePassage(
+  quote: string | null,
+  joins: ReturnType<typeof readJoins>,
+) {
+  return Boolean(
+    quote && joins !== null && (!quote.includes("\n") || joins !== undefined),
+  );
 }
