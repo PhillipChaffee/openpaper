@@ -16,6 +16,8 @@
 // Add --annotation-sync to synchronize explicitly shared notes across isolated readers.
 // Add --organization to download tag and manual-order changes from another device.
 // Add --article-tags to create a named tag and recover a lost removal receipt.
+// Add --manual-order to move filtered articles and recover a lost order receipt.
+import { checkManualOrderDelivery } from "./manual-order-delivery.mjs";
 import {
   downloadOrganization,
   checkOfflineOrganization,
@@ -81,8 +83,15 @@ const organization = process.argv.includes("--organization");
 const articleTags = process.argv.includes("--article-tags");
 if (articleTags && process.argv.slice(2).length !== 1)
   throw new Error("Run --article-tags separately.");
-let tagLoss;
-let tagWriteCount = 0;
+const manualOrder = process.argv.includes("--manual-order");
+if (manualOrder && process.argv.slice(2).length !== 1)
+  throw new Error("Run --manual-order separately.");
+let mutationLoss;
+let writeCount = 0;
+function loseMutationReply() {
+  mutationLoss = loseFirstReply("/v2/mutations");
+  return mutationLoss;
+}
 const archiveLoss = archive || trash || groups ? loseFirstReply("/v2/mutations") : null;
 let interceptLifecycle = archive || groups;
 if ([archive, trash, groups].filter(Boolean).length > 1)
@@ -136,8 +145,8 @@ async function close(server) {
 function servePackage(apiPort) {
   return createServer(async (req, res) => {
     if (/^\/v[12]\//u.test(req.url)) {
-      if (articleTags && isWritePost(req.method, req.url.split("?")[0]))
-        tagWriteCount++;
+      if ((articleTags || manualOrder) && isWritePost(req.method, req.url.split("?")[0]))
+        writeCount++;
       favoriteReply?.observe(req, res);
       if (rejected?.intercept(req, res)) return true;
       // Preserve the real service's cookies, CSRF headers, status, and body.
@@ -154,7 +163,7 @@ function servePackage(apiPort) {
             loss?.intercept(req, res, reply) ||
             (interceptLifecycle && archiveLoss?.intercept(req, res, reply)) ||
             folderLoss?.intercept(req, res, reply) ||
-            tagLoss?.intercept(req, res, reply) ||
+            mutationLoss?.intercept(req, res, reply) ||
             favoriteReply?.intercept(req, res, reply)
           ) return;
           res.writeHead(reply.statusCode, reply.headers);
@@ -410,6 +419,17 @@ readerJourney: try {
     ),
   );
 
+  if (manualOrder) {
+    await checkManualOrderDelivery(page, {
+      article, origin, owner, device, csrf, feeds, download,
+      destination: pages[0].destination,
+      epoch: pages[0].epoch,
+      proxyWrites: () => writeCount,
+      loseMutationReply,
+    });
+    break readerJourney;
+  }
+
   if (hosted) {
     await checkShelfOrder(page, expect, articles.locator(".folio-nav"), false);
     for (const width of [320, 390, 1280]) {
@@ -495,11 +515,8 @@ readerJourney: try {
       destination: pages[0].destination,
       epoch: pages[0].epoch,
       generation: published.generation,
-      proxyWrites: () => tagWriteCount,
-      loseRemovalReply() {
-        tagLoss = loseFirstReply("/v2/mutations");
-        return tagLoss;
-      },
+      proxyWrites: () => writeCount,
+      loseRemovalReply: loseMutationReply,
     });
     break readerJourney;
   }
