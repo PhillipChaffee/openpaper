@@ -40,13 +40,48 @@ pub(super) fn annotation(value: &Value) -> Checked<AnnotationId> {
     value.as_str().ok_or(INVALID)?.parse().map_err(|_| INVALID)
 }
 
-fn binding(raw: &str) -> Checked<ReplicaBinding> {
+pub(super) fn binding(raw: &str) -> Checked<ReplicaBinding> {
     let value = decode(raw, SCOPE_LIMIT)?;
     exact(&value, raw, 9)?;
     if !value["remote"].is_object() {
         return Err(INVALID);
     }
     serde_json::from_value(value).map_err(|_| INVALID)
+}
+
+pub(super) struct ArticleReference {
+    pub(super) item: ItemId,
+    pub(super) generation: u32,
+    pub(super) digest: BlobId,
+}
+
+impl ArticleReference {
+    pub(super) fn parse(raw: &str, text: &str) -> Checked<Self> {
+        let reference = decode(raw, SCOPE_LIMIT)?;
+        exact(&reference, raw, 3)?;
+        let item = reference["item"]
+            .as_str()
+            .ok_or(INVALID)?
+            .parse()
+            .map_err(|_| INVALID)?;
+        let digest = reference["digest"]
+            .as_str()
+            .ok_or(INVALID)?
+            .parse()
+            .map_err(|_| INVALID)?;
+        if digest != BlobId::of(text.as_bytes()) {
+            return Err(INVALID);
+        }
+        Ok(Self {
+            item,
+            generation: positive(&reference["generation"])?,
+            digest,
+        })
+    }
+
+    pub(super) fn value(&self) -> Value {
+        json!({"item":self.item,"generation":self.generation,"digest":self.digest})
+    }
 }
 
 pub(super) struct Scope {
@@ -56,21 +91,7 @@ pub(super) struct Scope {
 
 pub(super) fn scope(binding_raw: &str, reference_raw: &str, text: &str) -> Checked<Scope> {
     let binding = binding(binding_raw)?;
-    let reference = decode(reference_raw, SCOPE_LIMIT)?;
-    exact(&reference, reference_raw, 3)?;
-    let item: ItemId = reference["item"]
-        .as_str()
-        .ok_or(INVALID)?
-        .parse()
-        .map_err(|_| INVALID)?;
-    let digest: BlobId = reference["digest"]
-        .as_str()
-        .ok_or(INVALID)?
-        .parse()
-        .map_err(|_| INVALID)?;
-    if digest != BlobId::of(text.as_bytes()) {
-        return Err(INVALID);
-    }
+    let reference = ArticleReference::parse(reference_raw, text)?;
     let saved = json!([
         binding.local,
         binding.remote.server,
@@ -79,12 +100,12 @@ pub(super) fn scope(binding_raw: &str, reference_raw: &str, text: &str) -> Check
         binding.epoch,
         binding.device,
         binding.incarnation,
-        item,
-        positive(&reference["generation"])?,
-        digest
+        reference.item,
+        reference.generation,
+        reference.digest
     ]);
     Ok(Scope {
         saved,
-        article: reference,
+        article: reference.value(),
     })
 }
