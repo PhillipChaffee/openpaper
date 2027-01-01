@@ -486,7 +486,7 @@ the library to focus search. Enter your query and press Enter. Choose
 **Clear search** in the wide layout or **Cancel search** in the compact
 layout to remove the query. Press Escape to clear search in either layout.
 
-Each shelf total counts all articles downloaded to this device in the selected
+Each shelf total counts all articles downloaded in this reader in the selected
 library that belong to that shelf. Articles still on the server are counted
 only once downloaded. Searching or filtering leaves the totals unchanged.
 **Reading list** (**Library** on compact screens) counts Inbox articles.
