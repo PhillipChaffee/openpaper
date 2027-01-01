@@ -144,7 +144,16 @@ fn parse_domain(value: &str) -> Result<String, SearchError> {
 }
 
 fn matches_domain(source: &str, domain: &str) -> bool {
-    // Reject malformed URLs the parser could repair, while ignoring user info.
+    let Some((scheme, remainder)) = source.split_once("://") else {
+        return false;
+    };
+    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+        return false;
+    }
+    // Only scheme and authority affect the match. An unescaped bracket in
+    // the saved path, query, or fragment can trigger a URL syntax warning.
+    let authority_len = remainder.find(['/', '?', '#']).unwrap_or(remainder.len());
+    let (scheme_and_authority, _) = source.split_at(scheme.len() + "://".len() + authority_len);
     let invalid = Cell::new(false);
     let Ok(url) = Url::options()
         .syntax_violation_callback(Some(&|violation| {
@@ -152,12 +161,11 @@ fn matches_domain(source: &str, domain: &str) -> bool {
                 invalid.set(true);
             }
         }))
-        .parse(source)
+        .parse(scheme_and_authority)
     else {
         return false;
     };
     !invalid.get()
-        && matches!(url.scheme(), "http" | "https")
         && url
             .domain()
             .and_then(hostname)

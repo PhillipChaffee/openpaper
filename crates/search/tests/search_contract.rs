@@ -578,6 +578,9 @@ fn library_search_matches_only_saved_http_host_labels() -> Result<(), Box<dyn Er
     assert!(!query.matches("example.org", "", None));
     for source in [
         "https://example.org",
+        "https://example.org/reports/[draft]",
+        "https://example.org?tags[]=cafe",
+        "https://example.org#test[1]",
         "HTTP://blog.News.Example.Org.:80/something",
         "https://other.test:password@example.org:8443/path?a=b#fragment",
     ] {
@@ -592,6 +595,10 @@ fn library_search_matches_only_saved_http_host_labels() -> Result<(), Box<dyn Er
         "https://example.org..",
         "https://example.org:99999",
         "https:example.org",
+        " https://example.org",
+        "https:///example.org",
+        "https://?example.org",
+        "https://example.org\\@evil.test",
         "https://exam\nple.org",
         "example.org",
         "file:///example.org",
