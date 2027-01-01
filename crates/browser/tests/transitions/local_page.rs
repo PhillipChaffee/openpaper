@@ -21,6 +21,7 @@ fn bound(manifest: &Value) -> Result<(CapturePlan, Vec<u8>)> {
     let plan = CapturePlan::new(&serde_json::to_vec(&begin)?, &destination)?;
     let (_, mut receipt) = frame("/payload/Receipt")?;
     receipt["item"] = json!(ITEM);
+    receipt["capture"] = manifest["capture"].clone();
     receipt["destination"] = manifest["destination"].clone();
     receipt["payload_hash"] = json!(plan.hash());
     let ack = json!({"version":"v1","payload":{"Receipt":receipt}});
@@ -165,3 +166,6 @@ fn long_local_page_has_its_committed_blob() -> Result {
 
 #[path = "local_page_stream.rs"]
 mod stream;
+
+#[path = "local_passage_note.rs"]
+mod note;
