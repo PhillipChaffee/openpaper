@@ -6,6 +6,7 @@ import {
   receiveLinkedCapture,
   sendLinkedCapture,
   stageConnectedCapture,
+  type ConnectedArticle,
   type LinkedCaptureView,
 } from "./connected-capture";
 import { commitRows, openStore, readCheckpoint, readRow } from "./storage";
@@ -166,7 +167,8 @@ it("requires canonical folder IDs and exact local display titles only on linked 
     ),
   ).rejects.toBeDefined();
   const input = { ...source, filing: folder, folderTitle: title };
-  const manual = await stageConnectedCapture(db, reader, input);
+  const form: ConnectedArticle = input;
+  const manual = await stageConnectedCapture(db, reader, form);
   expect(manual).not.toHaveProperty("filing");
   expect(manual).not.toHaveProperty("folderTitle");
   const max = "é".repeat(256);
