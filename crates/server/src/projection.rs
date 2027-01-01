@@ -1,7 +1,7 @@
 //! Durable mapping between typed item existence and direct resource rows.
 use crate::{Failure, Result};
 use openpaper_core::{
-    ids::{ItemId, LibraryId, PayloadHash},
+    ids::{FolderId, ItemId, LibraryId, PayloadHash},
     library::{LibraryCommand, LibraryState, Lifecycle},
     wire::ChangeRecord,
 };
@@ -140,6 +140,29 @@ pub(crate) fn archive(
         lifecycle: Lifecycle::Archived,
     };
     let next = apply_direct(db, owner, epoch, current, &command)?;
+    save(db, owner, epoch, &next)
+}
+
+pub(crate) fn move_to_folder(
+    db: &Connection,
+    owner: &str,
+    epoch: &str,
+    library: LibraryId,
+    item: ItemId,
+    folder: FolderId,
+) -> Result<()> {
+    let current = state(db, owner, epoch, library)?;
+    if !current.contains_folder(folder) {
+        return Err(Failure(409));
+    }
+    let command = LibraryCommand::Move {
+        items: vec![item],
+        folder: Some(folder),
+    };
+    let next = apply_direct(db, owner, epoch, current, &command)?;
+    if next.folder(item) != Some(folder) {
+        return Err(Failure(500));
+    }
     save(db, owner, epoch, &next)
 }
 

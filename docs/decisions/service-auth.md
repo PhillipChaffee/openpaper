@@ -103,9 +103,10 @@ also accepts protocol version 2 with schema 1.
 Cookie writes require `X-CSRF-Token`. The replica header, destination,
 plaintext restrictions, size limits and account quota above still apply.
 
-Send exactly the same three strings plus `"filing":"archive"`. The service
-returns HTTP 400 for a malformed JSON envelope, missing, duplicate or
-unknown keys, non-string values or any other value of `filing`.
+For Archive, send exactly the same three strings plus `"filing":"archive"`.
+Only the folder form below accepts a `folder` field. Both routes return
+HTTP 400 for malformed envelopes, missing, duplicate, mixed or unknown
+keys, non-string values or unsupported filing choices.
 Unsupported capture shapes return HTTP 415. Source length, digest or UTF-8
 mismatches return HTTP 422. Requests that exceed the size limits or account
 quota return HTTP 413.
@@ -133,6 +134,39 @@ Exact capture retries on both routes still require authentication and
 write scope. They bypass the new-write incarnation and lease checks and
 do not count as lease contact. An exact mutation receipt retry counts as
 contact. Neither kind of retry reactivates an expired lease.
+
+### Save in an existing folder
+
+When capabilities include `capture_folder_v1`, use `POST /v2/captures`
+with the same headers, authentication, write scope, CSRF protection,
+replica checks and limits as Archive. Send exactly five JSON strings.
+Keep `epoch`, `frame` and `data` unchanged and add `"filing":"folder"`
+and `folder` with the full canonical `FolderId`, for example
+`"folder:550e8400-e29b-41d4-a716-446655440000"`. Never send a label or
+ordinal. A malformed ID returns HTTP 400.
+
+For a new capture the folder must exist in the confirmed projection of
+the authenticated account's active library and epoch. An absent, pending,
+removed or foreign target returns HTTP 409 without saving a copy. One
+transaction commits the ordinary item, typed `Add`, typed `Move` and
+receipt. The move preserves Inbox lifecycle and manual order. The V2
+change feed reports the item and both effects in that order, with one
+item generation.
+
+HTTP 200 returns exactly
+`{"filing":"folder","folder":"folder:550e8400-e29b-41d4-a716-446655440000","receipt":<frame>}`
+for the example ID. Require the exact wrapper, the requested folder ID
+and the matching V1 Receipt object with the original Begin hash. Keep
+the request pending if support or confirmation is missing or mismatched.
+Never fall back to Inbox, Archive or another folder.
+
+Retry the identical envelope. The server checks the saved receipt before
+looking up the current folder. A retry after a user move, item deletion
+or folder removal returns the original confirmation without recreating
+anything or emitting changes. The stored digest is
+`folder:v1:<canonical FolderId>:<original Begin digest>`, including the
+`folder:` prefix of the ID. Reusing a capture ID with a different filing,
+target or Begin returns HTTP 409 in every direction.
 
 ## Ordered synchronization
 
