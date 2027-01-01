@@ -1,3 +1,4 @@
+import { networkStep } from "./network-step";
 import { serviceError } from "./service-error";
 import { commitRows, readCheckpoint } from "./storage";
 import { valid_replica } from "./account-actions";
@@ -257,4 +258,98 @@ export function knownService() {
     localStorage.getItem(cacheKey) !== null ||
     localStorage.getItem(sessionKey) !== null
   );
+}
+
+const sessionStorageUnavailable =
+  "Browser session storage is unavailable. Reconnect and retry after restoring storage access.";
+
+/** Translate denied storage access into a local session status.
+ * @param access - A synchronous browser storage operation.
+ * @returns The result of a successful read or update.
+ */
+function sessionStorageAccess<T>(access: () => T) {
+  try {
+    return access();
+  } catch {
+    throw Error(sessionStorageUnavailable);
+  }
+}
+
+/** Check the stored identity and current device grant before offline use.
+ * @returns The identity eligible to reopen this browser's saved library.
+ */
+function savedIdentity() {
+  const raw = sessionStorageAccess(() => localStorage.getItem(cacheKey));
+  if (!raw || raw === "null") return null;
+  let cached;
+  try {
+    cached = verifiedIdentity(JSON.parse(raw) as unknown);
+  } catch {
+    return null;
+  }
+  return sessionStorageAccess(() => csrfFor(cached)) ? cached : null;
+}
+
+/** Read the cookie before considering a previously verified offline identity.
+ * @param trusted - Whether the previous identity transition was durably recorded.
+ * @returns The resolved identity and whether the browser is disconnected.
+ */
+async function readReaderIdentity(trusted: boolean) {
+  try {
+    const identity = await networkStep(
+      undefined,
+      currentSession,
+      "Session verification timed out. Sign in again or reload to retry.",
+    );
+    return { identity, offline: false };
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    if (!trusted) throw Error(sessionStorageUnavailable, { cause: error });
+    return { offline: true, identity: savedIdentity() };
+  }
+}
+
+/** Resolve each reader mount against the current cookie, grant and durable identity.
+ * @returns A resolver that rejects offline reuse after a failed cache transition.
+ */
+export function readerSession() {
+  let trusted = true;
+  const confirm = (identity: SessionIdentity | null) => {
+    trusted = false;
+    sessionStorageAccess(() => {
+      const value = JSON.stringify(identity);
+      if (localStorage.getItem(cacheKey) === value) return;
+      try {
+        localStorage.setItem(cacheKey, value);
+      } catch (error) {
+        // A remaining grant still identifies this as a service-backed profile.
+        if (localStorage.getItem(sessionKey) !== null)
+          localStorage.removeItem(cacheKey);
+        throw error;
+      }
+    });
+    trusted = true;
+  };
+  const grantValue = () =>
+    sessionStorageAccess(() => localStorage.getItem(sessionKey));
+  return async (current: () => boolean, invalidate: boolean) => {
+    if (invalidate) confirm(null);
+    const grant = grantValue();
+    const { identity, offline } = await readReaderIdentity(trusted);
+    if (!current()) return undefined;
+    if (grant !== grantValue())
+      throw Error("Your session changed. Reload to verify it.");
+    if (!offline && identity !== undefined) confirm(identity);
+    if (!trusted) throw Error(sessionStorageUnavailable);
+    return {
+      grant,
+      identity,
+      offline,
+      canRevoke: !!identity && !!sessionStorageAccess(() => csrfFor(identity)),
+      standalone:
+        !identity &&
+        (identity === undefined || offline) &&
+        !sessionStorageAccess(knownService),
+    };
+  };
 }

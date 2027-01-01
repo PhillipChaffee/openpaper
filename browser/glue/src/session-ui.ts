@@ -6,15 +6,11 @@ import {
   readingPositionControls,
   retireReadingPositions,
 } from "./reading-position-controls";
-import { networkStep } from "./network-step";
 import { mountRegistration } from "./registration-ui";
 import {
-  cacheKey,
-  csrfFor,
+  readerSession,
   sessionKey,
   sameGrant,
-  currentSession,
-  knownService,
   sessionReplica,
   signIn,
   signOut,
@@ -37,39 +33,6 @@ function element<K extends keyof HTMLElementTagNameMap>(
   if (value?.localName !== tag)
     throw Error("Missing session control " + selector);
   return value;
-}
-
-/**
- * Recover only a saved identity whose device still owns the browser grant.
- * @returns Offline identity when a corresponding local grant exists.
- */
-function savedIdentity() {
-  try {
-    const cached = JSON.parse(
-      localStorage.getItem(cacheKey) ?? "null",
-    ) as SessionIdentity | null;
-    return cached && csrfFor(cached) ? cached : null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Distinguish rejected sessions from a disconnected local reader.
- * @returns Current session and connectivity state.
- */
-async function readIdentity() {
-  try {
-    const identity = await networkStep(
-      undefined,
-      currentSession,
-      "Session verification timed out. Sign in again or reload to retry.",
-    );
-    return { identity, offline: false };
-  } catch (error) {
-    if (!(error instanceof TypeError)) throw error;
-    return { offline: true, identity: savedIdentity() };
-  }
 }
 
 /** Retire the current selection before removing it during a session transition.
@@ -197,7 +160,9 @@ async function showLibrary(
  * @param controls.logout - Sign-out button.
  * @param controls.status - Session indicator.
  * @param identity - Identity resolved for this cookie or saved offline session.
- * @param offline - Whether the identity is cached.
+ * @param state - Connectivity and verified grant for this reader.
+ * @param state.offline - Whether the identity is cached.
+ * @param state.canRevoke - Whether this device has the active session grant.
  */
 function setStatus(
   controls: {
@@ -206,12 +171,12 @@ function setStatus(
     status: HTMLOutputElement;
   },
   identity: SessionIdentity | null | undefined,
-  offline: boolean,
+  state: { offline: boolean; canRevoke: boolean },
 ) {
   const { form, logout, status } = controls;
   const active = identity;
-  const canRevoke = active && csrfFor(active);
-  form.hidden = !!canRevoke;
+  const { offline, canRevoke } = state;
+  form.hidden = canRevoke;
   logout.hidden = !canRevoke;
   logout.disabled = offline;
   status.value = active
@@ -256,6 +221,8 @@ function subscribe(view: HTMLElement, refresh: () => Promise<void>) {
  * @param db - Authoritative browser store.
  * @param controls - Session and library controls.
  * @param session - Revision and identity owned by the current session controls.
+ * @param session.resolve - Verify the session before mounting its library.
+ * @param session.invalidate - Retire the cache after an explicit service rejection.
  * @param session.current - Predicate that rejects superseded session reads.
  * @param session.setActive - Store the current identity before enabling logout.
  * @param session.setRegistration - Expose account creation only for a verified signed-out service.
@@ -265,6 +232,8 @@ async function reconcileSession(
   db: IDBDatabase,
   controls: ReturnType<typeof sessionControls>,
   session: {
+    resolve: ReturnType<typeof readerSession>;
+    invalidate: boolean;
     current: () => boolean;
     setActive: (identity: SessionIdentity | null) => void;
     setRegistration: (available: boolean) => void;
@@ -273,13 +242,12 @@ async function reconcileSession(
 ) {
   const { current, setActive } = session;
   const { form, logout, status, view } = controls;
-  const grant = localStorage.getItem(sessionKey);
   clearLibrary(view);
   status.value = "Checking your session…";
   logout.hidden = true;
   let resolved;
   try {
-    resolved = await readIdentity();
+    resolved = await session.resolve(current, session.invalidate);
   } catch (error) {
     if (current()) {
       clearLibrary(view);
@@ -291,14 +259,17 @@ async function reconcileSession(
     }
     return;
   }
-  const { identity, offline } = resolved;
-  if (!current() || grant !== localStorage.getItem(sessionKey)) return;
-  const active = identity ?? null;
-  setActive(active);
-  if (!offline && identity !== undefined) {
-    localStorage.setItem(cacheKey, JSON.stringify(active));
+  if (!resolved || !current()) return;
+  const { identity, offline, grant, standalone } = resolved;
+  if (!sameGrant(grant)) {
+    form.hidden = false;
+    status.value =
+      "Your session changed or browser storage is unavailable. Reload to verify it.";
+    return;
   }
-  setStatus({ form, logout, status }, identity, offline);
+  const active = identity ?? null;
+  setStatus(controls, identity, resolved);
+  setActive(active);
   session.setRegistration(!offline && identity === null);
   if (active)
     await showLibrary(db, view, {
@@ -307,9 +278,7 @@ async function reconcileSession(
       offline,
       recheck: session.recheck,
     });
-  else clearLibrary(view);
-  if (!active && !knownService() && (identity === undefined || offline))
-    await showLibrary(db, view);
+  else if (standalone) await showLibrary(db, view);
 }
 
 /**
@@ -322,21 +291,21 @@ export async function mountSession(db: IDBDatabase) {
   const registration = mountRegistration(controls);
   let active: SessionIdentity | null = null;
   let revision = 0;
-  const refresh = async (): Promise<void> => {
+  const resolve = readerSession();
+  const refresh = async (invalidate = false): Promise<void> => {
     const now = ++revision;
     active = null;
     registration?.setAvailable(false);
     const current = () => now === revision;
     await reconcileSession(db, controls, {
+      resolve,
+      invalidate,
       current,
       setActive: (identity) => {
         active = identity;
       },
       setRegistration: (available) => registration?.setAvailable(available),
-      recheck: async () => {
-        localStorage.setItem(cacheKey, "null");
-        await refresh();
-      },
+      recheck: () => refresh(true),
     });
   };
   form.onsubmit = async (event) => {
