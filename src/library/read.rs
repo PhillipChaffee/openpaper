@@ -157,6 +157,12 @@ impl LibraryState {
             .collect()
     }
 
+    /// Reports whether the projection contains this tag, including empty tags.
+    #[must_use]
+    pub fn contains_tag(&self, tag: TagId) -> bool {
+        self.tags.contains(&tag)
+    }
+
     /// Reads tag IDs in ascending ID order, including empty tags.
     /// Start with no cursor and continue after the last ID of a full page.
     #[must_use]

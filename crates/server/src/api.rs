@@ -3,13 +3,14 @@
 mod article_annotations;
 #[path = "article_scope.rs"]
 mod article_scope;
+#[path = "collection_names.rs"]
+mod collection_names;
 #[path = "favorites.rs"]
 mod favorites;
-#[path = "folder_names.rs"]
-mod folder_names;
 #[path = "reading_positions.rs"]
 mod reading_positions;
 use crate::{Failure, Reply, Request, Result, auth, ok, uploads};
+use collection_names::Collection::{Folder, Tag};
 use rusqlite::{Connection, OptionalExtension as _, params};
 use serde_json::{Value, json};
 
@@ -110,8 +111,10 @@ pub(crate) fn route(
         ("POST", "/v2/reseed/page") => crate::reseed::page(db, &p, &req.body, now),
         ("POST", "/v2/reseed/ack") => crate::reseed::ack(db, &p, &req.body, now),
         ("POST", "/v2/changes") => crate::feed::pull(db, &p, &req.body, now),
-        ("POST", "/v2/folders/name") => folder_names::assign(db, &p, &req.body, now, incarnation),
-        ("POST", "/v2/folders/names") => folder_names::lookup(db, &p, &req.body),
+        ("POST", "/v2/folders/name") => Folder.assign(db, &p, &req.body, now, incarnation),
+        ("POST", "/v2/folders/names") => Folder.lookup(db, &p, &req.body),
+        ("POST", "/v2/tags/name") => Tag.assign(db, &p, &req.body, now, incarnation),
+        ("POST", "/v2/tags/names") => Tag.lookup(db, &p, &req.body),
         ("POST", "/v2/favorites/set") => favorites::set(db, &p, &req.body, now, incarnation),
         ("POST", "/v2/favorites/changes") => favorites::changes(db, &p, &req.body),
         ("POST", "/v2/article-annotations/changes") => {
@@ -358,9 +361,11 @@ fn export(db: &Connection, req: &Request<'_>, p: &auth::Principal, now: i64) -> 
         );
     }
     let mut result = json!({"owner":p.owner,"objects":objects,"changes":history});
-    let names = folder_names::export(db, &p.owner)?;
-    if !names.is_empty() {
-        result["folder_names"] = Value::Array(names);
+    for (collection, key) in [(Folder, "folder_names"), (Tag, "tag_names")] {
+        let names = collection.export(db, &p.owner)?;
+        if !names.is_empty() {
+            result[key] = Value::Array(names);
+        }
     }
     let favorites = favorites::export(db, &p.owner)?;
     if !favorites.is_empty() {

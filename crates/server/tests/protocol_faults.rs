@@ -756,3 +756,6 @@ mod reading_positions;
 
 #[path = "protocol_faults/article_annotations.rs"]
 mod article_annotations;
+
+#[path = "protocol_faults/tag_names.rs"]
+mod tag_names;

@@ -9,6 +9,8 @@ pub mod folder_names;
 pub mod reading_positions;
 #[path = "http/response_framing.rs"]
 mod response_framing;
+#[path = "http/tag_names.rs"]
+pub mod tag_names;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use openpaper_server::web_reader::ReaderAssets;
 use sha2::{Digest as _, Sha256};
@@ -440,6 +442,12 @@ fn mutation_retries_bind_original_http_bytes() -> Result<(), Box<dyn Error>> {
     assert_eq!(changed["error"], "changed_payload");
     favorites::check(port, &headers, account, &frame["payload"]["Mutation"])?;
     folder_names::check(port, &headers, &frame["payload"]["Mutation"]["identity"])?;
+    tag_names::check(
+        port,
+        &headers,
+        account,
+        &frame["payload"]["Mutation"]["identity"],
+    )?;
     reading_positions::check(port, &headers, account, &frame["payload"]["Mutation"])?;
     server.stop()?;
     Ok(())

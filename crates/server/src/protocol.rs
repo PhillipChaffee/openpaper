@@ -302,6 +302,7 @@ pub(crate) fn account_available(db: &Connection, owner: &str) -> Result<i64> {
         (SELECT coalesce(sum(length(CAST(body AS BLOB))),0) FROM objects WHERE owner=?1) +
         (SELECT coalesce(sum(length(capture)+length(epoch)+length(digest)+length(item)),0) FROM capture_receipts WHERE owner=?1) +
         (SELECT coalesce(sum(length(folder)+length(epoch)+length(CAST(name AS BLOB))),0) FROM folder_names WHERE owner=?1) +
+        (SELECT coalesce(sum(length(tag)+length(epoch)+length(CAST(name AS BLOB))),0) FROM tag_names WHERE owner=?1) +
         (SELECT coalesce(sum(length(epoch)+length(item)+9),0) FROM favorites WHERE owner=?1) +
         (SELECT coalesce(sum(length(epoch)+length(item)+length(digest)+12),0) FROM reading_positions WHERE owner=?1) +
         (SELECT coalesce(sum(length(owner)+length(epoch)+length(item)+length(digest)+length(id)+8+
