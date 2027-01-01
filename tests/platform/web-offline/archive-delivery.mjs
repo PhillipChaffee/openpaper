@@ -69,6 +69,18 @@ async function signInOther(page, origin, credentials, firstDevice) {
   return device;
 }
 
+// A previous download can already show Inbox while the final check is in flight.
+async function downloadRestoredArticle(page, origin, download) {
+  const [feed] = await Promise.all([
+    page.waitForResponse(origin + "/v2/changes"),
+    download.click(),
+  ]);
+  assert.equal(feed.status(), 200);
+  await expect(page.locator("#download-status")).toHaveText(
+    "Available articles downloaded.",
+  );
+}
+
 // Keep the original article open while a separately signed-in browser restores it.
 export async function checkArchiveRoundTrip(
   page,
@@ -152,7 +164,7 @@ export async function checkArchiveRoundTrip(
     );
     assert.notEqual(restore.operation, committed.operation);
     assert.equal(restore.result, "Accepted");
-    await first.download.click();
+    await downloadRestoredArticle(page, origin, first.download);
     await expect(first.marker).toBeHidden();
     await expect(first.action).toHaveText("Archive");
     await expect(first.body).toHaveText(article.text);
@@ -294,7 +306,7 @@ export async function checkTrashRoundTrip(
     );
     assert.notEqual(restore.operation, committed.operation);
     assert.equal(restore.result, "Accepted");
-    await first.download.click();
+    await downloadRestoredArticle(page, origin, first.download);
     await expect(first.marker).toBeHidden();
     await expect(first.action).toHaveText("Archive");
     await expect(first.trash).toHaveText("Move to Trash");
