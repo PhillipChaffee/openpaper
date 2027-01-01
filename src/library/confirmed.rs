@@ -49,6 +49,29 @@ impl ConfirmedProjection {
         source: &ConnectedDestination,
         batch: &ChangeBatchV1,
     ) -> Result<u64, ContractError> {
+        self.apply_batch(source, batch, false)
+    }
+
+    /// Applies a page atomically, requiring every supplied effect to change the
+    /// projection as it stood immediately before that record.
+    ///
+    /// # Errors
+    /// Returns the same errors as [`Self::apply_changes`] and rejects effects
+    /// that the service would classify as already satisfied.
+    pub fn apply_effective_changes(
+        &mut self,
+        source: &ConnectedDestination,
+        batch: &ChangeBatchV1,
+    ) -> Result<u64, ContractError> {
+        self.apply_batch(source, batch, true)
+    }
+
+    fn apply_batch(
+        &mut self,
+        source: &ConnectedDestination,
+        batch: &ChangeBatchV1,
+        require_change: bool,
+    ) -> Result<u64, ContractError> {
         let binding = self.state.binding().ok_or(ContractError::InvalidState)?;
         if &binding.remote != source
             || source.library != batch.library
@@ -72,6 +95,9 @@ impl ConfirmedProjection {
         let mut position = self.position;
         for record in batch.changes.as_ref() {
             if let Some(command) = &record.effect {
+                if require_change && next.command_satisfied(command)? {
+                    return Err(ContractError::InvalidState);
+                }
                 next.edit(command)?;
             }
             apply_versions(&mut next, record.versions.as_ref())?;

@@ -450,7 +450,17 @@ impl LibraryState {
         if self.binding.is_some() {
             return Err(ContractError::InvalidState);
         }
-        let satisfied = match command {
+        if self.command_satisfied(command)? {
+            return Ok(false);
+        }
+        self.apply(command, None)?;
+        Ok(true)
+    }
+
+    // Share the service's no-op decision with receivers checking accepted effects.
+    // Commands that are not already satisfied still go through edit's validation.
+    fn command_satisfied(&self, command: &LibraryCommand) -> Result<bool, ContractError> {
+        Ok(match command {
             LibraryCommand::Add { item } => self.items.contains_key(item),
             LibraryCommand::CreateFolder { folder } => self.folders.contains(folder),
             LibraryCommand::CreateTag { tag } => self.tags.contains(tag),
@@ -468,7 +478,10 @@ impl LibraryState {
                 tag,
                 observed,
             } => self
-                .tagged_item(*item, *tag)?
+                .items
+                .get(item)
+                .filter(|_| self.tags.contains(tag))
+                .ok_or(ContractError::UnknownEntity)?
                 .memberships
                 .get(tag)
                 .is_none_or(|ids| observed.as_ref().iter().all(|id| !ids.contains(id))),
@@ -486,12 +499,7 @@ impl LibraryState {
                     .all(|id| self.lifecycle(*id) == Some(*lifecycle))
             }
             LibraryCommand::Reorder { items } => !items.is_empty() && items == &self.order,
-        };
-        if satisfied {
-            return Ok(false);
-        }
-        self.apply(command, None)?;
-        Ok(true)
+        })
     }
 
     /// Installs the confirmed state plus applicable local intents in the
