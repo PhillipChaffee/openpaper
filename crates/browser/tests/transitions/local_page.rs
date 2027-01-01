@@ -28,6 +28,7 @@ fn bound(manifest: &Value) -> Result<(CapturePlan, Vec<u8>)> {
 }
 
 fn rejected(plan: &CapturePlan, ack: &[u8], item: &str) {
+    assert!(plan.local_page_reader(ack, item).is_err());
     assert!(plan.local_page_blob(ack, item).is_err());
     assert!(plan.local_page_details(ack, item, b"abc").is_err());
 }
@@ -141,7 +142,6 @@ fn other_capture_shapes_are_ineligible() -> Result {
         ("/payload/status", json!("Optional")),
         ("/payload/mime", json!("text/html")),
         ("/payload/length", json!(0)),
-        ("/payload/length", json!(256 * 1024 + 1)),
     ] {
         let mut changed = manifest.clone();
         *changed.pointer_mut(path).ok_or("field")? = value;
@@ -150,3 +150,18 @@ fn other_capture_shapes_are_ineligible() -> Result {
     }
     Ok(())
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn long_local_page_has_its_committed_blob() -> Result {
+    let body = vec![b'x'; 256 * 1024 + 1];
+    let (plan, ack) = bound(&page(&body)?)?;
+    assert_eq!(
+        plan.local_page_blob(&ack, ITEM)?,
+        BlobId::of(&body).to_string()
+    );
+    Ok(())
+}
+
+#[path = "local_page_stream.rs"]
+mod stream;
