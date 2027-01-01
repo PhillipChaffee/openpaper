@@ -3,17 +3,14 @@ import {
   valid_replica,
   validate_article_choice,
   verify_article_retry,
+  verify_order_retry,
   verify_tag_retry,
 } from "../../../target/browser-store/openpaper_browser";
 import { confirmedScope, type Binding } from "./confirmed";
+import { expectedJson, orderIntent, orderJson, orderKey } from "./order-intent";
 import { readCheckpoint } from "./storage";
 import type { ArticleSummary } from "./resources";
-import {
-  tagKey,
-  tagIntent,
-  type TagIntent,
-  type PendingTag,
-} from "./tag-intent";
+import { tagKey, tagIntent, type TagIntent } from "./tag-intent";
 
 export const archiveKey = "pending-archive";
 type MoveTarget = "Root" | `folder:${string}`;
@@ -49,7 +46,7 @@ export class StaleArticleSelection extends Error {
     );
   }
 }
-export type ArchiveIntent = ArchiveChoice &
+type ArchiveIntent = ArchiveChoice &
   Readonly<{
     operation: string;
     sequence: number;
@@ -115,11 +112,11 @@ export async function archiveLibrary(
   view: ReturnType<typeof selection>,
   operation?: string,
 ) {
-  const keys = ["binding", "state", archiveKey, tagKey];
+  const keys = ["binding", "state", archiveKey, tagKey, orderKey];
   if (operation) keys.push("receipt/" + operation);
   const {
     generation,
-    values: [raw, state, pending, tag, collision],
+    values: [raw, state, archive, tag, order, collision],
   } = await readCheckpoint(db, view.scope, keys, undefined, true);
   view.check();
   if (
@@ -136,8 +133,11 @@ export async function archiveLibrary(
     check: view.check,
     generation,
     binding,
-    pending,
-    tag,
+    markers: [
+      { raw: archive, decode: intentOf },
+      { raw: tag, decode: tagIntent },
+      { raw: order, decode: orderIntent },
+    ].filter((marker) => marker.raw !== undefined),
     collision,
     state:
       state === undefined
@@ -148,10 +148,15 @@ export async function archiveLibrary(
 
 /** Check for any older outbox entry; the subsequent CAS covers intervening writes.
  * @param db - Authoritative database.
- * @param scope - Library namespace observed before the scan.
+ * @param library - Marker snapshot and library namespace observed before the scan.
  * @returns Whether the library already has queued work.
  */
-export async function hasPendingEdit(db: IDBDatabase, scope: string[]) {
+export async function hasPendingEdit(
+  db: IDBDatabase,
+  library: Awaited<ReturnType<typeof archiveLibrary>>,
+) {
+  if (library.markers.length) return true;
+  const { scope } = library;
   return new Promise<boolean>((resolve, reject) => {
     const tx = db.transaction("rows");
     const req = tx
@@ -288,16 +293,12 @@ function intentOf(raw: unknown): ArchiveIntent {
 export async function readVerified(
   db: IDBDatabase,
   library: Awaited<ReturnType<typeof archiveLibrary>>,
-): Promise<PendingArchive | PendingTag | undefined> {
+) {
   library.check();
-  if (library.tag !== undefined && library.pending !== undefined)
-    throw Error(invalid);
-  if (library.pending === undefined && library.tag === undefined)
-    return undefined;
-  const intent =
-    library.tag === undefined
-      ? intentOf(library.pending)
-      : tagIntent(library.tag);
+  const [marker] = library.markers;
+  if (!marker) return undefined;
+  if (library.markers.length > 1) throw Error(invalid);
+  const intent = marker.decode(marker.raw);
   const {
     generation,
     values: [raw, saved],
@@ -312,15 +313,24 @@ export async function readVerified(
     { raw, receipt: saved },
     invalid,
   );
-  const verify = "command" in intent ? verify_tag_retry : verify_article_retry;
-  verify(
-    intentJson(library.binding, intent),
+  const proof = [
     library.state.revision,
     library.state.bytes,
     receipt.revision,
     receipt.bytes,
     bytes,
-  );
+  ] as const;
+  if ("expected" in intent)
+    verify_order_retry(
+      orderJson(library.binding, intent),
+      expectedJson(intent.expected),
+      ...proof,
+    );
+  else {
+    const verify =
+      "command" in intent ? verify_tag_retry : verify_article_retry;
+    verify(intentJson(library.binding, intent), ...proof);
+  }
   library.check();
   return { ...intent, bytes };
 }

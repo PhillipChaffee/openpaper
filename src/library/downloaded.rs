@@ -80,6 +80,50 @@ impl DownloadedSelection {
         &self.0
     }
 
+    /// Propose a complete manual order with `source` in the former visible slot
+    /// of `destination`. Intervening visible items shift by one. Hidden items
+    /// keep their absolute positions in the complete order.
+    ///
+    /// # Errors
+    /// Requires distinct visible endpoints and a visible subsequence in the
+    /// same relative order as the complete selection.
+    pub fn move_visible(
+        &self,
+        visible: &Self,
+        source: ItemId,
+        destination: ItemId,
+    ) -> Result<Self, ContractError> {
+        if source == destination {
+            return Err(ContractError::InvalidState);
+        }
+        let position = |id| {
+            visible
+                .items()
+                .iter()
+                .position(|&item| item == id)
+                .ok_or(ContractError::UnknownEntity)
+        };
+        let from = position(source)?;
+        let to = position(destination)?;
+        let mut reordered = visible.0.clone();
+        if from < to {
+            reordered[from..=to].rotate_left(1);
+        } else {
+            reordered[to..=from].rotate_right(1);
+        }
+
+        let mut proposal = self.clone();
+        let mut remaining = proposal.0.iter_mut();
+        for (&before, after) in visible.0.iter().zip(reordered) {
+            // Consuming each matched slot validates the subsequence in a single scan.
+            let slot = remaining
+                .find(|slot| **slot == before)
+                .ok_or(ContractError::InvalidState)?;
+            *slot = after;
+        }
+        Ok(proposal)
+    }
+
     /// Construct the existing wire command, retaining the selected order.
     #[must_use]
     pub fn command(&self, target: DownloadedTarget) -> LibraryCommand {
@@ -240,5 +284,48 @@ impl LibraryState {
             .get(&item)
             .filter(|entry| self.tags.contains(&tag) && entry.lifecycle != Lifecycle::Trashed)
             .ok_or(ContractError::UnknownEntity)
+    }
+}
+
+impl LibraryState {
+    /// Reserve one new manual order without changing either article projection.
+    ///
+    /// Supply the complete confirmed order the user saw, including archived and
+    /// trashed items. The caller checks the download boundary, generations and
+    /// operation history and commits the receipt and POST against both checkpoints.
+    ///
+    /// # Errors
+    /// Rejects other commands, unchanged or partial permutations, stale orders,
+    /// mismatched replicas, field bases and invalid sequence or revision allocations.
+    pub fn reserve_downloaded_order(
+        &mut self,
+        command: &LibraryCommand,
+        expected_order: &[ItemId],
+        identity: MutationIdentity,
+        confirmed: &super::ConfirmedProjection,
+    ) -> Result<CommandReceipt, ContractError> {
+        let LibraryCommand::Reorder { items } = command else {
+            return Err(ContractError::InvalidState);
+        };
+        let state = confirmed.state();
+        if state.library != self.library {
+            return Err(ContractError::ForeignLibrary);
+        }
+        state
+            .binding()
+            .ok_or(ContractError::InvalidState)?
+            .check(&identity)?;
+        let binding = self.binding().ok_or(ContractError::InvalidState)?;
+        if binding.last_sequence.checked_add(1) != Some(identity.sequence)
+            || !identity.base.as_ref().is_empty()
+            || expected_order != state.order()
+            || items.len() < 2
+            || items.len() != expected_order.len()
+            || items == expected_order
+        {
+            return Err(ContractError::InvalidState);
+        }
+        state.validate_targets(items)?;
+        self.author(command, Some(identity), None, |_| Ok(()))
     }
 }

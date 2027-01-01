@@ -61,6 +61,7 @@ export function readRow(
 type Change = {
   expected: number;
   conflict?: Error;
+  witnessConflict?: Error;
   strict?: boolean;
   expectedRows?: ExpectedRows;
   rows: ReadonlyArray<readonly [string, unknown]>;
@@ -77,6 +78,7 @@ type Change = {
  * @param change - Atomic write set and input generation.
  * @param change.expected - Generation read before proposing this edit.
  * @param change.conflict - Optional caller-owned error identifying this write losing its comparison.
+ * @param change.witnessConflict - Optional error specific to a changed witness when the target generation still matches. Defaults to the ordinary conflict.
  * @param change.strict - Reject malformed stored revisions inside the write transaction.
  * @param change.expectedRows - Exact input strings, with undefined for absence. A mismatch at the same generation rejects as an invalid checkpoint.
  * @param change.rows - Verified records to publish together.
@@ -115,12 +117,11 @@ export function commitRows(
     generation.request.onsuccess = () => {
       try {
         change.guard?.();
-        if (
-          generation.value() !== expected ||
-          (witness && witness.value() !== change.witness?.generation)
-        ) {
-          throw change.conflict ?? new Error("Storage generation changed");
-        }
+        const conflict = () =>
+          change.conflict ?? new Error("Storage generation changed");
+        if (generation.value() !== expected) throw conflict();
+        if (witness && witness.value() !== change.witness?.generation)
+          throw change.witnessConflict ?? conflict();
         if (matches && !matches()) throw Error(invalidCheckpoint);
         const store = tx.objectStore("rows");
         if (change.claim) store.add(true, ["claim", change.claim]);
