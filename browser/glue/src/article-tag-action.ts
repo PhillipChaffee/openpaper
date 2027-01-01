@@ -142,24 +142,32 @@ async function assign(
 ) {
   const { db, session } = ctx;
   const { binding, check } = session;
-  check();
-  const library = await archiveLibrary(db, selection(binding, check));
-  if (
-    library.tag !== undefined ||
-    library.pending !== undefined ||
-    (await hasPendingEdit(db, library.scope))
-  )
-    throw new PendingLibraryEdit();
-  check();
-  if ((await readTagNames(db, binding, [action.id])).has(action.id))
-    throw new StaleArticleSelection();
-  await eligible(ctx, displayed, action.fresh ? undefined : action.id);
+  const verify = async () => {
+    const library = await archiveLibrary(db, selection(binding, check));
+    if (
+      library.tag !== undefined ||
+      library.pending !== undefined ||
+      (await hasPendingEdit(db, library.scope))
+    )
+      throw new PendingLibraryEdit();
+    check();
+    if ((await readTagNames(db, binding, [action.id])).has(action.id))
+      throw new StaleArticleSelection();
+    await eligible(ctx, displayed, action.fresh ? undefined : action.id);
+  };
+  await verify();
+  const progress = { eligibleToSend: false };
+  const beforeSend = async () => {
+    await verify();
+    progress.eligibleToSend = true;
+  };
   const { id, name } = action;
   try {
-    await assignTagName(db, session, { id, name });
+    await assignTagName(db, session, { id, name, beforeSend });
   } catch (error) {
     // The final transport guard can retire just after the verified cache commit.
     if (
+      !progress.eligibleToSend ||
       !(error instanceof StaleArticleSelection) ||
       (await readTagNames(db, binding, [id])).get(id) !== name
     )
@@ -188,7 +196,7 @@ async function failure(ctx: Context, error: unknown, naming = false) {
   if (error instanceof PendingLibraryEdit)
     return "Finish the queued library edit first, then download again.";
   if (error instanceof StaleArticleSelection)
-    return "The selection changed. Download again and check the article and tag.";
+    return "The selection changed. Download again and check the article and existing tag.";
   if (naming) {
     if (
       error instanceof Error &&
@@ -197,7 +205,7 @@ async function failure(ctx: Context, error: unknown, naming = false) {
       return "This tag couldn’t be named. " + checkName;
     return "Name unconfirmed. " + checkName;
   }
-  return "Tag change unconfirmed. Check for a pending edit before trying again.";
+  return "Tag change unconfirmed. Resolve any pending edit and download again before retrying.";
 }
 
 /** A failed or interrupted feed pull cannot undo a verified mutation.
@@ -276,7 +284,7 @@ async function createAndAdd(
 ): Promise<Status> {
   await eligible(ctx, displayed);
   const tag = "tag:" + crypto.randomUUID();
-  const action = { command: { command: "CreateTag", tag } } as const;
+  const action = { command: { command: "CreateTag", tag }, displayed } as const;
   const outcome = await deliverTag(ctx.db, ctx.session, action);
   if (outcome !== "Accepted") return settle(ctx, action, outcome);
   try {
@@ -290,7 +298,7 @@ async function createAndAdd(
     const result = await settle(ctx, add(displayed, tag));
     return saved(named + " " + result.message);
   } catch (error) {
-    return saved(named + " " + (await failure(ctx, error)) + " " + addLater);
+    return saved(named + " " + (await failure(ctx, error)));
   }
 }
 
@@ -323,11 +331,8 @@ async function submit(ctx: Context, request: TagSubmission): Promise<Status> {
         );
       if (kind === "create") return createAndAdd(ctx, displayed, name);
       try {
-        await assign(ctx, displayed, {
-          id: choice.tag,
-          name,
-          fresh: false,
-        });
+        const id = choice.tag;
+        await assign(ctx, displayed, { id, name, fresh: false });
         return saved("Tag named.");
       } catch (error) {
         return stopped(await failure(ctx, error, true));
@@ -335,16 +340,14 @@ async function submit(ctx: Context, request: TagSubmission): Promise<Status> {
     }
     case "add":
       return settle(ctx, add(displayed, choice.tag));
-    case "remove":
+    case "remove": {
+      const { tag, observed } = choice;
+      const item = displayed.id;
       return settle(ctx, {
         displayed,
-        command: {
-          command: "RemoveTag",
-          item: displayed.id,
-          tag: choice.tag,
-          observed: choice.observed,
-        },
+        command: { command: "RemoveTag", item, tag, observed },
       });
+    }
   }
 }
 

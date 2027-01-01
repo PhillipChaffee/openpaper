@@ -123,14 +123,20 @@ export function privateNames(kind: NameSelection["kind"]) {
     assign: async (
       db: IDBDatabase,
       session: ArticleSession,
-      assignment: { id: string; name: string },
+      assignment: {
+        id: string;
+        name: string;
+        beforeSend?: () => Promise<void>;
+      },
     ): Promise<void> => {
-      const { id, name } = assignment;
+      const { id, name, beforeSend } = assignment;
       const selected = pinned(session);
       const transport = await articleTransport(
         selected,
         title + " assignment timed out.",
       );
+      // Another tab may change assignment eligibility while the cookie is checked.
+      if (beforeSend) await beforeSend();
       await fetchNames(db, transport, {
         selection: { kind, binding: selected.binding },
         ids: [id],

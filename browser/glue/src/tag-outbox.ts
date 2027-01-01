@@ -65,10 +65,22 @@ export function tagWitness(item: string, shown: Article | undefined): Article {
   return { id, generation, lifecycle, folder };
 }
 
+/** Membership edits require their article. A creation may also have a local article witness.
+ * @param command - Detached wire intent, independent of the local witness.
+ * @param shown - Original displayed row for this explicit action.
+ * @returns A detached witness, absent for standalone creation.
+ */
+export function tagTarget(command: TagCommand, shown: Article | undefined) {
+  if ("item" in command) return tagWitness(command.item, shown);
+  if (shown === undefined) return undefined;
+  if (shown.lifecycle === "Trashed") throw new StaleArticleSelection();
+  return tagWitness(shown.id, shown);
+}
+
 /** Reserve a tag edit against the current confirmed snapshot, without changing it.
  * @param db - Authoritative browser store.
  * @param binding - Selected local and remote device identity.
- * @param action - Explicit command, displayed article for membership edits and live guard.
+ * @param action - Explicit command, displayed article for article actions and live guard.
  * @returns Recovered durable request for the next shared device sequence.
  */
 export async function stageTag(
@@ -77,13 +89,10 @@ export async function stageTag(
   action: TagSelection & { guard: () => void },
 ): Promise<PendingTag> {
   const command = tagChoice(action.command);
-  const displayed =
-    "item" in command
-      ? [tagWitness(command.item, action.displayed)]
-      : undefined;
+  const target = tagTarget(command, action.displayed);
   const saved = await reserveEdit(db, binding, {
     choice: { command },
-    displayed,
+    displayed: target ? [target] : undefined,
     guard: action.guard,
   });
   if (!("command" in saved)) throw Error("The pending tag edit changed.");

@@ -203,6 +203,10 @@ it("pins clicked observations and replays exactly those after a concurrent addit
   if (!pending) throw Error("Missing reservation");
   expect(pending.command).toEqual(remove);
   await concurrent();
+  r.view.download.mockImplementationOnce(async () => {
+    await publish(db, "removed", [await change(5, remove)]);
+    return true;
+  });
   const request = { ...pending };
   const replay = r.submit({ kind: "retry", pending: request });
   request.operation = "changed";
@@ -212,7 +216,6 @@ it("pins clicked observations and replays exactly those after a concurrent addit
   expect(status.message).toMatch(/removal/i);
   expect(r.post.mock.calls[1]?.[1]?.body).toEqual(pending.bytes);
   expect((await snapshot()).organization?.memberships[0]?.observed).toEqual([
-    membership,
     later,
   ]);
 });
@@ -247,6 +250,7 @@ it.each(["NoOp", "Deleted"])(
     expect(await read()).toBeUndefined();
   },
 );
+
 it("preserves a verified first name when the selection retires immediately after its cache commit", async () => {
   await capture();
   const r = reader();
@@ -276,4 +280,19 @@ it("keeps a pending creation when the confirmation transaction aborts", async ()
   expect((await read())?.command.command).toBe("CreateTag");
   expect(r.order).toEqual(["CreateTag"]);
   expect(r.view.refresh).toHaveBeenCalledOnce();
+});
+
+it("refuses to reserve a creation when the displayed article enters Trash during the session check", async () => {
+  await capture();
+  const r = reader();
+  r.session.mockImplementationOnce(async () => {
+    await trash();
+    return Response.json(r.live);
+  });
+  const result = await r.submit(make);
+  expect(r.session).toHaveBeenCalledOnce();
+  expect(r.post).not.toHaveBeenCalled();
+  expect(r.names).not.toHaveBeenCalled();
+  expect(result.confirmed).toBe(false);
+  expect(await read()).toBeUndefined();
 });

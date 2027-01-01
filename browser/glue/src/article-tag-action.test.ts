@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { another, uuid } from "./archive-group-fixture";
+import { assignTagName } from "./tag-names";
 import { binding, change, publish } from "./resource-page-fixture";
 import {
   submitArticleTag,
@@ -24,6 +25,7 @@ import {
   snapshot,
   tag,
   membership,
+  queueFolder,
 } from "./tag-outbox-fixture";
 
 const added = async () => publish(db, "added", [await change(3, add)]);
@@ -200,11 +202,12 @@ it.each(["lost", "declined", "delayed"])(
     expect(result.message).not.toContain(label);
     expect(result.message).toMatch(
       {
-        lost: /pending/i,
+        lost: /pending.*download/i,
         declined: /declined.*download/i,
         delayed: /added.*download/i,
       }[mode] ?? /unexpected/,
     );
+    expect(result.message).not.toMatch(/add the existing tag/i);
     expect((await read())?.command.command).toBe(
       mode === "lost" ? "AddTag" : undefined,
     );
@@ -245,4 +248,57 @@ it("validates exactly the private value that is later assigned", async () => {
   expect(result.confirmed).toBe(true);
   expect(input).toHaveBeenCalledOnce();
   expect(await named()).toEqual(new Map([[tag, label]]));
+});
+
+it.each(["article", "name", "same name", "queue"])(
+  "rechecks the %s after the session GET before assigning a first name",
+  async (mode) => {
+    const r = reader();
+    await capture();
+    const namedElsewhere = mode.endsWith("name");
+    r.session.mockImplementationOnce(async () => {
+      if (mode === "article")
+        await publish(db, "trash", [
+          await change(3, {
+            command: "SetLifecycle",
+            items: [add.item],
+            lifecycle: "Trashed",
+          }),
+        ]);
+      if (namedElsewhere)
+        await assignTagName(db, r.selected, {
+          id: tag,
+          name: mode === "name" ? "Already named" : label,
+        });
+      if (mode === "queue") await queueFolder();
+      return Response.json(r.live);
+    });
+    const result = await r.submit(name);
+    expect(r.names).toHaveBeenCalledTimes(namedElsewhere ? 1 : 0);
+    expect(result.confirmed).toBe(false);
+    expect(result.message).toMatch(
+      mode === "queue" ? /queued/ : /selection changed/,
+    );
+  },
+);
+
+it("keeps an accepted creation unnamed if its article retires during the second session GET", async () => {
+  const r = reader();
+  r.session
+    .mockResolvedValueOnce(Response.json(r.live))
+    .mockImplementationOnce(async () => {
+      await publish(db, "trash", [
+        await change(2, {
+          command: "SetLifecycle",
+          items: [add.item],
+          lifecycle: "Trashed",
+        }),
+      ]);
+      return Response.json(r.live);
+    });
+  const result = await r.submit(make);
+  expect(result.confirmed).toBe(true);
+  expect(result.message).toMatch(/created.*numbered/i);
+  expect(r.order).toEqual(["CreateTag"]);
+  expect(r.view.download).not.toHaveBeenCalled();
 });

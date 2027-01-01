@@ -6,7 +6,7 @@ import {
   readPendingTag,
   stageTag,
   tagChoice,
-  tagWitness,
+  tagTarget,
   type TagAction,
   type TagCommand,
   type TagOutcome,
@@ -106,7 +106,7 @@ function matches(chosen: TagCommand, saved: TagCommand) {
 /** Deliver one explicit tag choice from its verified, immutable reservation.
  * @param db - Reader database holding the shared device queue.
  * @param session - Selected replica and the initiating view's liveness check.
- * @param action - Command and displayed membership target, or exact operation to retry.
+ * @param action - Command and optional creation or required membership target, or exact operation to retry.
  * @returns The verified terminal result. The resource feed owns the confirmed view.
  */
 export async function deliverTag(
@@ -117,9 +117,7 @@ export async function deliverTag(
   const { retry } = action;
   const command = tagChoice(action.command, retry);
   const displayed =
-    retry === undefined && "item" in command
-      ? tagWitness(command.item, action.displayed)
-      : undefined;
+    retry === undefined ? tagTarget(command, action.displayed) : undefined;
   const selected = pinSession(session);
   const { binding } = selected;
   const { guard, send } = await articleTransport(
