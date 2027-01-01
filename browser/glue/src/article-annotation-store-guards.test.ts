@@ -3,6 +3,7 @@ import { article_annotation_local } from "../../../target/browser-store/openpape
 import {
   AnnotationCheckpointChanged,
   articleAnnotationStore,
+  articleHighlightStore,
 } from "./article-highlight-store";
 import {
   add,
@@ -230,4 +231,67 @@ it("keeps a racing local edit and rejects a losing reducer publication without r
   expect(writes).toHaveBeenCalledTimes(2);
   expect((await api.read()).generation).toBe(2);
   expect(await store.read()).toEqual([row]);
+});
+
+it("checks exact durable journal identity on every streaming check", async () => {
+  const api = open();
+  const foreign = articleAnnotationStore(
+    db,
+    { ...binding, device: "device:" + alternate },
+    ref,
+    text,
+    guard,
+  );
+  const other = await foreign.consent(0, enable);
+  const enabled = await api.consent(0, enable);
+  for (const replacement of [other.journal, "broken", null, undefined]) {
+    const tx = db.transaction("rows", "readwrite");
+    tx.objectStore("rows").put(replacement, [...scope, "journal"]);
+    await expect(api.check(enabled.generation, token)).rejects.toBeDefined();
+  }
+  const tx = db.transaction("rows", "readwrite");
+  tx.objectStore("rows").put(" " + enabled.journal, [...scope, "journal"]);
+  await api.read();
+  await expect(api.check(enabled.generation, token)).resolves.toBeUndefined();
+});
+
+it.each([0, 1])(
+  "rejects damaged CAS revisions after reading generation %i",
+  async (expected) => {
+    if (expected) await store.change(add);
+    const before = await saved();
+    const api = open();
+    const real = storage.commitRows;
+    for (const corrupt of [null, undefined, -1, "0", 0.5]) {
+      vi.spyOn(storage, "commitRows").mockImplementationOnce((...args) => {
+        const tx = db.transaction("revisions", "readwrite");
+        tx.objectStore("revisions").put(corrupt, scope);
+        return real(...args);
+      });
+      await expect(api.consent(expected, enable)).rejects.toThrow(
+        "Invalid storage generation",
+      );
+      expect((await saved()).values).toEqual(before.values);
+      const restore = db.transaction("revisions", "readwrite");
+      restore.objectStore("revisions").put(expected, scope);
+    }
+  },
+);
+
+it("preserves Rust errors and the retirement fence for unknown local actions", async () => {
+  const unknown = { op: "other" } as unknown as typeof add;
+  await expect(store.change(unknown)).rejects.toBe(
+    "Invalid article highlights",
+  );
+  const retired = Error("Retired");
+  const closed = articleHighlightStore(db, binding, ref, text, () => {
+    throw retired;
+  });
+  await expect(closed.change(unknown)).rejects.toBe(retired);
+  expect((await saved()).generation).toBe(0);
+  await open().consent(0, enable);
+  await expect(store.change(pause as unknown as typeof add)).rejects.toThrow(
+    "Invalid article highlights",
+  );
+  await expect(open().check(1, token)).resolves.toBeUndefined();
 });

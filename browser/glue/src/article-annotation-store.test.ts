@@ -81,7 +81,7 @@ it("fences stale confirmations and resumes only with fresh article consent", asy
   await expect(other.check(2, token)).resolves.toBeUndefined();
   const reads = vi.spyOn(storage, "readCheckpoint");
   await other.check(2, token);
-  expect(reads.mock.calls.at(-1)?.[2]).toEqual([]);
+  expect(reads.mock.calls.at(-1)?.[2]).toEqual(["journal"]);
   await expect(api.consent(2, enable)).rejects.toBeInstanceOf(
     AnnotationCheckpointChanged,
   );

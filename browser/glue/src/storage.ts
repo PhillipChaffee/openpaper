@@ -63,6 +63,7 @@ export function readRow(
  * @param change - Atomic write set and input generation.
  * @param change.expected - Generation read before proposing this edit.
  * @param change.conflict - Optional caller-owned error identifying this write losing its comparison.
+ * @param change.strict - Reject malformed stored revisions inside the write transaction.
  * @param change.rows - Verified records to publish together.
  * @param change.remove - Scoped keys to delete in the same commit.
  * @param change.claim - Identity that must be unique across destination namespaces.
@@ -78,6 +79,7 @@ export function commitRows(
   change: {
     expected: number;
     conflict?: Error;
+    strict?: boolean;
     rows: ReadonlyArray<readonly [string, unknown]>;
     remove?: readonly string[];
     claim?: string;
@@ -96,16 +98,17 @@ export function commitRows(
     let cause: unknown;
     const revisions = tx.objectStore("revisions");
     const key = [...scope];
+    const strict = change.strict ?? false;
     const witness = change.witness
-      ? revisions.get([...change.witness.scope])
+      ? generationRequest(revisions, [...change.witness.scope], strict)
       : undefined;
-    const request = revisions.get(key);
-    request.onsuccess = () => {
+    const generation = generationRequest(revisions, key, strict);
+    generation.request.onsuccess = () => {
       try {
         change.guard?.();
         if (
-          (request.result ?? 0) !== expected ||
-          (witness && (witness.result ?? 0) !== change.witness?.generation)
+          generation.value() !== expected ||
+          (witness && witness.value() !== change.witness?.generation)
         ) {
           throw change.conflict ?? new Error("Storage generation changed");
         }
@@ -129,6 +132,42 @@ export function commitRows(
       });
     };
   });
+}
+
+/** Read the exact revision and distinguish a missing key from every damaged stored type.
+ * @param store - Revisions store participating in the read or commit transaction.
+ * @param key - Complete article namespace.
+ * @param strict - Validate every present generation as a nonnegative safe integer.
+ * @returns IndexedDB request and its decoded result once the request succeeds.
+ */
+function generationRequest(
+  store: IDBObjectStore,
+  key: string[],
+  strict: boolean,
+) {
+  if (!strict) {
+    const request = store.get(key);
+    return {
+      request,
+      value: () => (request.result as number | undefined) ?? 0,
+    };
+  }
+  const request = store.getAll(key, 1);
+  return {
+    request,
+    value: () => {
+      const values = request.result as unknown[];
+      if (!values.length) return 0;
+      const generation = values[0];
+      if (
+        typeof generation !== "number" ||
+        !Number.isSafeInteger(generation) ||
+        generation < 0
+      )
+        throw Error("Invalid storage generation");
+      return generation;
+    },
+  };
 }
 
 /** Retain the distinction between absent rows and invalid stored values for strict readers.
@@ -174,7 +213,7 @@ export function readCheckpoint(
     if (transaction && transaction.db !== db)
       throw Error("Checkpoint database changed");
     const tx = transaction ?? db.transaction(["rows", "revisions"]);
-    const revision = checkpointValue(
+    const revision = generationRequest(
       tx.objectStore("revisions"),
       [...scope],
       strict,
@@ -188,15 +227,8 @@ export function readCheckpoint(
     });
     tx.addEventListener("complete", () => {
       try {
-        const generation = revision() as number | undefined;
-        if (
-          strict &&
-          generation !== undefined &&
-          (!Number.isSafeInteger(generation) || generation < 0)
-        )
-          throw Error("Invalid storage generation");
         resolve({
-          generation: generation ?? 0,
+          generation: revision.value(),
           values: reads.map((read) => read()),
         });
       } catch (error) {

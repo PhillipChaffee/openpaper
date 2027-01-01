@@ -18,7 +18,7 @@ export type AnnotationCheckpoint = Pair & {
   generation: number;
   token: string | null;
 };
-type Witness = Pick<AnnotationCheckpoint, "generation" | "token">;
+type Witness = Pick<AnnotationCheckpoint, "generation" | "token" | "journal">;
 type Consent = { op: "enable" | "pause"; token: string };
 const pairFields = 2;
 
@@ -67,13 +67,13 @@ function proposedPair(next: Pair) {
 
 /** Validate both stored strings before deriving any authority from the checkpoint.
  * @param scope - Pinned namespace and Wasm transition.
- * @returns Canonical image, journal, enabled token and their storage generation.
+ * @returns Canonical image, exact stored journal, enabled token and their storage generation.
  */
 async function current(scope: ArticleScope): Promise<AnnotationCheckpoint> {
   const saved = await load(scope, true);
   scope.guard();
-  const { image, journal, token } = scope.transition(saved, show);
-  return { generation: saved.generation, image, journal, token };
+  const { image, token } = scope.transition(saved, show);
+  return { generation: saved.generation, image, journal: saved.journal, token };
 }
 
 /** Fence a displayed generation and, when supplied, require its enabled token.
@@ -131,21 +131,20 @@ function changeConsent(
   }
 }
 
-/** Read a generation witness without loading either opaque value.
+/** Match the durable journal and revision without loading notes or hashing the article.
  * @param scope - Pinned namespace of a previously validated checkpoint.
- * @returns The generation observed while the selection is live.
+ * @param witness - Exact journal previously verified by this store.
  */
-async function generationWitness(scope: ArticleScope) {
+async function checkWitness(scope: ArticleScope, witness: Witness) {
   scope.guard();
-  const { generation } = await readCheckpoint(
-    scope.db,
-    scope.keys,
-    [],
-    undefined,
-    true,
-  );
+  const {
+    generation,
+    values: [journal],
+  } = await readCheckpoint(scope.db, scope.keys, ["journal"], undefined, true);
   scope.guard();
-  return generation;
+  if (generation !== witness.generation)
+    throw new AnnotationCheckpointChanged();
+  if (journal !== (witness.journal || undefined)) throw Error(invalid);
 }
 
 /** Open consent and guarded reducer publication for one exact verified article.
@@ -154,7 +153,7 @@ async function generationWitness(scope: ArticleScope) {
  * publication compare the displayed generation once. Publication also checks
  * that the proposed image and journal preserve the currently enabled token.
  * Every writer to this v1 namespace advances its generation in the same transaction.
- * Repeated checks can therefore read only the generation after this store has
+ * Repeated checks compare the revision and exact journal after this store has
  * validated the durable pair. A fresh store validates its own pair first.
  * @param args - Database, replica, article reference, immutable text and live selection fence.
  * @returns Atomic reads, exact-generation consent, streaming checks and verified publication.
@@ -165,7 +164,11 @@ export function articleAnnotationStore(...args: ArticleInputs) {
   let witness: Witness | undefined;
   const remember = (saved: AnnotationCheckpoint) => {
     scope.guard();
-    witness = { generation: saved.generation, token: saved.token };
+    witness = {
+      generation: saved.generation,
+      token: saved.token,
+      journal: saved.journal,
+    };
     return saved;
   };
   const read = async () => {
@@ -186,11 +189,12 @@ export function articleAnnotationStore(...args: ArticleInputs) {
     check: async (expected: number, token: string) => {
       checkGeneration(expected);
       checkText(token);
-      if (witness?.generation !== expected) {
+      const pinned = witness;
+      if (pinned?.generation !== expected) {
         requireCurrent(await read(), expected, token);
       } else {
-        const generation = await generationWitness(scope);
-        if (generation !== expected) throw new AnnotationCheckpointChanged();
+        await checkWitness(scope, pinned);
+        requireCurrent(pinned, expected, token);
         requireCurrent(witness, expected, token);
       }
       scope.guard();

@@ -186,6 +186,7 @@ export async function commitArticle(
       rows,
       guard: scope.guard,
       conflict,
+      strict: true,
     });
     scope.guard();
     return revision;

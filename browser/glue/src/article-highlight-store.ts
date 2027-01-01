@@ -86,7 +86,7 @@ export function articleHighlightStore(...args: ArticleInputs) {
     change: async (action: HighlightAction) => {
       const encoded = encode(action);
       const { op } = JSON.parse(encoded) as { op: unknown };
-      if (op !== "add" && op !== "edit" && op !== "remove")
+      if (encoded === show || op === "enable" || op === "pause")
         throw Error(invalid);
       for (let attempt = 0; attempt < attempts; attempt++) {
         const saved = await load(scope, true);
