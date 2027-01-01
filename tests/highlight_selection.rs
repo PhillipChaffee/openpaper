@@ -10,6 +10,14 @@ fn range(start: u64, end: u64) -> Option<ScalarRange> {
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
+fn debug_output_omits_article_text_and_offsets() {
+    let index = SelectionIndex::new("Synthetic article 🙂");
+    assert_eq!(format!("{index:?}"), "SelectionIndex { .. }");
+    assert_eq!(format!("{index:#?}"), "SelectionIndex { .. }");
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
 fn borrows_exact_unicode_spans_and_preserves_repeated_passages() {
     let body = "xé🙂e\u{301} é🙂 ";
     let index = SelectionIndex::new(body);
