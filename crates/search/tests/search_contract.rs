@@ -1,5 +1,7 @@
 //! Search contract over decomposed Unicode and document revisions.
-use openpaper_search::{Document, Field, Query, compile, literal_phrase_ranges, matches};
+use openpaper_search::{
+    Document, Field, LibraryQuery, Query, compile, literal_phrase_ranges, matches,
+};
 use std::error::Error;
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
@@ -442,5 +444,207 @@ fn legacy_large_revision_and_ordinary_match_survive_upgrade_and_rebuild()
     }
     drop(index);
     std::fs::remove_file(path)?;
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn library_search_combines_field_words_phrases_and_plain_terms() -> Result<(), Box<dyn Error>> {
+    let title = "Cafe\u{301} lights in winter";
+    let body = "雪 falls — softly tonight";
+    for raw in [
+        r#"TiTlE:"CAFÉ lights" BoDy:雪 winter tonight"#,
+        r#"title:cafe body:"falls softly" "in winter""#,
+        "title:cafe\u{2003}tonight body:softly lights",
+        "title:winter-tonight",
+        "lights tonight",
+        r#""cafe lights""falls softly""#,
+    ] {
+        assert!(
+            LibraryQuery::parse(raw)?.matches(title, body, None),
+            "{raw}"
+        );
+    }
+    for raw in [
+        "title:softly",
+        "body:winter",
+        "body:tonight title:tonight",
+        r#"title:"falls softly""#,
+        r#"body:"cafe lights""#,
+        r#""winter 雪""#,
+        r#"body:"falls tonight""#,
+        "title:lights body:雪 absent",
+    ] {
+        assert!(
+            !LibraryQuery::parse(raw)?.matches(title, body, None),
+            "{raw}"
+        );
+    }
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn library_search_preserves_literal_markers_and_other_clients() -> Result<(), Box<dyn Error>> {
+    use openpaper_search::matches_plaintext;
+    for raw in [
+        r#""title:blue""#,
+        r#""body:blue domain:news.org""#,
+        "subtitle:blue",
+        "note:blue",
+        "other-title:blue",
+    ] {
+        let query = LibraryQuery::parse(raw)?;
+        assert!(query.matches("", raw, None), "{raw}");
+        assert!(
+            !query.matches("blue", "blue", Some("https://news.org")),
+            "{raw}"
+        );
+    }
+    let literal = Query::parse("title:blue", Field::Body, None)?;
+    assert!(matches_plaintext("", "title:blue", &literal));
+    assert!(!matches_plaintext("blue", "blue", &literal));
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn library_search_bounds_the_whole_original_query() {
+    let bytes = format!("title:{}", "é".repeat(509));
+    let words = format!("domain:news.org title:x body:\"a b\" {}", "y ".repeat(28));
+    for limit in [bytes, words] {
+        assert!(LibraryQuery::parse(&limit).is_ok());
+        assert!(LibraryQuery::parse(&(limit + "z")).is_err());
+    }
+    for bad in [
+        "",
+        "…",
+        "title:",
+        "BODY: ",
+        "title: body:word",
+        "title:\u{202f}word",
+        "body: \"ok\"",
+        "title:… word",
+        "body:\"\"",
+        "title:\"…\"",
+        "body:\"open",
+        "domain:news.org \"\"",
+        "domain:",
+        "domain: news.org",
+        "domain:\"news.org\"",
+        "domain:a DOMAIN:a",
+    ] {
+        assert!(LibraryQuery::parse(bad).is_err(), "{bad}");
+    }
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn library_search_accepts_only_hostname_selectors() {
+    for invalid in [
+        ".",
+        ".news.org",
+        "news..org",
+        "news.org..",
+        "*.news.org",
+        "news_org",
+        "-news.org",
+        "news-.org",
+        "https://news.org",
+        "news.org/",
+        "news.org:80",
+        "user@news.org",
+        "news.org?q",
+        "news.org#x",
+        "%6eews.org",
+        "127.0.0.1",
+        "127.1",
+        "[::1]",
+        "::1",
+        &format!("{}.org", "a".repeat(64)),
+        &format!("{}org", "a.".repeat(126)),
+    ] {
+        assert!(
+            LibraryQuery::parse(&format!("domain:{invalid}")).is_err(),
+            "{invalid}"
+        );
+    }
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn library_search_matches_only_saved_http_host_labels() -> Result<(), Box<dyn Error>> {
+    let query = LibraryQuery::parse("DoMaIn:EXAMPLE.org.")?;
+    assert!(!query.matches("example.org", "", None));
+    for source in [
+        "https://example.org",
+        "HTTP://blog.News.Example.Org.:80/something",
+        "https://other.test:password@example.org:8443/path?a=b#fragment",
+    ] {
+        assert!(query.matches("", "", Some(source)), "{source}");
+    }
+    for source in [
+        "https://example.org.evil.test",
+        "https://notexample.org",
+        "https://example.org@evil.test/example.org?x=example.org#example.org",
+        "ftp://example.org",
+        "https://bad..example.org",
+        "https://example.org..",
+        "https://example.org:99999",
+        "https:example.org",
+        "https://exam\nple.org",
+        "example.org",
+        "file:///example.org",
+        "https://[::1]",
+        "",
+    ] {
+        assert!(
+            !query.matches("example.org", "example.org", Some(source)),
+            "{source}"
+        );
+    }
+    for raw in ["domain:bücher.de", "domain:xn--bcher-kva.de"] {
+        let idn = LibraryQuery::parse(raw)?;
+        assert!(idn.matches("", "", Some("https://SHOP.BÜCHER.DE./")));
+        assert!(idn.matches("", "", Some("http://xn--bcher-kva.de")));
+        assert!(!idn.matches("", "", Some("https://bucher.de")));
+    }
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn library_search_preserves_whitespace_inside_unicode_tokens() -> Result<(), Box<dyn Error>> {
+    use openpaper_search::matches_plaintext;
+    let number = "1\u{202f}000";
+    assert_eq!(Query::parse(number, Field::Any, None)?.keys().len(), 1);
+    for (raw, literal, field) in [
+        (number, number, Field::Any),
+        ("title:1\u{202f}000", number, Field::Title),
+        ("body:1\u{202f}000", number, Field::Body),
+        ("units:1\u{202f}000", "units:1\u{202f}000", Field::Any),
+        ("1\u{202f}000\"units\"", "1\u{202f}000\"units\"", Field::Any),
+    ] {
+        let expected = Query::parse(literal, field, None)?;
+        let query = LibraryQuery::parse(raw)?;
+        for (title, body) in [
+            ("units:1\u{202f}000", ""),
+            ("units", number),
+            ("1", "000 units"),
+            ("1 000 units", ""),
+        ] {
+            assert_eq!(
+                query.matches(title, body, None),
+                matches_plaintext(title, body, &expected),
+                "{raw:?} in {title:?}, {body:?}"
+            );
+        }
+    }
+    let mixed = LibraryQuery::parse(&format!("title:units {number} body:total"))?;
+    assert!(mixed.matches("units", "total 1\u{202f}000", None));
+    assert!(!mixed.matches("units", "total 1 000", None));
+    let limit = format!("domain:news.org title:{number} {}", "x ".repeat(30));
+    assert!(LibraryQuery::parse(&limit).is_ok());
+    assert!(LibraryQuery::parse(&(limit + "y")).is_err());
     Ok(())
 }

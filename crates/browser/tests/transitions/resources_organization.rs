@@ -443,6 +443,66 @@ fn terminal_results_advance_without_projecting_contradictory_effects() -> Result
     Ok(())
 }
 
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn fielded_search_keeps_the_entire_confirmed_snapshot() -> Result {
+    let (binding, mut page, _) = fixture()?;
+    let scope = binding.to_string();
+    populate(&mut page, 1, 2)?;
+    let source = "https://news.example.org:8443/story";
+    page["events"][0]["body"]["url"] = json!(source);
+    page["events"][0]["body"]["title"] = json!("Café studio");
+    page["events"][2]["body"]["url"] = json!("https://elsewhere.test/example.org");
+    page["events"][2]["body"]["title"] = json!("Other studio");
+    let prior = prepare_resources(&scope, "", &[], &serde_json::to_vec(&page)?)?;
+    let [first, second] = prior.items.as_slice() else {
+        return Err("expected two confirmed items".into());
+    };
+    let folder = "folder:550e8400-e29b-41d4-a716-000000000004".parse()?;
+    let blue = tag(2)?;
+    let saved = advance(
+        &scope,
+        &mut page,
+        &prior,
+        &[
+            Command::CreateFolder { folder },
+            Command::CreateTag { tag: blue },
+            add(first.parse()?, blue, 1)?,
+            Command::Reorder {
+                items: vec![second.parse()?, first.parse()?],
+            },
+        ],
+        "organized",
+    )?;
+    let search = |query: &str| search_resources(&scope, &saved.cursor, &saved.state, query);
+    for (raw, expected) in [
+        ("title:studio body:kiln", vec![first, second]),
+        (
+            r#"title:"cafe studio" body:雪 domain:EXAMPLE.org"#,
+            vec![first],
+        ),
+        ("domain:example.org", vec![first]),
+        ("title:kiln domain:example.org", vec![]),
+    ] {
+        let result = search(raw)?.ok_or("valid library query")?;
+        assert!(result.matches.iter().eq(expected), "{raw}");
+        assert_eq!(result.organization, saved.organization);
+        assert_eq!(result.folders, [folder.to_string()]);
+        let [hit, other] = result.summaries.as_slice() else {
+            return Err("missing unfiltered summaries".into());
+        };
+        assert_eq!((&hit.id, &other.id), (first, second));
+        assert_eq!(hit.url.as_deref(), Some(source));
+        assert_eq!(hit.word_count, 3);
+        assert_eq!(other.excerpt.as_deref(), Some("Clay kiln 雪 😀"));
+    }
+    assert!(search("body:")?.is_none());
+    assert!(search_resources(&scope, "stale", &saved.state, "domain:example.org").is_err());
+    let empty = search_resources(&scope, "", &[], "domain:example.org")?.ok_or("empty snapshot")?;
+    assert!(empty.matches.is_empty() && empty.summaries.is_empty());
+    Ok(())
+}
+
 #[path = "tag_reservations.rs"]
 mod reservations;
 
