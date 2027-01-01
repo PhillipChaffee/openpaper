@@ -9,15 +9,16 @@ mod entry;
 mod page;
 
 use entry::{Annotation, Operation};
+pub(super) use page::{EntryFacts, check_aggregate, check_entries};
 
-const INVALID: &str = "Invalid article annotations";
+pub(super) const INVALID: &str = "Invalid article annotations";
 const CAPABILITY_LIMIT: usize = 32 * 1024;
 const REQUEST_LIMIT: usize = 128 * 1024;
 const REPLY_LIMIT: usize = 256 * 1024;
 
 type Checked<T> = Result<T, &'static str>;
 
-fn object(bytes: &[u8], limit: usize) -> Checked<Value> {
+pub(super) fn object(bytes: &[u8], limit: usize) -> Checked<Value> {
     if bytes.len() > limit {
         return Err(INVALID);
     }
@@ -28,11 +29,21 @@ fn object(bytes: &[u8], limit: usize) -> Checked<Value> {
     Ok(value)
 }
 
-fn exact(value: &Value, count: usize) -> Checked<()> {
+pub(super) fn exact(value: &Value, count: usize) -> Checked<()> {
     if value.as_object().map(serde_json::Map::len) != Some(count) {
         return Err(INVALID);
     }
     Ok(())
+}
+
+pub(super) fn scope(binding_json: &str, reference_json: &str, text: &str) -> Checked<Value> {
+    if text.is_empty() || text.len() > CAPTURE_BODY_LIMIT {
+        return Err(INVALID);
+    }
+    let binding = input::binding(binding_json)?;
+    let article = input::ArticleReference::parse(reference_json, text)?;
+    Ok(json!({"destination":binding.remote,"epoch":binding.epoch,
+        "item":article.item,"generation":article.generation,"digest":article.digest}))
 }
 
 fn selected<'a>(
@@ -40,14 +51,10 @@ fn selected<'a>(
     reference_json: &str,
     text: &'a str,
 ) -> Checked<(Value, SelectionIndex<'a>)> {
-    if text.is_empty() || text.len() > CAPTURE_BODY_LIMIT {
-        return Err(INVALID);
-    }
-    let binding = input::binding(binding_json)?;
-    let article = input::ArticleReference::parse(reference_json, text)?;
-    let scope = json!({"destination":binding.remote,"epoch":binding.epoch,
-        "item":article.item,"generation":article.generation,"digest":article.digest});
-    Ok((scope, SelectionIndex::new(text)))
+    Ok((
+        scope(binding_json, reference_json, text)?,
+        SelectionIndex::new(text),
+    ))
 }
 
 fn encode(mut scope: Value, operation: Value, text: &SelectionIndex<'_>) -> Checked<Vec<u8>> {
@@ -63,12 +70,7 @@ fn encode(mut scope: Value, operation: Value, text: &SelectionIndex<'_>) -> Chec
     Ok(bytes)
 }
 
-fn verify(
-    scope: &Value,
-    operation: Operation<'_>,
-    reply: &[u8],
-    text: &SelectionIndex<'_>,
-) -> Checked<String> {
+fn reply(scope: &Value, reply: &[u8]) -> Checked<Value> {
     let value = object(reply, REPLY_LIMIT)?;
     if !scope
         .as_object()
@@ -78,8 +80,31 @@ fn verify(
     {
         return Err(INVALID);
     }
+    Ok(value)
+}
+
+pub(super) fn checked_page(
+    scope: &Value,
+    after: u32,
+    raw: &[u8],
+    text: &SelectionIndex<'_>,
+) -> Checked<(Value, Vec<EntryFacts>)> {
+    let value = reply(scope, raw)?;
+    let entries = page::verify(&value, after, text)?;
+    Ok((value, entries))
+}
+
+fn verify(
+    scope: &Value,
+    operation: Operation<'_>,
+    raw: &[u8],
+    text: &SelectionIndex<'_>,
+) -> Checked<String> {
+    let value = reply(scope, raw)?;
     match operation {
-        Operation::Changes(after) => page::verify(&value, after, text)?,
+        Operation::Changes(after) => {
+            page::verify(&value, after, text)?;
+        }
         Operation::Set {
             expected,
             annotation,

@@ -6,6 +6,9 @@ use openpaper_browser::{
 use serde_json::{Value, json};
 use std::error::Error;
 
+#[path = "transitions/article_annotation_snapshot.rs"]
+mod article_annotation_snapshot;
+
 #[path = "transitions/article_annotations.rs"]
 mod article_annotations;
 

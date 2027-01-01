@@ -5,16 +5,20 @@ use wasm_bindgen::prelude::*;
 
 mod export;
 mod input;
+mod journal;
 mod record;
 mod search;
+mod snapshot;
 mod state;
 mod wire;
 
+pub use journal::article_annotation_local;
 pub use wire::{
     article_annotations_request, supports_article_annotations, verify_article_annotations_reply,
 };
 
 pub use search::{HighlightSearch, prepare_highlight_search};
+pub use snapshot::{ArticleAnnotationPull, prepare_annotation_pull};
 
 use state::{Action, State};
 
@@ -57,7 +61,7 @@ pub fn article_highlights(
 ) -> Result<String, String> {
     let (scope, text, mut state) = restore(binding_json, reference_json, text, image_json)?;
     state.apply(Action::parse(&text, action_json)?)?;
-    Ok(state.project(&scope.saved))
+    Ok(state.project(&scope.saved).to_string())
 }
 
 /// Export annotations from the exact verified plaintext without altering the image.
