@@ -134,6 +134,7 @@ class ArticleFullscreen {
     this.button.disabled = !!current && !owns;
     if (owns === this.owned) return;
     this.owned = owns;
+    this.status.textContent = "";
     this.checkpoint();
     if (owns && this.focusOnEntry) {
       this.focusOnEntry = false;
@@ -158,7 +159,7 @@ class ArticleFullscreen {
       else await this.article.target.requestFullscreen();
     } catch {
       this.focusOnEntry = false;
-      if (this.live())
+      if (this.live() && document.fullscreenElement === current)
         this.status.textContent = current
           ? "Couldn’t exit full screen. Try again or press Escape."
           : "Couldn’t enter full screen. Try again.";

@@ -252,7 +252,7 @@ export class PositionTracking {
     }
     if (this.printed) {
       this.printed = false;
-      this.restore();
+      this.restore(this.height === 0);
       return false;
     }
     return true;
