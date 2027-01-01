@@ -293,6 +293,7 @@ export async function confirmEdit(
     remove: [key, "outbox/" + operation],
     guard: view.check,
   });
-  view.check();
+  // The guarded commit has consumed the tag reservation and settled its outcome.
+  if (key === archiveKey) view.check();
   return outcome;
 }

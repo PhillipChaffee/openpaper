@@ -51,7 +51,7 @@ export async function readPendingTag(
  * @param shown - Witness from the displayed row.
  * @returns Detached fields compared against the verified resource snapshot.
  */
-function witness(item: string, shown: Article | undefined): Article {
+export function tagWitness(item: string, shown: Article | undefined): Article {
   if (!shown) throw new StaleArticleSelection();
   const { id, generation, lifecycle, folder } = shown;
   if (
@@ -78,7 +78,9 @@ export async function stageTag(
 ): Promise<PendingTag> {
   const command = tagChoice(action.command);
   const displayed =
-    "item" in command ? [witness(command.item, action.displayed)] : undefined;
+    "item" in command
+      ? [tagWitness(command.item, action.displayed)]
+      : undefined;
   const saved = await reserveEdit(db, binding, {
     choice: { command },
     displayed,

@@ -140,3 +140,34 @@ export {
   queueFolder,
   reopen,
 };
+
+/** Provide a cookie session and capture only explicit V2 mutation POSTs.
+ * @returns Independent mounted selection, server replies and request history.
+ */
+export function tagService() {
+  const live = {
+    ...binding.remote,
+    device: binding.device,
+    epoch: binding.epoch,
+  };
+  const controller = new AbortController();
+  const selected = {
+    binding: structuredClone(binding),
+    identity: { ...live },
+    signal: controller.signal,
+    check: guard,
+  };
+  const session = vi.fn(() => Promise.resolve(Response.json(live)));
+  const post = vi.fn<typeof fetch>();
+  post.mockRejectedValue(Error("Unexpected POST"));
+  const fetcher = vi.fn<typeof fetch>((path, init) => {
+    if (path === "/v1/session") return session();
+    if (path === "/v2/mutations" && init?.method === "POST")
+      return post(path, init);
+    throw Error("Unexpected request");
+  });
+  const grant = { device: live.device, csrf: "synthetic-token" };
+  vi.stubGlobal("localStorage", { getItem: () => JSON.stringify(grant) });
+  vi.stubGlobal("fetch", fetcher);
+  return { selected, session, post, controller, live, grant, fetcher };
+}
