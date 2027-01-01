@@ -72,6 +72,7 @@ class PassageEditor {
       },
       options,
     );
+    ui.dialog.addEventListener("keydown", this.guardEscape, options);
     ui.dialog.addEventListener("cancel", this.dismiss, options);
     ui.dialog.addEventListener(
       "close",
@@ -103,14 +104,10 @@ class PassageEditor {
     click(ui.entry, this.open);
     click(ui.cancel, this.dismiss);
     click(ui.review, () => void this.request({ op: "show" }));
-    click(ui.save, () => {
-      this.write("save");
-    });
+    click(ui.save, this.write.bind(this, "save"));
     click(ui.remove, this.confirmRemoval.bind(this, true));
     click(ui.keep, this.confirmRemoval.bind(this, false));
-    click(ui.confirm, () => {
-      this.write("remove");
-    });
+    click(ui.confirm, this.write.bind(this, "remove"));
   }
 
   readonly cleanup = () => {
@@ -142,6 +139,10 @@ class PassageEditor {
   private get writing() {
     return this.pending === "save" || this.pending === "remove";
   }
+
+  private readonly guardEscape = (event: KeyboardEvent) => {
+    if (this.writing && event.key === "Escape") event.preventDefault();
+  };
 
   private readonly dismiss = (event: Event) => {
     event.preventDefault();
@@ -182,6 +183,8 @@ class PassageEditor {
     const { ui } = this;
     const needRead = this.revision === null;
     const busy = this.pending !== null;
+    // Repeated browser close requests can become noncancelable after Escape.
+    ui.dialog.closedBy = this.writing ? "none" : "closerequest";
     ui.cancel.disabled = this.writing;
     ui.draft.readOnly = busy || this.confirming || (needRead && !this.conflict);
     ui.save.disabled = busy || needRead;
