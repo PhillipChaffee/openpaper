@@ -28,6 +28,7 @@ import { articleArchive } from "./article-archive";
 import { folderPanel } from "./folder-panel";
 import type { LibraryView } from "./article-transport";
 import { articleHighlightStore } from "./article-highlight-store";
+import type { AnnotationReader } from "./article-annotation-reader";
 
 const ordinalDigits = 2;
 
@@ -148,6 +149,7 @@ function articleRow(
  * @param source.folio - Optional local display preferences and shelf context.
  * @param source.archive - Optional verified editing session.
  * @param source.positions - Optional reading position subscriber.
+ * @param source.annotations - Selected session eligible for article consent.
  * @param source.current - Liveness of the selected account and replica.
  * @returns Reconciler for successive downloads and searches.
  */
@@ -164,6 +166,7 @@ function reconcileRows(
     binding: Binding;
     archive: Article["archive"];
     positions?: PositionReader | undefined;
+    annotations?: Selection["annotations"];
     current?: (() => boolean) | undefined;
     folio?: FolioView | undefined;
   },
@@ -185,6 +188,11 @@ function reconcileRows(
         archive,
         positions: source.positions,
         highlights: source.folio && {
+          annotations: source.annotations && {
+            db,
+            binding,
+            ...source.annotations,
+          },
           current: () => panel.isConnected && (source.current?.() ?? true),
           open: (ref, text, guard) =>
             articleHighlightStore(db, binding, ref, text, guard),
@@ -207,6 +215,7 @@ type Selection = {
   binding: Binding;
   archive?: LibraryView | undefined;
   favorites?: FavoriteControls | undefined;
+  annotations?: Pick<AnnotationReader, "identity" | "verified"> | undefined;
   positions?: PositionReader | undefined;
   current?: (() => boolean) | undefined;
 };
@@ -285,6 +294,7 @@ function librarySurface(
  * @param selection.binding - Replica scope for confirmed resources.
  * @param selection.archive - Mutations require a verified live login.
  * @param selection.positions - Optional reading position connection for this replica.
+ * @param selection.annotations - Optional note sync in the selected library.
  * @returns A callback that reconciles newly verified article identities and lifecycle changes in place.
  */
 export async function showArticles(
@@ -300,6 +310,7 @@ export async function showArticles(
     binding,
     archive,
     positions: selection.positions,
+    annotations: selection.annotations,
     current: selection.current,
     folio: folio && {
       binding,

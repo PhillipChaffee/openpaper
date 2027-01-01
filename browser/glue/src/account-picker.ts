@@ -219,6 +219,21 @@ function resetSelection(controls: Controls, showDetails: () => void) {
   controls.articles.replaceChildren();
 }
 
+/** Resolve optional sync tools without requiring a grant for local reading.
+ * @param active - Independently selected live or cached identity.
+ * @returns Public identity and verification state when this device has a grant.
+ */
+function syncSession(active: ActiveChoice | undefined) {
+  const identity = active?.identity ?? active?.cachedIdentity;
+  try {
+    if (identity && csrfFor(identity))
+      return { identity, verified: !!active?.identity };
+  } catch {
+    // Unreadable grants cannot authorize sync.
+  }
+  return undefined;
+}
+
 /** Mount an account-scoped reader and optional queue controls.
  * @param db - Browser database.
  * @param controls - Visible reader controls for this session.
@@ -240,42 +255,38 @@ function mountReader(
   },
 ) {
   const { active, binding, current, refresh } = selection;
-  const identity = active?.identity ?? active?.cachedIdentity;
+  const session = syncSession(active);
   const favorites =
-    identity && controls.favorites && csrfFor(identity)
-      ? mountFavorites(db, controls.favorites, {
-          binding,
-          identity,
-          current,
-          verified: !!active?.identity,
-        })
+    session && controls.favorites
+      ? mountFavorites(db, controls.favorites, { binding, current, ...session })
       : undefined;
   const positions =
-    identity && controls.positions && csrfFor(identity)
+    session && controls.positions
       ? mountReadingPositions(db, controls.positions, {
           binding,
-          identity,
           current,
-          verified: !!active?.identity,
+          ...session,
         })
       : undefined;
-  const archive = active?.identity
-    ? enableDownload(db, controls, {
-        identity: active.identity,
-        binding,
-        current,
-        reader: () => reader,
-        recheck: active.recheck,
-        refresh,
-        favorites,
-        positions,
-      })
-    : undefined;
+  const archive =
+    session && active?.identity
+      ? enableDownload(db, controls, {
+          identity: active.identity,
+          binding,
+          current,
+          reader: () => reader,
+          recheck: active.recheck,
+          refresh,
+          favorites,
+          positions,
+        })
+      : undefined;
   const reader = showArticles(controls.articles, db, {
     binding,
     archive,
     current: () => current() && (controls.sessionCurrent?.() ?? true),
     ...(favorites ? { favorites } : {}),
+    annotations: session,
     positions,
   });
   if (archive && controls.folders)
