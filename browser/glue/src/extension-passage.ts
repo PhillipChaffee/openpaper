@@ -1,20 +1,7 @@
 /// <reference lib="dom" />
 
-type Passage = {
-  url: string;
-  blob: string;
-  length: number;
-  start: number;
-  end: number;
-  /** Ordered native gaps. Older captures supply no evidence for line feeds. */
-  joins?: string;
-};
-
-type DispatchProof = {
-  addressHash: string;
-  timeOrigin: number;
-  entryId: string | null;
-};
+import type { SavedPassage } from "./saved-page-store";
+import type { DispatchProof } from "./popup-passage-tab";
 
 /** Recheck the page address and the document's privacy boundaries on each traversal.
  * @param url - Canonical saved source address without a query or fragment.
@@ -185,7 +172,7 @@ function passageJoin(left: Node, right: Node) {
  * @param target - UTF-16 offsets in the newline-separated projection.
  * @returns Fresh text and a range, or null for private or unmappable boundaries.
  */
-function projectPassage(root: Element, target: Passage) {
+function projectPassage(root: Element, target: SavedPassage) {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const parts: string[] = [];
   const range = document.createRange();
@@ -234,7 +221,7 @@ function projectPassage(root: Element, target: Passage) {
  * @param target - Previously verified source identity.
  * @returns Whether the UTF-8 bytes still identify the saved source.
  */
-async function verifiedText(text: string, target: Passage) {
+async function verifiedText(text: string, target: SavedPassage) {
   const quote = text.slice(target.start, target.end);
   if (
     /[\uD800-\uDFFF]/u.test(text) ||
@@ -311,12 +298,9 @@ function applyPassageRange(
   try {
     revealRange(range, positions);
     if (!stillCurrent()) return false;
-    selection.setBaseAndExtent(
-      range.startContainer,
-      range.startOffset,
-      range.endContainer,
-      range.endOffset,
-    );
+    const start = range.startContainer;
+    const end = range.endContainer;
+    selection.setBaseAndExtent(start, range.startOffset, end, range.endOffset);
     positions.clear();
     return true;
   } finally {
@@ -375,19 +359,15 @@ function watchPassagePage(proof: DispatchProof, lifetime: AbortController) {
  * @returns Whether a visible native selection was restored.
  */
 export async function selectSavedPassage(
-  target: Passage,
+  target: SavedPassage,
   proof: DispatchProof,
 ): Promise<boolean> {
   const lifetime = new AbortController();
   try {
     const { start, end } = target;
-    if (
-      !Number.isSafeInteger(start) ||
-      !Number.isSafeInteger(end) ||
-      start < 0 ||
-      end <= start
-    )
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end))
       return false;
+    if (start < 0 || end <= start) return false;
     const stillCurrent = watchPassagePage(proof, lifetime);
     if (!stillCurrent()) return false;
     const address = new TextEncoder().encode(location.href);

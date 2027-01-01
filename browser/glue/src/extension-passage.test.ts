@@ -1,29 +1,6 @@
 import { readActivePage } from "./extension-page";
 import { afterEach, expect, it, vi } from "vitest";
-import { selectSavedPassage } from "./extension-passage";
-
-const target = {
-  url: "https://example.test/story",
-  length: 12,
-  blob: "0".repeat(64),
-  start: 1,
-  end: 4,
-};
-
-const originalDigest = crypto.subtle.digest.bind(crypto.subtle);
-const hash = async (bytes: Uint8Array<ArrayBuffer>) =>
-  Array.from(new Uint8Array(await originalDigest("SHA-256", bytes)), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
-const restore = async (value: Parameters<typeof selectSavedPassage>[0]) => {
-  const address =
-    (globalThis as Partial<typeof globalThis>).location?.href ?? target.url;
-  return selectSavedPassage(value, {
-    addressHash: await hash(new TextEncoder().encode(address)),
-    timeOrigin: performance.timeOrigin,
-    entryId: null,
-  });
-};
+import { hash, restore, target } from "./extension-passage-test-fixture";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -188,9 +165,9 @@ it.each([
   expect(saved.passageJoins).toBe(expected);
   const target = await savedRange(0, left.length + 6);
   await expect(restore(target)).resolves.toBe(false);
-  await expect(
-    restore({ ...target, joins: expected ?? "p" }),
-  ).resolves.toBe(expected !== undefined);
+  await expect(restore({ ...target, joins: expected ?? "p" })).resolves.toBe(
+    expected !== undefined,
+  );
 });
 
 it("maps the second occurrence to the captured node and scrolls it into view", async () => {
