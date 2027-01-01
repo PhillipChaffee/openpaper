@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import {
+  db,
   first,
   identity,
   list,
@@ -8,6 +9,8 @@ import {
   read,
 } from "./articles-fixture";
 import { installed } from "./folio-fixture";
+import { binding, identity as account } from "./favorites-transport-fixture";
+import { showArticles } from "./articles";
 import type { ReadingNavigation } from "./reading-position";
 import type { articleHighlights } from "./article-highlights";
 import type { articleHighlightStore } from "./article-highlight-store";
@@ -60,6 +63,7 @@ it("binds exact Folio highlights through the shared navigation independently of 
   expect(mount).toHaveBeenCalledOnce();
   const scope = mount.mock.lastCall?.[2];
   expect(scope?.title).toBe(first.title);
+  expect(scope?.annotations).toBeUndefined();
   expect(scope?.current()).toBe(true);
   const guard = vi.fn();
   scope?.open(guard);
@@ -74,6 +78,43 @@ it("binds exact Folio highlights through the shared navigation independently of 
   expect(close).toHaveBeenCalledOnce();
   f.root.replaceChildren();
   expect(scope?.current()).toBe(false);
+});
+
+it("pins optional sync to the same Folio article reference and selected replica until replacement", async () => {
+  const f = installed();
+  const annotations = { identity: account, verified: false };
+  list.mockResolvedValue(librarySnapshot([first]));
+  const refresh = await showArticles(f.root as unknown as HTMLElement, db, {
+    binding,
+    annotations,
+  });
+  read.mockResolvedValueOnce({
+    text: body,
+    articleGeneration: first.generation,
+  });
+  await f.root.at("li").at("button").onclick();
+  const stop = position.mock.lastCall?.[2].navigate?.(
+    navigation,
+    new Uint32Array(),
+  );
+  const scope = mount.mock.lastCall?.[2];
+  expect(scope?.annotations).toEqual({
+    ...annotations,
+    db,
+    binding,
+    ref: {
+      item: first.id,
+      generation: first.generation,
+      digest: "test-digest",
+    },
+  });
+  expect(scope?.current()).toBe(true);
+  list.mockResolvedValue(
+    librarySnapshot([{ ...first, generation: first.generation + 1 }]),
+  );
+  await refresh();
+  expect(scope?.current()).toBe(false);
+  stop?.();
 });
 
 it.each(["generation", "digest"])(

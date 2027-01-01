@@ -587,9 +587,84 @@ article open. **Print article** and **Save article JSON** leave out notes.
 
 Your saved highlights and notes work offline and belong to the selected
 library, this browser or installation and this exact article version.
-They stay on this device. Clearing browser or site storage removes
-local notes. Each notes download creates a separate, portable file
+They stay in this browser by default. Clearing browser or site storage
+removes local notes and highlights. Copies already synced to the server
+remain there. Each notes download creates a separate, portable file
 that you can keep or share yourself.
+
+## Sync highlights and notes
+
+In both browsers, sign in to the same library and download the same exact
+article version. In **Highlights and notes**, open **Note sync** and
+choose **Enable note sync** for that article in each browser separately.
+The browser must allow Openpaper to record this permission in site storage.
+Enabling shares existing and future saved highlights, their selected passages,
+notes and removals for this article with the library’s server. Unsaved drafts
+and Notes search queries stay local. Favorites and reading position sync
+have their own settings.
+
+With note sync enabled, the reader checks for changes when you open the article
+online with a verified sign-in, after saving highlights, notes or removals in
+that opening and on reconnect while the article is open. Choose **Sync now**
+to check manually. If the reader opened from its offline cache, use
+**Sync now** or reconnect while the article is open to verify the session
+and start syncing. Note sync has no periodic checks or background sync.
+You can keep editing and removing highlights offline. Older services
+without note sync support still allow local highlights and notes.
+
+If your session expires, unsent changes stay in the old saved copy on this
+browser. Signing in again creates a separate local copy. It cannot send
+the old copy’s unsent changes or inherit its note sync permission.
+
+1. Copy any drafts. In **Highlights and notes**, choose **Export notes**
+   for each affected article. Exports include saved notes and highlights
+   only. Make a separate record of any removals. In **Settings**, open
+   **Library details** and note the **Local copy** identifier.
+2. Reload and sign in to the same account and library in the same browser
+   profile or installation. To find the old copy later, open **Settings**.
+   Use **Saved account and library** to select it and check the identifier
+   in **Library details**. Open the downloaded article to copy or export
+   your saved notes. This copy has local tools only.
+3. In the new signed-in copy, choose **Download articles** in **Settings**.
+   Open the same article version. To sync it, choose **Enable note sync**
+   and review the server’s notes. Reapply any unsent edits or removals you
+   still want by hand.
+
+Choose **Pause note sync** to stop syncing this article in this browser.
+Choose **Resume note sync** to restart sync and share changes made during
+the pause, including removals. Pending requests may already have reached
+the server. Copies already saved there remain in place.
+
+If the browser cannot record permission, you can still save highlights and
+notes locally as long as the library's browser storage remains available.
+If the permission alone was lost, sync stops and saved local notes remain.
+Allow this site's storage again if blocked, then reopen the article. If
+**Pause note sync** is still shown, choose it. Choose **Enable note sync**
+or **Resume note sync**, as offered. Keep your stored data intact while
+recovering note sync. Clearing all site data can erase local notes and
+downloaded articles. Copies already saved on the server remain there.
+
+If the reader reports that the server is limiting requests, your saved
+changes and any saved review choice stay in this browser. Wait a minute,
+then choose **Sync now**. The reader does not schedule a timed retry.
+
+If you remove a highlight before the server confirms its creation, the reader
+may report **No changes to send**. The last sync found no server entry for
+that request. Future syncs check for a late copy without resending the
+removed text.
+
+If **Note sync** shows **Review changes**, compare the two versions of the
+highlight, including any removal. Copy any note text you want to preserve
+before making a choice.
+
+- **Keep this browser’s version** shares your saved version with the server.
+- **Keep the server’s version** replaces your saved version here.
+
+Either choice replaces the other version, and keeping a removal removes
+the highlight and its note. If the displayed versions have changed, choose
+**Sync now** and review the latest versions before choosing again. If sync
+is interrupted or unavailable, keep your local work and try syncing again
+when the connection or service recovers.
 
 ## Find saved passages in Notes
 
@@ -605,7 +680,8 @@ that you can keep or share yourself.
 Notes searches saved highlights from the selected library and this browser or
 installation, for the exact verified article versions available here. Articles
 in Trash and unsaved note drafts are excluded. Search works offline when you
-have verified downloads. Queries and notes stay on this device.
+have verified downloads. Search queries stay in this browser. Synced notes
+appear here once they have been saved locally.
 
 ## Read at a steady pace
 
@@ -677,6 +753,56 @@ If the connection drops, open the article in the original browser and
 choose **Retry folder move**. Use **All folders** if the article has
 already moved. The reader resends the original destination and operation
 even if a later download changed the article's location.
+
+## Organize a selection of articles
+
+In Folio, sign in while online and download your articles. Open the shelf
+or search results you want to organize. Choose **Select** beside the sort
+control (below the stories on a phone), or press and hold a story on a touch
+screen to select it. Tap or click other stories to add or remove them.
+
+The last story you toggled individually anchors the next range. Hold Shift
+while clicking another story or use Shift with Enter or Space. If that
+story is unchecked, Folio selects the whole range in displayed order. If
+it is checked, Folio clears the range. Both ends are included. Each Shift
+action makes its endpoint the anchor for the next range.
+
+**Select all shown** includes only the results of your current search
+and filters. **Clear selection** unchecks the stories.
+Choose **Cancel** to leave selection mode without sending a change.
+
+Choose up to 256 articles at a time. Selection is unavailable in Notes,
+while results or saved article changes are being verified, when no results
+are shown or while another article change is being saved or needs
+confirmation. Changing the view or sort clears the selection. Downloads
+pause the actions while Folio checks the results. Your selection stays
+in place if the results are unchanged. Check the selected count before
+you apply an action.
+
+- Choose a destination folder or **No folder**, then **Move to folder**.
+  Folder moves are available when the library has folders and no selected
+  article is in Trash. Moving articles preserves their Inbox or Archive status.
+- Choose **Archive** or **Move to Inbox** to change the selected articles'
+  reading list status.
+- Choose **Move to Trash**, review the count and choose **Confirm move to
+  Trash**. Choose **Keep articles** to dismiss the confirmation.
+- Open **Trash** (on a phone, open **Archive** first, then choose **Trash**).
+  Select the articles and choose **Restore to Inbox** to recover their
+  original text and folders. Restore articles before filing or archiving them.
+
+If a group move for two or more articles is waiting for confirmation, return
+to the article list in the original browser and sign in to the same account
+and library. Check the count and destination in the **Waiting for
+confirmation** notice, open **Review articles** to check the titles, then
+choose **Retry**.
+The saved request remains available even if a download has already moved
+all those articles out of view. Downloading never resends it. Keep the
+original browser data and sign-in until the server confirms the change.
+
+You can still open an article and change it directly. If you selected just
+one article, use the same retry buttons on the open article as for a
+[single archive move](#archive-or-restore-an-article),
+[Trash move](#move-an-article-to-trash) or [folder move](#organize-articles-in-folders).
 
 ## Name a folder
 

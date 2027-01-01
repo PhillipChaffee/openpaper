@@ -76,8 +76,8 @@ mod resources;
 pub use resources::{
     PreparedResources, ResourceSearch, ResourceSummary, article_display_title, article_title_order,
     article_title_present, prepare_article_request, prepare_resources, reserve_article_edit,
-    resource_poll, restore_resources, search_resources, validate_article_outcome,
-    verify_article_retry,
+    resource_poll, restore_resources, search_resources, validate_article_choice,
+    validate_article_group_outcome, validate_article_outcome, verify_article_retry,
 };
 
 mod epub;
@@ -111,7 +111,8 @@ pub use reading_positions::{
 
 mod highlights;
 pub use highlights::{
-    ArticleAnnotationPull, HighlightSearch, article_annotation_local, article_annotations_request,
-    article_highlight_export, article_highlights, prepare_annotation_pull,
-    prepare_highlight_search, supports_article_annotations, verify_article_annotations_reply,
+    ArticleAnnotationPull, HighlightSearch, article_annotation_local, article_annotation_reconcile,
+    article_annotations_request, article_highlight_export, article_highlights,
+    prepare_annotation_pull, prepare_highlight_search, supports_article_annotations,
+    verify_article_annotations_reply,
 };

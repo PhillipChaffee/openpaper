@@ -15,6 +15,7 @@ import { openArticle, lifecycleMarker, type Article } from "./article-reader";
 import { observePreferences } from "./folio-storage-events";
 import { folioNotes } from "./folio-notes";
 import { folioControls } from "./folio-controls";
+import { folioSelection } from "./folio-selection";
 import { folioRow } from "./folio-row";
 import {
   rowPreferences,
@@ -27,6 +28,7 @@ import { articleArchive } from "./article-archive";
 import { folderPanel } from "./folder-panel";
 import type { LibraryView } from "./article-transport";
 import { articleHighlightStore } from "./article-highlight-store";
+import type { AnnotationReader } from "./article-annotation-reader";
 
 const ordinalDigits = 2;
 
@@ -147,6 +149,7 @@ function articleRow(
  * @param source.folio - Optional local display preferences and shelf context.
  * @param source.archive - Optional verified editing session.
  * @param source.positions - Optional reading position subscriber.
+ * @param source.annotations - Selected session eligible for article consent.
  * @param source.current - Liveness of the selected account and replica.
  * @returns Reconciler for successive downloads and searches.
  */
@@ -163,6 +166,7 @@ function reconcileRows(
     binding: Binding;
     archive: Article["archive"];
     positions?: PositionReader | undefined;
+    annotations?: Selection["annotations"];
     current?: (() => boolean) | undefined;
     folio?: FolioView | undefined;
   },
@@ -184,6 +188,11 @@ function reconcileRows(
         archive,
         positions: source.positions,
         highlights: source.folio && {
+          annotations: source.annotations && {
+            db,
+            binding,
+            ...source.annotations,
+          },
           current: () => panel.isConnected && (source.current?.() ?? true),
           open: (ref, text, guard) =>
             articleHighlightStore(db, binding, ref, text, guard),
@@ -206,6 +215,7 @@ type Selection = {
   binding: Binding;
   archive?: LibraryView | undefined;
   favorites?: FavoriteControls | undefined;
+  annotations?: Pick<AnnotationReader, "identity" | "verified"> | undefined;
   positions?: PositionReader | undefined;
   current?: (() => boolean) | undefined;
 };
@@ -266,8 +276,13 @@ function librarySurface(
       { panel, list, displayed },
       { db, binding: selection.binding },
     );
-  const surface = { panel, list, controls, library, archive, folio };
-  return { ...surface, passages, notes, active };
+  const surface = { panel, list, controls, library, archive, folio, notes };
+  const choices = folioSelection(
+    surface,
+    () => active() && (selection.current?.() ?? true),
+    selection,
+  );
+  return { ...surface, choices, passages, active };
 }
 
 /**
@@ -279,6 +294,7 @@ function librarySurface(
  * @param selection.binding - Replica scope for confirmed resources.
  * @param selection.archive - Mutations require a verified live login.
  * @param selection.positions - Optional reading position connection for this replica.
+ * @param selection.annotations - Optional note sync in the selected library.
  * @returns A callback that reconciles newly verified article identities and lifecycle changes in place.
  */
 export async function showArticles(
@@ -288,12 +304,13 @@ export async function showArticles(
 ) {
   const { binding } = selection;
   const surface = librarySurface(host, db, selection);
-  const { panel, controls, library, archive, folio } = surface;
+  const { panel, library, archive, folio, choices, notes } = surface;
   const rows = reconcileRows(surface, {
     db,
     binding,
     archive,
     positions: selection.positions,
+    annotations: selection.annotations,
     current: selection.current,
     folio: folio && {
       binding,
@@ -307,15 +324,14 @@ export async function showArticles(
   });
   const { search, render } = articleSearch(
     {
-      panel,
-      library,
-      controls,
+      ...surface,
+      selection: choices,
       reconcile: (snapshot, hideNew) => {
         rows(snapshot, hideNew);
         folders.update(snapshot.folders);
         if (folio)
           selection.favorites?.present([...library.displayed.values()], render);
-        void surface.notes?.refresh();
+        void notes?.refresh();
       },
       readList: () => listResourceSnapshot(db, binding),
     },
@@ -323,18 +339,18 @@ export async function showArticles(
       searchInWorker({ database: db.name, binding, query }, panel, signal),
   );
   const folders = folderPanel(db, selection, {
-    panel,
-    library,
+    ...surface,
+    beforeFilterChange: choices?.leave,
     repaint: () => {
       render();
       void archive?.refresh();
     },
   });
   if (folio) observePreferences(panel, library.displayed, render);
-  folio?.bind(render, library, surface.notes);
+  folio?.bind(choices?.onChange(render) ?? render, library, notes);
   const refresh = async () => {
     surface.passages?.invalidate();
-    await search(!!surface.notes);
+    await search(!!notes);
     void folders.refresh();
   };
   await refresh();

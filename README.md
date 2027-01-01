@@ -49,6 +49,8 @@ The builds replace the contents of these generated directories.
   and [move them into folders](docs/self-hosting.md#organize-articles-in-folders).
   [Name folders](docs/self-hosting.md#name-a-folder) on the server, then
   search and filter by folder or archive status offline.
+  [Organize a selection of articles](docs/self-hosting.md#organize-a-selection-of-articles)
+  from the current results in Folio.
 - [Move an article to Trash](docs/self-hosting.md#move-an-article-to-trash)
   and restore it to Inbox with its original text and folder.
 - [Sync Favorites across devices](docs/self-hosting.md#sync-favorites).
@@ -60,6 +62,8 @@ The builds replace the contents of these generated directories.
   copy, EPUB or JSON.
 - [Highlight passages, add notes and download them](docs/self-hosting.md#highlights-and-notes)
   in the local reader.
+- [Sync highlights and notes](docs/self-hosting.md#sync-highlights-and-notes)
+  for an individual article.
 - [Find saved passages from the Notes shelf](docs/self-hosting.md#find-saved-passages-in-notes).
 - [Install the web reader](docs/self-hosting.md#install-the-web-reader)
   on a supported phone or computer. Open it once online and download the

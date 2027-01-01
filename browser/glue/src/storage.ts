@@ -1,6 +1,8 @@
 /// <reference lib="dom" />
 
 const aborted = "Transaction aborted";
+const invalidCheckpoint = "Invalid stored checkpoint";
+type ExpectedRows = ReadonlyArray<readonly [string, string | undefined]>;
 
 /**
  * Open the authoritative store and yield to later schema upgrades.
@@ -56,12 +58,27 @@ export function readRow(
   });
 }
 
+type Change = {
+  expected: number;
+  conflict?: Error;
+  strict?: boolean;
+  expectedRows?: ExpectedRows;
+  rows: ReadonlyArray<readonly [string, unknown]>;
+  remove?: readonly string[];
+  claim?: string;
+  witness?: { scope: readonly string[]; generation: number };
+  guard?: () => void;
+};
+
 /**
  * Publish a prepared write set only if its input generation is still current.
  * @param db - Open authoritative database.
  * @param scope - Independently selected storage namespace.
  * @param change - Atomic write set and input generation.
  * @param change.expected - Generation read before proposing this edit.
+ * @param change.conflict - Optional caller-owned error identifying this write losing its comparison.
+ * @param change.strict - Reject malformed stored revisions inside the write transaction.
+ * @param change.expectedRows - Exact input strings, with undefined for absence. A mismatch at the same generation rejects as an invalid checkpoint.
  * @param change.rows - Verified records to publish together.
  * @param change.remove - Scoped keys to delete in the same commit.
  * @param change.claim - Identity that must be unique across destination namespaces.
@@ -74,14 +91,7 @@ export function readRow(
 export function commitRows(
   db: IDBDatabase,
   scope: readonly string[],
-  change: {
-    expected: number;
-    rows: ReadonlyArray<readonly [string, unknown]>;
-    remove?: readonly string[];
-    claim?: string;
-    witness?: { scope: readonly string[]; generation: number };
-    guard?: () => void;
-  },
+  change: Change,
 ): Promise<{ revision: number; durability: IDBTransactionDurability }> {
   return new Promise((resolve, reject) => {
     const { expected, rows } = change;
@@ -94,19 +104,24 @@ export function commitRows(
     let cause: unknown;
     const revisions = tx.objectStore("revisions");
     const key = [...scope];
+    const strict = change.strict ?? false;
     const witness = change.witness
-      ? revisions.get([...change.witness.scope])
+      ? generationRequest(revisions, [...change.witness.scope], strict)
       : undefined;
-    const request = revisions.get(key);
-    request.onsuccess = () => {
+    const matches =
+      change.expectedRows &&
+      compareRows(tx.objectStore("rows"), scope, change.expectedRows);
+    const generation = generationRequest(revisions, key, strict);
+    generation.request.onsuccess = () => {
       try {
         change.guard?.();
         if (
-          (request.result ?? 0) !== expected ||
-          (witness && (witness.result ?? 0) !== change.witness?.generation)
+          generation.value() !== expected ||
+          (witness && witness.value() !== change.witness?.generation)
         ) {
-          throw new Error("Storage generation changed");
+          throw change.conflict ?? new Error("Storage generation changed");
         }
+        if (matches && !matches()) throw Error(invalidCheckpoint);
         const store = tx.objectStore("rows");
         if (change.claim) store.add(true, ["claim", change.claim]);
         for (const id of change.remove ?? []) store.delete([...scope, id]);
@@ -129,9 +144,87 @@ export function commitRows(
   });
 }
 
+/** Queue the strict row reads before the generation request that stages the write.
+ * @param store - Rows store in the active write transaction.
+ * @param scope - Namespace of the prepared write.
+ * @param expected - Opaque strings or missing keys from its input snapshot.
+ * @returns Comparison to evaluate after the generation request succeeds.
+ */
+function compareRows(
+  store: IDBObjectStore,
+  scope: readonly string[],
+  expected: ExpectedRows,
+) {
+  const matches = expected.map(([key, value]) => {
+    const read = checkpointValue(store, [...scope, key], true);
+    return () => read() === value;
+  });
+  return () => matches.every((match) => match());
+}
+
+/** Read the exact revision and distinguish a missing key from every damaged stored type.
+ * @param store - Revisions store participating in the read or commit transaction.
+ * @param key - Complete article namespace.
+ * @param strict - Validate every present generation as a nonnegative safe integer.
+ * @returns IndexedDB request and its decoded result once the request succeeds.
+ */
+function generationRequest(
+  store: IDBObjectStore,
+  key: string[],
+  strict: boolean,
+) {
+  if (!strict) {
+    const request = store.get(key);
+    return {
+      request,
+      value: () => (request.result as number | undefined) ?? 0,
+    };
+  }
+  const request = store.getAll(key, 1);
+  return {
+    request,
+    value: () => {
+      const values = request.result as unknown[];
+      if (!values.length) return 0;
+      const generation = values[0];
+      if (
+        typeof generation !== "number" ||
+        !Number.isSafeInteger(generation) ||
+        generation < 0
+      )
+        throw Error("Invalid storage generation");
+      return generation;
+    },
+  };
+}
+
+/** Retain the distinction between absent rows and invalid stored values for strict readers.
+ * @param store - Store participating in the shared read transaction.
+ * @param key - Exact compound key within that store.
+ * @param strict - Reject an explicitly stored undefined.
+ * @returns Accessor for use once the queued read has succeeded.
+ */
+function checkpointValue(
+  store: IDBObjectStore,
+  key: string[],
+  strict: boolean,
+) {
+  if (!strict) {
+    const request = store.get(key);
+    return () => request.result as unknown;
+  }
+  const request = store.getAll(key, 1);
+  return () => {
+    const values = request.result as unknown[];
+    if (values.length && values[0] === undefined)
+      throw Error(invalidCheckpoint);
+    return values[0];
+  };
+}
+
 /**
  * Read a consistent generation and selected rows before starting Wasm work.
- * @param args - Database, namespace, row names and an optional shared read transaction on the same database.
+ * @param args - Database, namespace, row names and an optional shared read transaction on the same database, and strict validation of stored values.
  * @returns Records read at one database generation.
  */
 export function readCheckpoint(
@@ -140,24 +233,35 @@ export function readCheckpoint(
     scope: readonly string[],
     keys: readonly string[],
     transaction?: IDBTransaction | undefined,
+    strict?: boolean,
   ]
 ): Promise<{ generation: number; values: unknown[] }> {
   return new Promise((resolve, reject) => {
-    const [db, scope, keys, transaction] = args;
+    const [db, scope, keys, transaction, strict = false] = args;
     if (transaction && transaction.db !== db)
       throw Error("Checkpoint database changed");
     const tx = transaction ?? db.transaction(["rows", "revisions"]);
-    const revision = tx.objectStore("revisions").get([...scope]);
+    const revision = generationRequest(
+      tx.objectStore("revisions"),
+      [...scope],
+      strict,
+    );
     const rows = tx.objectStore("rows");
-    const reads = keys.map((key) => rows.get([...scope, key]));
+    const reads = keys.map((key) =>
+      checkpointValue(rows, [...scope, key], strict),
+    );
     tx.addEventListener("abort", () => {
       reject(tx.error ?? new Error(aborted));
     });
     tx.addEventListener("complete", () => {
-      resolve({
-        generation: (revision.result as number | undefined) ?? 0,
-        values: reads.map((read) => read.result as unknown),
-      });
+      try {
+        resolve({
+          generation: revision.value(),
+          values: reads.map((read) => read()),
+        });
+      } catch (error) {
+        reject(error instanceof Error ? error : new Error(invalidCheckpoint));
+      }
     });
   });
 }

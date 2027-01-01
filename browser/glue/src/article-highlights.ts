@@ -4,6 +4,7 @@ import type {
   articleHighlightStore,
 } from "./article-highlight-store";
 import { articleHighlightsList } from "./article-highlights-list";
+import { connectHighlights } from "./article-annotation-reader";
 import { highlightDownload } from "./highlight-download";
 import { highlightSelectionAction } from "./highlight-selection-action";
 import {
@@ -14,6 +15,7 @@ import type { ReadingNavigation } from "./reading-position";
 
 type Store = ReturnType<typeof articleHighlightStore>;
 type Scope = {
+  annotations?: Parameters<typeof connectHighlights>[0];
   host: HTMLElement;
   title: string;
   current: () => boolean;
@@ -192,15 +194,17 @@ export function articleHighlights(
     active,
     open,
     download,
+    changed: () => sync?.changed(),
     report: (message) => {
       view.status.textContent = message;
     },
   });
-  const refresh = async (initial = false) => {
-    const accept = view.prepareRefresh();
-    const rows = await state.read(initial);
-    if (Array.isArray(rows) && active()) accept(rows);
-  };
+  const { sync, refresh } = connectHighlights(scope.annotations, view, {
+    text: navigation.text,
+    current: active,
+    read: state.read.bind(state),
+    repaint: state.repaint.bind(state),
+  });
   const stopSelection = highlightSelectionAction(body, {
     text: navigation.text,
     active,
@@ -210,6 +214,7 @@ export function articleHighlights(
       }),
   });
   onStop(() => {
+    sync?.stop();
     stopSelection();
     state.stop();
     view.stop();
@@ -221,6 +226,7 @@ export function articleHighlights(
 type StateOptions = {
   active: () => boolean;
   open: () => Store;
+  changed: () => void;
   download: ReturnType<typeof highlightDownload>;
   report: (message: string) => void;
 };
@@ -230,6 +236,7 @@ class LocalHighlights {
   private rows: Highlight[] = [];
   private ready = false;
   private busy = false;
+  private waiting: ((rows: Highlight[]) => void) | undefined;
   private clear = () => {};
 
   private readonly navigation: ReadingNavigation;
@@ -274,7 +281,19 @@ class LocalHighlights {
       return limit;
     } finally {
       this.busy = false;
+      if (this.waiting) this.repaint(this.waiting);
     }
+  }
+
+  repaint(update: (rows: Highlight[]) => void) {
+    if (this.busy) {
+      this.waiting = update;
+      return;
+    }
+    this.waiting = undefined;
+    void this.read(true).then((rows) => {
+      if (Array.isArray(rows) && this.options.active()) update(rows);
+    });
   }
 
   read(initial: boolean) {
@@ -296,12 +315,19 @@ class LocalHighlights {
       if (this.options.active()) this.options.report(reason);
       return Promise.resolve(undefined);
     }
-    return this.run(() => this.options.open().change(action), {
-      pending: "Saving changes…",
-      success: "Changes saved on this device.",
-      failure:
-        "Could not save highlights. Your changes may be out of date. Use Refresh highlights before retrying.",
-    });
+    return this.run(
+      async () => {
+        const rows = await this.options.open().change(action);
+        this.options.changed();
+        return rows;
+      },
+      {
+        pending: "Saving changes…",
+        success: "Changes saved on this device.",
+        failure:
+          "Could not save highlights. Your changes may be out of date. Use Refresh highlights before retrying.",
+      },
+    );
   }
 
   prepareAdd(passage: Passage, update: (rows: Highlight[]) => void) {
