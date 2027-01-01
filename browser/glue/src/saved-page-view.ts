@@ -146,13 +146,19 @@ function bindNavigation(ui: Controls, page: SavedPage, navigate: Navigate) {
 /** Open the saved copy at its verified passage or beginning.
  * @param doc - The saved-page extension document.
  * @param page - The storage adapter's verified page, or null when unavailable.
- * @param destination - Focus target when navigating between parts.
+ * @param options - Reading destination and optional actions for the visible passage.
+ * @param options.destination - Focus target when navigating between parts.
+ * @param options.onRender - Updates optional actions for the passage in this part.
  */
 export function showSavedPage(
   doc: Document,
   page: SavedPage | null,
-  destination: Destination = "passage",
+  options: {
+    destination?: Destination;
+    onRender?: (hasPassage: boolean) => void;
+  } = {},
 ): void {
+  const { destination = "passage", onRender } = options;
   const view = Symbol();
   const address = doc.URL;
   const isCurrent = () => currentView.get(doc) === view && doc.URL === address;
@@ -167,6 +173,7 @@ export function showSavedPage(
     ui.text.replaceChildren();
     ui.status.textContent =
       "Saved copy unavailable. This copy could not be verified. Open another saved page from the extension, or save the original article again.";
+    onRender?.(false);
     reveal(ui.status);
     return;
   }
@@ -194,7 +201,9 @@ export function showSavedPage(
     } catch {
       result = null;
     }
-    if (request === latest && isCurrent()) showSavedPage(doc, result, where);
+    if (request === latest && isCurrent())
+      showSavedPage(doc, result, { ...options, destination: where });
   });
+  onRender?.(mark !== null);
   focus(destination);
 }

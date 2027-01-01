@@ -40,9 +40,20 @@ It also changes the words in the later occurrence and verifies that the action
 preserves the current selection even though the earlier occurrence still matches.
 After navigating the source tab away, it reopens the copy by title under
 **Saved receipts**. It then closes the source tab, reloads the copy offline
-and checks the text, passage focus and permissions again. This requires the
+and checks the text, passage focus and permissions again. In the saved copy,
+the test opens **Passage note**, saves a local note and checks that **Done**
+returns focus to the entry button. It reopens the note offline, cancels an edit,
+cancels and then confirms removal, and reloads to verify the removal persists.
+It also checks that print mode hides the editor. This requires the
 full pinned Chromium executable with the default-action command available.
 
 ```sh
 node tests/platform/extension-capture/toolbar.mjs
+```
+
+From `browser/glue`, run the isolated passage and note storage proofs after
+building the extension. They use synthetic pages and local browser storage.
+
+```sh
+node --test extension-passage-proof.mjs saved-note-store.test.mjs
 ```
