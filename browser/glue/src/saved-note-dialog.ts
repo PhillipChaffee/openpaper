@@ -43,7 +43,7 @@ class PassageEditor {
   private fallbackView: Window | null = null;
   private frame: number | null = null;
   private generation = 0;
-  private busy = false;
+  private pending: NoteAction["op"] | null = null;
   private revision: number | null = null;
   private hasNote = false;
   private confirming = false;
@@ -66,19 +66,14 @@ class PassageEditor {
     ui.draft.addEventListener(
       "input",
       () => {
+        if (this.pending) return;
         ui.cancel.textContent = "Cancel";
         if (!this.conflict && ui.comparison.hidden) ui.status.textContent = "";
       },
       options,
     );
-    ui.dialog.addEventListener(
-      "cancel",
-      (e) => {
-        e.preventDefault();
-        this.close();
-      },
-      options,
-    );
+    ui.dialog.addEventListener("keydown", this.guardEscape, options);
+    ui.dialog.addEventListener("cancel", this.dismiss, options);
     ui.dialog.addEventListener(
       "close",
       () => {
@@ -103,28 +98,16 @@ class PassageEditor {
 
   private bindButtons(options: AddEventListenerOptions) {
     const { ui } = this;
-    const click = (button: HTMLButtonElement, listener: () => void) => {
+    const click = (button: HTMLButtonElement, listener: EventListener) => {
       button.addEventListener("click", listener, options);
     };
-    click(ui.entry, () => {
-      this.open();
-    });
-    click(ui.cancel, () => {
-      this.close();
-    });
+    click(ui.entry, this.open);
+    click(ui.cancel, this.dismiss);
     click(ui.review, () => void this.request({ op: "show" }));
-    click(ui.save, () => {
-      this.write("save");
-    });
-    click(ui.remove, () => {
-      this.confirmRemoval(true);
-    });
-    click(ui.keep, () => {
-      this.confirmRemoval(false);
-    });
-    click(ui.confirm, () => {
-      this.write("remove");
-    });
+    click(ui.save, this.write.bind(this, "save"));
+    click(ui.remove, this.confirmRemoval.bind(this, true));
+    click(ui.keep, this.confirmRemoval.bind(this, false));
+    click(ui.confirm, this.write.bind(this, "remove"));
   }
 
   readonly cleanup = () => {
@@ -139,18 +122,31 @@ class PassageEditor {
     return !this.listeners.signal.aborted;
   }
 
-  private open() {
+  private readonly open = () => {
     if (!this.live() || this.ui.dialog.open) return;
     this.reset();
     this.ui.dialog.showModal();
     this.guardNextPaint();
     void this.request({ op: "show" });
-  }
+  };
 
   private readonly guardNextPaint = () => {
     this.frame = null;
     if (this.fallbackView && this.ui.dialog.open && this.live())
       this.frame = this.fallbackView.requestAnimationFrame(this.guardNextPaint);
+  };
+
+  private get writing() {
+    return this.pending === "save" || this.pending === "remove";
+  }
+
+  private readonly guardEscape = (event: KeyboardEvent) => {
+    if (this.writing && event.key === "Escape") event.preventDefault();
+  };
+
+  private readonly dismiss = (event: Event) => {
+    event.preventDefault();
+    if (!this.writing) this.close();
   };
 
   private close() {
@@ -166,7 +162,7 @@ class PassageEditor {
       this.frame = null;
     }
     this.generation++;
-    this.busy = false;
+    this.pending = null;
     this.revision = null;
     this.hasNote = false;
     this.confirming = false;
@@ -186,14 +182,17 @@ class PassageEditor {
   private render() {
     const { ui } = this;
     const needRead = this.revision === null;
-    ui.draft.readOnly =
-      this.busy || this.confirming || (needRead && !this.conflict);
-    ui.save.disabled = this.busy || needRead;
+    const busy = this.pending !== null;
+    // Repeated browser close requests can become noncancelable after Escape.
+    ui.dialog.closedBy = this.writing ? "none" : "closerequest";
+    ui.cancel.disabled = this.writing;
+    ui.draft.readOnly = busy || this.confirming || (needRead && !this.conflict);
+    ui.save.disabled = busy || needRead;
     ui.save.hidden = this.confirming;
     ui.cancel.hidden = this.confirming;
     ui.remove.hidden = !this.hasNote || this.confirming || needRead;
-    ui.remove.disabled = this.busy;
-    ui.review.hidden = !needRead || this.busy;
+    ui.remove.disabled = busy;
+    ui.review.hidden = !needRead || busy;
     ui.review.textContent = this.conflict
       ? "Review latest note"
       : "Retry opening note";
@@ -205,7 +204,7 @@ class PassageEditor {
     if (
       !this.live() ||
       !this.ui.dialog.open ||
-      this.busy ||
+      this.pending ||
       !this.hasNote ||
       this.revision === null
     )
@@ -230,11 +229,12 @@ class PassageEditor {
 
   private async request(action: NoteAction) {
     const { ui } = this;
-    if (!this.live() || !ui.dialog.open || this.busy) return;
+    if (!this.live() || !ui.dialog.open || this.pending) return;
     const generation = ++this.generation;
     const current = () =>
       this.live() && generation === this.generation && ui.dialog.open;
-    this.busy = true;
+    this.pending = action.op;
+    ui.cancel.textContent = "Cancel";
     this.confirming = false;
     this.render();
     const messages = {
@@ -243,6 +243,7 @@ class PassageEditor {
       remove: "Removing note…",
     };
     ui.status.textContent = messages[action.op];
+    if (this.writing) ui.draft.focus();
     let reply: NoteReply;
     try {
       reply = await this.access(action, current);
@@ -250,10 +251,12 @@ class PassageEditor {
       reply = { ok: false, reason: "unavailable" };
     }
     if (!current()) return;
-    this.busy = false;
-    if (reply.ok) this.success(action.op, reply);
-    else this.failure(action.op, reply.reason);
+    this.pending = null;
+    const focus = reply.ok
+      ? this.success(action.op, reply)
+      : this.failure(action.op, reply.reason);
     this.render();
+    focus?.focus();
   }
 
   private success(
@@ -270,18 +273,18 @@ class PassageEditor {
         ? "Compare both notes. Save note replaces the saved version with your draft."
         : "The saved note was removed. Save note to keep your draft.";
       this.conflict = false;
-      ui.draft.focus();
-      return;
+      return ui.draft;
     }
     this.clearComparison();
     ui.draft.value = reply.note ?? "";
-    if (op === "show") ui.status.textContent = "";
-    else {
-      ui.status.textContent =
-        op === "save" ? "Note saved on this device." : "Note removed.";
-      ui.cancel.textContent = "Done";
-      ui.cancel.focus();
+    if (op === "show") {
+      ui.status.textContent = "";
+      return;
     }
+    ui.status.textContent =
+      op === "save" ? "Note saved on this device." : "Note removed.";
+    ui.cancel.textContent = "Done";
+    return ui.cancel;
   }
 
   private failure(
@@ -300,11 +303,13 @@ class PassageEditor {
         : "The note changed while opening. Try again.",
       size: "This note is too long. Shorten it and try again.",
       invalid: "This note could not be accepted. Edit it and try again.",
-      unavailable: "Local storage is unavailable. Try again.",
+      unavailable:
+        op === "show" && !this.conflict
+          ? "Local storage is unavailable. Try again."
+          : "Local storage is unavailable. Try again, or copy your draft before closing.",
     };
     ui.status.textContent = messages[reason];
-    this.render();
-    (this.revision === null ? ui.review : ui.draft).focus();
+    return this.revision === null ? ui.review : ui.draft;
   }
 }
 

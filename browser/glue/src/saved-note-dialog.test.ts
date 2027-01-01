@@ -24,8 +24,6 @@ it("hides the entry without access and waits for an explicit open with access", 
 });
 
 it.each([
-  "Cancel",
-  "Escape",
   "native close",
   "pagehide",
   "hashchange",
@@ -54,10 +52,7 @@ it.each([
     });
     const current = access.mock.calls[1]?.[1];
     expect(current?.()).toBe(true);
-    if (leave === "Cancel") ui("-cancel").click();
-    else if (leave === "Escape")
-      ui("-dialog").dispatchEvent(new Event("cancel", { cancelable: true }));
-    else if (leave === "native close") {
+    if (leave === "native close") {
       ui("-dialog").close();
       ui("-dialog").dispatchEvent(new Event("close"));
     } else if (leave === "cleanup") cleanup();
@@ -71,23 +66,27 @@ it.each([
   },
 );
 
-it("keeps a newer visit intact if an earlier read resolves after reopening", async () => {
-  const older = pendingNote();
-  const access = vi
-    .fn<NoteAccess>()
-    .mockReturnValueOnce(older.result)
-    .mockResolvedValueOnce(original);
-  const { ui } = noteFixture(access);
-  ui("").click();
-  ui("-cancel").click();
-  expect(ui("").focus).toHaveBeenCalled();
-  ui("").click();
-  ui("-dialog").dispatchEvent(new Event("close"));
-  await Promise.resolve();
-  older.resolve({ ...original, note: "stale" });
-  await Promise.resolve();
-  expect(ui(body).value).toBe(original.note);
-});
+it.each(["Cancel", "Escape"])(
+  "lets %s dismiss a pending read and keeps the next visit intact",
+  async (leave) => {
+    const older = pendingNote();
+    const access = vi
+      .fn<NoteAccess>()
+      .mockReturnValueOnce(older.result)
+      .mockResolvedValueOnce(original);
+    const { ui } = noteFixture(access);
+    ui("").click();
+    if (leave === "Cancel") ui("-cancel").click();
+    else ui("-dialog").dispatchEvent(new Event("cancel", { cancelable: true }));
+    expect(ui("").focus).toHaveBeenCalled();
+    ui("").click();
+    ui("-dialog").dispatchEvent(new Event("close"));
+    await Promise.resolve();
+    older.resolve({ ...original, note: "stale" });
+    await Promise.resolve();
+    expect(ui(body).value).toBe(original.note);
+  },
+);
 
 it("requires a second explicit choice to remove an existing note", async () => {
   const access = vi
