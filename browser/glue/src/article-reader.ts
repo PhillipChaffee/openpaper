@@ -31,7 +31,7 @@ export type Article = ArticleSource & {
         ) => ReturnType<typeof articleHighlightStore>;
       }
     | undefined;
-  restoreFocus: () => void;
+  restoreFocus: (returnToResults?: () => void) => void;
 };
 
 const unavailable = "This article is unavailable offline.";
@@ -111,23 +111,26 @@ function articleHeading(summary: Summary) {
   return heading;
 }
 
-/** Retire controls before returning focus to the originating article row.
+type Origin = { panel: HTMLElement; list: HTMLElement };
+
+/** Retire controls before returning focus to the originating article row or results.
  * @param article - Article owning the active read and pending actions.
- * @param panel - Persistent selection panel.
- * @param list - Original list with the user's filters and scroll state.
+ * @param origin - Original panel and library contents with their filters and scroll state.
+ * @param restoreFocus - Optional results page focus target for this opening.
  */
 function returnToLibrary(
   article: Article,
-  panel: HTMLElement,
-  list: HTMLElement,
+  origin: Origin,
+  restoreFocus?: () => void,
 ) {
+  const { panel, list } = origin;
   delete article.leave;
   delete article.openFavorite;
   delete article.openLifecycle;
   article.archive?.close();
   panel.className = "";
   panel.replaceChildren(list);
-  article.restoreFocus();
+  article.restoreFocus(restoreFocus);
 }
 
 /** Keep focus order aligned with the installed toolbar, body and footer.
@@ -231,18 +234,38 @@ export async function openArticle(
   list: HTMLElement,
   article: Article,
 ) {
+  const show = mountArticle({ panel, list }, article);
+  show(await prepareOpening(article));
+}
+
+/** Install the shared article surface for a normal read or a prevalidated passage.
+ * @param origin - Selected panel and library contents retained until Back.
+ * @param article - Stable row that owns lifecycle and favorite updates.
+ * @param passage - Optional local anchor and focus return for this opening only.
+ * @param passage.initial - Scalar start validated against the exact body.
+ * @param passage.restoreFocus - Return to the results that initiated this read.
+ * @returns Presenter for the body and its position subscription.
+ */
+export function mountArticle(
+  origin: Origin,
+  article: Article,
+  passage?: { initial: number; restoreFocus: () => void },
+) {
+  const { panel } = origin;
   const back = label("button", "← Back to articles");
   back.type = "button";
-  const summary = article.summary;
   const meter = readingMeter(panel, article, back);
   const heading = articleHeading(article.summary);
   const lifecycle = openMarker(article);
   const status = actionStatus();
   let close = () => {};
-  back.onclick = article.leave = () => {
+  const leave = () => {
+    if (article.leave !== leave) return;
+    back.onclick = null;
     close();
-    returnToLibrary(article, panel, list);
+    returnToLibrary(article, origin, passage?.restoreFocus);
   };
+  back.onclick = article.leave = leave;
   const state = article.preferences;
   panel.replaceChildren(back);
   if (meter) panel.append(meter);
@@ -251,40 +274,63 @@ export async function openArticle(
   const active = () =>
     status.isConnected && article.preferences === state && !!article.active?.();
   const controls = placeTools(panel, article, active);
-  const { size, share, indicator, estimate, body, style } = controls;
-  heading.focus();
-  const { result, connection } = await prepareOpening(panel, article, {
-    summary,
-    before: body,
-  });
-  if (!status.isConnected) return;
-  if (!result) {
-    status.textContent = unavailable;
-    return;
-  }
+  if (!passage) heading.focus();
+  return (opening: Awaited<ReturnType<typeof prepareOpening>>) => {
+    if (!status.isConnected) return;
+    if (!opening) {
+      status.textContent = unavailable;
+      return;
+    }
+    const { summary, result, connection } = opening;
+    const { size, indicator, estimate, body, style } = controls;
+    revealBody(controls, status, result);
+    const afterTools = state && controls.tools.panel;
+    void article.archive?.open(article, indicator, afterTools);
+    close = bindReadingPosition(body, result.key, {
+      button: size,
+      indicator,
+      estimate,
+      words: result.wordEnds,
+      meter,
+      onProgress: (percent) => {
+        if (active()) state?.record(percent);
+      },
+      style,
+      navigate: navigationTools(panel, article, { summary, result, controls }),
+      ...(connection && { connect: connection(panel, body) }),
+      ...(passage && { initial: passage.initial }),
+    });
+    if (passage) body.focus();
+    else if (document.activeElement === heading)
+      panel.scrollIntoView({ block: "start" });
+  };
+}
+
+/** Reveal the verified text and enable the existing local export and print actions.
+ * @param controls - Hidden controls and text viewport for this opening.
+ * @param status - Live region for file actions.
+ * @param result - Exact body and portable document from one checkpoint.
+ */
+function revealBody(
+  controls: ReturnType<typeof readingControls>,
+  status: HTMLElement,
+  result: NonNullable<Awaited<ReturnType<Article["read"]>>>,
+) {
   status.textContent = "";
+  const { size, share, indicator, estimate, body } = controls;
   body.textContent = result.text;
-  for (const control of [body, size, share, style.panel, indicator, estimate])
+  for (const control of [
+    body,
+    size,
+    share,
+    controls.style.panel,
+    indicator,
+    estimate,
+  ])
     control.hidden = false;
   bindArticleExport(controls.save, status, result.portable);
   bindArticlePrint(controls.print, status);
   bindArticleEpub(controls.epub, status, result.portable);
-  void article.archive?.open(article, indicator, state && controls.tools.panel);
-  close = bindReadingPosition(body, result.key, {
-    button: size,
-    indicator,
-    estimate,
-    words: result.wordEnds,
-    onProgress: (percent) => {
-      if (meter) meter.value = percent;
-      if (active()) state?.record(percent);
-    },
-    style,
-    navigate: navigationTools(panel, article, { summary, result, controls }),
-    ...connection,
-  });
-  if (document.activeElement === heading)
-    panel.scrollIntoView({ block: "start" });
 }
 
 /** Add the visual counterpart of the existing non-live progress text.

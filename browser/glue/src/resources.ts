@@ -18,9 +18,14 @@ import { commitRows, readCheckpoint } from "./storage";
  * Read the cursor and image at one generation in a V2-only namespace.
  * @param db - Authoritative browser store.
  * @param binding - Selected replica, independent of the server page.
+ * @param transaction - Optional shared read of multiple local namespaces.
  * @returns Frozen binding, storage location and the corresponding checkpoint.
  */
-async function checkpoint(db: IDBDatabase, binding: Binding) {
+async function checkpoint(
+  db: IDBDatabase,
+  binding: Binding,
+  transaction?: IDBTransaction,
+) {
   const saved = JSON.stringify(binding);
   if (!valid_replica(binding.local, saved))
     throw new Error("Invalid V2 binding");
@@ -28,7 +33,7 @@ async function checkpoint(db: IDBDatabase, binding: Binding) {
   const {
     generation,
     values: [state, cursor],
-  } = await readCheckpoint(db, scope, ["state", "cursor"]);
+  } = await readCheckpoint(db, scope, ["state", "cursor"], transaction);
   if (generation === 0 && state === undefined && cursor === undefined)
     return { scope, saved, generation, state: new Uint8Array(), cursor: null };
   if (
@@ -168,13 +173,15 @@ export async function listResourceSummaries(
 /** Read article metadata and folder identities from one verified checkpoint.
  * @param db - Authoritative browser store.
  * @param binding - Independently selected replica.
+ * @param transaction - Optional shared read of metadata alongside local highlights.
  * @returns Confirmed articles and all folder IDs in their respective creation order.
  */
 export async function listResourceSnapshot(
   db: IDBDatabase,
   binding: Binding,
+  transaction?: IDBTransaction,
 ): Promise<ArticleSnapshot> {
-  const { saved, state, cursor } = await checkpoint(db, binding);
+  const { saved, state, cursor } = await checkpoint(db, binding, transaction);
   if (cursor === null) return { summaries: [], folders: [] };
   const view = restore_resources(saved, cursor, state);
   try {

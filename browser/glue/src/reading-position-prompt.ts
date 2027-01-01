@@ -7,7 +7,11 @@ export type PositionReader = {
   prepare?: (ref: PositionRef) => Promise<PositionReader["connect"]>;
   connect(
     ref: PositionRef,
-    reader: { current: () => number; offer: (offset: number | null) => void },
+    reader: {
+      current: () => number;
+      bookmark?: () => number | undefined;
+      offer: (offset: number | null) => void;
+    },
   ): {
     move: (offset: number) => void;
     stop: () => void;
@@ -111,7 +115,11 @@ export function positionPrompt(
     const { offer, dismiss } = resumeChoice(host, source);
     const subscription = reader.connect(
       { ...identity, length: source.length },
-      { current: source.current, offer },
+      {
+        current: source.current,
+        ...(source.bookmark && { bookmark: source.bookmark }),
+        offer,
+      },
     );
     let stopped = false;
     return {

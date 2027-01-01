@@ -1,9 +1,17 @@
 import { titleOrder, type ArticleSummary } from "./resources";
 
+import type { HighlightRef } from "./article-highlight-store";
 import type { FolioPreferences } from "./folio-preferences";
 
 export type LibraryRow = {
   row: HTMLElement;
+  /** Resolve false without replacing the results if this exact local passage is unavailable. */
+  openPassage?: (request: {
+    ref: HighlightRef;
+    id: string;
+    current: () => boolean;
+    restoreFocus: () => void;
+  }) => Promise<boolean>;
   summary: ArticleSummary;
   storageChanged?: (key: string | null) => boolean;
   favoriteChanged?: (
