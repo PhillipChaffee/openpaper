@@ -257,12 +257,13 @@ function librarySurface(
       active: () => active() && (selection.current?.() ?? true),
     });
   if (folio && notes) {
+    folio.toolbar.append(library.orderAnchor);
     list.className = "folio-list";
     list.append(
       folio.nav,
       folio.trash,
       folioSearch(panel, controls, notes.element),
-      folio.group,
+      folio.toolbar,
     );
   } else list.append(label("h2", "Offline articles"));
   if (archive) list.append(archive.notice);

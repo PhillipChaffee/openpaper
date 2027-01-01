@@ -82,6 +82,9 @@ function shelfElements(
   const navigation = choices(shelves, "data-shelf", selectShelf);
   const tabs = choices(filters, "data-filter", selectFilter);
   group.append(...Object.values(tabs.buttons));
+  const toolbar = document.createElement("div");
+  toolbar.className = "folio-toolbar";
+  toolbar.append(group);
   const paint = (
     shelf: keyof typeof shelves | undefined,
     filter: keyof typeof filters,
@@ -92,7 +95,7 @@ function shelfElements(
     trash.setAttribute(pressed, String(shelf === "trash"));
   };
   return {
-    elements: { nav, group, trash },
+    elements: { nav, group, toolbar, trash },
     buttons: navigation.buttons,
     paint,
   };

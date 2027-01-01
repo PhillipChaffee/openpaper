@@ -343,7 +343,7 @@ export function articleLibraryRows(
     unavailable,
     elements: [
       status,
-      tags?.tools ?? order.caption,
+      ...(tags ? [] : [order.caption]),
       lifecycle.caption,
       folder.caption,
       note,

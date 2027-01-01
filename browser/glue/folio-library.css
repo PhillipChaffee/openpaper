@@ -7,8 +7,8 @@
   #offline-articles .folio-list {
     position: relative;
     display: grid;
-    grid-template-columns: minmax(max-content, 1fr) auto minmax(0, max-content);
-    grid-template-rows: 56px 54px;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 56px auto;
     font: 400 0.875rem/1.5 var(--font-sans);
   }
   #offline-articles .folio-list > * {
@@ -73,7 +73,6 @@
     display: none;
   }
   #offline-articles .folio-list .folio-filters {
-    grid-area: 2 / 1;
     display: flex;
     gap: clamp(12px, 2vw, 24px);
     align-items: stretch;
@@ -115,7 +114,6 @@
     align-items: center;
     gap: 6px;
     z-index: 1;
-    grid-area: 2 / 3;
     align-self: center;
     justify-self: end;
     max-width: 100%;
@@ -131,7 +129,6 @@
     flex: none;
   }
   #offline-articles .folio-list .folio-select {
-    grid-area: 2 / 2;
     z-index: 1;
     align-self: center;
     min-width: 44px;
@@ -467,16 +464,30 @@
 }
 
 @media screen and (min-width: 761px) {
-  #offline-articles .folio-list .folio-filters {
+  #offline-articles .folio-list .folio-toolbar {
+    grid-row: 2;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 6px;
+    min-height: 54px;
+    border-bottom: 1px solid var(--reader-border);
+  }
+  #offline-articles .folio-toolbar .folio-filters {
+    flex: 1 0 auto;
+    align-self: stretch;
     border: 0;
   }
-  #offline-articles .folio-filters::before {
-    content: "";
-    position: absolute;
-    align-self: end;
-    inset-inline: 0;
-    border-bottom: 1px solid var(--reader-border);
-    pointer-events: none;
+  #offline-articles .folio-toolbar .folio-select {
+    white-space: nowrap;
+  }
+  #offline-articles .folio-toolbar .folio-order-tools {
+    order: 1;
+    margin-inline-start: auto;
+    min-height: 54px;
+  }
+  #offline-articles .folio-toolbar .folio-tag {
+    min-width: 6rem;
   }
   #offline-articles .folio-nav [data-shelf="folders"] {
     margin-top: 1.5rem;
@@ -497,6 +508,9 @@
   #offline-articles .folio-list {
     grid-template-columns: minmax(0, 1fr) 44px 39px;
     grid-template-rows: 62px;
+  }
+  #offline-articles .folio-list .folio-toolbar {
+    display: contents;
   }
   #offline-articles .folio-list .folio-nav {
     inset: auto 0 0;
