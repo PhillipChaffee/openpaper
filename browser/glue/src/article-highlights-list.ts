@@ -10,11 +10,14 @@ type Draft = {
 };
 type Actions = {
   jump: (row: Highlight) => void;
-  change: (action: HighlightAction) => Promise<Highlight[] | undefined>;
+  change: (
+    action: HighlightAction,
+  ) => Promise<Highlight[] | string | undefined>;
   refresh: () => Promise<void>;
   active: () => boolean;
 };
 const cancelLabel = "Cancel";
+const exportHint = "Exports include only saved notes.";
 const revisionConflict =
   "This highlight changed in another opening. Refresh highlights and review the latest note before continuing.";
 
@@ -103,26 +106,24 @@ function noteEditor(
   input.value = draft.value;
   input.addEventListener("input", () => {
     draft.value = input.value;
+    guidance.textContent = exportHint;
   });
   title.append(input);
   const revision = draft.revision;
   const matches = row?.revision === revision;
   const save = button("Save note", () => {
-    if (row && matches)
-      actions.submit({
-        op: "edit",
-        id: row.id,
-        revision,
-        note: input.value,
-      });
+    if (!row || !matches) return;
+    const note = input.value;
+    actions.submit({ op: "edit", id: row.id, revision, note });
   });
   save.disabled = !matches;
   if (row && !matches) editor.append(label("p", revisionConflict));
   const cancel = button(cancelLabel, actions.cancel);
-  const guidance = label("p", "Exports include only saved notes.");
+  const guidance = label("p", exportHint);
   editor.append(title, guidance, save, cancel);
   return {
     editor,
+    guidance,
     target: input,
     input,
     controls: {
@@ -197,8 +198,8 @@ class HighlightList {
     string,
     { note: HTMLButtonElement; remove: HTMLButtonElement }
   >();
-  private draftTarget: HTMLTextAreaElement | HTMLButtonElement | undefined;
-  private draftInput: HTMLTextAreaElement | undefined;
+  private view:
+    ReturnType<typeof noteEditor | typeof removalEditor> | undefined;
 
   private readonly controls: ReturnType<typeof listControls>;
   private readonly actions: Actions;
@@ -225,16 +226,17 @@ class HighlightList {
     if (this.pending || !draft || !this.actions.active()) return;
     this.pending = true;
     const owner = (this.pendingFocus = this.focus.claimEditor(draft.id));
-    if (this.draftInput) this.draftInput.readOnly = true;
+    if (this.view?.input) this.view.input.readOnly = true;
     const result = await this.actions.change(action);
     const returnFocus = owner?.owns();
     owner?.release();
     this.pendingFocus = undefined;
     this.pending = false;
     if (!this.actions.active()) return;
-    if (!result) {
-      if (this.draftInput) this.draftInput.readOnly = false;
-      if (returnFocus) reveal(this.draftTarget);
+    if (!Array.isArray(result)) {
+      if (result && this.view?.input) this.view.guidance.textContent = result;
+      if (this.view?.input) this.view.input.readOnly = false;
+      if (returnFocus) reveal(this.view?.target);
       return;
     }
     this.draft = undefined;
@@ -246,7 +248,7 @@ class HighlightList {
     if (this.draft || !this.actions.active()) return;
     this.draft = { id: row.id, revision: row.revision, value: row.note, kind };
     this.render();
-    reveal(this.draftTarget);
+    reveal(this.view?.target);
   }
 
   private editor(row: Highlight | undefined) {
@@ -266,8 +268,7 @@ class HighlightList {
       draft.kind === "note"
         ? noteEditor(draft, row, handlers)
         : removalEditor(draft, row, handlers);
-    this.draftTarget = view.target;
-    this.draftInput = view.input;
+    this.view = view;
     for (const [role, control] of Object.entries(view.controls))
       this.focus.track(draft.id, role, control);
     return view.editor;
@@ -301,7 +302,7 @@ class HighlightList {
     const focused = this.focus.remember();
     this.focus.clear();
     this.targets.clear();
-    this.draftTarget = this.draftInput = undefined;
+    this.view = undefined;
     list.replaceChildren(...this.rows.map(this.item));
     orphan.replaceChildren();
     if (this.draft && !this.targets.has(this.draft.id)) {
@@ -338,7 +339,7 @@ class HighlightList {
     this.pendingFocus?.release();
     this.focus.clear();
     this.draft = undefined;
-    this.draftTarget = this.draftInput = undefined;
+    this.view = undefined;
     this.rows = [];
     this.targets.clear();
     this.controls.list.replaceChildren();

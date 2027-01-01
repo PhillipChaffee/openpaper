@@ -57,7 +57,7 @@ impl<'a> State<'a> {
             .collect::<Checked<Vec<_>>>()?;
         let state = Self { records };
         state.validate_order()?;
-        state.validate_size()?;
+        state.validate_size().map_err(|_| INVALID)?;
         Ok(state)
     }
 
@@ -78,15 +78,13 @@ impl<'a> State<'a> {
 
     fn validate_size(&self) -> Checked<()> {
         if self.records.iter().map(Record::bytes).sum::<usize>() > MAX_TOTAL {
-            return Err(INVALID);
+            return Err("Highlight byte limit");
         }
         Ok(())
     }
 
     fn add(&mut self, record: Record<'a>) -> Checked<()> {
-        if self.records.len() == MAX_RECORDS
-            || self.records.iter().any(|existing| existing.id == record.id)
-        {
+        if self.records.iter().any(|existing| existing.id == record.id) {
             return Err(INVALID);
         }
         let position = self
@@ -94,6 +92,9 @@ impl<'a> State<'a> {
             .binary_search_by_key(&record.span(), Record::span)
             .err()
             .ok_or(INVALID)?;
+        if self.records.len() == MAX_RECORDS {
+            return Err("Highlight count limit");
+        }
         self.records.insert(position, record);
         Ok(())
     }
