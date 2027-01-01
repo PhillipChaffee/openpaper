@@ -49,6 +49,8 @@ The builds replace the contents of these generated directories.
   and [move them into folders](docs/self-hosting.md#organize-articles-in-folders).
   [Name folders](docs/self-hosting.md#name-a-folder) on the server, then
   search and filter by folder or archive status offline.
+  [Organize a selection of articles](docs/self-hosting.md#organize-a-selection-of-articles)
+  from the current results in Folio.
 - [Move an article to Trash](docs/self-hosting.md#move-an-article-to-trash)
   and restore it to Inbox with its original text and folder.
 - [Sync Favorites across devices](docs/self-hosting.md#sync-favorites).
