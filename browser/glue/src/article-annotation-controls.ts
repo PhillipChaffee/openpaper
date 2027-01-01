@@ -217,11 +217,15 @@ class AnnotationControls {
   private conflict: AnnotationConflict | undefined;
   private actions: BoundAction[] = [];
   private retired = false;
+  private readonly active: () => boolean;
+  private readonly dispatch: (action: AnnotationCommand) => void;
 
   constructor(
-    private readonly active: () => boolean,
-    private readonly dispatch: (action: AnnotationCommand) => void,
+    active: () => boolean,
+    dispatch: (action: AnnotationCommand) => void,
   ) {
+    this.active = active;
+    this.dispatch = dispatch;
     this.panel.className = "article-annotation-controls";
     this.status.setAttribute("role", "status");
     this.status.className = "article-highlights-status";
