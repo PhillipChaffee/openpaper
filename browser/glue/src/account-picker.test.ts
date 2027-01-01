@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { openStore, commitRows } from "./storage";
 import { showArticles } from "./articles";
 import { mountAccountPicker } from "./account-picker";
+import { settingsPicker } from "./saved-library-picker-fixture";
 
 import { applyPage, initializeStore } from "./web";
 import { readFixture } from "../../../tests/contracts/read-fixture.mjs";
@@ -88,15 +89,7 @@ async function seed(db: IDBDatabase) {
  * @returns Isolated controls and their observed options.
  */
 function makeControls() {
-  const added = new Map<string, string>();
-  const picker = {
-    value: "",
-    disabled: true,
-    onchange: async () => {},
-    add(option: { text: string; value: string }) {
-      added.set(option.value, option.text);
-    },
-  };
+  const { picker, added, details } = settingsPicker();
   const status = { value: "" };
   const create = {
     disabled: true,
@@ -110,6 +103,7 @@ function makeControls() {
   return {
     picker,
     added,
+    details,
     status,
     items,
     articles,
@@ -118,6 +112,32 @@ function makeControls() {
     download,
     downloadStatus,
   };
+}
+
+/** Mount the picker from its observable controls and an optional session choice.
+ * @param db - Browser fixture database.
+ * @param view - Retained settings controls.
+ * @param active - Independently scoped account and replica.
+ * @returns Discovery and selection completion.
+ */
+function mountPicker(
+  db: IDBDatabase,
+  view: ReturnType<typeof makeControls>,
+  active?: Parameters<typeof mountAccountPicker>[2],
+) {
+  return mountAccountPicker(
+    db,
+    {
+      picker: view.picker as unknown as HTMLSelectElement,
+      status: view.status as HTMLOutputElement,
+      articles: view.articles,
+      items: view.items as HTMLElement,
+      create: view.create as unknown as HTMLButtonElement,
+      download: view.download as unknown as HTMLButtonElement,
+      downloadStatus: view.downloadStatus,
+    },
+    active,
+  );
 }
 
 /**
@@ -160,35 +180,34 @@ async function switchDuringCommit(
   expect(status.value).toBe("");
 }
 
+/** Check the compact choices before any full identifiers are selected.
+ * @param view - Unselected settings controls.
+ */
+function expectSavedLabels(view: ReturnType<typeof makeControls>) {
+  expect([...view.added.keys()].sort()).toEqual([empty, library].sort());
+  expect(view.added.get(library)).toBe("Library 111111 · 111111");
+  expect(view.added.get(empty)).toBe("Library 111111 · 222222");
+  expect(view.details().hidden).toBe(true);
+}
+
 it("shows the pending edit only for the account selected in the reader", async () => {
   const db = await openStore("picker", () => {});
-  const {
-    picker,
-    added,
-    status,
-    items,
-    articles,
-    create,
-    download,
-    downloadStatus,
-  } = makeControls();
+  const view = makeControls();
+  const { picker, details, status, items, create } = view;
   try {
     await seed(db);
     await publish(db);
-    await mountAccountPicker(db, {
-      picker: picker as unknown as HTMLSelectElement,
-      status: status as HTMLOutputElement,
-      articles,
-      items: items as HTMLElement,
-      create: create as unknown as HTMLButtonElement,
-      download: download as unknown as HTMLButtonElement,
-      downloadStatus,
-    });
+    await mountPicker(db, view);
     expect(picker.disabled).toBe(false);
-    expect([...added.keys()].sort()).toEqual([empty, library].sort());
-    expect(added.get(library)).toContain(remote.account);
+    expectSavedLabels(view);
     picker.value = library;
     await picker.onchange();
+    expect(details().values()).toEqual([
+      remote.account,
+      remote.server,
+      library,
+      library,
+    ]);
     expect(status.value).toContain(operation);
     expect(items.textContent).toBe("item:" + u);
     await commitRows(db, ["library", library], { expected: 1, rows: [] });
@@ -208,14 +227,17 @@ it("shows the pending edit only for the account selected in the reader", async (
     picker.value = library;
     await picker.onchange();
     expect(status.value).toContain("selected destination");
+    expect(details().hidden).toBe(true);
     const staleError = picker.onchange();
     picker.value = empty;
     await picker.onchange();
     await staleError;
     expect(status.value).toContain(pending);
+    expect(details().values()?.at(-1)).toBe(empty);
     picker.value = "";
     await picker.onchange();
     expect(status.value).toBe("");
+    expect(details().values()).toEqual([]);
   } finally {
     db.close();
   }
@@ -223,27 +245,11 @@ it("shows the pending edit only for the account selected in the reader", async (
 
 it("preserves the reader subtree while a folder write refreshes its library", async () => {
   const db = await openStore("picker-reader", () => {});
-  const {
-    picker,
-    status,
-    items,
-    articles,
-    create,
-    clearArticles,
-    download,
-    downloadStatus,
-  } = makeControls();
+  const view = makeControls();
+  const { picker, status, create, clearArticles } = view;
   try {
     await seed(db);
-    await mountAccountPicker(db, {
-      picker: picker as unknown as HTMLSelectElement,
-      status: status as HTMLOutputElement,
-      articles,
-      items: items as HTMLElement,
-      create: create as unknown as HTMLButtonElement,
-      download: download as unknown as HTMLButtonElement,
-      downloadStatus,
-    });
+    await mountPicker(db, view);
     picker.value = empty;
     await picker.onchange();
     clearArticles.mockClear();
@@ -284,21 +290,10 @@ it("scopes authenticated choices to the server, account and library and fences p
         rows: [["binding", JSON.stringify(other)]],
       });
     }
-    await mountAccountPicker(
-      db,
-      {
-        picker: view.picker as unknown as HTMLSelectElement,
-        status: view.status as HTMLOutputElement,
-        articles: view.articles,
-        items: view.items as HTMLElement,
-        create: view.create as unknown as HTMLButtonElement,
-        download: view.download as unknown as HTMLButtonElement,
-        downloadStatus: view.downloadStatus,
-      },
-      { local: empty, destination: remote },
-    );
+    await mountPicker(db, view, { local: empty, destination: remote });
     expect([...view.added.keys()].sort()).toEqual([empty, library].sort());
     expect(view.picker.value).toBe(empty);
+    expect(view.details().values()?.at(-1)).toBe(empty);
     expect(view.create.disabled).toBe(false);
     view.picker.value = library;
     await view.picker.onchange();
@@ -309,6 +304,33 @@ it("scopes authenticated choices to the server, account and library and fences p
       { binding: { local: library } },
     ]);
     expect(view.status.value).toContain(operation);
+    expect(view.details().values()?.at(-1)).toBe(library);
+  } finally {
+    db.close();
+  }
+});
+
+it("clears previously revealed identifiers before checking a replaced binding", async () => {
+  const db = await openStore("picker-invalid-details", () => {});
+  const view = makeControls();
+  const { picker, details } = view;
+  try {
+    await seed(db);
+    await mountPicker(db, view);
+    picker.value = library;
+    await picker.onchange();
+    expect(details().hidden).toBe(false);
+    details().open = true;
+    const invalid = { local: library, ...replica, last_sequence: null };
+    await commitRows(db, ["library", library], {
+      expected: 1,
+      rows: [["binding", JSON.stringify(invalid)]],
+    });
+    const changed = picker.onchange();
+    expect(details().values()).toEqual([]);
+    expect(details().open).toBe(false);
+    await changed;
+    expect(details().hidden).toBe(true);
   } finally {
     db.close();
   }
