@@ -7,7 +7,12 @@ import initializeStore, {
 } from "../../../target/browser-store/openpaper_browser";
 import { resumePages, stagePage } from "./extension-capture";
 import type { Wire } from "./generated/wire";
-import { readSavedPage, savedPageLabel } from "./saved-page-store";
+import {
+  readSavedPage,
+  readSavedPassage,
+  savedPageLabel,
+  savedPageSummary,
+} from "./saved-page-store";
 import { commitRows, openStore, readRow } from "./storage";
 
 await initializeStore({ module_or_path: browserStoreBinary() });
@@ -57,6 +62,11 @@ it("opens the first byte over the small-page limit through the writer, label and
   const finish = vi.spyOn(LocalPageReader.prototype, "finish");
   const free = vi.spyOn(LocalPageReader.prototype, "free");
   expect(await savedPageLabel(db, receipt)).toBe(title);
+  expect(await savedPageSummary(db, receipt)).toEqual({
+    label: title,
+    hasPassage: false,
+  });
+  expect(await readSavedPassage(db, receipt)).toBeNull();
   expect(bytes).not.toHaveBeenCalled();
   expect(await readSavedPage(db, capture)).toEqual({
     title,
@@ -74,6 +84,14 @@ it("opens the first byte over the small-page limit through the writer, label and
   expect(finish).toHaveBeenCalledOnce();
   expect(free).not.toHaveBeenCalled();
 });
+
+const digest = async (text: string) =>
+  Array.from(
+    new Uint8Array(
+      await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)),
+    ),
+    (byte) => byte.toString(16).padStart(2, "0"),
+  ).join("");
 
 const multipart = async (capture: string) => {
   const page = await readSavedPage(db, capture);
@@ -94,10 +112,22 @@ it("keeps literal BOMs and an exact repeated selection across a natural cut; nav
   expect(cut).toBeGreaterThan(prefix.length);
   expect(cut).toBeLessThan(prefix.length + quote.length);
   const start = prefix.length - 1;
-  const { capture } = await publish(text, [
+  const { capture, receipt } = await publish(text, [
     { quote, range: [String(start), String(start + quote.length)] },
   ]);
   const buffers = vi.spyOn(Blob.prototype, "arrayBuffer");
+  expect(await savedPageSummary(db, receipt)).toEqual({
+    label: title,
+    hasPassage: true,
+  });
+  expect(buffers).not.toHaveBeenCalled();
+  expect(await readSavedPassage(db, receipt)).toEqual({
+    url,
+    blob: await digest(text),
+    length: new TextEncoder().encode(text).length,
+    start: prefix.length,
+    end: prefix.length + quote.length,
+  });
   const { page, parts } = await multipart(capture);
   db.close();
   expect(parts.passage).toBe(parts.index);
@@ -172,17 +202,26 @@ it.each(["corrupt", "truncated", "unreadable", "invalid UTF-8"])(
   },
 );
 
-it("rejects a changed publication after the last verified block", async () => {
-  const { capture } = await publish("x".repeat(part + 5));
-  vi.spyOn(Blob.prototype, "arrayBuffer").mockImplementation(async function (
-    this: Blob,
-  ) {
-    if (this.size === 5)
-      await commitRows(db, ["library", library], { expected: 1, rows: [] });
-    return new Response(this.stream()).arrayBuffer();
-  });
-  expect(await readSavedPage(db, capture)).toBeNull();
-});
+it.each(["page", "passage"])(
+  "rejects a changed publication after the last verified block for %s",
+  async (reader) => {
+    const { capture, receipt } = await publish("x".repeat(part + 5), [
+      { quote: "x", range: ["0", "1"] },
+    ]);
+    vi.spyOn(Blob.prototype, "arrayBuffer").mockImplementation(async function (
+      this: Blob,
+    ) {
+      if (this.size === 5)
+        await commitRows(db, ["library", library], { expected: 1, rows: [] });
+      return new Response(this.stream()).arrayBuffer();
+    });
+    expect(
+      await (reader === "page"
+        ? readSavedPage(db, capture)
+        : readSavedPassage(db, receipt)),
+    ).toBeNull();
+  },
+);
 
 it("rejects unexpected metadata after the consuming verifier has finished", async () => {
   const { capture } = await publish("x".repeat(part));
