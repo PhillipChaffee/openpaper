@@ -11,6 +11,7 @@ import {
   readSmallPage,
 } from "./saved-page-details";
 import { readLongPage, type Details, type Page } from "./saved-page-parts";
+import { passageJoinsKey, readJoins } from "./passage-joins";
 import { readCheckpoint } from "./storage";
 
 type Receipt = Pick<
@@ -52,6 +53,9 @@ async function activeLibrary(db: IDBDatabase) {
 async function snapshot(db: IDBDatabase, address: Address) {
   const { library, capture } = address;
   const tx = db.transaction(["rows", "revisions"]);
+  const layout = tx
+    .objectStore("rows")
+    .getAll([...extensionOutbox, capture, passageJoinsKey], 1);
   const [config, outbox, local] = await Promise.all([
     readCheckpoint(db, configuration, ["library"], tx, true),
     readCheckpoint(db, [...extensionOutbox, capture], ["pending"], tx, true),
@@ -83,6 +87,9 @@ async function snapshot(db: IDBDatabase, address: Address) {
     return null;
   return {
     generation: local.generation,
+    joins: layout.result.length
+      ? (readJoins(layout.result[0], intake.hash) ?? null)
+      : undefined,
     item,
     begin: intake.begin,
     hash: intake.hash,
@@ -191,13 +198,17 @@ async function withReceipt<T>(
 /** Describe a locally committed page from its receipt-bound metadata alone.
  * @param db - Caller-owned extension database with Wasm already initialized.
  * @param receipt - Popup receipt including the frozen Begin digest in payload_hash.
- * @returns Trimmed title or source hostname and whether a nonblank quote was recorded,
+ * @returns Trimmed title or source hostname and whether a nonblank quote has sufficient spacing evidence for restoration,
  * or null if metadata verification fails.
  */
 export async function savedPageSummary(db: IDBDatabase, receipt: Receipt) {
-  return withReceipt(db, receipt, ({ metadata }) => ({
+  return withReceipt(db, receipt, ({ metadata, joins }) => ({
     label: metadata.label,
-    hasPassage: Boolean(metadata.quote),
+    hasPassage: Boolean(
+      metadata.quote &&
+      joins !== null &&
+      (!metadata.quote.includes("\n") || joins !== undefined),
+    ),
   }));
 }
 
@@ -213,6 +224,27 @@ export async function savedPageLabel(
   return (await savedPageSummary(db, receipt))?.label ?? null;
 }
 
+/** Compare the publication snapshot after reading source bytes and checking the active tab.
+ * @param saved - Initial verified publication.
+ * @param latest - Final committed snapshot.
+ * @returns Whether the same publication is still current.
+ */
+function samePublication(saved: Evidence, latest: Evidence) {
+  return (
+    latest.generation === saved.generation &&
+    latest.item === saved.item &&
+    latest.hash === saved.hash &&
+    sameBytes(saved.begin, latest.begin) &&
+    sameBytes(saved.receipt, latest.receipt)
+  );
+}
+
+type VerifiedBody = {
+  page: Page;
+  selection: Details["selection"];
+  joins: string | undefined | null;
+};
+
 /** Read only the named primary blob, then recheck the publication after asynchronous I/O.
  * @param db - Open extension database.
  * @param saved - Verified publication and live Wasm plan.
@@ -223,7 +255,7 @@ async function readBody(
   db: IDBDatabase,
   saved: Verified,
   current?: () => Promise<boolean>,
-): Promise<{ page: Page; selection: Details["selection"] } | null> {
+): Promise<VerifiedBody | null> {
   const {
     generation,
     values: [body],
@@ -267,16 +299,14 @@ async function readBody(
     return null;
   if (current && !(await current())) return null;
   const latest = await snapshot(db, saved);
-  if (
-    !latest ||
-    latest.generation !== generation ||
-    latest.item !== saved.item ||
-    latest.hash !== saved.hash ||
-    !sameBytes(saved.begin, latest.begin) ||
-    !sameBytes(saved.receipt, latest.receipt)
-  )
-    return null;
-  return page && { page, selection };
+  if (!latest || !samePublication(saved, latest)) return null;
+  return (
+    page && {
+      page,
+      selection,
+      joins: saved.joins === latest.joins ? saved.joins : null,
+    }
+  );
 }
 
 /** Load a verified local page without replay, repair or external reads.
@@ -301,6 +331,8 @@ export type SavedPassage = {
   length: number;
   start: number;
   end: number;
+  /** One code per projected node boundary: t for tight, s for rendered space, p for paragraph. Empty means one node. Absent means legacy layout is unknown. */
+  joins?: string;
 };
 
 /** Verify a selected passage against the original committed UTF-8 bytes.
@@ -308,7 +340,7 @@ export type SavedPassage = {
  * @param receipt - Popup receipt identifying the local publication.
  * @param current - Optional final tab check before revalidating the publication.
  * @returns Source URL, lowercase SHA-256 digest, byte length and whole-page UTF-16
- * offsets, or null for a missing selection, changed publication or verification failure.
+ * offsets, plus local join codes when verified. Returns null for a missing selection, changed publication or verification failure.
  */
 export async function readSavedPassage(
   db: IDBDatabase,
@@ -318,12 +350,13 @@ export async function readSavedPassage(
   return withReceipt(db, receipt, async (saved) => {
     if (!saved.metadata.quote) return null;
     const body = await readBody(db, saved, current);
-    if (!body?.selection) return null;
+    if (!body?.selection || body.joins === null) return null;
     return {
       url: saved.metadata.url,
       blob: saved.blob,
       length: saved.metadata.length,
       ...body.selection,
+      ...(body.joins === undefined ? {} : { joins: body.joins }),
     };
   });
 }

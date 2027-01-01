@@ -7,6 +7,7 @@ import {
 } from "../../../target/browser-store/openpaper_browser";
 import { capture } from "./web";
 import { extensionOutbox as queue } from "./capture-integrity";
+import { stageJoins } from "./passage-joins";
 
 const chunkSize = 65536;
 const maxWireLength = 0xffff_ffff;
@@ -71,11 +72,33 @@ function snapshotTitle(value: unknown) {
   return Array.from(title).length <= maxScalars ? title : undefined;
 }
 
+/** Validate the wire frame and bind eligible local spacing evidence to its digest.
+ * @param begin - Serialized Begin frame.
+ * @param destination - Recorded destination.
+ * @param source - Frozen text, selections and optional local join codes.
+ * @returns The optional local layout row.
+ */
+function captureLayout(
+  begin: Uint8Array,
+  destination: Draft["destination"],
+  source: Parameters<typeof stageJoins>[1],
+) {
+  const plan = new CapturePlan(begin, JSON.stringify(destination));
+  try {
+    return source.joins === undefined
+      ? undefined
+      : stageJoins(plan.hash(), source);
+  } finally {
+    plan.free();
+  }
+}
+
 type PageInput = {
   url: string;
   title?: string;
   text?: string;
   file?: Blob;
+  passageJoins?: string;
   selections?: Wire["CaptureEnvelopeV1"]["selections"];
 };
 
@@ -89,6 +112,7 @@ type PageInput = {
  * @param page.title - Optional document title for a local snapshot without attachments.
  * @param page.text - Visible page text when supplied.
  * @param page.selections - Scalar offsets relative to the frozen visible text.
+ * @param page.passageJoins - Optional local boundary codes for the recorded selection.
  * @returns Stable capture ID for retries.
  */
 export async function stagePage(
@@ -108,11 +132,10 @@ export async function stagePage(
   const native = typeof library !== "string";
   const destination = { Local: native ? library.desktop : library };
   const id = "capture:" + crypto.randomUUID();
-  const { text, file } = page;
-  const title =
-    !native && !file && text !== undefined
-      ? snapshotTitle(page.title)
-      : undefined;
+  const { text, file, passageJoins } = page;
+  const localText = !native && !file && text !== undefined;
+  const title = localText ? snapshotTitle(page.title) : undefined;
+  const joins = localText ? passageJoins : undefined;
   const selections = structuredClone(page.selections ?? []);
   const blob = new Blob([text ?? url.href], { type: "text/plain" });
   if (blob.size > maxWireLength || (file && file.size > maxWireLength))
@@ -135,8 +158,7 @@ export async function stagePage(
     payload: { Capture: { Begin: manifest } },
   };
   const begin = new TextEncoder().encode(JSON.stringify(frame));
-  const plan = new CapturePlan(begin, JSON.stringify(destination));
-  plan.free();
+  const layout = captureLayout(begin, destination, { text, selections, joins });
   const draft: Draft = {
     native,
     begin,
@@ -146,7 +168,7 @@ export async function stagePage(
   };
   await commitRows(db, [...queue, id], {
     expected: 0,
-    rows: [["pending", draft]],
+    rows: [["pending", draft], ...(layout ? [layout] : [])],
   });
   return id;
 }
