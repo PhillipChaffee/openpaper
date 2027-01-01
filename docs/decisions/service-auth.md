@@ -90,6 +90,35 @@ A source length, digest or UTF-8 mismatch returns HTTP 422. Other devices
 can discover the item through `POST /v2/changes` and read it using
 `GET /v1/items/{id}`.
 
+### Archive on delivery
+
+The three-field V1 request remains the default and files in Inbox. For an
+explicit Archive request, first check for `capture_archive_v1`. Send
+`POST /v2/captures` with write scope, `Content-Type: application/json`,
+`Openpaper-Version: 1` and `Openpaper-Schema: 1`. Both version headers are
+required. The V2 route also accepts protocol version 2 with schema 1.
+Cookie writes require `X-CSRF-Token`. The replica header, destination,
+plaintext restrictions, size limits and account quota above still apply.
+
+Send exactly the same three strings plus `"filing":"archive"`. Missing,
+duplicate, unknown or invalid fields return HTTP 400. The service commits
+one item, its typed `Add`, a typed `SetLifecycle` to `Archived` and the
+receipt together. Sync through `POST /v2/changes` to observe the lifecycle.
+The resource and both effects share one item generation and can span pages.
+
+HTTP 200 returns exactly `{"filing":"archive","receipt":<frame>}`, where
+`<frame>` is the V1 Receipt JSON object with the original Begin hash.
+Require the wrapper and verify the receipt against the original capture.
+If the capability or confirmation is missing, keep the pending request.
+Never retry Archive through V1 or treat a bare receipt as confirmation.
+
+Retry on the same route with the original epoch, frame and source bytes.
+The server verifies the source before replay. It returns the original
+confirmation even after restore, trash or deletion, without changing the
+item or emitting new events. Changing the route, Begin bytes or epoch for
+the same capture ID returns HTTP 409. The stored Archive digest has an
+`archive:v1:` prefix so older servers reject a V1 retry of that ID.
+
 ## Ordered synchronization
 
 Submit the original outbox frame to `POST /v1/mutations` with write scope.
