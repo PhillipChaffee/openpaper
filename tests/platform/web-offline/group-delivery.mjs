@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { checkCompactSelection, checkCompactReview } from "./group-compact.mjs";
 import { expect } from "../../../browser/glue/node_modules/playwright/test.mjs";
 
 const button = (scope, name) =>
@@ -91,10 +91,14 @@ async function verifyOtherDevice(page, proof, selected) {
 
 export async function checkGroupDelivery(page, proof) {
   const selected = [];
-  for (const word of ["Zulu", "Alpha"]) {
+  // ID and publication order both put Zulu first. The title sort puts Alpha first.
+  for (const [word, id] of [
+    ["Zulu", "item:1b85e937-2dd4-4e33-a8e1-84f26f7d954c"],
+    ["Alpha", "item:da593e74-6bc4-4589-872e-1311862e7562"],
+  ]) {
     const article = {
-      id: "item:" + randomUUID(),
-      title: word + " field notes",
+      id,
+      title: word + " field notes from the intercontinental survey expedition",
       url: "https://example.invalid/" + word,
       text: word + " notes from the field.\n",
     };
@@ -135,9 +139,12 @@ export async function checkGroupDelivery(page, proof) {
     last.title,
   ]);
   assert.equal(writes.length, 0, "Fixture download and sorting did not write");
+  await page.getByRole("link", { name: "Library settings" }).click();
+  await expect(page.locator("#library-settings")).toBeFocused();
   const beforeSelection = requests.length;
   const select = button(page, "Select articles");
   await expect(select).toBeVisible();
+  await checkCompactSelection(page, select, story(page, first));
   await select.click();
   await button(page, "Select all shown").click();
   const group = page.getByRole("group", { name: "Selected articles" });
@@ -207,7 +214,8 @@ export async function checkGroupDelivery(page, proof) {
   await shelf(page, "Reading list").click();
   await expect(retry).toBeEnabled();
   const review = page.getByText("Review articles", { exact: true });
-  await review.click();
+  await review.focus();
+  await review.press("Enter");
   const details = page.locator("details").filter({ has: review });
   await expect(details.getByRole("listitem")).toHaveText(
     selected.map((article) => article.title),
@@ -217,6 +225,7 @@ export async function checkGroupDelivery(page, proof) {
     1,
     "Download and review left the pending request alone",
   );
+  await checkCompactReview(page, review, retry);
   const replay = await send(retry);
   assert.equal(replay.status(), 200);
   assert.ok(

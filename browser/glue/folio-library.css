@@ -154,11 +154,15 @@
     flex-wrap: wrap;
     min-width: 0;
   }
+  #offline-articles .folio-list .folio-selection .article-order select {
+    min-height: 44px;
+  }
   #offline-articles .folio-list .folio-confirm {
     flex-basis: 100%;
     border: none;
   }
   #offline-articles .folio-recovery summary {
+    min-height: 44px;
     cursor: pointer;
     padding-block: 12px;
   }
