@@ -183,5 +183,6 @@ export {
   executeScript,
   contains,
   request,
+  getAll,
   addListener,
 };

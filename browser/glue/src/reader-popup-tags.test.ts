@@ -122,6 +122,9 @@ it.each(["retry", "remove"])(
     vi.mocked(deliverToReader).mockRejectedValueOnce(Error("interrupted"));
     await ui.tags.save.onclick();
     expect(ui.message.textContent).toMatch(/tagged inbox save pending/i);
+    expect(ui.message.textContent).toContain(
+      "older reader or server may need an update",
+    );
     const draft = await readPendingCapture(db, linked);
     expect(draft?.tagTitles).toEqual([pageTwo.title, pageOne.title]);
     const next = readerPopupFixture(collect);
