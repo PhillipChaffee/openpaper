@@ -67,12 +67,13 @@ const trash = process.argv.includes("--trash");
 const groups = process.argv.includes("--groups");
 const archiveLoss = archive || trash || groups ? loseFirstReply("/v2/mutations") : null;
 let interceptLifecycle = archive || groups;
-if (archive && trash) throw new Error("Run --archive and --trash separately.");
+if ([archive, trash, groups].filter(Boolean).length > 1)
+  throw new Error("Run --archive, --trash and --groups separately.");
 const folderLoss = process.argv.includes("--folders")
   ? loseFirstReply("/v1/mutations")
   : null;
 if (folderLoss && archiveLoss)
-  throw new Error("Run --folders separately from --archive and --trash.");
+  throw new Error("Run --folders separately from --archive, --trash and --groups.");
 const automatic = process.argv.includes("--automatic");
 const favorites = process.argv.includes("--favorites");
 const positions = process.argv.includes("--positions");
