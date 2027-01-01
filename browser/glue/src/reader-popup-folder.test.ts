@@ -78,7 +78,13 @@ it("allows a return from an empty page and explains an unavailable reader", asyn
   const ui = readerPopupFixture(collect);
   await ui.mount();
   await ui.choose.onclick();
-  expect(ui.selection.textContent).toContain("No folders");
+  expect(ui.selection.textContent).toBe(
+    "No folders here yet. In the linked reader, choose Download articles, then try again.",
+  );
+  expect(ui.previous.hidden).toBe(true);
+  expect(ui.focused()).toBe(ui.cancel);
+  expect(ui.save.disabled).toBe(true);
+  expect(ui.select.value).toBe("");
   expect(ui.select.disabled).toBe(true);
   await ui.cancel.onclick();
   vi.mocked(readerFolderPage).mockRejectedValueOnce(
@@ -87,6 +93,26 @@ it("allows a return from an empty page and explains an unavailable reader", asyn
   await ui.choose.onclick();
   expect(ui.message.textContent).toContain("unavailable");
   expect(ui.choose.hidden).toBe(false);
+});
+
+it("keeps an empty later page navigable without offering a folder save", async () => {
+  vi.mocked(readerFolderPage)
+    .mockResolvedValueOnce({ ...page, more: true })
+    .mockResolvedValueOnce({ choices: [], more: false });
+  const ui = readerPopupFixture(collect);
+  await ui.mount();
+  await ui.choose.onclick();
+  await ui.next.onclick();
+  expect(ui.selection.textContent).toBe("No folders on this page.");
+  expect(ui.previous.hidden).toBe(false);
+  expect(ui.cancel.hidden).toBe(false);
+  expect(ui.focused()).toBe(ui.cancel);
+  expect(ui.save.disabled).toBe(true);
+  expect(ui.select.value).toBe("");
+  await ui.previous.onclick();
+  expect(readerFolderPage).toHaveBeenLastCalledWith(link, 0);
+  expect(ui.select.disabled).toBe(false);
+  expect(collect).not.toHaveBeenCalled();
 });
 
 it("requires a final Firefox gesture and verifies the displayed ID and name before staging", async () => {
