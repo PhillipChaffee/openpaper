@@ -67,8 +67,10 @@ impl Request<'_> {
     ) -> Result<Reply> {
         principal.require("write")?;
         let fields = self.body.as_object().ok_or(Failure(400))?;
-        if fields.len() != 3 {
-            return Err(Failure(400));
+        match self.path {
+            "/v1/captures" if fields.len() == 3 => {}
+            "/v2/captures" if fields.len() == 4 && self.body["filing"] == "archive" => {}
+            _ => return Err(Failure(400)),
         }
         let epoch = crate::field(&self.body, "epoch")?;
         let begin = self.body["frame"].as_str().ok_or(Failure(400))?.as_bytes();
@@ -113,7 +115,14 @@ fn publish(
             .parse()
             .map_err(|_| Failure(500))?,
     };
-    if let Some(item) = replay(tx, &principal.owner, epoch, &receipt)? {
+    let archive = request.path == "/v2/captures";
+    // Older servers compare the entire digest against the bare Begin hash.
+    let key = if archive {
+        format!("archive:v1:{}", receipt.payload_hash)
+    } else {
+        receipt.payload_hash.to_string()
+    };
+    if let Some(item) = replay(tx, &principal.owner, epoch, &receipt, &key)? {
         receipt.item = item.parse().map_err(|_| Failure(500))?;
     } else {
         let item = receipt.item.to_string();
@@ -129,13 +138,19 @@ fn publish(
         if reply.status != 200 {
             return Ok(reply);
         }
+        if archive {
+            let Destination::Connected(remote) = &receipt.destination else {
+                return Err(Failure(400));
+            };
+            crate::projection::archive(tx, &principal.owner, epoch, remote.library, receipt.item)?;
+        }
         tx.execute(
             "INSERT INTO capture_receipts(owner,capture,epoch,digest,item) VALUES (?1,?2,?3,?4,?5)",
             params![
                 principal.owner,
                 receipt.capture.to_string(),
                 epoch,
-                receipt.payload_hash.to_string(),
+                key,
                 item
             ],
         )?;
@@ -145,7 +160,12 @@ fn publish(
         version: manifest.version,
         payload: WirePayload::Receipt(receipt),
     };
-    Ok(ok(serde_json::to_value(frame).map_err(|_| Failure(500))?))
+    let receipt = serde_json::to_value(frame).map_err(|_| Failure(500))?;
+    Ok(ok(if archive {
+        json!({"filing":"archive","receipt":receipt})
+    } else {
+        receipt
+    }))
 }
 
 fn validate(
@@ -200,6 +220,7 @@ fn replay(
     owner: &str,
     epoch: &str,
     receipt: &CaptureReceiptV1,
+    key: &str,
 ) -> Result<Option<String>> {
     let saved = db
         .query_row(
@@ -217,7 +238,7 @@ fn replay(
     let Some((previous, digest, item)) = saved else {
         return Ok(None);
     };
-    if previous != epoch || digest != receipt.payload_hash.to_string() {
+    if previous != epoch || digest != key {
         return Err(Failure(409));
     }
     Ok(Some(item))

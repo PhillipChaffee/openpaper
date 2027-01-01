@@ -2,7 +2,7 @@
 use crate::{Failure, Result};
 use openpaper_core::{
     ids::{ItemId, LibraryId, PayloadHash},
-    library::{LibraryCommand, LibraryState},
+    library::{LibraryCommand, LibraryState, Lifecycle},
     wire::ChangeRecord,
 };
 use rusqlite::{Connection, OptionalExtension as _, params};
@@ -103,16 +103,44 @@ fn introduce(
     if state.lifecycle(item).is_some() {
         return Ok(state);
     }
-    let cmd = LibraryCommand::Add { item };
-    let hash = PayloadHash::of(&serde_json::to_vec(&cmd).map_err(|_| Failure(500))?);
+    apply_direct(db, owner, epoch, state, &LibraryCommand::Add { item })
+}
+
+fn apply_direct(
+    db: &Connection,
+    owner: &str,
+    epoch: &str,
+    state: LibraryState,
+    cmd: &LibraryCommand,
+) -> Result<LibraryState> {
+    let hash = PayloadHash::of(&serde_json::to_vec(cmd).map_err(|_| Failure(500))?);
     let operation = crate::identifier("operation")
         .parse()
         .map_err(|_| Failure(500))?;
     let applied =
-        openpaper_sync::apply_command(state, &cmd, operation, hash, position(db, owner, epoch)?)
+        openpaper_sync::apply_command(state, cmd, operation, hash, position(db, owner, epoch)?)
             .map_err(|_| Failure(500))?;
+    if applied.change.effect.as_ref() != Some(cmd) {
+        return Err(Failure(500));
+    }
     publish(db, owner, epoch, &applied.change)?;
     Ok(applied.state)
+}
+
+pub(crate) fn archive(
+    db: &Connection,
+    owner: &str,
+    epoch: &str,
+    library: LibraryId,
+    item: ItemId,
+) -> Result<()> {
+    let current = state(db, owner, epoch, library)?;
+    let command = LibraryCommand::SetLifecycle {
+        items: vec![item],
+        lifecycle: Lifecycle::Archived,
+    };
+    let next = apply_direct(db, owner, epoch, current, &command)?;
+    save(db, owner, epoch, &next)
 }
 
 pub(crate) fn repair_legacy_deleted(db: &Connection, owner: &str, epoch: &str) -> Result<()> {

@@ -6,8 +6,15 @@ import {
 } from "../../../target/browser-store/openpaper_browser";
 
 export type ConnectedArticle = { text: string; title: string; url?: string };
-export type ConnectedPendingCapture = ConnectedArticle & { id: string };
-export type FrozenCapture = { begin: Uint8Array; bytes: Uint8Array };
+export type ConnectedPendingCapture = ConnectedArticle & {
+  id: string;
+  filing?: "archive";
+};
+export type FrozenCapture = {
+  begin: Uint8Array;
+  bytes: Uint8Array;
+  filing?: "archive";
+};
 type CaptureKind = "PlainText" | "BrowserSnapshot";
 
 const metadataBytes = 262_144;
@@ -96,6 +103,7 @@ export function requestBody(identity: SessionIdentity, pending: FrozenCapture) {
     epoch: identity.epoch,
     frame: decoder.decode(pending.begin),
     data: btoa(binary),
+    filing: pending.filing,
   });
   if (encoder.encode(body).length > requestBytes)
     throw Error("The capture exceeds the server request limit.");
@@ -122,12 +130,14 @@ export function parseLinkedRequest(
     epoch?: unknown;
     frame?: unknown;
     data?: unknown;
+    filing?: unknown;
   } | null;
   if (
     !envelope ||
     envelope.epoch !== identity.epoch ||
     typeof envelope.frame !== "string" ||
-    typeof envelope.data !== "string"
+    typeof envelope.data !== "string" ||
+    (envelope.filing !== undefined && envelope.filing !== "archive")
   )
     throw Error("Invalid linked capture request.");
   if (
@@ -141,10 +151,22 @@ export function parseLinkedRequest(
   const bytes = Uint8Array.from(atob(envelope.data), (letter) =>
     letter.charCodeAt(0),
   );
-  const frozen = { begin, bytes };
+  const frozen: FrozenCapture = { begin, bytes };
+  if (envelope.filing === "archive") frozen.filing = envelope.filing;
   if (requestBody(identity, frozen) !== body)
     throw Error("The linked capture request must be canonical.");
   return frozen;
+}
+
+/** Read the acquisition kind and capture identity from the original Begin bytes.
+ * @param begin - Stored frame to check against the independent queue selection.
+ * @returns Manifest whose destination and digest are verified separately by Wasm.
+ */
+export function captureManifest(begin: Uint8Array) {
+  const frame = JSON.parse(decoder.decode(begin)) as {
+    payload: { Capture: { Begin: Wire["CaptureEnvelopeV1"] } };
+  };
+  return frame.payload.Capture.Begin;
 }
 
 /** Recheck the original stored blob and manifest before presenting or delivering it.
@@ -159,10 +181,7 @@ export function inspect(
   kind: CaptureKind = "PlainText",
 ): ConnectedPendingCapture {
   const text = decoder.decode(frozen.bytes);
-  const frame = JSON.parse(decoder.decode(frozen.begin)) as {
-    payload: { Capture: { Begin: Wire["CaptureEnvelopeV1"] } };
-  };
-  const manifest = frame.payload.Capture.Begin;
+  const manifest = captureManifest(frozen.begin);
   if (
     manifest.kind !== kind ||
     manifest.payload.mime !== "text/plain" ||
@@ -202,7 +221,7 @@ export function inspect(
     if (canonical !== decoder.decode(frozen.begin))
       throw Error("The linked capture frame must be canonical.");
   }
-  return article;
+  return frozen.filing ? { ...article, filing: frozen.filing } : article;
 }
 
 /**
@@ -315,14 +334,29 @@ export async function readReceipt(response: Response, signal?: AbortSignal) {
   }
 }
 
+/** Enforce the wire limit before copying or verifying callback-owned bytes.
+ * @param receipt - Untrusted acknowledgement from the transport or saved row.
+ * @returns Original bounded receipt.
+ */
+export function boundedReceipt(receipt: Uint8Array) {
+  if (!(receipt instanceof Uint8Array) || receipt.length > frameBytes)
+    throw Error("Invalid capture receipt bytes.");
+  return receipt;
+}
+
 /** Extract an identifier only after the original receipt passes Wasm validation.
  * @param plan - Verifier bound to the frozen capture and destination.
  * @param receipt - Entire unmodified acknowledgement from the server.
+ * @param filing - Explicit archive requires the wrapped acknowledgement. V1 uses the bare receipt.
  * @returns Item identifier for the saved article.
  */
-export function receiptItem(plan: CapturePlan, receipt: Uint8Array) {
-  if (!(receipt instanceof Uint8Array) || receipt.length > frameBytes)
-    throw Error("Invalid capture receipt bytes.");
+export function receiptItem(
+  plan: CapturePlan,
+  receipt: Uint8Array,
+  filing?: "archive",
+) {
+  boundedReceipt(receipt);
+  if (filing === "archive") return plan.verify_archive_receipt(receipt);
   plan.verify_receipt(receipt);
   const frame = JSON.parse(decoder.decode(receipt)) as {
     payload: { Receipt: Wire["CaptureReceiptV1"] };

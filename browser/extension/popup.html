@@ -47,7 +47,13 @@
       </div>
     </section>
     <section id="reader-actions" hidden aria-labelledby="reader-heading">
-      <h2 id="reader-heading">Web reader</h2>
+      <div class="reader-heading-row">
+        <h2 id="reader-heading">Web reader</h2>
+        <p id="reader-library" hidden>
+          <span id="reader-code" aria-hidden="true"></span>
+          <span id="reader-identifier" class="visually-hidden"></span>
+        </p>
+      </div>
       <p id="reader-target"></p>
       <p id="reader-privacy">
         Shares page title, visible text and URL with this reader. Queries and
@@ -55,11 +61,20 @@
       </p>
       <button
         id="reader-send"
-        aria-describedby="reader-target reader-privacy"
+        aria-describedby="reader-target reader-library reader-privacy"
         hidden
         disabled
       >
         Send page text to reader
+      </button>
+      <button
+        id="reader-archive"
+        class="secondary"
+        aria-describedby="reader-target reader-library reader-privacy"
+        hidden
+        disabled
+      >
+        Save to Archive
       </button>
       <p id="reader-message" role="status"></p>
       <div class="options">

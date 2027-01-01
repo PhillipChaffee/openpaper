@@ -50,7 +50,7 @@ fn body_limit(path: &str) -> usize {
         | "/v2/reading-position/get"
         | "/v2/reading-position/set" => 32 * 1024,
         "/v2/article-annotations/changes" | "/v2/article-annotations/set" => 128 * 1024,
-        "/v1/captures" => CAPTURE_BYTES,
+        "/v1/captures" | "/v2/captures" => CAPTURE_BYTES,
         "/v2/mutations" => 4 * openpaper_core::wire::WireMessage::MAX_BYTES,
         "/v1/mutations" => openpaper_core::wire::WireMessage::MAX_BYTES,
         _ if path.starts_with("/v1/blobs/") => MAX_BODY,
@@ -109,6 +109,7 @@ async fn dispatch(
             .or_else(|| bearer.and_then(|v| v.strip_prefix("Bearer ")))
             .unwrap_or("");
         let path = parts.uri.to_string();
+        let default = if path == "/v2/captures" { "" } else { "1" };
         admitted(
             db,
             &Request {
@@ -119,8 +120,8 @@ async fn dispatch(
                 csrf: header(&parts.headers, "x-csrf-token").unwrap_or(""),
                 body: value,
                 peer: &peer,
-                schema: header(&parts.headers, "openpaper-schema").unwrap_or("1"),
-                version: header(&parts.headers, "openpaper-version").unwrap_or("1"),
+                schema: header(&parts.headers, "openpaper-schema").unwrap_or(default),
+                version: header(&parts.headers, "openpaper-version").unwrap_or(default),
             },
             single,
             &redirect,
@@ -258,8 +259,10 @@ mod tests {
 
     #[test]
     fn capture_envelope_does_not_raise_other_metadata_limits() {
-        assert_eq!(body_limit("/v1/captures"), 4 * 1024 * 1024);
-        assert_eq!(body_limit("/v1/captures/other"), METADATA_BYTES);
+        for path in ["/v1/captures", "/v2/captures"] {
+            assert_eq!(body_limit(path), 4 * 1024 * 1024);
+            assert_eq!(body_limit(&format!("{path}/other")), METADATA_BYTES);
+        }
     }
 
     #[tokio::test(start_paused = true)]

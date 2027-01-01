@@ -368,7 +368,7 @@ pub struct CaptureReceiptV1 {
     pub capture: CaptureId,
     /// SHA-256 of the entire original encoded Begin frame, including destination and manifest.
     pub payload_hash: PayloadHash,
-    /// Committed inbox item.
+    /// Item committed by the original capture.
     pub item: ItemId,
     /// Destination that committed the item.
     pub destination: Destination,

@@ -90,6 +90,50 @@ A source length, digest or UTF-8 mismatch returns HTTP 422. Other devices
 can discover the item through `POST /v2/changes` and read it using
 `GET /v1/items/{id}`.
 
+### Archive on delivery
+
+The three-field V1 request remains the default and files in Inbox.
+The `capture_archive_v1` capability advertises support for Archive on
+delivery. Clients can reuse this information across attempts.
+
+For an explicit Archive request, send `POST /v2/captures` with write scope,
+`Content-Type: application/json`, `Openpaper-Version: 1` and
+`Openpaper-Schema: 1`. Both version headers are required. The V2 route
+also accepts protocol version 2 with schema 1.
+Cookie writes require `X-CSRF-Token`. The replica header, destination,
+plaintext restrictions, size limits and account quota above still apply.
+
+Send exactly the same three strings plus `"filing":"archive"`. The service
+returns HTTP 400 for a malformed JSON envelope, missing, duplicate or
+unknown keys, non-string values or any other value of `filing`.
+Unsupported capture shapes return HTTP 415. Source length, digest or UTF-8
+mismatches return HTTP 422. Requests that exceed the size limits or account
+quota return HTTP 413.
+
+The service commits one item, its typed `Add`, a typed `SetLifecycle` to
+`Archived` and the receipt together. Sync through `POST /v2/changes` to
+observe the lifecycle. The resource and both effects share one item
+generation and can span pages.
+
+HTTP 200 returns exactly `{"filing":"archive","receipt":<frame>}`, where
+`<frame>` is the V1 Receipt JSON object with the original Begin hash.
+Require the wrapper and verify the receipt against the original capture.
+If an older service lacks Archive support or the confirmation is missing,
+keep the Archive request pending. Never fall back to V1 or treat a bare
+receipt as Archive confirmation.
+
+Retry on the same route with the original epoch, frame and source bytes.
+The server verifies the source before replay. It returns the original
+confirmation even after restore, trash or deletion, without changing the
+item or emitting new events. Changing the route, Begin bytes or epoch for
+the same capture ID returns HTTP 409. The stored Archive digest has an
+`archive:v1:` prefix so older servers reject a V1 retry of that ID.
+
+Exact capture retries on both routes still require authentication and
+write scope. They bypass the new-write incarnation and lease checks and
+do not count as lease contact. An exact mutation receipt retry counts as
+contact. Neither kind of retry reactivates an expired lease.
+
 ## Ordered synchronization
 
 Submit the original outbox frame to `POST /v1/mutations` with write scope.
