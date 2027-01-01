@@ -52,6 +52,7 @@ fn rejected_order_reservations_leave_sequence_one_available_for_retry() -> Resul
     let binding = replica()?;
     let original = [item(1)?, item(2)?];
     let projection = confirmed(&binding, &original)?;
+    let one_item = confirmed(&binding, &original[..1])?;
     let foreign = confirmed(
         &ReplicaBinding {
             local: "library:550e8400-e29b-41d4-a716-446655440003".parse()?,
@@ -79,13 +80,19 @@ fn rejected_order_reservations_leave_sequence_one_available_for_retry() -> Resul
         (&projection, &valid, &with_base, ContractError::InvalidState),
         (&projection, &singleton, &id, ContractError::InvalidState),
         (&projection, &empty, &id, ContractError::InvalidState),
+        (&one_item, &singleton, &id, ContractError::InvalidState),
     ] {
         let mut state = LibraryState::new(binding.local);
         state.bind(binding.clone())?;
         let before = state.snapshot()?;
         let source_before = source.snapshot()?;
         assert_eq!(
-            state.reserve_downloaded_order(command, &original, candidate.clone(), source),
+            state.reserve_downloaded_order(
+                command,
+                source.state().order(),
+                candidate.clone(),
+                source
+            ),
             Err(error)
         );
         assert_eq!(state.snapshot()?, before);
