@@ -14,7 +14,9 @@ type Browsing = {
   page: Page;
   selection?: FolderChoice;
 };
-const empty = "No folders on this page.";
+const emptyFirstPage =
+  "No folders here yet. In the linked reader, choose Download articles, then try again.";
+const emptyLaterPage = "No folders on this page.";
 const choose = "Choose a folder";
 const stale = "The folder changed. Choose it again before saving.";
 
@@ -60,7 +62,8 @@ export class FolderPicker {
       this.select.add(option);
     }
     this.select.value = "";
-    this.label.textContent = current.page.choices.length ? "" : empty;
+    const emptyMessage = current.offset === 0 ? emptyFirstPage : emptyLaterPage;
+    this.label.textContent = current.page.choices.length ? "" : emptyMessage;
     this.select.onchange = () => {
       if (
         this.select.disabled ||
