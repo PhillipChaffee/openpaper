@@ -101,6 +101,27 @@ function resultControls() {
   return { result, quickResult, manualResult };
 }
 
+class ReceiptNode {
+  textContent = "";
+  className = "";
+  hidden = true;
+  href = "";
+  target = "";
+  rel = "";
+  dir = "";
+  entries: ReceiptNode[] = [];
+  constructor(readonly tag: string) {}
+  removeAttribute(name: string) {
+    if (name === "href") this.href = "";
+  }
+  append(...nodes: ReceiptNode[]) {
+    this.entries.push(...nodes);
+  }
+  replaceChildren(...nodes: ReceiptNode[]) {
+    this.entries = nodes;
+  }
+}
+
 /** Install the static popup DOM and controlled capture services.
  * @returns Observable form, connection and output for each test.
  */
@@ -121,7 +142,12 @@ export function fixture() {
   const target = { value: "", oninput: vi.fn() };
   const destination = { textContent: "" };
   const attachment = { textContent: "" };
-  const receipts = { replaceChildren: vi.fn() };
+  const receipts = {
+    entries: [] as ReceiptNode[],
+    replaceChildren(fragment: ReceiptNode) {
+      this.entries = fragment.entries;
+    },
+  };
   const controls = {
     output,
     "#page": page,
@@ -139,6 +165,8 @@ export function fixture() {
     "#options-active": { textContent: "" },
     "#library-id": { textContent: "" },
     "#receipts": receipts,
+    "#receipt-details": { open: false, ontoggle: () => {} },
+    "#read-saved-page": new ReceiptNode("a"),
   };
   const focus = { activeElement: undefined as unknown, body: {} };
   vi.stubGlobal("document", {
@@ -148,14 +176,8 @@ export function fixture() {
     body: focus.body,
     querySelector: (selector: keyof typeof controls) => controls[selector],
     querySelectorAll: () => [page, save],
-    createDocumentFragment: () => {
-      const entries: { textContent: string }[] = [];
-      return {
-        entries,
-        append: (entry: { textContent: string }) => entries.push(entry),
-      };
-    },
-    createElement: () => ({ textContent: "" }),
+    createDocumentFragment: () => new ReceiptNode("fragment"),
+    createElement: (tag: string) => new ReceiptNode(tag),
   });
   const view = { page, save, retry, picker, target, receipts, focus };
   return { close, db, ...controls, ...view };

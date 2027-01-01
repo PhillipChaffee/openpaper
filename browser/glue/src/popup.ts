@@ -10,12 +10,14 @@ import {
 import { mountReaderPopup } from "./reader-popup";
 import { readRow } from "./storage";
 import { stagePage, type Draft } from "./extension-capture";
-import type { Wire } from "./generated/wire";
+import {
+  clearSavedAction,
+  offerSavedPage,
+  renderReceipts,
+  type LocalReceipt,
+} from "./popup-saved-page";
 
 type Page = { url: string } | PageSnapshot;
-type LocalReceipt = Omit<Wire["CaptureReceiptV1"], "destination"> & {
-  destination: Draft["destination"];
-};
 
 const output = document.querySelector("output") as HTMLOutputElement;
 const buttons =
@@ -71,21 +73,6 @@ function quotaBlocked(error: unknown) {
   return (
     (error as { name?: string } | null | undefined)?.name ===
     "QuotaExceededError"
-  );
-}
-
-/** Replace the history with durable acknowledgements recovered from the outbox.
- * @param receipts - Confirmed local destinations and item identities.
- */
-function renderReceipts(receipts: LocalReceipt[]) {
-  const history = document.createDocumentFragment();
-  for (const receipt of receipts) {
-    const entry = document.createElement("li");
-    entry.textContent = receipt.item + " · " + receipt.destination.Local;
-    history.append(entry);
-  }
-  (document.querySelector("#receipts") as HTMLUListElement).replaceChildren(
-    history,
   );
 }
 
@@ -176,12 +163,15 @@ async function show(db: IDBDatabase, library: string, requested?: string) {
         " has no confirmed receipt. " +
         failures.pending.join(", "),
     );
+  if (requested && receipt && !desktopDestination)
+    await offerSavedPage(db, receipt);
 }
 
 /** Reconcile durable receipts and reopen capture controls when the queue permits it.
  * @param userInitiated - Whether native access can be requested in this gesture.
  */
 async function recover(userInitiated = false) {
+  clearSavedAction();
   retry.disabled = true;
   try {
     if (
@@ -253,6 +243,7 @@ function showSaveOptions() {
  */
 async function save(collect: () => Page | Promise<Page>) {
   if (staged || !retry.hidden) return;
+  clearSavedAction();
   enableSave(false);
   try {
     const file = picker.files[0];
