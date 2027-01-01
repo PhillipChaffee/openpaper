@@ -1,3 +1,4 @@
+import type { ManualTagLookup } from "./article-library-panels";
 import { downloadArticles } from "./article-download";
 import type { showArticles } from "./articles";
 import type { Binding } from "./confirmed";
@@ -39,13 +40,18 @@ function downloadReason(error: unknown) {
 /** Refresh only the retained reader and let a failed repaint leave the button usable.
  * @param download - Manual control shared with the automatic check.
  * @param selection - Original view and its independently verified selection.
+ * @param manual - Original click and its verified label lookup eligibility.
  */
-async function repaint(download: HTMLButtonElement, selection: Selection) {
+async function repaint(
+  download: HTMLButtonElement,
+  selection: Selection,
+  manual?: ManualTagLookup,
+) {
   const mounted = () => selection.current() && download.isConnected;
   if (!mounted()) return;
   try {
     const refresh = await selection.reader();
-    if (mounted()) await refresh();
+    if (mounted()) await refresh(manual);
   } finally {
     if (selection.current()) download.disabled = false;
   }
@@ -62,6 +68,20 @@ function report(controls: DownloadControls, message: string, notice = "") {
   if (controls.downloadNotice) controls.downloadNotice.textContent = notice;
 }
 
+/** Show whether the verified download reached the snapshot boundary.
+ * @param controls - Scoped download notices.
+ * @param complete - Whether all available pages were received.
+ */
+function reportProgress(controls: DownloadControls, complete: boolean) {
+  report(
+    controls,
+    complete
+      ? "Available articles downloaded."
+      : "Download paused at its page limit. Download again to continue.",
+    complete ? "" : "Download paused. Download again in Settings.",
+  );
+}
+
 /** Share the session and busy checks between manual and automatic downloads.
  * @param db - Authoritative browser store.
  * @param controls - Stable controls for this reader selection.
@@ -75,11 +95,11 @@ export function downloadAction(
 ) {
   const { download, downloadStatus } = controls;
   const { binding, identity, current, active, recheck } = selection;
-  return async (signal?: AbortSignal) => {
+  return async (signal?: AbortSignal, manual?: ManualTagLookup) => {
     if (download.disabled) return false;
     download.disabled = true;
     if (!signal) downloadStatus.value = "Downloading articles…";
-    let downloaded = false;
+    let downloaded: boolean | undefined;
     const check = () => {
       signal?.throwIfAborted();
       if (!active()) throw Error("Library selection changed.");
@@ -94,15 +114,8 @@ export function downloadAction(
       };
       const complete = await downloadArticles(db, request);
       check();
-      downloaded = true;
-      const message = complete
-        ? "Available articles downloaded."
-        : "Download paused at its page limit. Download again to continue.";
-      report(
-        controls,
-        message,
-        complete ? "" : "Download paused. Download again in Settings.",
-      );
+      downloaded = complete;
+      reportProgress(controls, complete);
       return complete;
     } catch (error) {
       if (signal?.aborted) return false;
@@ -119,12 +132,49 @@ export function downloadAction(
       }
       return false;
     } finally {
-      if (downloaded && active()) {
+      if (downloaded !== undefined && active()) {
         selection.favorites?.sync();
         selection.positions?.sync();
       }
-      await repaint(download, selection);
+      await repaint(
+        download,
+        selection,
+        manual && {
+          ...manual,
+          allowOffline: downloaded === true && manual.allowOffline,
+        },
+      );
     }
+  };
+}
+
+/** Bind the connectivity exception to a single download button click.
+ * @param run - Shared download with an independent fence for the label lookup.
+ * @returns Click handler and registration for the mounted reader.
+ */
+function manualDownload(run: ReturnType<typeof downloadAction>) {
+  let capture = (signal: AbortSignal): ManualTagLookup => ({
+    signal,
+    current: () => false,
+    allowOffline: false,
+  });
+  const click = async () => {
+    const lookup = new AbortController();
+    const retire = () => {
+      lookup.abort();
+    };
+    window.addEventListener("offline", retire, { signal: lookup.signal });
+    try {
+      return await run(undefined, capture(lookup.signal));
+    } finally {
+      retire();
+    }
+  };
+  return {
+    click,
+    bindDownload: (next: typeof capture) => {
+      capture = next;
+    },
   };
 }
 
@@ -177,7 +227,8 @@ export function enableDownload(
     });
   download.disabled = false;
   const run = downloadAction(db, controls, { ...selection, active });
-  download.onclick = () => run();
+  const { click, bindDownload } = manualDownload(run);
+  download.onclick = click;
   if (controls.automatic)
     mountAutomaticDownloads(controls.automatic, {
       identity,
@@ -191,5 +242,6 @@ export function enableDownload(
     recheck,
     refresh: selection.refresh,
     download: run,
+    bindDownload,
   };
 }

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 
 export async function verifyQuotaRetry(page) {
   const picker = page.locator("#attachment");
-  const status = page.locator("output");
+  const status = page.locator("#capture-result output");
   const save = page.getByRole("button", { name: "Save URL" });
   const history = page.locator("#receipts li");
   const before = await history.count();

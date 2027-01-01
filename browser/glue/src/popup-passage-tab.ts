@@ -1,6 +1,13 @@
 import { api } from "./client";
 import { requireNormalTab } from "./capture-consent";
 
+/** Identity of the exact document observed during the toolbar gesture. */
+export type DispatchProof = {
+  addressHash: string;
+  timeOrigin: number;
+  entryId: string | null;
+};
+
 /** Pin the full browser-reported address for drift checks, and its public source for receipt matching.
  * @returns An eligible active tab, or null if the browser cannot identify one.
  */
@@ -95,7 +102,7 @@ export async function pinPassageDocument(
       tabId: tab.id,
       ...(documentId ? { documentIds: [documentId] } : {}),
     },
-    proof: { addressHash, timeOrigin, entryId },
+    proof: { addressHash, timeOrigin, entryId } satisfies DispatchProof,
   };
 }
 

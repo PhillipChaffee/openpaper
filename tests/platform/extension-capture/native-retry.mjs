@@ -109,7 +109,7 @@ export async function verifyNativeRetry(page) {
       retry = fresh.locator("#retry"),
       address = fresh.locator("input[type=url]"),
       desktop = fresh.locator("#desktop"),
-      status = fresh.locator("output");
+      status = fresh.locator("#capture-result output");
     const library = "library:550e8400-e29b-41d4-a716-446655440000";
     await fresh.getByText("Other save options", { exact: true }).click();
     await address.fill("https://example.org/review");
@@ -121,7 +121,7 @@ export async function verifyNativeRetry(page) {
     await fresh.waitForFunction(
       () =>
         window.trace.chunkStops === 1 &&
-        document.querySelector("output").textContent.includes("retry"),
+        document.querySelector("#capture-result output").textContent.includes("retry"),
     );
     assert.equal(await retry.isVisible(), true);
     assert.equal(await save.isDisabled(), true);
@@ -132,7 +132,7 @@ export async function verifyNativeRetry(page) {
     await fresh.waitForFunction(
       () =>
         window.trace.chunkStops === 1 &&
-        document.querySelector("output").textContent,
+        document.querySelector("#capture-result output").textContent,
     );
     assert.equal(
       await retry.isVisible(),
@@ -160,7 +160,7 @@ export async function verifyNativeRetry(page) {
     await retry.click();
     await fresh.waitForFunction(() =>
       document
-        .querySelector("output")
+        .querySelector("#capture-result output")
         .textContent.includes("Saved in desktop library"),
     );
     const trace = await fresh.evaluate(() => window.trace);
@@ -308,7 +308,7 @@ export async function verifyNativeRetry(page) {
     await save.click();
     await fresh.waitForFunction(() =>
       document
-        .querySelector("output")
+        .querySelector("#capture-result output")
         .textContent.includes("Saved in extension library"),
     );
     assert.equal(await fresh.evaluate(() => window.trace.grants), 2);

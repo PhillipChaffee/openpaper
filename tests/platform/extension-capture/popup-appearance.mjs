@@ -107,7 +107,7 @@ async function verifyEmptyAnnouncements(page) {
       true,
       "Everyday save must fit even with a linked destination",
     );
-    for (const selector of ["#reader-message", "output"]) {
+    for (const selector of ["#reader-message", "#capture-result output"]) {
       const region = initial.locator(selector);
       assert.deepEqual(
         await region.evaluate((element) => ({
@@ -136,7 +136,7 @@ async function verifyEmptyAnnouncements(page) {
 }
 
 async function verifyQuickSave(page) {
-  for (const selector of ["#page", "output"])
+  for (const selector of ["#page", "#capture-result output"])
     await verifyInViewport(page, selector);
 }
 
@@ -220,10 +220,10 @@ async function verifyManualStatus(page) {
     await popup.keyboard.press("Enter");
     await popup.waitForFunction(() =>
       document
-        .querySelector("output")
+        .querySelector("#capture-result output")
         .textContent.includes("without credentials"),
     );
-    await verifyInViewport(popup, "output");
+    await verifyInViewport(popup, "#capture-result output");
     assert.equal(
       await popup
         .locator("form button")
@@ -237,10 +237,10 @@ async function verifyManualStatus(page) {
     await popup.keyboard.press("Enter");
     await popup.waitForFunction(
       () =>
-        document.querySelector("output").textContent ===
+        document.querySelector("#capture-result output").textContent ===
         "Saved in extension library.",
     );
-    await verifyInViewport(popup, "output");
+    await verifyInViewport(popup, "#capture-result output");
     assert.equal(
       await popup
         .locator("form button")

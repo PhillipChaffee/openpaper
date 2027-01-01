@@ -1,108 +1,21 @@
-import "fake-indexeddb/auto";
 import { expect, it, vi } from "vitest";
-import { browserStoreBinary } from "../../../tests/platform/web-offline/wasm.mjs";
-import { initializeStore } from "./web";
-import { openStore } from "./storage";
-import { first, list } from "./articles-fixture";
-import { showArticles } from "./articles";
-import { installed, type Element } from "./folio-fixture";
-import { binding, identity, remote } from "./favorites-transport-fixture";
-import { csrfFor, currentSession } from "./session";
-
-vi.mock("./session", () => ({
-  csrfFor: vi.fn(),
-  currentSession: vi.fn(),
-  SessionRejected: class extends Error {},
-}));
-await initializeStore({ module_or_path: browserStoreBinary() });
-
-const firstTag = "tag:550e8400-e29b-41d4-a716-000000000001";
-const tags = [
+import {
+  mount,
+  attachDownload,
+  tagLookupService,
   firstTag,
-  ...Array.from(
-    { length: 64 },
-    (_, i) => "tag:550e8400-e29b-41d4-a716-" + String(i + 2).padStart(12, "0"),
-  ),
-];
-const saved = tags.slice(0, 64).map((tag, i) => ({
-  tag,
-  name: "Field " + String(i + 1),
-}));
-
-/** Open a new Folio reader on the same saved library, including without a session.
- * @param database - Local store retained across reader mounts.
- * @param online - Whether a signed-in editor is available.
- * @returns Visible tag options and the story list.
- */
-async function mount(database: string, online: boolean) {
-  const { root, visibility } = installed();
-  vi.stubGlobal("navigator", { onLine: online });
-  list.mockResolvedValue({
-    summaries: [first],
-    folders: [],
-    organization: {
-      tags,
-      memberships: [
-        { item: first.id, tag: firstTag, observed: ["membership:x"] },
-      ],
-      order: [first.id],
-    },
-  });
-  const db = await openStore(database, () => {});
-  const archive = {
-    binding,
-    identity,
-    active: () => true,
-    refresh: vi.fn(async () => {}),
-    download: vi.fn(() => Promise.resolve(true)),
-    recheck: vi.fn(() => {
-      root.replaceChildren();
-      return Promise.resolve();
-    }),
-  };
-  await showArticles(root as unknown as HTMLElement, db, {
-    binding,
-    archive: online ? archive : undefined,
-  });
-  const picker = root
-    .find("select")
-    .find((node) => (node as Element).id === "article-tag-filter");
-  if (!picker) throw Error("Missing tag menu");
-  return {
-    db,
-    visibility,
-    picker,
-    recheck: archive.recheck,
-    labels: () => picker.children.slice(2).map((option) => option.textContent),
-  };
-}
-
-/** Respond to the first lookup, then interrupt the last batch.
- * @param status - Failure returned for the 65th tag.
- * @returns Captured requests across the live and disconnected views.
- */
-function interruptedLookup(status: number) {
-  vi.mocked(currentSession)
-    .mockResolvedValueOnce(identity)
-    .mockResolvedValue(null);
-  vi.mocked(csrfFor).mockReturnValue("grant");
-  const post = vi
-    .fn<typeof fetch>()
-    .mockResolvedValueOnce(
-      Response.json({
-        destination: remote,
-        epoch: binding.epoch,
-        names: saved,
-      }),
-    )
-    .mockResolvedValueOnce(new Response(null, { status }));
-  vi.stubGlobal("fetch", post);
-  return post;
-}
+  tags,
+  saved,
+} from "./folio-tag-cache-fixture";
+import { first, search } from "./articles-fixture";
+import { downloadArticles } from "./article-download";
+import { identity } from "./favorites-transport-fixture";
+import { currentSession } from "./session";
+import * as tagNames from "./tag-names";
 
 it("paints the first verified batch when the next lookup fails and reopens it offline", async () => {
   const database = "folio-tags-" + crypto.randomUUID();
-  const post = interruptedLookup(503);
+  const post = tagLookupService(503);
   const expected = [
     ...saved.map(({ name }, i) => name + " · Tag " + String(i + 1)),
     "Tag 65",
@@ -125,7 +38,7 @@ it("paints the first verified batch when the next lookup fails and reopens it of
 });
 
 it("rechecks a rejected session and leaves the retired picker unchanged", async () => {
-  const post = interruptedLookup(401);
+  const post = tagLookupService(401);
   const { db, picker, labels, recheck } = await mount(
     "rejected-" + crypto.randomUUID(),
     true,
@@ -141,3 +54,142 @@ it("rechecks a rejected session and leaves the retired picker unchanged", async 
     db.close();
   }
 });
+
+it("keeps passive, failed, incomplete, automatic and filtered offline reads local", async () => {
+  const reads = vi.spyOn(tagNames, "readTagNames");
+  const lookup = vi.spyOn(tagNames, "refreshTagNames");
+  const post = tagLookupService(503);
+  const reader = await mount("local-reads-" + crypto.randomUUID(), true, false);
+  const local = async () => {
+    await reads.mock.results.at(-1)?.value;
+    expect(lookup).not.toHaveBeenCalled();
+  };
+  try {
+    await local();
+    const action = attachDownload(reader);
+    vi.mocked(downloadArticles)
+      .mockRejectedValueOnce(new TypeError("Offline"))
+      .mockResolvedValueOnce(false)
+      .mockResolvedValue(true);
+    await action.click();
+    await local();
+    await action.click();
+    await local();
+    await action.internal();
+    await local();
+    await action.internal(new AbortController().signal);
+    await local();
+    reader.root.at("input").value = "filtered";
+    search.mockResolvedValue({
+      summaries: [first],
+      folders: [],
+      organization: { tags, memberships: [], order: [first.id] },
+      matches: [],
+    });
+    await reader.root.at("form").onsubmit({ preventDefault() {} });
+    await action.click();
+    await local();
+    search.mockRejectedValueOnce(Error("Unavailable"));
+    await action.click();
+    await local();
+    expect(post).not.toHaveBeenCalled();
+    expect(currentSession).not.toHaveBeenCalled();
+  } finally {
+    reads.mockRestore();
+    lookup.mockRestore();
+    reader.db.close();
+  }
+});
+
+it("gets missing names after an explicit LAN download and reopens the cache signed out", async () => {
+  const database = "lan-tags-" + crypto.randomUUID();
+  const post = tagLookupService(503);
+  const reader = await mount(database, true, false);
+  try {
+    vi.mocked(downloadArticles).mockResolvedValue(true);
+    await attachDownload(reader).click();
+    await vi.waitFor(() => {
+      expect(reader.labels()[0]).toBe("Field 1 · Tag 1");
+    });
+    expect(post.mock.calls.map(([url]) => url)).toEqual([
+      "/v2/tags/names",
+      "/v2/tags/names",
+    ]);
+  } finally {
+    reader.db.close();
+  }
+  const reopened = await mount(database, false);
+  try {
+    await vi.waitFor(() => {
+      expect(reopened.labels()[0]).toBe("Field 1 · Tag 1");
+    });
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(currentSession).toHaveBeenCalledOnce();
+  } finally {
+    reopened.db.close();
+  }
+});
+
+it.each(["tag", "folder", "Archive", "Unread", "Notes"])(
+  "uses cached labels when %s is selected before the LAN download",
+  async (filter) => {
+    const post = tagLookupService(503);
+    const reader = await mount("filtered-" + crypto.randomUUID(), true, false);
+    try {
+      await reader.choose(filter);
+      vi.mocked(downloadArticles).mockResolvedValue(true);
+      await attachDownload(reader).click();
+      expect(currentSession).not.toHaveBeenCalled();
+      expect(post).not.toHaveBeenCalled();
+    } finally {
+      reader.db.close();
+    }
+  },
+);
+
+it.each([
+  "offline transition",
+  "retired selection",
+  "new search",
+  "tag",
+  "folder",
+])(
+  "retires a LAN name lookup during session verification on %s",
+  async (reason) => {
+    const post = tagLookupService(503);
+    const reader = await mount("retire-" + crypto.randomUUID(), true, false);
+    let release!: () => void;
+    const pending = new Promise<typeof identity>((resolve) => {
+      release = () => {
+        resolve(identity);
+      };
+    });
+    vi.mocked(currentSession).mockReset().mockReturnValueOnce(pending);
+    vi.mocked(downloadArticles).mockResolvedValue(true);
+    try {
+      const clicking = attachDownload(reader).click();
+      await vi.waitFor(() => {
+        expect(currentSession).toHaveBeenCalledOnce();
+      });
+      if (reason === "offline transition")
+        reader.events.dispatchEvent(new Event("offline"));
+      else if (reason === "retired selection")
+        reader.active.mockReturnValue(false);
+      else if (reason === "new search") {
+        reader.root.at("input").value = "filtered";
+        search.mockResolvedValueOnce(undefined);
+        await reader.root.at("form").onsubmit({ preventDefault() {} });
+      } else {
+        await reader.choose(reason);
+        await reader.choose(reason, true);
+      }
+      release();
+      await clicking;
+      expect(post).not.toHaveBeenCalled();
+      expect(reader.labels()[0]).toBe("Tag 1");
+    } finally {
+      release();
+      reader.db.close();
+    }
+  },
+);
