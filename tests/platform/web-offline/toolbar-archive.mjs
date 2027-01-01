@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
+import { withinBrowserTimeout } from "../extension-capture/browser-timeout.mjs";
 import { expect } from "../../../browser/glue/node_modules/playwright/test.mjs";
 import {
   checkToolbarPermissions,
@@ -44,7 +45,7 @@ async function archiveFromToolbar(sender, url, credentials, options) {
       posts.push(request);
   });
   const { reader, extension } = await linkToolbar(sender, credentials, options);
-  const page = await sender.newPage();
+  const page = await withinBrowserTimeout(sender.newPage(), "Archive article");
   await page.goto(url + "?synthetic=omitted#fragment");
   await page
     .locator("article p")
@@ -86,13 +87,19 @@ async function archiveFromToolbar(sender, url, credentials, options) {
   assert.equal(acknowledged.filing, "archive");
   assert.equal(acknowledged.receipt.payload.Receipt.capture, capture);
 
-  const other = await sender.newPage();
+  const other = await withinBrowserTimeout(
+    sender.newPage(),
+    "alternate Archive article",
+  );
   await other.goto(new URL("/other", url).href);
   await expect(other).toHaveTitle("Another page");
   // Capture refuses editable documents, so an accidental recapture would fail the retry.
-  await other.evaluate(() => {
-    document.designMode = "on";
-  });
+  await withinBrowserTimeout(
+    other.evaluate(() => {
+      document.designMode = "on";
+    }),
+    "making the alternate article editable",
+  );
   await usePopup(sender, other, extension, async (popup) => {
     await popup.waitFor((title) => {
       const label = document.querySelector("#reader-target");
@@ -138,13 +145,20 @@ async function archiveFromToolbar(sender, url, credentials, options) {
   await checkSnapshot(posts[1], url);
 }
 
-async function checkShelves(page, inboxTitle, archiveUrl) {
+async function readingListTitles(page) {
+  const articles = page.locator("#offline-articles");
+  await articles
+    .locator(".folio-nav")
+    .getByRole("button", { name: "Reading list", exact: true })
+    .click();
+  return articles.locator(".folio-row:visible strong");
+}
+
+async function checkShelves(page, inboxTitles, archiveUrl) {
   const articles = page.locator("#offline-articles");
   const nav = articles.locator(".folio-nav");
   const rows = articles.locator(".folio-row:visible");
-  await nav.getByRole("button", { name: "Reading list", exact: true }).click();
-  await expect(rows).toHaveCount(1);
-  await expect(rows.locator("strong")).toHaveText(inboxTitle);
+  await expect(await readingListTitles(page)).toHaveText(inboxTitles);
   await nav.getByRole("button", { name: "Archive", exact: true }).click();
   await expect(rows).toHaveCount(1);
   await expect(rows.locator("strong")).toHaveText(source.title);
@@ -159,7 +173,16 @@ async function checkShelves(page, inboxTitle, archiveUrl) {
   assert.equal(await body.textContent(), source.text);
 }
 
-export async function checkToolbarArchive(page, credentials, inbox, options) {
+export async function checkToolbarArchive(
+  page,
+  credentials,
+  expectedInboxTitles,
+  options,
+) {
+  const titles = await readingListTitles(page);
+  await expect(titles).toHaveCount(expectedInboxTitles.length);
+  const inboxTitles = await titles.allTextContents();
+  assert.deepEqual(inboxTitles, expectedInboxTitles);
   const profile = join(options.directory, "archive-extension-profile");
   const archiveUrl = await withToolbarFixture(
     profile,
@@ -175,7 +198,7 @@ export async function checkToolbarArchive(page, credentials, inbox, options) {
   await expect(page.locator("#download-status")).toHaveText(
     "Available articles downloaded.",
   );
-  await checkShelves(page, inbox.title, archiveUrl);
+  await checkShelves(page, inboxTitles, archiveUrl);
 
   const context = page.context();
   await context.setOffline(true);
@@ -186,7 +209,7 @@ export async function checkToolbarArchive(page, credentials, inbox, options) {
       "Offline saved account " + options.owner,
     );
     await expect(download).toBeDisabled();
-    await checkShelves(page, inbox.title, archiveUrl);
+    await checkShelves(page, inboxTitles, archiveUrl);
   } finally {
     await context.setOffline(false);
   }

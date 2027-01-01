@@ -618,7 +618,8 @@ readerJourney: try {
   );
   if (toolbarArchiveLoss) {
     const { checkToolbarArchive } = await import("./toolbar-archive.mjs");
-    await checkToolbarArchive(page, credentials, article, {
+    const inboxTitles = organized?.titles ?? [article.title];
+    await checkToolbarArchive(page, credentials, inboxTitles, {
       directory,
       origin,
       device,
