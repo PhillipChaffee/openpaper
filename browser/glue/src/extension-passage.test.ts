@@ -19,9 +19,16 @@ it("declines an unavailable document without disclosing page material", async ()
 it("declines a private reader before traversing its contents", async () => {
   const createTreeWalker = vi.fn();
   vi.stubGlobal("location", new URL(target.url));
-  const window = {};
+  const window = new EventTarget();
   vi.stubGlobal("window", Object.assign(window, { top: window }));
-  vi.stubGlobal("document", { querySelector: () => ({}), createTreeWalker });
+  vi.stubGlobal(
+    "document",
+    Object.assign(new EventTarget(), {
+      visibilityState: "visible",
+      querySelector: () => ({}),
+      createTreeWalker,
+    }),
+  );
   await expect(selectSavedPassage(target)).resolves.toBe(false);
   expect(createTreeWalker).not.toHaveBeenCalled();
 });
@@ -64,13 +71,16 @@ const articleFixture = () => {
   const hidden = part("Invisible", new FixtureElement(false, false));
   const nodes = [first, inline, second, privateNode, hidden];
   const selection = { rangeCount: 0, setBaseAndExtent: vi.fn() };
-  const window = { getSelection: () => selection };
+  const window = Object.assign(new EventTarget(), {
+    getSelection: () => selection,
+  });
   vi.stubGlobal("window", Object.assign(window, { top: window }));
   vi.stubGlobal("Element", FixtureElement);
   vi.stubGlobal("getComputedStyle", () => ({ userSelect: "auto" }));
   vi.stubGlobal("NodeFilter", { SHOW_ELEMENT: 1, SHOW_TEXT: 4 });
   vi.stubGlobal("location", new URL(target.url + "?view=3#part"));
-  const document = {
+  const document = Object.assign(new EventTarget(), {
+    visibilityState: "visible",
     body: root,
     title: "A synthetic article",
     scrollingElement: root,
@@ -93,7 +103,7 @@ const articleFixture = () => {
         .values();
       return { nextNode: () => walker.next().value };
     },
-  };
+  });
   vi.stubGlobal("document", document);
   return { root, first, second, inline, nodes, selection, document };
 };
@@ -205,4 +215,26 @@ it("skips a subframe even when it displays the exact saved address", async () =>
   const walk = vi.spyOn(document, "createTreeWalker");
   await expect(selectSavedPassage(target)).resolves.toBe(false);
   expect(walk).not.toHaveBeenCalled();
+});
+
+it("preserves the native range through a transient visibility change during hashing", async () => {
+  const { document, selection } = articleFixture();
+  const saved = await savedRange(0, 2);
+  const digest = crypto.subtle.digest.bind(crypto.subtle);
+  const spy = vi
+    .spyOn(crypto.subtle, "digest")
+    .mockImplementation(async (...args) => {
+      const hash = await digest(...args);
+      document.visibilityState = "hidden";
+      document.dispatchEvent(new Event("visibilitychange"));
+      document.visibilityState = "visible";
+      document.dispatchEvent(new Event("visibilitychange"));
+      return hash;
+    });
+  try {
+    await expect(selectSavedPassage(saved)).resolves.toBe(false);
+    expect(selection.setBaseAndExtent).not.toHaveBeenCalled();
+  } finally {
+    spy.mockRestore();
+  }
 });

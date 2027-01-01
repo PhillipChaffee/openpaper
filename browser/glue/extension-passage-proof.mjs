@@ -114,6 +114,29 @@ test("serialized adapters on a synthetic HTTPS document in Chromium's isolated w
       { const node = document.querySelector("i").firstChild;
       getSelection().setBaseAndExtent(node, 0, node, node.length); }`);
   });
+  t.afterEach(async () => {
+    const watched = new Set([
+      "visibilitychange",
+      "pagehide",
+      "currententrychange",
+      "popstate",
+      "hashchange",
+    ]);
+    for (const expression of ["document", "window", "window.navigation"]) {
+      const { result } = await cdp.send("Runtime.evaluate", {
+        expression,
+        contextId,
+      });
+      const { listeners } = await cdp.send("DOMDebugger.getEventListeners", {
+        objectId: result.objectId,
+      });
+      assert.deepEqual(
+        listeners.filter((listener) => watched.has(listener.type)),
+        [],
+      );
+      await cdp.send("Runtime.releaseObject", { objectId: result.objectId });
+    }
+  });
   assert.equal((await capture()).text, projection);
   await t.test(
     "selects the second occurrence and round trips an emoji",
@@ -256,6 +279,108 @@ test("serialized adapters on a synthetic HTTPS document in Chromium's isolated w
       );
       assert.equal(await selected(), "again 😀");
       await run('document.querySelector("span").removeAttribute("style")');
+    },
+  );
+  await page.evaluate(`
+    document.addEventListener("fixture-address-round-trip", () => {
+      const original = location.href;
+      history.replaceState(null, "", "?temporary");
+      history.replaceState(null, "", original);
+    }, { once:true });
+  `);
+  const hideDocument =
+    'Object.defineProperty(document, "visibilityState", { value:"hidden", configurable:true });';
+  for (const [label, atEntry, duringDigest, duringScroll] of [
+    [
+      "query change during hashing",
+      "",
+      'history.replaceState(null, "", "?changed")',
+      "",
+    ],
+    [
+      "fragment change during hashing",
+      "",
+      'history.replaceState(null, "", "#changed")',
+      "",
+    ],
+    [
+      "a main-world replaceState round trip during hashing",
+      "",
+      'document.dispatchEvent(new Event("fixture-address-round-trip"))',
+      "",
+    ],
+    [
+      "a simulated hidden-visible round trip during hashing",
+      "",
+      `${hideDocument}
+      document.dispatchEvent(new Event("visibilitychange"));
+      delete document.visibilityState; document.dispatchEvent(new Event("visibilitychange"));`,
+      "",
+    ],
+    [
+      "a simulated pagehide during hashing",
+      "",
+      'window.dispatchEvent(new Event("pagehide"))',
+      "",
+    ],
+    ["simulated hidden document at entry", hideDocument, "", ""],
+    ["simulated tab hiding during hashing", "", hideDocument, ""],
+    ["simulated tab hiding immediately before selection", "", "", hideDocument],
+  ]) {
+    await t.test("preserves the native selection on " + label, async () => {
+      await run(`globalThis.originalScroll = Element.prototype.scrollIntoView;
+        globalThis.digestCalls = 0;
+        crypto.subtle.digest = async (...args) => {
+          digestCalls++; const result = await realDigest(...args); ${duringDigest}; return result;
+        };
+        Element.prototype.scrollIntoView = function(...args) { originalScroll.apply(this,args); ${duringScroll} };
+        ${atEntry}`);
+      try {
+        const result = await restore(target(0, 2));
+        const native = await run(`(() => {
+          const sel = getSelection(), original = document.querySelector("i").firstChild;
+          return [sel.anchorNode === original, sel.anchorOffset, sel.focusNode === original, sel.focusOffset, sel.toString()];
+        })()`);
+        assert.deepEqual(
+          [result, ...native],
+          [false, true, 0, true, "again 😀".length, "again 😀"],
+        );
+        assert.equal(await run("digestCalls"), atEntry ? 0 : 1);
+      } finally {
+        await run(
+          "delete document.visibilityState; Element.prototype.scrollIntoView = originalScroll; crypto.subtle.digest = realDigest",
+        );
+      }
+    });
+  }
+  await t.test(
+    "accepts the canonical target while the existing query and fragment stay fixed",
+    async () => {
+      await run('history.replaceState(null, "", "?stable#stable");');
+      assert.equal(await restore(target(0, 2)), true);
+      assert.equal(await selected(), "😀");
+    },
+  );
+  await t.test(
+    "restores without the Navigation API and cancels on fallback history events",
+    async () => {
+      await run(
+        'globalThis.restoreNavigation = Object.getOwnPropertyDescriptor(window, "navigation"); Object.defineProperty(window, "navigation", {configurable:true,value:undefined}); void 0',
+      );
+      try {
+        assert.equal(await restore(verified), true);
+        for (const type of ["popstate", "hashchange"]) {
+          await run(
+            `crypto.subtle.digest = async (...args) => { const hash = await realDigest(...args); dispatchEvent(new Event("${type}")); return hash; }`,
+          );
+          assert.equal(await restore(target(0, 2)), false);
+          assert.equal(await selected(), "again 😀");
+        }
+      } finally {
+        await run(
+          'delete window.navigation; if (restoreNavigation) Object.defineProperty(window, "navigation", restoreNavigation); crypto.subtle.digest = realDigest',
+        );
+      }
     },
   );
   await t.test(
