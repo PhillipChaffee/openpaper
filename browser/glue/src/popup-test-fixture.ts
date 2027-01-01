@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, vi } from "vitest";
+import { browserStoreBinary } from "../../../tests/platform/web-offline/wasm.mjs";
 import type { openLibrary as open, replay as resume } from "./client";
 import type { stagePage as stage } from "./extension-capture";
 import type { readActivePage, PageSnapshot } from "./extension-page";
@@ -43,9 +44,11 @@ vi.mock("./extension-capture", () => ({ stagePage }));
 vi.mock("./storage", () => ({ readRow }));
 
 const sourceTab = 42;
-export const library = "library:extension";
-export const desktop = "library:desktop";
-export const id = "capture:current";
+const hashLength = 64;
+export const library = "library:11111111-1111-4111-8111-111111111111";
+export const desktop = "library:22222222-2222-4222-8222-222222222222";
+export const id = "capture:33333333-3333-4333-8333-333333333333";
+export const item = "item:44444444-4444-4444-8444-444444444444";
 export const permission = { permissions: ["nativeMessaging"] };
 export const desktopReceipt = `Saved in desktop library ${desktop}.`;
 export const snapshot: PageSnapshot = {
@@ -63,10 +66,12 @@ export const snapshot: PageSnapshot = {
 export function receipt(capture = id, destination = library) {
   const value = {
     capture,
-    item: `item:${capture}`,
+    item,
+    version: "v1",
+    payload_hash: "0".repeat(hashLength),
     destination: { Local: destination },
   };
-  const frame = { payload: { Receipt: value } };
+  const frame = { version: "v1", payload: { Receipt: value } };
   return new TextEncoder().encode(JSON.stringify(frame));
 }
 
@@ -101,10 +106,32 @@ function resultControls() {
   return { result, quickResult, manualResult };
 }
 
+class ReceiptNode {
+  textContent = "";
+  className = "";
+  hidden = true;
+  href = "";
+  target = "";
+  rel = "";
+  dir = "";
+  entries: ReceiptNode[] = [];
+  constructor(readonly tag: string) {}
+  removeAttribute(name: string) {
+    if (name === "href") this.href = "";
+  }
+  append(...nodes: ReceiptNode[]) {
+    this.entries.push(...nodes);
+  }
+  replaceChildren(...nodes: ReceiptNode[]) {
+    this.entries = nodes;
+  }
+}
+
 /** Install the static popup DOM and controlled capture services.
+ * @param reader - Optional connected reader panel in the same popup.
  * @returns Observable form, connection and output for each test.
  */
-export function fixture() {
+export function fixture(reader?: object) {
   const close = vi.fn();
   const db = { close } as unknown as IDBDatabase;
   openLibrary.mockResolvedValue({ db, library });
@@ -121,10 +148,16 @@ export function fixture() {
   const target = { value: "", oninput: vi.fn() };
   const destination = { textContent: "" };
   const attachment = { textContent: "" };
-  const receipts = { replaceChildren: vi.fn() };
+  const receipts = {
+    entries: [] as ReceiptNode[],
+    replaceChildren(fragment: ReceiptNode) {
+      this.entries = fragment.entries;
+    },
+  };
   const controls = {
     output,
     "#page": page,
+    "#reader-actions": reader,
     "#retry": retry,
     form,
     "#attachment": picker,
@@ -139,6 +172,8 @@ export function fixture() {
     "#options-active": { textContent: "" },
     "#library-id": { textContent: "" },
     "#receipts": receipts,
+    "#receipt-details": { open: false, ontoggle: () => {} },
+    "#read-saved-page": new ReceiptNode("a"),
   };
   const focus = { activeElement: undefined as unknown, body: {} };
   vi.stubGlobal("document", {
@@ -148,22 +183,19 @@ export function fixture() {
     body: focus.body,
     querySelector: (selector: keyof typeof controls) => controls[selector],
     querySelectorAll: () => [page, save],
-    createDocumentFragment: () => {
-      const entries: { textContent: string }[] = [];
-      return {
-        entries,
-        append: (entry: { textContent: string }) => entries.push(entry),
-      };
-    },
-    createElement: () => ({ textContent: "" }),
+    createDocumentFragment: () => new ReceiptNode("fragment"),
+    createElement: (tag: string) => new ReceiptNode(tag),
   });
   const view = { page, save, retry, picker, target, receipts, focus };
   return { close, db, ...controls, ...view };
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.resetAllMocks();
   vi.resetModules();
+  const { default: initialize } =
+    await import("../../../target/browser-store/openpaper_browser");
+  await initialize({ module_or_path: browserStoreBinary() });
   replay.mockResolvedValue([]);
   stagePage.mockResolvedValue(id);
   readRow.mockResolvedValue(undefined);

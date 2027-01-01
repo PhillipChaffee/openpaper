@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en" data-openpaper-reader>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Saved copy · Openpaper</title>
+    <link rel="stylesheet" href="../glue/fonts.css" />
+    <link rel="stylesheet" href="./saved-page.css" />
+    <script type="module" src="./saved-page.js"></script>
+  </head>
+  <body>
+    <main>
+      <header class="copy-bar">
+        <p id="saved-status" role="status" tabindex="-1">Opening saved copy…</p>
+        <a id="saved-jump" href="#saved-passage" hidden>Jump to passage</a>
+      </header>
+      <article id="saved-article" aria-labelledby="saved-title" hidden>
+        <h1 id="saved-title" dir="auto" tabindex="-1"></h1>
+        <p id="saved-source" dir="ltr"></p>
+        <p id="saved-part" role="status" hidden></p>
+        <div id="saved-text" dir="auto"></div>
+        <footer>
+          <button type="button" id="saved-previous" hidden>
+            Previous part
+          </button>
+          <button type="button" id="saved-next" hidden>Next part</button>
+          <a id="saved-start" href="#saved-title">Read from start</a>
+        </footer>
+      </article>
+    </main>
+  </body>
+</html>

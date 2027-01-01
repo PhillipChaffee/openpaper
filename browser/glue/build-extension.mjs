@@ -3,20 +3,19 @@ import { URL } from "node:url";
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { packageModules } from "./package-modules.mjs";
 const root = new URL("../../", import.meta.url);
-const popup = await readFile(
-  new URL("browser/extension/popup.html", root),
-  "utf8",
-);
-const packagedPopup = popup.replace(
-  'href="../glue/fonts.css"',
-  'href="./fonts.css"',
-);
 for (const engine of ["chrome", "firefox"]) {
   const output = new URL("target/extension/" + engine + "/", root);
   await rm(output, { recursive: true, force: true });
   await mkdir(output, { recursive: true });
   await cp(new URL("browser/extension/", root), output, { recursive: true });
-  await writeFile(new URL("popup.html", output), packagedPopup);
+  for (const file of ["popup.html", "saved-page.html"]) {
+    const htmlPath = new URL(file, output);
+    const html = await readFile(htmlPath, "utf8");
+    await writeFile(
+      htmlPath,
+      html.replace('href="../glue/fonts.css"', 'href="./fonts.css"'),
+    );
+  }
   for (const file of ["openpaper_browser.js", "openpaper_browser_bg.wasm"])
     await cp(
       new URL("target/browser-store/" + file, root),
@@ -31,7 +30,7 @@ for (const engine of ["chrome", "firefox"]) {
   ]) {
     await cp(new URL(file, import.meta.url), new URL(file, output));
   }
-  await packageModules(output, ["popup", "background"]);
+  await packageModules(output, ["popup", "background", "saved-page"]);
   const icons = {};
   for (const size of [16, 32, 48, 128]) {
     const name = "openpaper-" + size + ".png";

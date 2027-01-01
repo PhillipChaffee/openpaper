@@ -24,10 +24,15 @@ does not exercise the temporary `activeTab` grant.
 `toolbar.mjs` uses the pinned Chromium browser's
 [default-action command](https://chromedevtools.github.io/devtools-protocol/tot/Extensions/#method-triggerAction)
 to open the actual toolbar popup on a synthetic loopback tab. The test checks
-that the browser withholds the active tab's address before the action, clicks
-the visible capture button through browser mouse input, and checks the stored
-visible text, receipt, and granted permissions. This requires the full pinned
-Chromium executable with the default-action command available.
+that the browser withholds the tab's address before the action. It clicks
+**Save visible page text** with browser mouse input and checks the stored text,
+receipt and permissions. In a second article, it selects the later of two
+occurrences of `orbit 😀` followed on the next line by `<b>ember</b>`. It opens
+**Read saved page** and checks that the copy marks and focuses that occurrence.
+After navigating the source tab away, it reopens the copy by title under
+**Saved receipts**. It then closes the source tab, reloads the copy offline
+and checks the text, passage focus and permissions again. This requires the
+full pinned Chromium executable with the default-action command available.
 
 ```sh
 node tests/platform/extension-capture/toolbar.mjs
