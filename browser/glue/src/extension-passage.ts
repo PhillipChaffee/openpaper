@@ -55,9 +55,10 @@ function passagePart(node: Node) {
 /** Require a selectable light-DOM path with no detectable slot distribution.
  * Closed default slots on otherwise ordinary built-in hosts have no public light-DOM signal.
  * @param node - Visible text participating in the native selection.
+ * @param crossing - Whether the native selection must establish a gap between nodes.
  * @returns Whether the projected path can establish native privacy and spacing.
  */
-function selectable(node: Node) {
+function selectable(node: Node, crossing: boolean) {
   const parent = node.parentElement;
   if (!parent || !selectableStyle(parent) || (node as Text).assignedSlot)
     return false;
@@ -65,8 +66,8 @@ function selectable(node: Node) {
     if (
       el.assignedSlot ||
       el.shadowRoot ||
-      el.matches("slot,[slot],[is]") ||
-      el.localName.includes("-")
+      (crossing &&
+        (el.matches("slot,[slot],[is]") || el.localName.includes("-")))
     )
       return false;
   }
@@ -187,7 +188,8 @@ function projectPassage(root: Element, target: Passage) {
   const append = (node: Node, value: string) => {
     const limit = base + value.length;
     if (target.start < limit && target.end > base) {
-      if (!selectable(node)) return false;
+      if (!selectable(node, target.start < base || target.end > limit))
+        return false;
       if (previous) {
         const join = passageJoin(previous, node);
         if (!join) return false;

@@ -29,9 +29,10 @@ export function readActivePage() {
   /** Require a selectable light-DOM path with no detectable slot distribution.
    * Closed default slots on otherwise ordinary built-in hosts have no public light-DOM signal.
    * @param node - Visible text participating in the native selection.
+   * @param crossing - Whether the native selection must establish a gap between nodes.
    * @returns Whether the projected path can establish native privacy and spacing.
    */
-  function selectable(node: Node) {
+  function selectable(node: Node, crossing: boolean) {
     const parent = node.parentElement;
     if (!parent || !selectableStyle(parent) || (node as Text).assignedSlot)
       return false;
@@ -39,8 +40,8 @@ export function readActivePage() {
       if (
         el.assignedSlot ||
         el.shadowRoot ||
-        el.matches("slot,[slot],[is]") ||
-        el.localName.includes("-")
+        (crossing &&
+          (el.matches("slot,[slot],[is]") || el.localName.includes("-")))
       )
         return false;
     }
@@ -203,7 +204,7 @@ export function readActivePage() {
     let joins = "";
     let prior: Node | undefined;
     for (const node of nodesSelected) {
-      if (!selectable(node)) return {};
+      if (!selectable(node, first !== last)) return {};
       if (prior) {
         const join = passageJoin(prior, node);
         if (!join) return {};

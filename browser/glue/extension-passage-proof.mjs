@@ -390,6 +390,37 @@ test("serialized adapters on a synthetic HTTPS document in Chromium's isolated w
     },
   );
   await t.test(
+    "restores a single node with an unused slot attribute and refuses actual distribution",
+    async () => {
+      await run(`document.querySelector("article").innerHTML = '<ul><li slot="unused">pay now</li></ul>';
+        {const node = document.querySelector("li").firstChild;
+        getSelection().setBaseAndExtent(node, 0, node, node.length);}`);
+      const saved = await capture();
+      assert.equal(saved.text, "pay now");
+      assert.deepEqual(saved.selections, [
+        { quote: "pay now", range: ["0", "7"] },
+      ]);
+      assert.equal(saved.passageJoins, undefined);
+      const passage = target(0, saved.text.length, saved.text);
+      await run("getSelection().removeAllRanges()");
+      assert.equal(await restore(passage), true);
+      assert.equal(await selected(), "pay now");
+      assert.equal(
+        await run(
+          "getSelection().anchorNode === document.querySelector('li').firstChild",
+        ),
+        true,
+      );
+      await run(`{const item = document.querySelector("li"), host = document.createElement("div");
+        item.replaceWith(host); host.append(item);
+        host.attachShadow({mode:"open"}).innerHTML = '<button><slot name="unused"></slot></button>';
+        getSelection().removeAllRanges();}`);
+      assert.equal((await capture()).text, saved.text);
+      assert.equal(await restore(passage), false);
+      assert.equal(await run("getSelection().rangeCount"), 0);
+    },
+  );
+  await t.test(
     "withholds ambiguous mixed line feeds and verifies element endpoints",
     async () => {
       const mixed = await captureBetween(
