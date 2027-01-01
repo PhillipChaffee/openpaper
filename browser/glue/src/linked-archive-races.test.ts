@@ -6,6 +6,8 @@ import {
   sendLinkedCapture,
   stageConnectedCapture,
 } from "./connected-capture";
+import { deliverToReader } from "./extension-reader-link";
+import { LinkedReplyTimeout } from "./connected-delivery";
 import { SessionRejected } from "./session";
 import { CaptureConsentError } from "./capture-consent";
 import { commitRows, openStore, readCheckpoint, readRow } from "./storage";
@@ -13,6 +15,7 @@ import { initializeStore } from "./web";
 import { browserStoreBinary } from "../../../tests/platform/web-offline/wasm.mjs";
 import {
   linked,
+  readerFrame,
   source,
   scope,
   item,
@@ -20,6 +23,17 @@ import {
   responses,
   type Envelope,
 } from "./linked-archive-test-fixture";
+
+vi.mock("./client", () => ({
+  api: {
+    scripting: {
+      executeScript: async (call: {
+        func: (...args: unknown[]) => unknown;
+        args?: unknown[];
+      }) => [{ result: await call.func(...(call.args ?? [])) }],
+    },
+  },
+}));
 
 await initializeStore({ module_or_path: browserStoreBinary() });
 const encode = new TextEncoder();
@@ -31,6 +45,8 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
   db.close();
 });
 
@@ -49,7 +65,7 @@ it.each([false, true])(
           ["saved", { begin: encode.encode(frame), receipt: plain }],
         ],
       });
-      if (lost) throw Error(lostReply);
+      if (lost) throw new LinkedReplyTimeout(lostReply);
       return archive;
     };
     await expect(
@@ -117,7 +133,7 @@ it.each([false, true])(
           ["saved", { filing, snapshot }],
         ],
       });
-      if (lost) throw Error(lostReply);
+      if (lost) throw new LinkedReplyTimeout(lostReply);
       return (await responses(body)).archive;
     };
     await expect(
@@ -171,20 +187,15 @@ it("rejects a saved archive from a plaintext acquisition even when the ID and de
   await expect(send()).rejects.toThrow("changed");
 });
 
-it("recovers a lost reply from the other tab without sending a third request", async () => {
-  const draft = await stageConnectedCapture(db, linked, source, filing);
-  const other = vi.fn(async (body: string) => (await responses(body)).archive);
-  const deliver = vi.fn(async () => {
-    await sendLinkedCapture(db, linked, { ...draft, deliver: other });
-    throw Error("connection lost");
-  });
-  expect(await sendLinkedCapture(db, linked, { ...draft, deliver })).toBe(item);
-  expect(deliver).toHaveBeenCalledOnce();
-  expect(other).toHaveBeenCalledOnce();
-  expect(await readPendingCapture(db, linked)).toBeUndefined();
-});
-
-it.each([new SessionRejected(), new CaptureConsentError()])(
+it.each([
+  new SessionRejected(),
+  new CaptureConsentError(),
+  Error("Session changed."),
+  Error("No receipt from the reader."),
+  Error("Invalid capture receipt bytes."),
+  Error("The reader changed. Link the reader again before sending."),
+  Error(lostReply),
+])(
   "preserves %s even if another tab successfully delivers the same draft",
   async (failure) => {
     const draft = await stageConnectedCapture(db, linked, source, filing);
@@ -225,7 +236,7 @@ it("cannot recover a lost reply after switching linked destinations", async () =
       deliver: async (body) => (await responses(body)).archive,
     });
     stale.linkedOrigin = "https://other.example";
-    throw Error("connection lost");
+    throw new LinkedReplyTimeout(lostReply);
   };
   await expect(
     sendLinkedCapture(db, stale, { ...draft, deliver }),
@@ -261,3 +272,33 @@ it("stores the verified bytes even if the transport overwrites its reply during 
   expect(await sendLinkedCapture(db, linked, { ...draft, deliver })).toBe(item);
   expect(deliver).toHaveBeenCalledOnce();
 });
+
+it.each(["empty", "spoof", "replaced", "silent"])(
+  "recovers only a genuine timer expiry after a concurrent save (%s frame)",
+  async (mode) => {
+    const { link, panel } = readerFrame(mode);
+    vi.stubGlobal("location", { origin: link.origin });
+    vi.stubGlobal("document", { getElementById: () => panel });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const draft = await stageConnectedCapture(db, linked, source, filing);
+    const other = vi.fn(
+      async (body: string) => (await responses(body)).archive,
+    );
+    const deliver = vi.fn(async (body: string) => {
+      await sendLinkedCapture(db, linked, { ...draft, deliver: other });
+      const result = deliverToReader(link, body);
+      await Promise.allSettled([result, vi.advanceTimersByTimeAsync(21_000)]);
+      return result;
+    });
+    const result = await sendLinkedCapture(db, linked, {
+      ...draft,
+      deliver,
+    }).catch((error: unknown) => error);
+    expect(result).toEqual(
+      mode === "silent" ? item : Error("No receipt from the reader."),
+    );
+    expect(deliver).toHaveBeenCalledOnce();
+    expect(other).toHaveBeenCalledOnce();
+    expect(await readPendingCapture(db, linked)).toBeUndefined();
+  },
+);

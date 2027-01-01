@@ -13,6 +13,9 @@ import {
   receiptItem,
 } from "./connected-capture-wire";
 
+/** The isolated extension script waited its full deadline without any reply event. */
+export class LinkedReplyTimeout extends Error {}
+
 export type ConnectedCaptureView = {
   identity: SessionIdentity;
   check: () => void;

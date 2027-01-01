@@ -1,9 +1,11 @@
 import { commitRows, readCheckpoint } from "./storage";
-import { CaptureConsentError } from "./capture-consent";
-import { SessionRejected } from "./session";
 import { captureRow, readCaptureRow } from "./connected-capture-rows";
 import { CapturePlan } from "../../../target/browser-store/openpaper_browser";
-import { liveDelivery, type ConnectedCaptureView } from "./connected-delivery";
+import {
+  LinkedReplyTimeout,
+  liveDelivery,
+  type ConnectedCaptureView,
+} from "./connected-delivery";
 export {
   receiveLinkedCapture,
   type ConnectedCaptureView,
@@ -237,19 +239,6 @@ export async function sendLinkedCapture(
   return sendPending(db, view, { ...action, guard: view.check });
 }
 
-/** Only linked transport errors can stand for a lost reply.
- * @param view - Selection that owns the pending capture.
- * @param error - Failure raised by the delivery callback.
- * @returns Whether a concurrent commit could resolve an ambiguous outcome.
- */
-function lostReply(view: ConnectedCaptureView, error: unknown) {
-  return (
-    isLinked(view) &&
-    error instanceof Error &&
-    !(error instanceof CaptureConsentError || error instanceof SessionRejected)
-  );
-}
-
 /**
  * Replay a frozen capture through the selected transport and commit its receipt once.
  * @param db - Authoritative capture store.
@@ -292,7 +281,8 @@ async function sendPending(
     try {
       reply = await action.deliver(body);
     } catch (error) {
-      if (!lostReply(view, error)) throw error;
+      if (!isLinked(view) || !(error instanceof LinkedReplyTimeout))
+        throw error;
       const verified = await recover().catch(() => undefined);
       guard();
       if (verified) return verified;

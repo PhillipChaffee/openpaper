@@ -72,3 +72,36 @@ export async function service(
     throw Error("Unexpected request");
   return new Response((await responses(options.body)).archive);
 }
+
+/** Simulate a linked page responding to the actual isolated delivery function.
+ * @param mode - Silent timeout, empty rejection, forged timer object or replacement while waiting.
+ * @returns Synthetic link and single receiver element.
+ */
+export function readerFrame(mode: string) {
+  const marker = JSON.stringify({ nonce: uuid, identity });
+  const link = {
+    tabId: 1,
+    origin: linked.linkedOrigin,
+    marker,
+    nonce: uuid,
+    identity,
+  };
+  const panel = Object.assign(new EventTarget(), {
+    dataset: { openpaperReceiver: marker },
+  });
+  panel.addEventListener("openpaper-capture-v1", (event) => {
+    if (mode === "silent") return;
+    if (mode === "replaced") {
+      panel.dataset.openpaperReceiver = "";
+      return;
+    }
+    const { ticket } = JSON.parse((event as CustomEvent<string>).detail) as {
+      ticket: string;
+    };
+    const detail = mode === "empty" ? "" : { timedOut: true };
+    panel.dispatchEvent(
+      new CustomEvent("openpaper-receipt-" + ticket, { detail }),
+    );
+  });
+  return { link, panel };
+}
