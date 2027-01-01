@@ -12,57 +12,59 @@ export function readActivePage() {
   if (document.querySelector(readers)) return "reader" as const;
   const url = location.origin + location.pathname;
   const root = document.querySelector("article, main") ?? document.body;
-  const firstRange = (selection: Selection | null) =>
-    selection?.rangeCount ? selection.getRangeAt(0) : undefined;
-  const range = firstRange(window.getSelection());
-  const selections: { quote: string; range: [string, string] }[] = [];
+  const excluded =
+    "form,input,textarea,select,button,[contenteditable],script,style,noscript,template,[hidden],[inert],[aria-hidden=true],svg,canvas";
+  const visibility = { visibilityProperty: true, opacityProperty: true };
+  const visible = (node: Node) => {
+    const parent = node.parentElement;
+    if (!parent || parent.closest(excluded)) return false;
+    const box = document.createRange();
+    box.selectNodeContents(node);
+    return box.getClientRects().length && parent.checkVisibility(visibility);
+  };
+  const selection = window.getSelection();
+  const range = selection?.rangeCount === 1 ? selection.getRangeAt(0) : null;
+  const boundary = (container: Node, offset: number) => {
+    const project =
+      root.contains(container) &&
+      (container instanceof Element
+        ? !container.closest(excluded)
+        : visible(container) && !container.textContent?.trim());
+    return (node: Node, base: number, edge: number) => {
+      if (node === container) return base + offset;
+      if (project && range?.comparePoint(node, edge) === 0) return base + edge;
+      return undefined;
+    };
+  };
+  const from = range && boundary(range.startContainer, range.startOffset);
+  const to = range && boundary(range.endContainer, range.endOffset);
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const parts: string[] = [];
-  let offset = 0;
+  let base = 0;
   let start: number | undefined;
   let end: number | undefined;
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const parent = node.parentElement;
-    if (
-      !parent ||
-      parent.closest(
-        "form,input,textarea,select,button,[contenteditable],script,style,noscript,template,[hidden],[inert],[aria-hidden=true],svg,canvas",
-      )
-    )
-      continue;
-    const box = document.createRange();
-    box.selectNodeContents(node);
-    if (
-      !box.getClientRects().length ||
-      !parent.checkVisibility({
-        visibilityProperty: true,
-        opacityProperty: true,
-      })
-    )
-      continue;
-    const value = node.textContent ?? "";
-    if (!value.trim()) continue;
-    offset += Number(parts.length > 0);
-    if (node === range?.startContainer)
-      start = offset + Array.from(value.slice(0, range.startOffset)).length;
-    if (node === range?.endContainer)
-      end = offset + Array.from(value.slice(0, range.endOffset)).length;
+    const value = visible(node) ? node.textContent : null;
+    if (!value?.trim()) continue;
+    start ??= from?.(node, base, 0);
+    end = to?.(node, base, value.length) ?? end;
     parts.push(value);
-    offset += Array.from(value).length;
+    base += value.length + 1;
   }
-  const maxQuoteLength = 4096;
   const text = parts.join("\n");
-  if (
-    start !== undefined &&
-    end !== undefined &&
-    end > start &&
-    end - start <= maxQuoteLength
-  )
-    selections.push({
-      quote: Array.from(text).slice(start, end).join(""),
-      range: [String(start), String(end)],
-    });
-  return { url, text, selections, title: document.title.trim() };
+  const selections: { quote: string; range: [string, string] }[] = [];
+  // An unmapped boundary makes the slice empty.
+  const quote = text.slice(start ?? text.length, end ?? 0);
+  // In Unicode mode a surrogate pair is one scalar and an unpaired surrogate is invalid.
+  const bounded = /^[^\uD800-\uDFFF]{1,4096}$/u;
+  if (bounded.test(quote) && /[^\s\p{White_Space}]/u.test(quote)) {
+    const begin = Array.from(text.slice(0, start)).length;
+    const limit = begin + Array.from(quote).length;
+    selections.push({ quote, range: [String(begin), String(limit)] });
+  }
+  const rawTitle: unknown = document.title;
+  const title = typeof rawTitle === "string" ? rawTitle.trim() : "";
+  return { url, text, selections, title };
 }
 
 export type PageSnapshot = Exclude<ReturnType<typeof readActivePage>, "reader">;
