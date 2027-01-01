@@ -8,6 +8,7 @@ import type { articleArchive } from "./article-archive";
 import type { FolioPreferences } from "./folio-preferences";
 import { favoriteButton, folioSource } from "./folio-row";
 import { articleHighlights } from "./article-highlights";
+import type { AnnotationReader } from "./article-annotation-reader";
 import type {
   HighlightRef,
   articleHighlightStore,
@@ -24,6 +25,7 @@ export type Article = ArticleSource & {
   highlights?:
     | {
         current: () => boolean;
+        annotations?: AnnotationReader | undefined;
         open: (
           ref: HighlightRef,
           text: string,
@@ -196,6 +198,7 @@ function navigationTools(
   const { id: item, generation } = summary;
   const { digest } = result;
   const source = article.highlights;
+  const ref = digest && { item, generation, digest };
   const current = () =>
     !!source?.current() &&
     article.summary.id === item &&
@@ -203,13 +206,13 @@ function navigationTools(
   const bind: typeof controls.tools.bind = (navigation, words) => {
     const stopTools = controls.tools.bind(navigation, words);
     const stopHighlights =
-      source && digest && result.generation === generation && current()
+      source && ref && result.generation === generation && current()
         ? articleHighlights(controls.body, navigation, {
             host: panel,
             title: displayTitle(summary.title),
             current,
-            open: (guard) =>
-              source.open({ item, generation, digest }, navigation.text, guard),
+            annotations: source.annotations && { ...source.annotations, ref },
+            open: (guard) => source.open(ref, navigation.text, guard),
           })
         : undefined;
     return () => {
