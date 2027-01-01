@@ -1,0 +1,188 @@
+import { readActivePage } from "./extension-page";
+import { afterEach, expect, it, vi } from "vitest";
+import { selectSavedPassage } from "./extension-passage";
+
+const target = {
+  url: "https://example.test/story",
+  length: 12,
+  blob: "0".repeat(64),
+  start: 1,
+  end: 4,
+};
+
+afterEach(() => vi.unstubAllGlobals());
+
+it("declines an unavailable document without disclosing page material", async () => {
+  await expect(selectSavedPassage(target)).resolves.toBe(false);
+});
+
+it("declines a private reader before traversing its contents", async () => {
+  const createTreeWalker = vi.fn();
+  vi.stubGlobal("location", new URL(target.url));
+  const window = {};
+  vi.stubGlobal("window", Object.assign(window, { top: window }));
+  vi.stubGlobal("document", { querySelector: () => ({}), createTreeWalker });
+  await expect(selectSavedPassage(target)).resolves.toBe(false);
+  expect(createTreeWalker).not.toHaveBeenCalled();
+});
+
+class FixtureElement {
+  readonly clientWidth = 200;
+  readonly clientHeight = 100;
+  readonly clientLeft = 0;
+  readonly clientTop = 0;
+  parentElement: FixtureElement | null = null;
+  getBoundingClientRect = () => ({ top: 0, left: 0 });
+  scrollBy = vi.fn();
+  scrollIntoView = vi.fn();
+  constructor(
+    readonly excluded = false,
+    readonly visible = true,
+  ) {}
+  matches = () => true;
+  closest = () => (this.excluded ? this : null);
+  checkVisibility = () => this.visible;
+}
+
+const part = (textContent: string, parentElement: FixtureElement) => ({
+  textContent,
+  parentElement,
+});
+
+const articleFixture = () => {
+  const root = new FixtureElement();
+  const inline = new FixtureElement();
+  inline.parentElement = root;
+  const first = part("😀 again", root);
+  const second = part("again ", inline);
+  const privateNode = {
+    parentElement: new FixtureElement(true),
+    get textContent(): never {
+      throw new Error("Private node was read");
+    },
+  };
+  const hidden = part("Invisible", new FixtureElement(false, false));
+  const nodes = [first, inline, second, privateNode, hidden];
+  const selection = { rangeCount: 0, setBaseAndExtent: vi.fn() };
+  const window = { getSelection: () => selection };
+  vi.stubGlobal("window", Object.assign(window, { top: window }));
+  vi.stubGlobal("Element", FixtureElement);
+  vi.stubGlobal("getComputedStyle", () => ({ userSelect: "auto" }));
+  vi.stubGlobal("NodeFilter", { SHOW_ELEMENT: 1, SHOW_TEXT: 4 });
+  vi.stubGlobal("location", new URL(target.url + "?view=3#part"));
+  const document = {
+    body: root,
+    title: "A synthetic article",
+    scrollingElement: root,
+    querySelector: () => null,
+    createRange: () => ({
+      selectNodeContents: vi.fn(),
+      getClientRects: () => [{ top: 150, bottom: 160, left: 0, right: 10 }],
+      setStart(node: unknown, offset: number) {
+        Object.assign(this, { startContainer: node, startOffset: offset });
+      },
+      setEnd(node: unknown, offset: number) {
+        Object.assign(this, { endContainer: node, endOffset: offset });
+      },
+    }),
+    createTreeWalker: (_root: unknown, mask: number) => {
+      const walker = nodes
+        .filter((node) => mask !== 4 || !(node instanceof FixtureElement))
+        .values();
+      return { nextNode: () => walker.next().value };
+    },
+  };
+  vi.stubGlobal("document", document);
+  return { root, first, second, inline, nodes, selection, document };
+};
+
+const savedRange = async (start: number, end: number) => {
+  const capture = readActivePage();
+  if (capture === "reader") throw new Error("Expected an article fixture");
+  const bytes = new TextEncoder().encode(capture.text);
+  return {
+    ...target,
+    start,
+    end,
+    length: bytes.length,
+    blob: Array.from(
+      new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
+      (byte) => byte.toString(16).padStart(2, "0"),
+    ).join(""),
+  };
+};
+
+it("maps the second occurrence to the captured node and scrolls it into view", async () => {
+  const { second, inline, selection } = articleFixture();
+  const verified = await savedRange(9, 14);
+  await expect(selectSavedPassage(verified)).resolves.toBe(true);
+  expect(selection.setBaseAndExtent).toHaveBeenCalledWith(second, 0, second, 5);
+  expect(inline.scrollBy).toHaveBeenCalledWith({
+    top: 60,
+    left: 0,
+    behavior: "instant",
+  });
+});
+
+it("compares both source identifiers and refuses invalid endpoints without modifying the selection", async () => {
+  const { selection } = articleFixture();
+  const verified = await savedRange(9, 14);
+  for (const partial of [
+    { start: 1, end: 2 },
+    { start: 8, end: 9 },
+    { start: -1 },
+    { end: Infinity },
+    { end: 9 },
+    { end: 16 },
+    { url: target.url + "-changed" },
+    { length: 0 },
+    { blob: target.blob },
+  ]) {
+    await expect(selectSavedPassage({ ...verified, ...partial })).resolves.toBe(
+      false,
+    );
+  }
+  expect(selection.setBaseAndExtent).not.toHaveBeenCalled();
+});
+
+it("declines newly hidden contents across the verified selection after hashing", async () => {
+  const { nodes, selection } = articleFixture();
+  const verified = await savedRange(3, 14);
+  const digest = crypto.subtle.digest.bind(crypto.subtle);
+  const spy = vi
+    .spyOn(crypto.subtle, "digest")
+    .mockImplementation(async (...args) => {
+      const value = await digest(...args);
+      nodes.splice(1, 0, new FixtureElement(false, false));
+      return value;
+    });
+  try {
+    await expect(selectSavedPassage(verified)).resolves.toBe(false);
+    expect(selection.setBaseAndExtent).not.toHaveBeenCalled();
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+it.each([
+  "https://reader:credential@example.test/story",
+  "file:///story",
+  "https://other.test/story",
+])(
+  "rejects ineligible document address %s before reading any text",
+  async (address) => {
+    const { document } = articleFixture();
+    vi.stubGlobal("location", new URL(address));
+    const walk = vi.spyOn(document, "createTreeWalker");
+    await expect(selectSavedPassage(target)).resolves.toBe(false);
+    expect(walk).not.toHaveBeenCalled();
+  },
+);
+
+it("skips a subframe even when it displays the exact saved address", async () => {
+  const { document } = articleFixture();
+  vi.stubGlobal("window", { top: {} });
+  const walk = vi.spyOn(document, "createTreeWalker");
+  await expect(selectSavedPassage(target)).resolves.toBe(false);
+  expect(walk).not.toHaveBeenCalled();
+});

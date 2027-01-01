@@ -1,0 +1,264 @@
+import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
+import { createHash } from "node:crypto";
+import { env } from "node:process";
+import { test } from "node:test";
+import { chromium } from "playwright";
+import { stripTypeScriptTypes } from "node:module";
+import { packageModules } from "./package-modules.mjs";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { pathToFileURL, URL } from "node:url";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const url = "https://example.test/story";
+const fixture = `<article><p>😀 again</p><span>safe </span><em>inline</em><button>private control</button><i>again 😀</i><input value="private field"></article>`;
+const projection = "😀 again\nsafe \ninline\nagain 😀";
+function target(start, end, text = projection) {
+  return {
+    url,
+    length: Buffer.byteLength(text),
+    blob: createHash("sha256").update(text).digest("hex"),
+    start,
+    end,
+  };
+}
+
+test("serialized adapters on a synthetic HTTPS document in Chromium's isolated world", async (t) => {
+  const fixtureDir = await mkdtemp(join(tmpdir(), "openpaper-passage-"));
+  t.after(() => rm(fixtureDir, { recursive: true, force: true }));
+  const output = pathToFileURL(fixtureDir + "/");
+  await packageModules(output, ["extension-page", "extension-passage"]);
+  const captureUrl = new URL("extension-page.js", output);
+  const originalCapture = await readFile(
+    new URL("./src/extension-page.ts", import.meta.url),
+    "utf8",
+  );
+  assert.equal(
+    await readFile(captureUrl, "utf8"),
+    stripTypeScriptTypes(originalCapture),
+  );
+  const { readActivePage } = await import(captureUrl);
+  const { selectSavedPassage } = await import(
+    new URL("extension-passage.js", output)
+  );
+  const browser = await chromium.launch({
+    executablePath: env.OPENPAPER_CHROMIUM,
+    args: [
+      "--disable-background-networking",
+      "--host-resolver-rules=MAP * ~NOTFOUND",
+    ],
+  });
+  t.after(() => browser.close());
+  const context = await browser.newContext({ serviceWorkers: "block" });
+  const page = await context.newPage();
+  const messages = [];
+  page.on("console", (message) => messages.push(message.text()));
+  const requests = [];
+  await context.route("**/*", (route) => {
+    requests.push(route.request().url());
+    return route.fulfill({
+      contentType: "text/html;charset=utf-8",
+      body: fixture,
+    });
+  });
+  await page.goto(url + "?variant=2#part");
+  const cdp = await context.newCDPSession(page);
+  const { frameTree } = await cdp.send("Page.getFrameTree");
+  const { executionContextId: contextId } = await cdp.send(
+    "Page.createIsolatedWorld",
+    {
+      frameId: frameTree.frame.id,
+      worldName: "openpaper-fixture",
+    },
+  );
+  const run = async (expression) => {
+    const response = await cdp.send("Runtime.evaluate", {
+      expression,
+      contextId,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    assert.equal(response.exceptionDetails, undefined);
+    return response.result.value;
+  };
+  const capture = () => run(`(${readActivePage.toString()})()`);
+  const restore = (value) =>
+    run(`(${selectSavedPassage.toString()})(${JSON.stringify(value)})`);
+  const selected = () => run("window.getSelection().toString()");
+  const last = projection.lastIndexOf("again");
+  const verified = target(last, projection.length);
+  const originalMarkup = await run("document.body.innerHTML");
+  await run("globalThis.realDigest = crypto.subtle.digest.bind(crypto.subtle)");
+  t.beforeEach(async () => {
+    await run(`document.designMode = "off"; document.body.innerHTML = ${JSON.stringify(originalMarkup)};
+      history.replaceState(null, "", "/story"); crypto.subtle.digest = realDigest;
+      { const node = document.querySelector("i").firstChild;
+      getSelection().setBaseAndExtent(node, 0, node, node.length); }`);
+  });
+  assert.equal((await capture()).text, projection);
+  await t.test(
+    "selects the second occurrence and round trips an emoji",
+    async () => {
+      await run(`getSelection().removeAllRanges();
+        Object.defineProperty(document.querySelector("button").firstChild, "textContent", {get() { throw new Error("Private text was read"); }});
+        Object.defineProperty(document.querySelector("input"), "value", {get() { throw new Error("Private value was read"); }});
+        globalThis.writes = 0;
+        globalThis.watcher = new MutationObserver(records => { writes += records.length; });
+        watcher.observe(document, { childList:true, subtree:true, attributes:true, characterData:true });`);
+      assert.equal(await restore(verified), true);
+      assert.equal(await selected(), "again 😀");
+      assert.equal(await run("watcher.disconnect(); writes"), 0);
+      assert.equal(
+        await run("getSelection().anchorNode.parentElement.tagName"),
+        "I",
+      );
+      assert.equal((await capture()).selections[0].quote, "again 😀");
+    },
+  );
+  await t.test(
+    "selects a safe inline boundary with the capture's synthetic separator",
+    async () => {
+      assert.equal(
+        await restore(
+          target(projection.indexOf("safe"), projection.indexOf("inline") + 6),
+        ),
+        true,
+      );
+      assert.equal(await selected(), "safe inline");
+      assert.equal((await capture()).selections[0].quote, "safe \ninline");
+    },
+  );
+  await t.test(
+    "keeps existing selection for unverified, unmappable and private ranges",
+    async () => {
+      assert.equal(await restore(verified), true);
+      for (const candidate of [
+        { ...verified, url: url + "-changed" },
+        { ...verified, length: verified.length + 1 },
+        { ...verified, blob: "0".repeat(64) },
+        target(0, 1),
+        target(0, last + 2),
+        target(-1, 2),
+        target(0, projection.length + 1),
+        target(last, last),
+        target(last + 0.5, verified.end),
+        target(last - 1, last),
+      ]) {
+        assert.equal(await restore(candidate), false);
+        assert.equal(await selected(), "again 😀");
+      }
+    },
+  );
+  await t.test(
+    "declines a live projection that changes during the digest",
+    async () => {
+      await run(`crypto.subtle.digest = async (...args) => {
+        const hash = await realDigest(...args);
+        document.querySelector("p").firstChild.replaceData(0, 2, "xx");
+        return hash;
+      };`);
+      assert.equal(await restore(verified), false);
+      assert.equal(await selected(), "again 😀");
+      await run(
+        `crypto.subtle.digest = realDigest; document.querySelector("p").firstChild.replaceData(0, 2, "😀");`,
+      );
+    },
+  );
+  await t.test(
+    "refuses hidden and nonselectable content while preserving the native range",
+    async () => {
+      const inline = target(
+        projection.indexOf("safe"),
+        projection.indexOf("inline") + 6,
+      );
+      for (const markup of [
+        "<span hidden></span>",
+        "<span style='opacity:0'></span>",
+        "<input type=password>",
+        "<span contenteditable></span>",
+      ]) {
+        await run(
+          `document.querySelector("em").insertAdjacentHTML("beforebegin", ${JSON.stringify(markup)})`,
+        );
+        assert.equal(await restore(inline), false);
+        assert.equal(await selected(), "again 😀");
+        await run('document.querySelector("em").previousSibling.remove()');
+      }
+      await run('document.querySelector("span").style.userSelect = "none"');
+      assert.equal(
+        await restore(
+          target(projection.indexOf("safe"), projection.indexOf("safe") + 4),
+        ),
+        false,
+      );
+      assert.equal(await selected(), "again 😀");
+      await run('document.querySelector("span").removeAttribute("style")');
+    },
+  );
+  await t.test(
+    "rechecks the canonical URL, reader state, and visible projection after hashing",
+    async () => {
+      for (const [change, undo] of [
+        [
+          'history.replaceState(null, "", "/other")',
+          'history.replaceState(null, "", "/story")',
+        ],
+        [
+          'document.documentElement.dataset.openpaperReader = ""',
+          "delete document.documentElement.dataset.openpaperReader",
+        ],
+        [
+          'document.querySelector("span").hidden = true',
+          'document.querySelector("span").hidden = false',
+        ],
+        ['document.designMode = "on"', 'document.designMode = "off"'],
+      ]) {
+        await run(
+          `crypto.subtle.digest = async (...args) => { const hash = await realDigest(...args); ${change}; globalThis.selectionAfterChange = getSelection().toString(); return hash; }`,
+        );
+        assert.equal(await restore(verified), false);
+        assert.equal(await selected(), await run("selectionAfterChange"));
+        await run(`crypto.subtle.digest = realDigest; ${undo}`);
+      }
+    },
+  );
+  await t.test(
+    "reveals the exact range in a nested scroller and a long text node",
+    async () => {
+      const text = "first ".repeat(800) + "last word";
+      await run(
+        `document.querySelector("article").innerHTML = '<div style="height:80px;width:180px;overflow:auto;margin-top:150vh"><p></p></div>'; document.querySelector("p").textContent = ${JSON.stringify(text)}`,
+      );
+      assert.equal(
+        await restore(target(text.lastIndexOf("last"), text.length, text)),
+        true,
+      );
+      assert.equal(await selected(), "last word");
+      const visible = await run(`(() => {
+      const selected = getSelection().getRangeAt(0).getClientRects()[0];
+      const box = document.querySelector("article div").getBoundingClientRect();
+      return selected.top >= 0 && selected.bottom <= innerHeight && selected.top >= box.top && selected.bottom <= box.bottom;
+    })()`);
+      assert.equal(visible, true);
+      await run(`document.body.innerHTML = ${JSON.stringify(originalMarkup)}`);
+      assert.equal(await restore(verified), true);
+    },
+  );
+  await t.test(
+    "refuses removed crypto and readers without exposing markup or other output",
+    async () => {
+      await run("document.documentElement.dataset.openpaperReader = ''");
+      assert.equal(await restore(verified), false);
+      await run(
+        "delete document.documentElement.dataset.openpaperReader; Object.defineProperty(crypto, 'subtle', {value: undefined})",
+      );
+      assert.equal(await restore(verified), false);
+      assert.equal(await selected(), "again 😀");
+      assert.equal(await run("document.body.innerHTML"), originalMarkup);
+      assert.equal(await run("localStorage.length + sessionStorage.length"), 0);
+      assert.deepEqual(messages, []);
+      assert.deepEqual(requests, [url + "?variant=2"]);
+    },
+  );
+});
