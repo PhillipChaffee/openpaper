@@ -1,4 +1,5 @@
 import { SourceDigest } from "../../../target/browser-store/openpaper_browser";
+import { captureTagTitles, isCaptureTagFiling } from "./connected-capture-tags";
 import {
   isCaptureFolderId,
   isCaptureFolderTitle,
@@ -14,45 +15,46 @@ type StoredBytes<K extends "bytes" | "receipt"> = {
   begin: Uint8Array;
 } & Record<K, Uint8Array>;
 const pairSize = 2;
-const pendingFolderSize = 4;
+const pendingNamedSize = 4;
 const invalid = "Invalid stored capture record.";
 const encoder = new TextEncoder();
 
 /** Validate filing separately from the article to keep the local form unfiled.
  * @param linked - Whether this queue accepts explicit filing.
- * @param filing - Archive, canonical folder ID, or absent for ordinary submission.
- * @param folderTitle - Literal display name required exclusively for folder drafts.
+ * @param filing - Archive, a folder or tag selection, or absent for ordinary submission.
+ * @param labels - Literal folder title or ordered tag titles, present only for a named filing.
  * @returns Only the fields appropriate for the chosen destination.
  */
 export function selectedTarget(
   linked: boolean,
   filing: unknown,
-  folderTitle: unknown,
+  labels: unknown,
 ): CaptureTarget {
-  if (filing === undefined && folderTitle === undefined) return {};
-  if (linked && filing === "archive" && folderTitle === undefined)
-    return { filing };
-  if (linked && isCaptureFolderId(filing) && isCaptureFolderTitle(folderTitle))
-    return { filing, folderTitle };
+  if (filing === undefined && labels === undefined) return {};
+  if (linked && filing === "archive" && labels === undefined) return { filing };
+  if (linked && isCaptureFolderId(filing) && isCaptureFolderTitle(labels))
+    return { filing, folderTitle: labels };
+  if (linked && isCaptureTagFiling(filing))
+    return { filing, tagTitles: captureTagTitles(filing, labels) };
   throw Error("Invalid linked capture filing.");
 }
 
-/** Detect accidental changes to a pending folder or its display title independently of the source digest.
+/** Bind locally retained filing and display data to the frozen Begin.
  * @param begin - Original frozen Begin frame.
- * @param folder - Selected canonical folder ID.
- * @param title - Exact original label, retained only while pending.
- * @returns Local checksum binding the selected folder and label to this snapshot.
+ * @param filing - Selected folder ID or tag key.
+ * @param labels - Exact local display title or ordered titles.
+ * @returns Digest of the serialized selection followed by the original Begin bytes.
  */
-function binding(begin: Uint8Array, folder: string, title: string) {
+function binding(begin: Uint8Array, filing: string, labels: string | string[]) {
   if (begin.length > frameBytes) throw Error(invalid);
   const digest = new SourceDigest();
-  digest.update(encoder.encode(JSON.stringify([folder, title])));
-  for (let start = 0; start < begin.length; start += chunkSize)
-    digest.update(begin.subarray(start, start + chunkSize));
+  for (const bytes of [encoder.encode(JSON.stringify([filing, labels])), begin])
+    for (let start = 0; start < bytes.length; start += chunkSize)
+      digest.update(bytes.subarray(start, start + chunkSize));
   return digest.finish();
 }
 
-/** Keep V1 and Archive byte pairs unchanged. A folder uses its own container.
+/** Keep each explicit filing in a container that earlier readers cannot downgrade.
  * @param frozen - Validated capture and explicit linked filing, if any.
  * @param receipt - Verified acknowledgement replacing the pending source on commit.
  * @returns Stored record without any display label after confirmation.
@@ -62,6 +64,16 @@ export function captureRow(frozen: FrozenCapture, receipt?: Uint8Array) {
   const snapshot = receipt ? { begin, receipt } : { begin, bytes };
   if (filing === undefined) return snapshot;
   if (filing === "archive") return { filing, snapshot };
+  if (isCaptureTagFiling(filing)) {
+    if (receipt) return { filing, tagged: snapshot };
+    const tagTitles = captureTagTitles(filing, frozen.tagTitles);
+    return {
+      filing,
+      tagged: snapshot,
+      tagTitles,
+      binding: binding(begin, filing, tagTitles),
+    };
+  }
   if (receipt) return { filing, capture: snapshot };
   if (!isCaptureFolderTitle(folderTitle)) throw Error(invalid);
   return {
@@ -121,10 +133,30 @@ export function readCaptureRow<K extends "bytes" | "receipt">(
     if (linked && row["filing"] === "archive")
       return { ...pair(row["snapshot"], field), filing: "archive" };
   }
-  const size = field === "bytes" ? pendingFolderSize : pairSize;
-  if (!linked || !record(row, size) || !isCaptureFolderId(row["filing"]))
-    throw Error(invalid);
+  const size = field === "bytes" ? pendingNamedSize : pairSize;
+  if (!linked || !record(row, size)) throw Error(invalid);
+  return namedRow(row, field);
+}
+
+/** Require the storage container, display labels and digest specific to each named filing.
+ * @param row - Linked row whose top-level width was checked for this operation.
+ * @param field - Source for a draft, acknowledgement for a saved row.
+ * @returns Original bytes and validated selection with labels only for pending rows.
+ */
+function namedRow<K extends "bytes" | "receipt">(
+  row: Record<string, unknown>,
+  field: K,
+) {
   const filing = row["filing"];
+  if (isCaptureTagFiling(filing)) {
+    const frozen = pair(row["tagged"], field);
+    if (field === "receipt") return { ...frozen, filing };
+    const tagTitles = captureTagTitles(filing, row["tagTitles"]);
+    if (row["binding"] !== binding(frozen.begin, filing, tagTitles))
+      throw Error(invalid);
+    return { ...frozen, filing, tagTitles };
+  }
+  if (!isCaptureFolderId(filing)) throw Error(invalid);
   const frozen = pair(row["capture"], field);
   if (field === "receipt") return { ...frozen, filing };
   const folderTitle = row["folderTitle"];
