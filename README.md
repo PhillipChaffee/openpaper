@@ -16,6 +16,15 @@ Choose **Jump to passage** if available, or **Read from start**. Very long
 articles have **Previous part** and **Next part** where available. The browser
 prints only the displayed part, with its part number visible.
 
+To write about a saved passage, choose **Passage note** in the saved copy.
+Write your note, choose **Save note**, then **Done** to return to the article.
+**Cancel** discards edits since your last save. If another tab changed the note,
+choose **Review latest note**, compare it with your draft, and edit your draft
+before saving it over the latest version. To delete the saved note, choose
+**Remove note**, then **Remove permanently**, or **Keep note** to cancel.
+The note stays in this extension profile. The original site, connected library
+and other devices cannot see it through this feature.
+
 After reloading the original article, open the extension from the toolbar and
 expand **Saved receipts**. If the receipt offers **Select on this page**, it
 shows the notice “This site can see your selection.” Clicking the button

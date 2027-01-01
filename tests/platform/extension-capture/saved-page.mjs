@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { browserTimeout, withinBrowserTimeout } from "./browser-timeout.mjs";
+import { savePassageNote, verifyOfflinePassageNote } from "./saved-note.mjs";
 import { readStoredCaptures } from "./stored-state.mjs";
 import { verifyToolbarLayout } from "./toolbar-layout.mjs";
 import { openToolbarPopup } from "./toolbar-popup.mjs";
@@ -100,6 +101,8 @@ export async function verifySavedPage(
   );
   assert.equal(first.url(), viewerUrl);
 
+  await savePassageNote(first, source);
+  assert.equal(first.url(), viewerUrl);
   await first.close();
   await source.reload();
   await verifyLivePassage(
@@ -132,6 +135,8 @@ export async function verifySavedPage(
   await reopened.reload();
   await verifyCopy(reopened, viewerUrl, sourceUrl);
   assert.equal(await reopened.evaluate(() => navigator.onLine), false);
+  await verifyOfflinePassageNote(reopened);
+  assert.equal(reopened.url(), viewerUrl);
   const grants = await withinBrowserTimeout(
     reopened.evaluate(() => chrome.permissions.getAll()),
     "permissions after offline reopen",

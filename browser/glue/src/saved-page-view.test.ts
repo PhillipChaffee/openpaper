@@ -205,8 +205,12 @@ it.each(["start", "jump", "next", "clear", "replace"])(
             finish = resolve;
           })
         : Promise.resolve(part(index));
-    showSavedPage(doc, copy);
+    const onRender = vi.fn();
+    showSavedPage(doc, copy, { onRender });
+    const mark = ui.text.nodes[1];
+    if (!mark || typeof mark === "string") throw Error("Expected passage");
     ui.previous.click();
+    expect(onRender).toHaveBeenLastCalledWith(false);
     if (action === "start") {
       copy.parts.open = () => Promise.resolve(part(0));
       ui.start.click();
@@ -214,10 +218,14 @@ it.each(["start", "jump", "next", "clear", "replace"])(
     else if (action === "next") ui.next.click();
     else showSavedPage(doc, action === "clear" ? null : page);
     await Promise.resolve();
+    expect(onRender).toHaveBeenLastCalledWith(action === "jump");
     const latest = ui.text.nodes;
+    const renders = onRender.mock.calls.length;
     finish(part(0));
     await Promise.resolve();
     expect(ui.text.nodes).toBe(latest);
+    expect(onRender).toHaveBeenCalledTimes(renders);
+    expect(mark.focus).toHaveBeenCalledTimes(action === "jump" ? 2 : 1);
   },
 );
 

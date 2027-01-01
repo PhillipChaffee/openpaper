@@ -94,6 +94,7 @@ jobs:
       - name: Packaged extension capture proof (Chromium)
         run: |
           npm run build:extension
+          node --test extension-passage-proof.mjs saved-note-store.test.mjs
           node ../../tests/platform/extension-capture/browser.mjs
       - name: Check installed extension restart and toolbar saves in Chromium
         run: |

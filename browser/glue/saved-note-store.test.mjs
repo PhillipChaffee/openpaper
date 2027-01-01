@@ -55,14 +55,20 @@ test("two independent saved-copy tabs edit a long original passage in native Ind
     const page = await context.newPage();
     await page.goto(origin + "/copy");
     await page.evaluate(async () => {
-      await (await import("/openpaper_browser.js")).default();
+      await (
+        await import(globalThis.location.origin + "/openpaper_browser.js")
+      ).default();
     });
     return page;
   };
   const [left, right] = await Promise.all([open(), open()]);
   const capture = await left.evaluate(async () => {
-    const { openStore, commitRows } = await import("/storage.js");
-    const { stagePage, resumePages } = await import("/extension-capture.js");
+    const { openStore, commitRows } = await import(
+      globalThis.location.origin + "/storage.js"
+    );
+    const { stagePage, resumePages } = await import(
+      globalThis.location.origin + "/extension-capture.js"
+    );
     const db = await openStore("openpaper-extension", () => {});
     try {
       const library = "library:11111111-1111-4111-8111-111111111111";
@@ -89,8 +95,12 @@ test("two independent saved-copy tabs edit a long original passage in native Ind
   });
   const bind = (page) =>
     page.evaluate(async (capture) => {
-      const { openStore } = await import("/storage.js");
-      const { readSavedCopy } = await import("/saved-page-store.js");
+      const { openStore } = await import(
+        globalThis.location.origin + "/storage.js"
+      );
+      const { readSavedCopy } = await import(
+        globalThis.location.origin + "/saved-page-store.js"
+      );
       const db = await openStore("openpaper-extension", () => {});
       try {
         const { page, note } = await readSavedCopy(db, capture);
@@ -146,7 +156,9 @@ test("two independent saved-copy tabs edit a long original passage in native Ind
     "a competing connection switches libraries just before the note write",
     async () => {
       const observed = await left.evaluate(async (capture) => {
-        const { openStore, readCheckpoint } = await import("/storage.js");
+        const { openStore, readCheckpoint } = await import(
+          globalThis.location.origin + "/storage.js"
+        );
         const competing = await openStore("openpaper-extension", () => {});
         const original = globalThis.IDBDatabase.prototype.transaction;
         const config = ["extension-configuration"];

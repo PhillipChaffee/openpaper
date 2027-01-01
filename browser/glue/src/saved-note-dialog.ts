@@ -36,6 +36,8 @@ function elements(doc: Document) {
   };
 }
 
+type Controls = ReturnType<typeof elements>;
+
 class PassageEditor {
   private readonly listeners = new AbortController();
   private fallbackView: Window | null = null;
@@ -47,11 +49,15 @@ class PassageEditor {
   private confirming = false;
   private conflict = false;
 
-  constructor(
-    private readonly ui: ReturnType<typeof elements>,
-    private readonly access: NoteAccess,
-    private readonly samePage: () => boolean,
-  ) {}
+  private readonly ui: Controls;
+  private readonly access: NoteAccess;
+  private readonly samePage: () => boolean;
+
+  constructor(ui: Controls, access: NoteAccess, samePage: () => boolean) {
+    this.ui = ui;
+    this.access = access;
+    this.samePage = samePage;
+  }
 
   bind(view: Window | null) {
     const { ui } = this;
@@ -312,7 +318,8 @@ export function mountPassageNote(
   access: NoteAccess | null,
 ): () => void {
   const ui = elements(doc);
-  if (!access) {
+  if (!Object.values(ui).every(Boolean)) return () => {};
+  if (!access || typeof ui.dialog.showModal !== "function") {
     ui.entry.hidden = true;
     return () => {};
   }
