@@ -125,6 +125,7 @@ pub(super) fn set(
     now: i64,
     incarnation: Option<&str>,
 ) -> Result<Reply> {
+    p.require("read")?;
     p.require("write")?;
     let scope = Scope::read(db, p, body, SET)?;
     let article = ExactArticle::read(body)?;

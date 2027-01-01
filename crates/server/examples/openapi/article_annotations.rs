@@ -45,7 +45,7 @@ fn shapes(spec: &mut Value) {
         let mut assignment = fields.clone();
         assignment["expected_revision"] = integer(u32::from(!live));
         assignments.push(exact_scope(&assignment));
-        fields["revision"] = integer(1);
+        fields["revision"] = integer(if live { 1 } else { 2 });
         entries.push(object(&fields));
         exports.push(exact_scope(&fields));
     }
@@ -64,10 +64,11 @@ pub(super) fn install(spec: &mut Value) {
     let mut set = operation(
         "Conditionally save a private highlight, note or deletion",
         "post",
-        "write",
+        "authenticated",
     );
+    set["x-required-scope"] = json!("read write");
     set["description"] = json!(
-        "Requires matching live plaintext of at most 256 KiB. Scalar offsets select an exact nonblank half-open span. Quotes and notes each fit 16 KiB and together fit 1 MiB across at most 512 live highlights. Create with expected revision zero. A current revision permits editing the same span or deleting it. Replay and stale assignments return the stored state. Deleted IDs stay reserved. Only effective assignments allocate a new article revision."
+        "Requires matching live plaintext of at most 256 KiB. Scalar offsets select an exact nonblank half-open span. Quotes and notes each fit 16 KiB and together fit 1 MiB across at most 512 live highlights. Create with expected revision zero. A current revision permits editing the same span or deleting it. Replay and stale assignments return the stored state, so both read and write scopes are required. Deleted IDs stay reserved and a deleted entry has revision at least two. Only effective assignments allocate a new article revision."
     );
     if let Some(parameters) = set["parameters"].as_array_mut() {
         parameters.push(json!({"$ref":"#/components/parameters/replica"}));
@@ -129,4 +130,37 @@ pub(super) fn install(spec: &mut Value) {
         "{} The optional article_annotations_v1 feature enables private highlight and note synchronization under /v2/article-annotations/.",
         description.as_str().unwrap_or_default()
     ));
+}
+
+#[test]
+fn annotation_contract_requires_read_write() {
+    let mut spec = json!({});
+    install(&mut spec);
+    let paths = &spec["paths"];
+    assert_eq!(
+        paths["/v2/article-annotations/set"]["post"]["x-required-scope"],
+        "read write"
+    );
+    assert_eq!(
+        paths["/v2/article-annotations/changes"]["post"]["x-required-scope"],
+        "read"
+    );
+}
+
+#[test]
+fn annotation_contract_distinguishes_tombstone_revisions() {
+    let mut spec = json!({});
+    install(&mut spec);
+    let schemas = &spec["components"]["schemas"];
+    for (name, field, live_minimum, deleted_minimum) in [
+        ("ArticleAnnotation", "revision", 1, 2),
+        ("ExportedArticleAnnotation", "revision", 1, 2),
+        ("ArticleAnnotationAssignment", "expected_revision", 0, 1),
+    ] {
+        let branches = &schemas[name]["oneOf"];
+        assert_eq!(branches[0]["properties"]["note"]["type"], "string");
+        assert_eq!(branches[0]["properties"][field], integer(live_minimum));
+        assert_eq!(branches[1]["properties"]["note"]["type"], "null");
+        assert_eq!(branches[1]["properties"][field], integer(deleted_minimum));
+    }
 }

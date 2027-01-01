@@ -173,7 +173,7 @@
               },
               "revision": {
                 "maximum": 4294967295,
-                "minimum": 1,
+                "minimum": 2,
                 "type": "integer"
               },
               "start": {
@@ -696,7 +696,7 @@
               },
               "revision": {
                 "maximum": 4294967295,
-                "minimum": 1,
+                "minimum": 2,
                 "type": "integer"
               },
               "start": {
@@ -3339,7 +3339,7 @@
     },
     "/v2/article-annotations/set": {
       "post": {
-        "description": "Requires matching live plaintext of at most 256 KiB. Scalar offsets select an exact nonblank half-open span. Quotes and notes each fit 16 KiB and together fit 1 MiB across at most 512 live highlights. Create with expected revision zero. A current revision permits editing the same span or deleting it. Replay and stale assignments return the stored state. Deleted IDs stay reserved. Only effective assignments allocate a new article revision.",
+        "description": "Requires matching live plaintext of at most 256 KiB. Scalar offsets select an exact nonblank half-open span. Quotes and notes each fit 16 KiB and together fit 1 MiB across at most 512 live highlights. Create with expected revision zero. A current revision permits editing the same span or deleting it. Replay and stale assignments return the stored state, so both read and write scopes are required. Deleted IDs stay reserved and a deleted entry has revision at least two. Only effective assignments allocate a new article revision.",
         "parameters": [
           {
             "$ref": "#/components/parameters/protocol"
@@ -3550,7 +3550,7 @@
           }
         },
         "summary": "Conditionally save a private highlight, note or deletion",
-        "x-required-scope": "write"
+        "x-required-scope": "read write"
       }
     },
     "/v2/changes": {

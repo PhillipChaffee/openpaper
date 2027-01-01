@@ -178,3 +178,69 @@ fn read_only_changes_and_fenced_writes_use_existing_grants_and_admission()
     assert_eq!(send(&mut db, SET, &req.body).status, 429);
     Ok(())
 }
+
+#[test]
+fn annotation_assignment_requires_both_read_and_write_grants() -> Result<(), Box<dyn Error>> {
+    for grant in ["read", "write"] {
+        let mut db = Connection::open_in_memory()?;
+        let scope = article(&mut db, TEXT)?;
+        let owner = &scope["destination"]["account"];
+        let limited = second_device(&db, owner, grant)?;
+        let first = entry(1, 1, Some((0, 3, "first")));
+        let current = entry(1, 2, Some((0, 3, "current synthetic note")));
+        assert_eq!(
+            send(&mut db, SET, &set(&scope, &first, 0)).body["entry"],
+            first
+        );
+        assert_eq!(
+            send(&mut db, SET, &set(&scope, &current, 1)).body["entry"],
+            current
+        );
+        let poll = with(&scope, &json!({"after":0}));
+        let page = with(&poll, &json!({"entries":[current],"more":false}));
+        let limited_page = request(&mut db, "POST", CHANGES, &poll, limited);
+        if grant == "read" {
+            assert_eq!(limited_page.status, 200);
+            assert_eq!(limited_page.body, page);
+        } else {
+            assert_eq!(limited_page.status, 403);
+            assert_eq!(
+                limited_page.body,
+                json!({"status":403,"error":"access_denied"})
+            );
+        }
+
+        let version = |db: &Connection| {
+            db.query_row(
+                "SELECT revision FROM export_versions WHERE owner=?1",
+                [owner.as_str().unwrap_or_default()],
+                |row| row.get::<_, u32>(0),
+            )
+        };
+        let before = version(&db)?;
+        let replacement = entry(1, 3, Some((0, 3, "replacement")));
+        let stale = set(&scope, &replacement, 1);
+        for attempt in [
+            stale.clone(),
+            set(&scope, &replacement, 2),
+            set(&scope, &entry(2, 0, Some((1, 3, ""))), 0),
+            set(&scope, &entry(1, 3, None), 2),
+        ] {
+            let denied = request(&mut db, "POST", SET, &attempt, limited);
+            assert_eq!(denied.status, 403, "grant {grant}");
+            assert_eq!(denied.body, json!({"status":403,"error":"access_denied"}));
+            assert_eq!(send(&mut db, CHANGES, &poll).body, page);
+            assert_eq!(version(&db)?, before);
+        }
+        let authoritative = send(&mut db, SET, &stale);
+        assert_eq!(authoritative.status, 200);
+        assert_eq!(authoritative.body["entry"], current);
+        assert_eq!(version(&db)?, before);
+        assert_eq!(
+            send(&mut db, SET, &set(&scope, &replacement, 2)).body["entry"],
+            replacement
+        );
+        assert_eq!(version(&db)?, before + 1);
+    }
+    Ok(())
+}
