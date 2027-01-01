@@ -1,7 +1,7 @@
+import { retryNotice } from "./folio-retry";
 import type { ArchiveState } from "./folio-edit-head";
 import type { articleArchive } from "./article-archive";
 import type { PendingTag } from "./tag-outbox";
-import { label } from "./reading-controls";
 
 type Source = {
   current: () => boolean;
@@ -33,14 +33,6 @@ function describe(source: Source, pending: PendingTag) {
  * @returns Queue painter and navigation fence for this list.
  */
 export function tagRecovery(rows: HTMLElement, source: Source) {
-  const notice = document.createElement("div");
-  notice.className = "folio-recovery folio-tag-recovery";
-  notice.hidden = true;
-  const status = label("span", "");
-  status.setAttribute("role", "status");
-  status.tabIndex = -1;
-  notice.append(status);
-  rows.before(notice);
   let revision = 0;
   let feedback = "";
   const send = async (pending: PendingTag) => {
@@ -48,7 +40,7 @@ export function tagRecovery(rows: HTMLElement, source: Source) {
     const current = () =>
       version === revision && source.current() && navigator.onLine;
     if (!current()) return;
-    status.focus();
+    notice.status.focus();
     feedback = "Checking the tag change…";
     const result = await source
       .send({ current, choice: { kind: "retry", pending } })
@@ -59,12 +51,19 @@ export function tagRecovery(rows: HTMLElement, source: Source) {
       "Could not confirm this tag change. Check your connection.";
     paint();
   };
-  const { reconcile, renew } = retryButton(notice, status, send);
+  const notice = retryNotice(rows, {
+    className: "folio-tag-recovery",
+    describe: (pending: PendingTag) => describe(source, pending),
+    label: retryTag,
+    send,
+    key: (pending: PendingTag) =>
+      JSON.stringify([pending.operation, pending.command]),
+  });
   let queue: ArchiveState | undefined;
   const paint = (state = queue) => {
     queue = state;
     const pending = queue?.tag;
-    if (reconcile(pending, !!state?.busy)) {
+    if (notice.reconcile(pending, !!state?.busy)) {
       if (pending) {
         revision++;
         feedback = "";
@@ -73,63 +72,13 @@ export function tagRecovery(rows: HTMLElement, source: Source) {
           ? "Could not verify the pending change."
           : "The pending tag change cleared.";
     }
-    const context = pending
-      ? describe(source, pending) + " · Waiting for confirmation."
-      : "";
-    const offline = pending && !navigator.onLine ? "Reconnect to retry." : "";
-    const message = [feedback, context, offline].filter(Boolean).join(" ");
-    if (status.textContent !== message) status.textContent = message;
-    notice.hidden = !message;
+    notice.paint(pending, feedback);
   };
   const leave = () => {
     revision++;
     feedback = "";
-    renew();
+    notice.renew();
     paint();
   };
   return { paint, leave };
-}
-
-/** Replace a retry only when the exact command or its owning presentation changes.
- * @param notice - Persistent recovery container.
- * @param status - Focus target after an operation resolves.
- * @param send - Explicit retry for the displayed operation.
- * @returns Renderer and navigation invalidation callback.
- */
-function retryButton(
-  notice: HTMLElement,
-  status: HTMLElement,
-  send: (pending: PendingTag) => Promise<void>,
-) {
-  let previous: string | undefined;
-  let retry: HTMLButtonElement | undefined;
-  const reconcile = (pending: PendingTag | undefined, busy: boolean) => {
-    const key = pending && JSON.stringify([pending.operation, pending.command]);
-    const changed = previous !== key;
-    if (changed) {
-      const focused =
-        retry === document.activeElement || status === document.activeElement;
-      retry = pending ? label("button", retryTag) : undefined;
-      if (pending && retry) {
-        retry.type = "button";
-        const button = retry;
-        retry.onclick = () => {
-          if (retry !== button || !button.isConnected || button.disabled)
-            return;
-          return send(pending);
-        };
-        notice.replaceChildren(status, retry);
-      } else notice.replaceChildren(status);
-      previous = key;
-      if (focused) (retry ?? status).focus();
-    }
-    if (retry) retry.disabled = busy || !navigator.onLine;
-    return changed;
-  };
-  return {
-    reconcile,
-    renew: () => {
-      previous = undefined;
-    },
-  };
 }

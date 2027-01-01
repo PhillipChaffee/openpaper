@@ -1,5 +1,5 @@
 import { option } from "./folder-filter";
-import type { ArticleOrganization } from "./resources";
+import type { ArticleOrganization, ArticleSnapshot } from "./resources";
 
 const all = "all";
 const untagged = "untagged";
@@ -89,8 +89,10 @@ export function folioOrganization(sort: {
   let signature: string | undefined;
   let revision = 0;
   let names: ReadonlyMap<string, string> = new Map();
-  const update = (next?: ArticleOrganization) => {
-    const key = JSON.stringify(next);
+  let order: readonly string[] = [];
+  const update = ({ organization: next, summaries }: ArticleSnapshot) => {
+    order = next?.order ?? summaries.map(({ id }) => id);
+    const key = JSON.stringify(next ?? order);
     if (key === signature) return false;
     signature = key;
     revision++;
@@ -119,7 +121,7 @@ export function folioOrganization(sort: {
       return revision;
     },
     get order() {
-      return snapshot?.order;
+      return order;
     },
     includes(id: string) {
       const choice = picker.select.value;

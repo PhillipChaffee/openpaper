@@ -10,7 +10,7 @@ import type { ArticleSummary, ArticleSnapshot } from "./resources";
 
 type Selection = {
   binding: Binding;
-  archive?: LibraryView | undefined;
+  archive?: (LibraryView & { signal?: AbortSignal }) | undefined;
   current?: (() => boolean) | undefined;
 };
 type Source = {
@@ -29,8 +29,9 @@ type Story = { summary: ArticleSummary };
  * @param panel - Root retired on a picker or session change.
  * @returns Current replica predicate, ignoring sequence advances.
  */
-function lifetime(selection: Selection, panel: HTMLElement) {
+export function folioLifetime(selection: Selection, panel: HTMLElement) {
   const { archive } = selection;
+  const signal = archive?.signal;
   const scope = JSON.stringify(confirmedScope(selection.binding));
   const matches = (binding: Binding) =>
     JSON.stringify(confirmedScope(binding)) === scope;
@@ -38,6 +39,8 @@ function lifetime(selection: Selection, panel: HTMLElement) {
     if (
       !panel.isConnected ||
       selection.archive !== archive ||
+      signal?.aborted ||
+      signal !== archive?.signal ||
       selection.current?.() === false ||
       !matches(selection.binding)
     )
@@ -78,6 +81,7 @@ function restriction(
   if (!queue) return "Checking saved changes…";
   if (queue.unavailable)
     return "Could not verify saved changes. Reopen the library.";
+  if (queue.order) return queue.message;
   if (queue.tag) return "Return to the list and choose " + retryTag + ".";
   if (queue.folder)
     return "Finish the queued folder change in Library settings.";
@@ -192,7 +196,7 @@ function opening(
  */
 export function folioArticleTags(selection: Selection, source: Source) {
   const { panel, archive, rows, tags } = source;
-  const active = lifetime(selection, panel);
+  const active = folioLifetime(selection, panel);
   const recovery =
     archive &&
     tagRecovery(rows, {
