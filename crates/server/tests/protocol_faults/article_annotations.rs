@@ -67,6 +67,13 @@ fn latest_state_survives_stale_devices_and_tombstones() -> Result<(), Box<dyn Er
         request(&mut db, "POST", SET, &set(&scope, &changed, 1), other).body,
         with(&scope, &json!({"entry":changed}))
     );
+    let live_page = with(&poll, &json!({"entries":[changed],"more":false}));
+    assert_eq!(send(&mut db, CHANGES, &poll).body, live_page);
+    let removed = entry(1, 3, None);
+    let stale_remove = send(&mut db, SET, &set(&scope, &removed, 1));
+    assert_eq!(stale_remove.status, 200);
+    assert_eq!(stale_remove.body, with(&scope, &json!({"entry":changed})));
+    assert_eq!(send(&mut db, CHANGES, &poll).body, live_page);
     assert_eq!(send(&mut db, SET, &create).body["entry"], changed);
     assert_eq!(
         send(
@@ -77,11 +84,18 @@ fn latest_state_survives_stale_devices_and_tombstones() -> Result<(), Box<dyn Er
         .status,
         409
     );
-    let removed = entry(1, 3, None);
+    let remove = set(&scope, &removed, 2);
+    for _ in 0..2 {
+        let reply = send(&mut db, SET, &remove);
+        assert_eq!(reply.status, 200);
+        assert_eq!(reply.body, with(&scope, &json!({"entry":removed})));
+    }
+    let after_removal = with(&scope, &json!({"after":3}));
     assert_eq!(
-        send(&mut db, SET, &set(&scope, &removed, 2)).body["entry"],
-        removed
+        send(&mut db, CHANGES, &after_removal).body,
+        with(&after_removal, &json!({"entries":[],"more":false}))
     );
+
     assert_eq!(send(&mut db, SET, &create).body["entry"], removed);
     assert_eq!(send(&mut db, SET, &set(&scope, &first, 3)).status, 409);
     let new = entry(2, 4, Some((0, 3, "")));
