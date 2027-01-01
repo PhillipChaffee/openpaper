@@ -12,9 +12,13 @@ impl io::Read for Reset {
 
 #[test]
 fn complete_multibyte_reply_does_not_require_peer_eof() -> io::Result<()> {
-    let response = "HTTP/1.1 200 OK\r\ncontent-length: 7\r\n\r\n雪😀";
-    let reader = BufReader::new(response.as_bytes().chain(Reset));
-    assert_eq!(read_response(reader, "GET")?, response);
+    for response in [
+        "HTTP/1.1 200 OK\r\ncontent-length: 7\r\n\r\n雪😀",
+        "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n",
+    ] {
+        let reader = BufReader::new(response.as_bytes().chain(Reset));
+        assert_eq!(read_response(reader, "GET")?, response);
+    }
     Ok(())
 }
 
@@ -45,7 +49,7 @@ fn incomplete_or_ambiguous_reply_framing_fails() {
         ),
     ] {
         assert_eq!(
-            read_response(response.as_bytes(), "GET").map_err(|error| error.kind()),
+            read_response(BufReader::new(response.as_bytes()), "GET").map_err(|error| error.kind()),
             Err(kind)
         );
     }
@@ -54,5 +58,26 @@ fn incomplete_or_ambiguous_reply_framing_fails() {
     assert_eq!(
         read_response(reader, "GET").map_err(|error| error.kind()),
         Err(io::ErrorKind::ConnectionReset)
+    );
+}
+
+#[test]
+fn excessive_or_transfer_encoded_reply_framing_fails() {
+    for response in [
+        "HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\nxy",
+        "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\nx",
+        "HTTP/1.1 200 OK\r\nContent-Length: 1\r\ntransfer-encoding: chunked\r\n\r\nx",
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+    ] {
+        let reader = BufReader::new(response.as_bytes().chain(Reset));
+        assert_eq!(
+            read_response(reader, "GET").map_err(|error| error.kind()),
+            Err(io::ErrorKind::InvalidData)
+        );
+    }
+    let head = b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n";
+    assert_eq!(
+        read_response(BufReader::new(head.as_slice()), "HEAD").map_err(|error| error.kind()),
+        Err(io::ErrorKind::InvalidData)
     );
 }

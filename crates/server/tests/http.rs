@@ -15,7 +15,7 @@ use sha2::{Digest as _, Sha256};
 use std::{
     error::Error,
     fs,
-    io::{self, BufRead, BufReader, Read as _, Write as _},
+    io::{self, BufRead as _, BufReader, Read, Write as _},
     net::TcpStream,
     path::Path,
     thread,
@@ -31,7 +31,7 @@ fn send(port: u16, method: &str, path: &str, headers: &str, body: &str) -> io::R
     )?;
     read_response(BufReader::new(socket), method)
 }
-fn read_response(mut reader: impl BufRead, method: &str) -> io::Result<String> {
+fn read_response(mut reader: BufReader<impl Read>, method: &str) -> io::Result<String> {
     let mut response = String::new();
     while !response.ends_with("\r\n\r\n") {
         if reader.read_line(&mut response)? == 0 {
@@ -40,6 +40,16 @@ fn read_response(mut reader: impl BufRead, method: &str) -> io::Result<String> {
                 "incomplete HTTP headers",
             ));
         }
+    }
+    if response
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .any(|(name, _)| name.eq_ignore_ascii_case("transfer-encoding"))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "unexpected Transfer-Encoding",
+        ));
     }
     if method == "HEAD" {
         reader.read_to_string(&mut response)?;
@@ -56,11 +66,17 @@ fn read_response(mut reader: impl BufRead, method: &str) -> io::Result<String> {
             .and_then(|value| value.parse::<u64>().ok())
             .filter(|_| lengths.next().is_none())
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid Content-Length"))?;
-        let received = reader.take(length).read_to_string(&mut response)?;
+        let received = reader.by_ref().take(length).read_to_string(&mut response)?;
         if received as u64 != length {
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
                 "incomplete HTTP body",
+            ));
+        }
+        if !reader.buffer().is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "excess HTTP body bytes",
             ));
         }
     }
