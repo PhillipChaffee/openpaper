@@ -46,6 +46,7 @@ function viewport(text = article) {
 }
 
 class Mark {
+  priority = 0;
   ranges: Range[];
   constructor(...ranges: Range[]) {
     this.ranges = ranges;
@@ -195,6 +196,7 @@ it("paints overlapping exact ranges without disturbing search, then retires its 
     { start: 2, end: 7 },
   ]);
   expect(registry.get(searchName)).toBe(search);
+  expect(registry.get(notesName)?.priority).toBeLessThan(search.priority);
   cleanup();
   cleanup();
   expect(registry.has(notesName)).toBe(false);

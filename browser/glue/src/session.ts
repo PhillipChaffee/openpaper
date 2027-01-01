@@ -201,6 +201,18 @@ export async function registerAccount(
   return code;
 }
 
+/** Check the original grant synchronously, including before a peer storage event.
+ * @param grant - Session storage value pinned before resolving the account.
+ * @returns Whether this browser still has the same readable session.
+ */
+export function sameGrant(grant: string | null) {
+  try {
+    return grant === localStorage.getItem(sessionKey);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Read the anti-CSRF token only when it belongs to the current cookie device.
  * @param identity - Verified cookie session.

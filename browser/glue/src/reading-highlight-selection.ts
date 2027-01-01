@@ -106,6 +106,8 @@ export function paintHighlights(
     const mark = new Highlight(
       ...highlights.map(({ start, end }) => navigation.span(start, end)),
     );
+    // Leave Find's active match above saved passages even after a refresh.
+    mark.priority = -1;
     const clear = () => {
       try {
         if (registry.get(highlightName) === mark)

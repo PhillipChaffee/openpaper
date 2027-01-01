@@ -374,6 +374,15 @@
     text-align: center;
     pointer-events: none;
   }
+  #offline-articles .folio-reader .article-highlight-context-inline {
+    position: static;
+    transform: none;
+    order: 4;
+    flex: 0 0 100%;
+    display: grid;
+    justify-items: center;
+    margin: -10px auto 8px;
+  }
   #offline-articles .folio-reader .article-highlight-context button {
     color: var(--reader-action-text);
     background: var(--reader-accent);

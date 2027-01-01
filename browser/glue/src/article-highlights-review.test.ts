@@ -145,6 +145,9 @@ it("returns focus to the surviving editor action when Save still owns it", async
     expect(f.host.get(draft)).toBeDefined();
   });
   expect(f.document.activeElement).toBe(f.host.get(editLabel));
+  expect(f.host.get(editLabel).scrollIntoView).toHaveBeenCalledWith({
+    block: "nearest",
+  });
   f.stop();
 });
 
@@ -172,6 +175,7 @@ it.each(["pointerdown", "focusin", "keydown"])(
       expect(f.host.get(draft)).toBeDefined();
     });
     expect(f.host.get(editLabel).focus).not.toHaveBeenCalled();
+    expect(f.host.get(editLabel).scrollIntoView).not.toHaveBeenCalled();
     f.stop();
   },
 );
@@ -281,3 +285,29 @@ it("advises shortening an oversized selection and accepts a shorter one immediat
   });
   f.stop();
 });
+
+it.each([
+  [editLabel, noteLabel, add.note],
+  ["Add note", noteLabel, ""],
+  ["Remove highlight", "Confirm removal", add.note],
+] as const)(
+  "reveals %s and its return target on a short phone screen",
+  async (action, target, note) => {
+    await store.change({ ...add, note });
+    const f = setup();
+    window.innerHeight = 320;
+    await vi.waitFor(() => {
+      expect(f.host.get(action)).toBeDefined();
+    });
+    f.host.get(action).click();
+    const editor = f.host.get(target);
+    expect(f.document.activeElement).toBe(editor);
+    expect(editor.scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+    f.host.get("Cancel").click();
+    const back = f.host.get(action);
+    expect(f.document.activeElement).toBe(back);
+    expect(back.scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+    expect(f.body.scrollIntoView).not.toHaveBeenCalled();
+    f.stop();
+  },
+);

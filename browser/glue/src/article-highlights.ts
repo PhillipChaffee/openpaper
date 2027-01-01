@@ -113,26 +113,35 @@ async function addPassage(
   return "Highlight saved on this device.";
 }
 
-/** Retire marks and controls if their immutable text changes.
+/** Retire marks and controls on the first failed ownership check.
  * @param body - Original article viewport.
- * @param active - Guard for this exact article opening.
- * @param stop - Retire all resources for the opening.
- * @returns Observer owned by this opening.
+ * @param current - Guard for this exact article opening.
+ * @returns Shared check, explicit cleanup and registration for the mounted controls.
  */
-function watchOpening(
-  body: HTMLElement,
-  active: () => boolean,
-  stop: () => void,
-) {
-  const observer = new MutationObserver(() => {
-    if (!active()) stop();
-  });
+function watchOpening(body: HTMLElement, current: () => boolean) {
+  let stopped = false;
+  let cleanup: (() => void) | undefined;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    observer.disconnect();
+    cleanup?.();
+  };
+  const active = () => {
+    if (!stopped && !current()) stop();
+    return !stopped;
+  };
+  const observer = new MutationObserver(active);
   observer.observe(body, {
     childList: true,
     characterData: true,
     subtree: true,
   });
-  return observer;
+  const onStop = (retire: () => void) => {
+    if (stopped) retire();
+    else cleanup = retire;
+  };
+  return { active, stop, onStop };
 }
 
 /** Connect local highlights to the exact existing reader opening and navigation.
@@ -146,9 +155,8 @@ export function articleHighlights(
   navigation: ReadingNavigation,
   scope: Scope,
 ) {
-  let stopped = false;
   const current = openingActive(body, navigation.text, scope.current);
-  const active = () => !stopped && current();
+  const { active, stop, onStop } = watchOpening(body, current);
   const guard = () => {
     if (!active()) throw Error("Article opening changed");
   };
@@ -188,16 +196,12 @@ export function articleHighlights(
         if (active()) view.update(rows);
       }),
   });
-  void refresh(true);
-  const stop = () => {
-    if (stopped) return;
-    stopped = true;
-    observer.disconnect();
+  onStop(() => {
     stopSelection();
     state.stop();
     view.stop();
-  };
-  const observer = watchOpening(body, active, stop);
+  });
+  void refresh(true);
   return stop;
 }
 
