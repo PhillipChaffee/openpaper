@@ -122,3 +122,27 @@ it.each([true, false])(
     expect(deliver).not.toHaveBeenCalled();
   },
 );
+
+it("returns to compact Search when a changed result retires the selected group", async () => {
+  const { button, control, doc, root, refresh } = await editable();
+  const input = root.at("input");
+  input.value = "seabirds";
+  const filters = button("Unread").parent;
+  if (!filters) throw Error("Missing filter group");
+  Object.assign(filters, { getClientRects: () => [] });
+  await button(all).onclick();
+  const archive = control(archiveName);
+  archive.focus();
+  list.mockResolvedValueOnce(
+    librarySnapshot(
+      stories.map((s) => ({ ...s, generation: 2 })),
+      [folder],
+    ),
+  );
+  await refresh();
+  expect(button(start).hidden).toBe(false);
+  expect(input.focus).toHaveBeenLastCalledWith({ preventScroll: true });
+  expect(doc.activeElement).toBe(input);
+  expect(input.value).toBe("seabirds");
+  expect(deliver).not.toHaveBeenCalled();
+});

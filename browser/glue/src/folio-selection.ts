@@ -16,7 +16,7 @@ type Source = {
   library: Library;
   archive: ReturnType<typeof articleArchive>;
   current: () => boolean;
-  fallback: HTMLElement;
+  fallback: () => HTMLElement;
   panel: HTMLElement;
   list: HTMLElement;
 };
@@ -106,6 +106,7 @@ function toolbar(
 }
 
 type Surface = {
+  controls: { input: HTMLInputElement };
   library: Library;
   panel: HTMLElement;
   list: HTMLElement;
@@ -137,9 +138,10 @@ export function folioSelection(
     !!selection.archive &&
     scope === JSON.stringify(confirmedScope(selection.binding)) &&
     scope === JSON.stringify(confirmedScope(selection.archive.binding));
-  const source = { ...surface, archive, current, fallback: folio.group };
-  const state = selectionState(source);
-  const { controls, read, cancel, stories } = state;
+  const fallback = () =>
+    folio.group.getClientRects().length ? folio.group : surface.controls.input;
+  const state = selectionState({ ...surface, archive, current, fallback });
+  const { controls, read, cancel, stories, source } = state;
   const { start, bar } = controls;
   const update = selectionEvents(state);
   const refresh = (failed = false) => {
@@ -185,16 +187,16 @@ export function folioSelection(
 /** Restore keyboard context after the selected controls retire.
  * @param start - Selection trigger on the current shelf.
  * @param origin - Control where this draft began.
- * @param fallback - Visible shelf navigation when selection is unavailable.
+ * @param fallback - Visible shelf navigation or compact search input when selection is unavailable.
  */
 function returnFocus(
   start: HTMLButtonElement,
   origin: HTMLButtonElement,
-  fallback: HTMLElement,
+  fallback: () => HTMLElement,
 ) {
   if (!document.hasFocus()) return;
   const target = origin.getClientRects().length ? origin : start;
-  (start.disabled ? fallback : target).focus({ preventScroll: true });
+  (start.disabled ? fallback() : target).focus({ preventScroll: true });
 }
 
 /** Capture the display state and check it again throughout dispatch.
