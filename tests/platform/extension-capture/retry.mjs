@@ -19,17 +19,17 @@ export async function verifyReplayRetry(page) {
   await page.getByRole("button", { name: "Save URL" }).click();
   await page.waitForFunction(() =>
     /Enumeration failed|storage is full/.test(
-      document.querySelector("output").textContent,
+      document.querySelector("#capture-result output").textContent,
     ),
   );
-  const status = await page.locator("output").textContent();
+  const status = await page.locator("#capture-result output").textContent();
   const id = status.match(/capture:[\w-]+/)?.[0];
   assert.ok(id, status);
   assert.equal(await page.locator("#page").isDisabled(), true);
   await page.getByRole("button", { name: "Retry" }).click();
   await page.waitForFunction(() => !document.querySelector("#page").disabled);
   assert.match(
-    await page.locator("output").textContent(),
+    await page.locator("#capture-result output").textContent(),
     /Saved in extension library/,
   );
   assert.equal(await page.locator("#receipts li").count(), count + 1);
@@ -62,7 +62,7 @@ export async function verifyFirstUseRetry(page) {
     await fresh.goto(page.url());
     await fresh.waitForFunction(() =>
       document
-        .querySelector("output")
+        .querySelector("#capture-result output")
         ?.textContent.includes("First open failed"),
     );
     assert.equal(
