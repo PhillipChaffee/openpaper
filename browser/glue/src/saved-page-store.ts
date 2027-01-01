@@ -114,6 +114,8 @@ function pageMetadata(begin: Uint8Array) {
   } = frame.payload.Capture.Begin;
   if (!value || /[?#\p{Cc}]/u.test(value)) return null;
   const url = new URL(value);
+  const quote = selections[0]?.quote ?? null;
+  // Rust verifies the exact stored range before omitting a White_Space-only highlight.
   return ["https:", "http:"].includes(url.protocol) &&
     !url.username &&
     !url.password &&
@@ -123,7 +125,8 @@ function pageMetadata(begin: Uint8Array) {
         title: title ?? null,
         label: title?.trim() || url.hostname,
         length: payload.length,
-        quote: selections[0]?.quote ?? null,
+        quote:
+          quote !== null && /^\p{White_Space}+$/u.test(quote) ? null : quote,
       }
     : null;
 }
