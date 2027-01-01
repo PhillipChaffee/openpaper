@@ -167,12 +167,42 @@ function revealRange(range: Range) {
   }
 }
 
+/** Observe transitions that can leave the address and visibility unchanged after hashing.
+ * @param lifetime - Aborted on a transition or when this selection attempt finishes.
+ * @returns Whether the initial visible document, address and history entry still apply.
+ */
+function watchPassagePage(lifetime: AbortController) {
+  const doc = document;
+  const href = location.href;
+  const navigation = (window as { navigation?: Navigation }).navigation;
+  const entry = navigation?.currentEntry;
+  const cancel = () => {
+    lifetime.abort();
+  };
+  const options = { signal: lifetime.signal, capture: true };
+  doc.addEventListener("visibilitychange", cancel, options);
+  window.addEventListener("pagehide", cancel, options);
+  if (navigation)
+    navigation.addEventListener("currententrychange", cancel, options);
+  else {
+    window.addEventListener("popstate", cancel, options);
+    window.addEventListener("hashchange", cancel, options);
+  }
+  return () =>
+    !lifetime.signal.aborted &&
+    document === doc &&
+    doc.visibilityState === "visible" &&
+    location.href === href &&
+    navigation?.currentEntry === entry;
+}
+
 /** Select a verified saved passage on the matching top-frame source.
  * Packaging places the private functions inside this function for isolated-world serialization.
  * @param target - Canonical address, UTF-8 byte identity and UTF-16 projection offsets.
  * @returns Whether a visible native selection was restored.
  */
 export async function selectSavedPassage(target: Passage): Promise<boolean> {
+  const lifetime = new AbortController();
   try {
     const { start, end } = target;
     if (
@@ -182,12 +212,7 @@ export async function selectSavedPassage(target: Passage): Promise<boolean> {
       end <= start
     )
       return false;
-    const doc = document;
-    const href = location.href;
-    const stillCurrent = () =>
-      document === doc &&
-      doc.visibilityState === "visible" &&
-      location.href === href;
+    const stillCurrent = watchPassagePage(lifetime);
     if (!stillCurrent()) return false;
     const root = articleRoot(target.url);
     const first = root && projectPassage(root, target);
@@ -208,5 +233,7 @@ export async function selectSavedPassage(target: Passage): Promise<boolean> {
     return true;
   } catch {
     return false;
+  } finally {
+    lifetime.abort();
   }
 }
