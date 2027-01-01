@@ -32,6 +32,27 @@ function probeReader() {
   };
 }
 
+/** Check the stored invitation in its linked document without sending page text.
+ * @param link - Previously verified tab, optional document ID and reader invitation.
+ * @returns Whether the linked reader still exposes the exact opt-in.
+ */
+export async function readerInvitationMatches(link: ReaderLink) {
+  const { tabId, documentId, origin, marker } = link;
+  try {
+    const [frame] = await api.scripting.executeScript({
+      target: { tabId, ...(documentId ? { documentIds: [documentId] } : {}) },
+      func: probeReader,
+    });
+    return (
+      frame?.result?.origin === origin &&
+      frame.result.marker === marker &&
+      (!documentId || frame.documentId === documentId)
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** Accept exact, secure origins and explicit loopback development readers.
  * @param origin - Origin observed by the injected script.
  * @returns Whether page text may be delivered to this origin.
