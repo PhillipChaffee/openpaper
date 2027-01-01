@@ -7,6 +7,7 @@ mod export;
 mod input;
 mod record;
 mod search;
+mod snapshot;
 mod state;
 mod wire;
 
@@ -15,6 +16,7 @@ pub use wire::{
 };
 
 pub use search::{HighlightSearch, prepare_highlight_search};
+pub use snapshot::{ArticleAnnotationPull, prepare_annotation_pull};
 
 use state::{Action, State};
 
