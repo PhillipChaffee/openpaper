@@ -92,6 +92,8 @@ async function checkpoint(
   view.check();
   const key = scope(view);
   const device = view.identity.device;
+  const expectedGeneration =
+    reviewed && isLinked(view) ? view.expectedQueueGeneration : undefined;
   const guard = () => {
     view.check();
     if (
@@ -108,12 +110,7 @@ async function checkpoint(
     true,
   );
   guard();
-  if (
-    reviewed &&
-    isLinked(view) &&
-    view.expectedQueueGeneration !== undefined &&
-    view.expectedQueueGeneration !== generation
-  )
+  if (expectedGeneration !== undefined && expectedGeneration !== generation)
     throw Error(pendingChanged);
   const pending =
     values[0] === null

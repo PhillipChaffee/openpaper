@@ -6,6 +6,7 @@ import { LinkedReplyTimeout } from "./connected-delivery";
 import {
   discardConnectedCapture,
   readPendingCapture,
+  readPendingCheckpoint,
   sendLinkedCapture,
   stageConnectedCapture,
   type LinkedCaptureView,
@@ -212,13 +213,78 @@ it("rejects saved rows with display labels, a downgraded marker or a receipt for
   expect(deliver).not.toHaveBeenCalled();
 });
 
-it("recovers only the same tagged receipt committed by a concurrent send after a timeout", async () => {
-  const draft = await stage(db);
-  const deliver = async () => {
-    await sendLinkedCapture(db, linked, { ...draft, deliver: taggedReceipt });
-    throw new LinkedReplyTimeout("timed out");
+it.each([true, false])(
+  "recovers the same tagged receipt after a competing confirmation (timeout %s)",
+  async (lost) => {
+    const draft = await stage(db);
+    const { generation } = await readPendingCheckpoint(db, linked);
+    const view = { ...linked, expectedQueueGeneration: generation };
+    const deliver = async (body: string) => {
+      await sendLinkedCapture(db, linked, { ...draft, deliver: taggedReceipt });
+      if (lost) throw new LinkedReplyTimeout("timed out");
+      return taggedReceipt(body);
+    };
+    expect(await sendLinkedCapture(db, view, { ...draft, deliver })).toBe(item);
+    expect(await readPendingCapture(db, linked)).toBeUndefined();
+  },
+);
+
+it("rejects stale tagged staging when the caller removes its review fence during the read", async () => {
+  const { generation: reviewed } = await readPendingCheckpoint(db, linked);
+  const firstDraft = await stage(db);
+  await discardConnectedCapture(
+    db,
+    linked,
+    firstDraft.id,
+    filing,
+    firstDraft.beginHash,
+  );
+  const before = await readPendingCheckpoint(db, linked);
+  const view: LinkedCaptureView = {
+    ...linked,
+    expectedQueueGeneration: reviewed,
   };
-  expect(await sendLinkedCapture(db, linked, { ...draft, deliver })).toBe(item);
+  const starting = stageConnectedCapture(db, view, source, filing, tagTitles);
+  delete view.expectedQueueGeneration;
+  await expect(starting).rejects.toThrow("changed");
+  expect(await readPendingCheckpoint(db, linked)).toEqual(before);
+});
+
+it.each(["send", "discard"])(
+  "rejects a stale tagged %s after the caller replaces its review fence",
+  async (operation) => {
+    const { generation: reviewed } = await readPendingCheckpoint(db, linked);
+    const draft = await stage(db);
+    const before = await readPendingCheckpoint(db, linked);
+    const view = { ...linked, expectedQueueGeneration: reviewed };
+    const deliver = vi.fn(taggedReceipt);
+    const action =
+      operation === "send"
+        ? sendLinkedCapture(db, view, { ...draft, deliver })
+        : discardConnectedCapture(db, view, draft.id, filing, draft.beginHash);
+    view.expectedQueueGeneration = before.generation;
+    await expect(action).rejects.toThrow("changed");
+    expect(deliver).not.toHaveBeenCalled();
+    expect(await readPendingCheckpoint(db, linked)).toEqual(before);
+  },
+);
+
+it("keeps the replacement when the original tagged draft is discarded during delivery", async () => {
+  const draft = await stage(db);
+  const { generation } = await readPendingCheckpoint(db, linked);
+  const view = { ...linked, expectedQueueGeneration: generation };
+  const deliver = async (body: string) => {
+    await discardConnectedCapture(db, view, draft.id, filing, draft.beginHash);
+    await stageConnectedCapture(db, linked, source, other, ["New selection"]);
+    return taggedReceipt(body);
+  };
+  await expect(
+    sendLinkedCapture(db, view, { ...draft, deliver }),
+  ).rejects.toThrow("generation changed");
+  const replacement = await readPendingCapture(db, linked);
+  expect(replacement?.filing).toBe(other);
+  expect(replacement?.id).not.toBe(draft.id);
+  expect(await readRow(db, scope, "saved")).toBeUndefined();
 });
 
 it("binds the maximum dense selection with escaped labels within the Wasm digest chunk limit", async () => {
