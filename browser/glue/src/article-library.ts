@@ -320,6 +320,7 @@ export function articleLibraryRows(
   const note = orderNote();
   const lifecycle = lifecycleControl(displayed, input, { folder, folio, tags });
   const { count } = lifecycle;
+  const place = folio?.placeFilters({ status, rows, lifecycle, folder });
   if (folio) {
     count.className = "folio-count";
     status.className = "folio-empty";
@@ -355,6 +356,7 @@ export function articleLibraryRows(
     filter: (matches?: Set<string>) => {
       if (!count.hidden) folio?.paintTotals(displayed.values());
       const result = lifecycle.filter(matches);
+      place?.();
       showEmpty(result.noFolders);
       markLead();
       return result;

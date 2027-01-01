@@ -111,6 +111,14 @@ async function changeLifecycle(
   await expect(action).toHaveText(archived ? "Move to Inbox" : "Archive");
 }
 
+async function checkTabOrder(page, first, second) {
+  await first.focus();
+  await page.keyboard.press("Tab");
+  await expect(second).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(first).toBeFocused();
+}
+
 export async function checkFolderDelivery(page, proof) {
   const { origin, destination, device, csrf, epoch, article, loss } = proof;
   const url = origin + "/v1/mutations";
@@ -220,19 +228,25 @@ export async function checkFolderDelivery(page, proof) {
           folder.y >= row.y + row.height && folder.height >= 44,
           `Neutral folder picker below story at ${width}px`,
         );
+        await checkTabOrder(page, story, picker);
+        await picker.focus();
         await picker.selectOption("root");
+        await expect(picker).toBeFocused();
         const active = await picker.boundingBox();
         const filtered = await story.boundingBox();
         assert.ok(
           active && filtered && active.y + active.height <= filtered.y,
           `Active folder picker above story at ${width}px`,
         );
+        await checkTabOrder(page, picker, story);
         await picker.selectOption("all");
+        await expect(picker).toBeFocused();
       } else {
         assert.ok(
           folder.y + folder.height <= row.y && folder.height >= 40,
           "Desktop folder picker above story",
         );
+        await checkTabOrder(page, picker, story);
       }
     }
     await page.setViewportSize(viewport);

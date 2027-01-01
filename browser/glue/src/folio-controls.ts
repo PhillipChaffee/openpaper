@@ -161,17 +161,52 @@ function matchesProgress(
   return true;
 }
 
+type Filter = { caption: HTMLElement; select: HTMLSelectElement };
+type ListFilters = {
+  status: HTMLElement;
+  rows: HTMLElement;
+  lifecycle: Filter;
+  folder: Filter;
+};
+
+/** Keep selectors in reading order without detaching the stories or folder editor.
+ * @param controls - Native selectors and stable anchors above and below the stories.
+ * @returns Reconcile filter positions when the shelf, width or folder changes.
+ */
+function filterLayout(controls: ListFilters) {
+  const { lifecycle, folder, rows, status } = controls;
+  let lifecycleBelow = false;
+  let folderBelow = false;
+  return (inbox: boolean) => {
+    const neutral = inbox && folder.select.value === "all";
+    const focused = document.activeElement;
+    if (inbox !== lifecycleBelow) {
+      (inbox ? rows : status).after(lifecycle.caption);
+      lifecycleBelow = inbox;
+      if (focused === lifecycle.select)
+        lifecycle.select.focus({ preventScroll: true });
+    }
+    if (neutral !== folderBelow) {
+      (inbox && !neutral ? status : lifecycle.caption).after(folder.caption);
+      folderBelow = neutral;
+      if (focused === folder.select)
+        folder.select.focus({ preventScroll: true });
+    }
+  };
+}
+
 /** Keep shelf source order aligned with the painted layout until account removal.
  * @param panel - Retained account-scoped reader root.
  * @param layout - Shelf navigation and original home of the settings link.
  * @param layout.nav - Navigation retained while reading an article.
+ * @param layout.inbox - Whether the Inbox shelf is selected.
  * @param layout.actions - Library toolbar outside the selected reader.
  * @param buttons - The existing shelf buttons, with no replacement controls.
- * @returns Register the optional selection trigger beside the sort and tag menus.
+ * @returns Register selection and list filters for the current breakpoint.
  */
 function responsiveShelves(
   panel: HTMLElement,
-  layout: { nav: HTMLElement; actions: Element | null },
+  layout: { nav: HTMLElement; actions: Element | null; inbox: () => boolean },
   buttons: Record<keyof typeof shelves, HTMLButtonElement>,
 ) {
   const { folders, favorites, archive, trash } = buttons;
@@ -182,6 +217,7 @@ function responsiveShelves(
   if (settings) nav.append(settings);
   const media = window.matchMedia("screen and (max-width: 760px)");
   let arrangeSelection = () => {};
+  let arrangeFilters = () => {};
   const arrange = () => {
     const focused = document.activeElement;
     if (media.matches && focused === trash)
@@ -190,6 +226,7 @@ function responsiveShelves(
     nav.insertBefore(folders, media.matches ? favorites : settings);
     if (focused === folders) folders.focus({ preventScroll: true });
     arrangeSelection();
+    arrangeFilters();
   };
   arrange();
   const change = () => {
@@ -203,7 +240,7 @@ function responsiveShelves(
     if (settings) actions?.append(settings);
   });
   observer.observe(document.body, { childList: true, subtree: true });
-  return (start: HTMLButtonElement, menus: HTMLElement) => {
+  const placeSelection = (start: HTMLButtonElement, menus: HTMLElement) => {
     arrangeSelection = () => {
       const focused = document.activeElement === start;
       if (media.matches) menus.after(start);
@@ -212,6 +249,14 @@ function responsiveShelves(
     };
     arrangeSelection();
   };
+  const placeFilters = (controls: ListFilters) => {
+    const place = filterLayout(controls);
+    arrangeFilters = () => {
+      place(media.matches && layout.inbox());
+    };
+    return arrangeFilters;
+  };
+  return { placeSelection, placeFilters };
 }
 
 /** Build the shelves and progress filters for one confirmed installed reader.
@@ -247,13 +292,13 @@ export function folioControls(panel: HTMLElement, actions: Element | null) {
     if (shelf === "notes") void notes?.show();
     else notes?.hide();
   };
-  const layout = { nav: elements.nav, actions };
-  const placeSelection = responsiveShelves(panel, layout, buttons);
+  const layout = { nav: elements.nav, actions, inbox: () => shelf === "inbox" };
+  const placement = responsiveShelves(panel, layout, buttons);
   repaint();
   return {
     ...elements,
     paintTotals: shelfTotals(buttons, elements.trash),
-    placeSelection,
+    ...placement,
     get mode() {
       return mode;
     },
