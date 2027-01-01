@@ -1,77 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
-import {
-  articleAnnotationControls,
-  type AnnotationView,
-} from "./article-annotation-controls";
+import { Element, setup } from "./article-annotation-controls-fixture";
 
-class Element extends EventTarget {
-  children: Element[] = [];
-  parent: Element | undefined;
-  textContent = "";
-  className = "";
-  dir = "";
-  open = false;
-  disabled = false;
-  hidden = false;
-  type = "";
-  attributes = new Map<string, string>();
-  constructor(readonly tag: string) {
-    super();
-  }
-  get isConnected(): boolean {
-    return this.tag === "root" || !!this.parent?.isConnected;
-  }
-  get text(): string {
-    return (
-      this.textContent + this.children.map((child) => child.text).join(" ")
-    );
-  }
-  setAttribute(key: string, value: string) {
-    this.attributes.set(key, value);
-    if (key === "dir") this.dir = value;
-  }
-  append(...nodes: Element[]) {
-    for (const node of nodes) node.parent = this;
-    this.children.push(...nodes);
-  }
-  replaceChildren(...nodes: Element[]) {
-    for (const node of this.children) node.parent = undefined;
-    this.children = [];
-    this.append(...nodes);
-  }
-  contains(node: Element): boolean {
-    return this === node || this.children.some((child) => child.contains(node));
-  }
-  closest(selector: string): Element | null {
-    if (
-      selector === "details:not([open])" &&
-      this.tag === "details" &&
-      !this.open
-    )
-      return this;
-    return this.parent?.closest(selector) ?? null;
-  }
-  focus() {
-    Object.assign(document, { activeElement: this });
-  }
-  click() {
-    this.dispatchEvent(new Event("click"));
-  }
-  all(tag: string): Element[] {
-    return [
-      ...(this.tag === tag ? [this] : []),
-      ...this.children.flatMap((child) => child.all(tag)),
-    ];
-  }
-  button(label: string): Element {
-    const button = this.all("button").find(
-      (entry) => entry.textContent === label,
-    );
-    if (!button) throw Error("Missing " + label);
-    return button;
-  }
-}
-const initial: AnnotationView = { mode: "off", status: "idle", conflicts: [] };
 const enable = "Enable note sync";
 const resume = "Resume note sync";
 const pause = "Pause note sync";
@@ -84,34 +13,6 @@ const conflict = {
   local: "<img src=x> שלום".repeat(300),
   remote: null,
 };
-/** Assemble a browser-shaped DOM event and focus fixture.
- * @returns Native disclosure controls with isolated callbacks.
- */
-function setup() {
-  const root = new Element("root");
-  const document = {
-    createElement: (tag: string) => new Element(tag),
-    activeElement: root,
-  };
-  vi.stubGlobal("document", document);
-  const active = vi.fn(() => true);
-  const dispatch = vi.fn();
-  const view = articleAnnotationControls(active, dispatch);
-  const panel = view.panel as unknown as Element;
-  root.append(panel);
-  view.render(initial);
-  return {
-    ...view,
-    root,
-    document,
-    panel,
-    dispatch,
-    active,
-    set: (state: Partial<AnnotationView>) => {
-      view.render({ ...initial, ...state });
-    },
-  };
-}
 afterEach(() => vi.unstubAllGlobals());
 
 it("shows scoped consent before explicit activation and does not enroll on disclosure", () => {
@@ -194,7 +95,9 @@ it("uses literal, selectable versions and version-bound choices", () => {
   expect(
     f.panel.all("p").find((node) => node.textContent === conflict.local)?.dir,
   ).toBe("auto");
-  expect(f.panel.all("p").map((node) => node.textContent)).toContain("Removed");
+  expect(f.panel.all("p").map((node) => node.textContent)).toContain(
+    "Library server · Removal",
+  );
   expect(f.panel.text).toMatch(/replaces the other version/i);
   const old = f.panel.button(keepLocal);
   old.focus();
@@ -216,7 +119,7 @@ it("rejects old conflict decisions and does not move focus to a new conflict", (
   const old = f.panel.button(keepLocal);
   old.focus();
   f.set({ mode: "on", conflicts: [{ ...conflict, key: "new", local: "" }] });
-  expect(f.panel.text).toContain("Highlight without a note");
+  expect(f.panel.text).toContain("This browser · Bare highlight");
   expect(f.document.activeElement).not.toBe(f.panel.button(keepLocal));
   old.click();
   expect(f.dispatch).not.toHaveBeenCalled();
@@ -302,5 +205,45 @@ it.each(["starting", "failed"] as const)(
     f.set({ mode });
     expect(f.panel.all("button")).toHaveLength(0);
     expect(f.panel.text).toMatch(/Checking|unavailable/i);
+  },
+);
+
+it.each([
+  ["Removed", null, "Removal"],
+  ["Highlight without a note", "", "Bare highlight"],
+  [" \n\t ", "", "Bare highlight"],
+] as const)(
+  "labels a literal saved note %j independently of the other version",
+  (note, absent, kind) => {
+    const f = setup();
+    f.set({
+      mode: "on",
+      conflicts: [{ ...conflict, local: note, remote: absent }],
+    });
+    const texts = f.panel.all("p").map((node) => node.textContent);
+    expect(texts).toContain(
+      note.trim()
+        ? "This browser · Saved note"
+        : "This browser · Saved note (whitespace only)",
+    );
+    expect(texts).toContain("Library server · " + kind);
+    expect(
+      f.panel
+        .all("p")
+        .filter((node) => node.className === "article-highlight-note")
+        .map((node) => [node.textContent, node.dir]),
+    ).toEqual([[note, "auto"]]);
+
+    f.set({
+      mode: "on",
+      conflicts: [{ ...conflict, local: absent, remote: note }],
+    });
+    const swapped = f.panel.all("p").map((node) => node.textContent);
+    expect(swapped).toContain("This browser · " + kind);
+    expect(swapped).toContain(
+      note.trim()
+        ? "Library server · Saved note"
+        : "Library server · Saved note (whitespace only)",
+    );
   },
 );

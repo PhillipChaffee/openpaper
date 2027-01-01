@@ -163,19 +163,26 @@ function sameConflict(
   );
 }
 
-/** Render an exact saved value or explicitly label its absence.
+/** Name the version kind separately from any literal note text.
+ * @param note - Saved text, empty highlight or removal.
+ * @returns The visible kind, including an indication of whitespace-only text.
+ */
+function versionKind(note: string | null) {
+  if (note === null) return "Removal";
+  if (note === "") return "Bare highlight";
+  return note.trim() ? "Saved note" : "Saved note (whitespace only)";
+}
+
+/** Render the source and kind before any exact saved value.
  * @param source - Human-readable version origin.
  * @param note - Saved text, empty highlight or removal.
- * @returns Origin label and selectable literal value.
+ * @returns Visible origin and kind, followed by selectable text for a saved note.
  */
 function version(source: string, note: string | null) {
-  const heading = label("p", source);
+  const heading = label("p", source + " · " + versionKind(note));
   heading.className = "article-annotation-source";
-  const value = label(
-    "p",
-    note === null ? "Removed" : note || "Highlight without a note",
-    "auto",
-  );
+  if (note === null || note === "") return [heading];
+  const value = label("p", note, "auto");
   value.className = "article-highlight-note";
   return [heading, value];
 }
