@@ -103,7 +103,7 @@ export function listenForChoiceRequests(
       window.addEventListener("pagehide", cancel, { once: true });
       const check = () => {
         if (done || Date.now() >= request.deadline || !current())
-          throw Error(protocol.unavailable);
+          throw Error(source.kind + " lookup expired.");
       };
       void source
         .read(request.offset, check)

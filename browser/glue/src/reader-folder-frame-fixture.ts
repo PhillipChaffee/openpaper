@@ -16,7 +16,7 @@ const { runInNewContext } = await vi.importActual<{
 
 export type Injection = {
   target: { tabId: number; documentIds?: string[] };
-  func: () => unknown;
+  func: (...args: unknown[]) => unknown;
   args?: unknown[];
 };
 /** Execute the actual injected function with fresh globals and only its serialized arguments.
