@@ -57,6 +57,8 @@ export type Interactive = Control & {
  */
 export async function editable() {
   const ui = installed();
+  const hasFocus = vi.fn(() => true);
+  Object.assign(ui.doc, { hasFocus });
   const { root, button } = ui;
   const binding = {
     local: "local",
@@ -94,5 +96,5 @@ export async function editable() {
       .filter((node) => node.textContent === name)
       .at(-1) as Interactive;
   await button(start).onclick();
-  return { ...ui, current, view, refresh, story, control };
+  return { ...ui, current, view, refresh, story, control, hasFocus };
 }
