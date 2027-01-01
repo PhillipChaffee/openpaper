@@ -56,6 +56,24 @@ export class TagPicker {
     this.locked = true;
     for (const { input } of this.rows) input.disabled = true;
   }
+  private revealFocusedRow(label: HTMLLabelElement, input: HTMLInputElement) {
+    if (!input.matches(":focus-visible") || label.matches(":active")) return;
+    const viewport = this.list.getBoundingClientRect();
+    const row = label.getBoundingClientRect();
+    let { top, bottom } = row;
+    if (row.height > viewport.height) {
+      // Oversized labels remain scrollable around their centered checkbox.
+      const box = input.getBoundingClientRect();
+      const padding = Number.parseFloat(
+        getComputedStyle(this.list).scrollPaddingTop,
+      );
+      top = box.top - padding;
+      bottom = box.bottom + padding;
+    }
+    if (bottom > viewport.bottom)
+      this.list.scrollTop += bottom - viewport.bottom;
+    else if (top < viewport.top) this.list.scrollTop += top - viewport.top;
+  }
   private makeRow(choice: Choice) {
     const doc = this.list.ownerDocument;
     const label = doc.createElement("label");
@@ -67,6 +85,9 @@ export class TagPicker {
     input.value = choice.id;
     input.checked = this.selected.has(choice.id);
     label.append(input, title);
+    input.onfocus = () => {
+      this.revealFocusedRow(label, input);
+    };
     input.onchange = () => {
       if (
         this.locked ||

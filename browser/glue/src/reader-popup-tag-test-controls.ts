@@ -11,6 +11,15 @@ class Node {
   open = false;
   isConnected = true;
   onchange = () => {};
+  onfocus = () => {};
+  pseudoClass = "";
+  matches = (selector: string) => this.pseudoClass === selector;
+  scrollTop = 0;
+  bounds = { top: 0, bottom: 0, height: 0 };
+  getBoundingClientRect() {
+    return this.bounds;
+  }
+
   focus = () => {};
   append(...nodes: Node[]) {
     this.children.push(...nodes);
@@ -52,7 +61,7 @@ export function tagControls<T>(button: () => T) {
     const input = label?.children[0],
       title = label?.children[1];
     if (!input || !title) throw Error("Missing checkbox row");
-    return { input, title };
+    return { label, input, title };
   };
   const toggle = (i = 0) => {
     const { input } = row(i);
