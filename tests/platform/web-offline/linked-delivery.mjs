@@ -12,17 +12,23 @@ import { withinBrowserTimeout } from "../extension-capture/browser-timeout.mjs";
 import { openToolbarPopup } from "../extension-capture/toolbar-popup.mjs";
 import { verifyToolbarLayout } from "../extension-capture/toolbar-layout.mjs";
 
-function articleServer(source) {
+function articleHtml(source) {
   const text = source.text.replaceAll("&", "&amp;").replaceAll("<", "&lt;");
-  const fixture =
+  return (
     "<title>" +
     source.title +
     "</title><article><p>" +
     text +
-    "</p><form>Form contents</form><p hidden>Hidden text</p></article>";
+    "</p><form>Form contents</form><p hidden>Hidden text</p></article>"
+  );
+}
+
+function articleServer(sources) {
   return createServer((request, response) => {
     response.setHeader("Content-Type", "text/html;charset=utf-8");
-    if (request.url.startsWith("/article?")) response.end(fixture);
+    const [path, query] = request.url.split("?", 2);
+    const source = sources[path];
+    if (query !== undefined && source) response.end(articleHtml(source));
     else
       response.end("<title>Another page</title><article>Do not send</article>");
   });
@@ -135,7 +141,7 @@ export async function checkToolbarPermissions(popup) {
 
 // Any staged local or linked copy advances its extension storage generation,
 // even when a fast replay clears the pending article before we inspect it.
-async function extensionRevisions() {
+export async function extensionRevisions() {
   const { openLibrary } = await import("./client.js");
   const { db } = await openLibrary();
   try {
@@ -274,7 +280,7 @@ export async function sendFromToolbar(credentials, source, options) {
   return withToolbarFixture(
     profile,
     options.origin,
-    source,
+    { "/article": source },
     async (sender, url) => {
       const id = await exercise(sender, credentials, source, url, options);
       return { id, url };
@@ -282,8 +288,8 @@ export async function sendFromToolbar(credentials, source, options) {
   );
 }
 
-export async function withToolbarFixture(profile, serviceOrigin, source, run) {
-  const server = articleServer(source);
+export async function withToolbarFixture(profile, serviceOrigin, sources, run) {
+  const server = articleServer(sources);
   let sender;
   try {
     server.listen(0, "127.0.0.1");
