@@ -99,6 +99,26 @@ fn byte_limit_and_blank_notes() -> Result {
                 .is_err()
         );
     }
+    // Pad valid JSON outside the note so its decoded byte length stays constant.
+    let max_json = 6 * MAX_FIELD_BYTES + 1024;
+    let image = apply(&plan, &ack, "", &save(0, "short"))?;
+    let padded_image = image.clone() + &" ".repeat(max_json - image.len());
+    let padded_show = SHOW.to_owned() + &" ".repeat(max_json - SHOW.len());
+    assert_eq!(
+        plan.local_passage_note(&ack, ITEM, &padded_image, &padded_show)?,
+        image
+    );
+    for (raw_image, raw_action) in [
+        (padded_image + " ", SHOW.to_owned()),
+        (image, padded_show + " "),
+    ] {
+        assert_eq!(
+            plan.local_passage_note(&ack, ITEM, &raw_image, &raw_action)
+                .err()
+                .as_deref(),
+            Some(TOO_LONG)
+        );
+    }
     for blank in ["", " \t\n\u{2003}"] {
         assert!(apply(&plan, &ack, "", &save(0, blank)).is_err());
         let image = apply(&plan, &ack, "", &save(0, "keep"))?;
