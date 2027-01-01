@@ -9,6 +9,7 @@ import {
   currentSession,
   knownService,
   registerAccount,
+  readerSession,
   sessionKey,
   sessionReplica,
   signIn,
@@ -32,6 +33,30 @@ beforeEach(() => {
   });
   vi.stubGlobal("fetch", fetcher.mockReset());
 });
+it.each([sessionKey, cacheKey])(
+  "preserves a concurrent %s replacement when a cache write fails",
+  async (key) => {
+    const values = new Map([
+      [sessionKey, "initial grant"],
+      [cacheKey, "previous cache"],
+    ]);
+    const removeItem = vi.fn((name: string) => values.delete(name));
+    vi.stubGlobal("localStorage", {
+      getItem: (name: string) => values.get(name) ?? null,
+      setItem: () => {
+        values.set(key, "replacement");
+        throw Error("Quota exceeded");
+      },
+      removeItem,
+    });
+    fetcher.mockResolvedValueOnce(new Response(null, { status: 401 }));
+    await expect(readerSession()(() => true, false)).rejects.toThrow(
+      "storage is unavailable",
+    );
+    expect(values.get(key)).toBe("replacement");
+    expect(removeItem).not.toHaveBeenCalled();
+  },
+);
 it("sends one same-origin registration and accepts only a valid recovery response without storing it", async () => {
   const recovery = "A".repeat(43);
   const password = "synthetic passphrase";
