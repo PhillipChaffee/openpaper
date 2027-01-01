@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { add, edit, first, store } from "./article-highlight-store-fixture";
+import { add, edit, row, store } from "./article-highlight-store-fixture";
 import { Plaintext, setup } from "./article-highlights-fixture";
 
 const downloadClass = "highlight-download";
@@ -32,7 +32,7 @@ it("shows download controls with saved rows, exports fresh notes only and preser
   expect(f.host.get("Exports include only saved notes.")).toBeDefined();
   const saved = (await store.read())[0];
   if (!saved) throw Error("Missing saved highlight");
-  await store.change({ ...edit, id: saved.id });
+  await store.change({ ...edit, original: saved });
   expect(create).not.toHaveBeenCalled();
   await panel.get(exportLabel).onclick?.();
   const blob = create.mock.calls[0]?.[0] as Blob;
@@ -75,7 +75,7 @@ it("announces only an export failure and retries with the checked store", async 
   expect(() => panel.get(failure)).toThrow();
   expect(create).toHaveBeenCalledOnce();
   expect(exportNotes).toHaveBeenLastCalledWith(title, "text");
-  await store.change({ op: "remove", id: first, revision: 1 });
+  await store.change({ op: "remove", original: row });
   await panel.get(exportLabel).onclick?.();
   expect(panel.get(failure)).toBeDefined();
   expect(create).toHaveBeenCalledOnce();

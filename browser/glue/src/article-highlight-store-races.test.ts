@@ -142,3 +142,19 @@ it("reads the library and highlight image in one transaction tied to their datab
     other.close();
   }
 });
+
+it("pins the reviewed row and retries an edit across an unrelated addition", async () => {
+  await store.change(add);
+  const action = structuredClone(edit);
+  const commit = storage.commitRows;
+  vi.spyOn(storage, "commitRows").mockImplementationOnce(async (...args) => {
+    await store.change(later);
+    return commit(...args);
+  });
+  const pending = store.change(action);
+  action.original.note = "different version";
+  expect(await pending).toEqual([
+    { ...row, revision: 2, note: edit.note },
+    expect.objectContaining({ id: later.id }),
+  ]);
+});

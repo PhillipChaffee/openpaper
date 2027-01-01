@@ -194,7 +194,7 @@ impl<'a> LocalArticle<'a> {
     }
 
     /// Validate tracked rows against the resulting local image before returning the pair.
-    pub(super) fn project(&self) -> Checked<String> {
+    pub(super) fn project(&self) -> Checked<Value> {
         let (saved, token) = if let Some(journal) = &self.journal {
             journal.validate(&self.text, &self.state)?;
             (
@@ -207,7 +207,7 @@ impl<'a> LocalArticle<'a> {
         let mut result = self.state.project(&self.scope.saved);
         result["journal"] = Value::String(saved);
         result["token"] = json!(token);
-        Ok(result.to_string())
+        Ok(result)
     }
 }
 
@@ -240,5 +240,5 @@ pub fn article_annotation_local(
     let mut article =
         LocalArticle::restore(binding_json, reference_json, text, image_json, journal_json)?;
     article.apply(action_json)?;
-    Ok(article.project()?)
+    Ok(article.project()?.to_string())
 }

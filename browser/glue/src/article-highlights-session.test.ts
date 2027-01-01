@@ -3,10 +3,18 @@ import { mountSession } from "./session-ui";
 import { controls } from "./session-ui-fixture";
 import { sessionKey, cacheKey, sessionReplica } from "./session";
 import { showArticles } from "./articles";
+import { deliverAnnotations } from "./article-annotation-delivery";
+import {
+  articleAnnotationStore,
+  articleHighlightStore,
+} from "./article-highlight-store";
 import { setup } from "./article-highlights-fixture";
 import {
   db,
   binding,
+  ref,
+  text,
+  guard,
   store,
   alternate,
   add,
@@ -26,18 +34,19 @@ const exportLabel = "Export notes";
 
 /** Connect the real session and picker to the reader without unrelated sync controls.
  * @param offline - Resolve the cached device instead of a service response.
+ * @param active - Identity granted to this synthetic login.
  * @returns The mounted replica guard and a same-device replacement before storage delivery.
  */
-async function session(offline = false) {
+async function session(offline = false, active = identity) {
   vi.mocked(showArticles).mockClear();
   const ui = controls(true);
   vi.stubGlobal("Option", vi.fn());
   const fetch = vi.fn<typeof globalThis.fetch>();
   if (offline) fetch.mockRejectedValueOnce(new TypeError("Offline"));
-  else fetch.mockResolvedValueOnce(Response.json(identity));
+  else fetch.mockResolvedValueOnce(Response.json(active));
   vi.stubGlobal("fetch", fetch);
-  ui.grant(identity.device);
-  ui.memory.set(cacheKey, JSON.stringify(identity));
+  ui.grant(active.device);
+  ui.memory.set(cacheKey, JSON.stringify(active));
   await mountSession(db);
   const selected = () => {
     const current = vi.mocked(showArticles).mock.lastCall?.[2].current;
@@ -47,7 +56,7 @@ async function session(offline = false) {
   const replace = () => {
     ui.memory.set(
       sessionKey,
-      JSON.stringify({ csrf: "replacement", device: identity.device }),
+      JSON.stringify({ csrf: "replacement", device: active.device }),
     );
   };
   return { picker: ui.picker, selected, replace, fetch };
@@ -61,6 +70,10 @@ it.each([false, true])(
   "retires pending notes exports before a peer storage event (cached %s)",
   async (offline) => {
     const { selected, replace, fetch } = await session(offline);
+    expect(vi.mocked(showArticles).mock.lastCall?.[2].annotations).toEqual({
+      identity,
+      verified: !offline,
+    });
     await store.change(add);
     let finish!: (value: string) => void;
     const f = setup((actual) => ({
@@ -127,6 +140,9 @@ it("guards independent saved copies by their selected generation and the origina
   expect(first()).toBe(false);
   expect(second()).toBe(true);
   expect(vi.mocked(showArticles).mock.lastCall?.[2].binding.local).toBe(local);
+  expect(
+    vi.mocked(showArticles).mock.lastCall?.[2].annotations,
+  ).toBeUndefined();
   replace();
   expect(second()).toBe(false);
 });
@@ -166,6 +182,9 @@ it("retains an independent local-only reader without requiring a browser grant",
   await ui.picker.onchange();
   const current = vi.mocked(showArticles).mock.lastCall?.[2].current;
   expect(current?.()).toBe(true);
+  expect(
+    vi.mocked(showArticles).mock.lastCall?.[2].annotations,
+  ).toBeUndefined();
   ui.grant("unrelated");
   expect(current?.()).toBe(true);
   ui.picker.value = "";
@@ -190,4 +209,52 @@ it("rejects stale editor actions before any pending UI or storage change", async
   expect(f.host.get(panelClass).hidden).toBe(true);
   expect(write).not.toHaveBeenCalled();
   f.stop();
+});
+
+it("keeps unsent notes exportable in the older copy after a 401 and a fresh login", async () => {
+  const old = await session();
+  const sync = articleAnnotationStore(db, binding, ref, text, guard);
+  await sync.consent(0, { op: "enable", token: crypto.randomUUID() });
+  await store.change(add);
+  const checkpoint = await sync.read();
+  old.fetch.mockResolvedValueOnce(new Response(null, { status: 401 }));
+  const result = await deliverAnnotations({
+    session: {
+      identity,
+      binding,
+      check: guard,
+      signal: new AbortController().signal,
+    },
+    ref,
+    text,
+    store: sync,
+    checkpoint,
+    committed: vi.fn(),
+  });
+  expect(result).toMatchObject({ status: "sign-in", checkpoint });
+  expect(old.fetch).toHaveBeenCalledTimes(2);
+  const fresh = await session(false, {
+    ...identity,
+    device: "device:" + alternate,
+  });
+  const selection = () => vi.mocked(showArticles).mock.lastCall?.[2];
+  const current = selection();
+  expect.assert(current);
+  expect(current.binding.local).not.toBe(binding.local);
+  expect(current.annotations).toBeDefined();
+  const args = [db, current.binding, ref, text, guard] as const;
+  expect(await articleHighlightStore(...args).read()).toEqual([]);
+  expect((await articleAnnotationStore(...args).read()).token).toBeNull();
+  fresh.picker.value = binding.local;
+  await fresh.picker.onchange();
+  const previous = selection();
+  expect.assert(previous);
+  expect(previous.binding.local).toBe(binding.local);
+  expect(previous.annotations).toBeUndefined();
+  const local = articleHighlightStore(db, previous.binding, ref, text, guard);
+  expect(
+    JSON.parse(await local.exportNotes("Older copy", "json")),
+  ).toMatchObject({ highlights: [row] });
+  expect(await sync.read()).toEqual(checkpoint);
+  expect(fresh.fetch).toHaveBeenCalledOnce();
 });
