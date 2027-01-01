@@ -386,16 +386,16 @@ export function readerSession() {
     if (definitive) trust = undefined;
     if (grant !== grantValue())
       throw Error("Your session changed. Reload to verify it.");
-    if (definitive) {
-      saveCache(identity, grant);
-      trust = { verified: identity ? grant : null, pinned: false };
-    }
+    if (definitive) saveCache(identity, grant);
+    const matches =
+      !!identity && !!sessionStorageAccess(() => grantToken(identity, grant));
+    if (definitive) trust = { verified: matches ? grant : null, pinned: false };
     if (!trusted(grant)) throw Error(sessionStorageUnavailable);
     return {
       grant,
       identity,
       offline,
-      canRevoke: !!identity && !!sessionStorageAccess(() => csrfFor(identity)),
+      canRevoke: matches,
       standalone:
         !identity &&
         (identity === undefined || offline) &&

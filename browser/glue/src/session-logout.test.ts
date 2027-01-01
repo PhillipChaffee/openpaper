@@ -167,36 +167,71 @@ it("keeps a replacement grant and cache during failed logout cleanup", async () 
   }
 });
 
-it("keeps a verified peer available offline when the earlier logout completes", async () => {
-  const { ui, db, network } = await reader();
-  try {
-    const peer = {
-      ...identity,
-      account: identity.account.replace("1111", "2222"),
-      library: identity.library.replace("1111", "2222"),
-      device: identity.device.replace("1111", "2222"),
+const peer = {
+  ...identity,
+  account: identity.account.replace("1111", "2222"),
+  library: identity.library.replace("1111", "2222"),
+  device: identity.device.replace("1111", "2222"),
+};
+
+/** Start a logout and hold its reply until a peer session has mounted.
+ * @param state - Active mounted reader and service.
+ * @param storedDevice - Device in the stored grant.
+ * @returns Action to complete logout.
+ */
+async function pendingLogout(
+  state: Awaited<ReturnType<typeof reader>>,
+  storedDevice: string,
+) {
+  const { ui, db, network } = state;
+  let accept = () => {};
+  const pending = new Promise<Response>((resolve) => {
+    accept = () => {
+      resolve(new Response(null, { status: 204 }));
     };
-    let accept = () => {};
-    const pending = new Promise<Response>((resolve) => {
-      accept = () => {
-        resolve(new Response(null, { status: 204 }));
-      };
-    });
-    network
-      .mockReturnValueOnce(pending)
-      .mockResolvedValueOnce(Response.json(peer));
-    const signingOut = ui.logout.onclick();
-    ui.grant(peer.device);
-    ui.change(sessionKey);
-    await vi.waitFor(() => {
-      expect(mount).toHaveBeenLastCalledWith(
-        db,
-        expect.anything(),
-        expect.objectContaining({ identity: peer }),
-      );
-    });
+  });
+  network
+    .mockReturnValueOnce(pending)
+    .mockResolvedValueOnce(Response.json(peer));
+  const signingOut = ui.logout.onclick();
+  ui.grant(storedDevice);
+  ui.change(sessionKey);
+  await vi.waitFor(() => {
+    expect(mount).toHaveBeenLastCalledWith(
+      db,
+      expect.anything(),
+      expect.objectContaining({ identity: peer }),
+    );
+  });
+  return async () => {
     accept();
     await signingOut;
+  };
+}
+
+it("rejects a replacement grant for a different device after delayed logout", async () => {
+  const state = await reader();
+  const { ui, db } = state;
+  try {
+    const other = { ...peer, device: peer.device.replace("2222", "3333") };
+    const finish = await pendingLogout(state, other.device);
+    ui.memory.set(cacheKey, JSON.stringify(other));
+    await finish();
+    expect(ui.status.value).toContain(unavailable);
+    expect(mount).toHaveBeenCalledTimes(2);
+    expect(ui.memory.get(sessionKey)).toContain(other.device);
+    expect(ui.memory.get(cacheKey)).toBe(JSON.stringify(other));
+  } finally {
+    db.close();
+  }
+});
+
+it("keeps a verified peer available offline when the earlier logout completes", async () => {
+  const state = await reader();
+  const { ui, db } = state;
+  try {
+    const finish = await pendingLogout(state, peer.device);
+    await finish();
     expect(mount).toHaveBeenLastCalledWith(
       db,
       expect.anything(),
