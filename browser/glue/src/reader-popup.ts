@@ -10,6 +10,7 @@ import {
 import {
   deliverToReader,
   inspectReader,
+  readerInvitationMatches,
   readerSetting,
   setReaderLink,
   type ReaderLink,
@@ -17,14 +18,8 @@ import {
 import type { PageSnapshot } from "./extension-page";
 
 type Collect = (readerTab: number) => Promise<PageSnapshot>;
-const buttonActions = [
-  "link",
-  "disconnect",
-  "send",
-  "archive",
-  "remove",
-] as const;
-type Action = "open" | (typeof buttonActions)[number];
+const actions = ["link", "disconnect", "send", "archive", "remove"] as const;
+type Action = "open" | (typeof actions)[number];
 const libraryCodeLength = 6;
 const closed = "The popup closed.";
 const changed =
@@ -52,14 +47,24 @@ function view(panel: HTMLElement, link: ReaderLink): LinkedCaptureView {
 /** Read both the current link and the frozen draft without delivering anything.
  * @param panel - Popup owning the reader controls.
  * @param db - Extension profile database.
- * @returns Destination and pending identity shown to the user.
+ * @param checkInvitation - Check the live document only when offering or starting a new Archive save.
+ * @returns Destination, pending identity and availability of fresh Archive filing.
  */
-async function state(panel: HTMLElement, db: IDBDatabase) {
+async function state(
+  panel: HTMLElement,
+  db: IDBDatabase,
+  checkInvitation: boolean,
+) {
   const { generation, link } = await readerSetting(db);
   const pending = link
     ? await readPendingCapture(db, view(panel, link))
     : undefined;
-  return { generation, link, pending };
+  const archiveAvailable =
+    checkInvitation &&
+    !!link &&
+    !pending &&
+    (await readerInvitationMatches(link));
+  return { generation, link, pending, archiveAvailable };
 }
 
 type Snapshot = Awaited<ReturnType<typeof state>>;
@@ -218,7 +223,7 @@ function render(popup: Popup) {
   ui.disconnect.textContent = proposal ? "Cancel" : "Disconnect";
   ui.disconnect.hidden = !proposal && (!link || !!pending);
   ui.send.hidden = !link || !!proposal;
-  ui.archive.hidden = ui.send.hidden || !!pending;
+  ui.archive.hidden = ui.send.hidden || !snapshot?.archiveAvailable;
   ui.send.textContent = pending?.filing
     ? "Retry archive"
     : pending
@@ -239,7 +244,7 @@ function render(popup: Popup) {
  */
 function bind(popup: Popup) {
   const { ui, snapshot, proposal } = popup;
-  for (const action of buttonActions) {
+  for (const action of actions) {
     const button = ui[action];
     button.onclick = () => {
       if (button.disabled) return;
@@ -271,11 +276,12 @@ function bind(popup: Popup) {
 async function perform(popup: Popup, db: IDBDatabase, action: Action) {
   const { proposal, panel, snapshot } = popup;
   if (action === "open") return "";
-  const fresh = await state(panel, db);
+  const fresh = await state(panel, db, action === "archive");
   if (
     fresh.generation !== snapshot?.generation ||
     fresh.pending?.id !== snapshot.pending?.id ||
-    fresh.pending?.filing !== snapshot.pending?.filing
+    fresh.pending?.filing !== snapshot.pending?.filing ||
+    (action === "archive" && !fresh.archiveAvailable)
   )
     throw Error(changed);
   popup.proposal = undefined;
@@ -296,28 +302,43 @@ async function perform(popup: Popup, db: IDBDatabase, action: Action) {
   return publish(db, fresh, { panel, collect: popup.collect, action });
 }
 
+/** Request reader sharing during the click and retain any denial for the locked refresh.
+ * @returns The rejection message when the requested sharing grant is unavailable.
+ */
+async function readerConsentMessage() {
+  try {
+    await requestCaptureConsent(api, "reader");
+    return undefined;
+  } catch (error) {
+    return error instanceof Error
+      ? error.message
+      : "Could not request reader sharing permission.";
+  }
+}
+
 /** Serialize profile-wide selection changes and close storage on every outcome.
  * @param popup - User-visible state.
  * @param action - Requested action or initial load.
  */
 async function run(popup: Popup, action: Action) {
   const { ui } = popup;
-  const buttons = buttonActions.map((name) => ui[name]);
+  const buttons = actions.map((name) => ui[name]);
   const sending = action === "send" || action === "archive";
   for (const button of buttons) button.disabled = true;
   ui.message.textContent = sending ? "Sending…" : "";
   try {
-    if (sending) await requestCaptureConsent(api, "reader");
+    const denial = sending ? await readerConsentMessage() : undefined;
+    if (denial !== undefined) popup.snapshot = undefined;
     ui.message.textContent = await navigator.locks.request(
       "openpaper-linked-reader",
       async () => {
         const { db } = await openLibrary();
         try {
-          return await perform(popup, db, action);
+          return denial ?? (await perform(popup, db, action));
         } finally {
           try {
             popup.snapshot = undefined;
-            popup.snapshot = await state(popup.panel, db);
+            popup.snapshot = await state(popup.panel, db, !popup.proposal);
           } finally {
             db.close();
           }

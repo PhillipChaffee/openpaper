@@ -13,6 +13,7 @@ import {
 } from "./linked-archive-test-fixture";
 import { readPendingCapture, stageConnectedCapture } from "./connected-capture";
 import {
+  readerInvitationMatches,
   inspectReader,
   readerSetting,
   deliverToReader,
@@ -29,6 +30,7 @@ vi.mock("./client", () => ({
   openLibrary: vi.fn(),
 }));
 vi.mock("./extension-reader-link", () => ({
+  readerInvitationMatches: vi.fn(),
   inspectReader: vi.fn(),
   readerSetting: vi.fn(),
   deliverToReader: vi.fn(),
@@ -48,6 +50,7 @@ const collect = vi.fn((tab: number) => {
 const firefox = { protocol: "moz-extension:" };
 const permission = { data_collection: ["browsingActivity", "websiteContent"] };
 const saved = "Saved to Archive.";
+const retryArchive = "Retry archive";
 let db: IDBDatabase;
 
 beforeEach(async () => {
@@ -59,6 +62,7 @@ beforeEach(async () => {
   }));
   vi.mocked(readerSetting).mockResolvedValue({ generation: 1, link });
   vi.mocked(inspectReader).mockResolvedValue(other);
+  vi.mocked(readerInvitationMatches).mockResolvedValue(true);
   vi.stubGlobal("navigator", {
     locks: { request: (_: string, work: () => Promise<void>) => work() },
   });
@@ -110,6 +114,7 @@ it("asks for sharing on the Archive gesture before staging and guards both choic
   await ui.send.onclick();
   await denial;
   expect(ui.message.textContent).toContain("Firefox data sharing permission");
+  expect(ui.message.textContent).toContain("same action");
   expect(collect).not.toHaveBeenCalled();
   expect(await readPendingCapture(db, linked)).toBeUndefined();
 });
@@ -127,7 +132,7 @@ it("retains Archive on an ordinary acknowledgement and replays the frozen archiv
   await next.mount();
   expect(next.target.textContent).toContain(source.title);
   expect(next.target.textContent).toContain("Archive");
-  expect(next.send.textContent).toBe("Retry archive");
+  expect(next.send.textContent).toBe(retryArchive);
   expect(next.archive.hidden).toBe(true);
   expect(next.stop.hidden).toBe(false);
   await next.archive.onclick();
@@ -204,7 +209,7 @@ it.each(["send", "remove"] as const)(
     });
     await ui[action].onclick();
     expect(ui.message.textContent).toContain("changed");
-    expect(ui.send.textContent).toBe("Retry archive");
+    expect(ui.send.textContent).toBe(retryArchive);
     expect(await readPendingCapture(db, linked)).toEqual({
       ...draft,
       filing: "archive",
@@ -225,4 +230,53 @@ it("keeps Archive unavailable before linking a signed-in reader", async () => {
   await ui.archive.onclick();
   expect(request).not.toHaveBeenCalled();
   expect(collect).not.toHaveBeenCalled();
+});
+
+it("offers fresh Archive only for the live invitation while keeping ordinary send available", async () => {
+  vi.mocked(readerInvitationMatches).mockResolvedValue(false);
+  const ui = readerPopupFixture(collect);
+  await ui.mount();
+  expect(readerInvitationMatches).toHaveBeenCalledExactlyOnceWith(link);
+  expect(ui.archive.hidden).toBe(true);
+  expect(ui.send.hidden).toBe(false);
+  expect(ui.connect.disabled).toBe(false);
+  expect(collect).not.toHaveBeenCalled();
+  expect(request).not.toHaveBeenCalled();
+  expect(deliverToReader).not.toHaveBeenCalled();
+  await stageConnectedCapture(db, linked, source, "archive");
+  const pending = readerPopupFixture(collect);
+  await pending.mount();
+  expect(pending.send.textContent).toBe(retryArchive);
+  expect(pending.stop.hidden).toBe(false);
+});
+
+it("rechecks a fresh Archive on click before reading the active article", async () => {
+  const ui = readerPopupFixture(collect);
+  await ui.mount();
+  expect(ui.archive.hidden).toBe(false);
+  vi.mocked(readerInvitationMatches).mockResolvedValue(false);
+  await ui.archive.onclick();
+  expect(collect).not.toHaveBeenCalled();
+  expect(await readPendingCapture(db, linked)).toBeUndefined();
+  expect(ui.archive.hidden).toBe(true);
+  expect(ui.send.hidden).toBe(false);
+  expect(ui.message.textContent).toMatch(/reader/i);
+});
+
+it("recovers a competing draft before reenabling controls on Firefox denial", async () => {
+  vi.stubGlobal("location", firefox);
+  const ui = readerPopupFixture(collect);
+  await ui.mount();
+  request.mockImplementationOnce(async () => {
+    await stageConnectedCapture(db, linked, source, "archive");
+    return false;
+  });
+  await ui.archive.onclick();
+  expect(ui.message.textContent).toContain("Firefox data sharing permission");
+  expect(ui.archive.hidden).toBe(true);
+  expect(ui.send.textContent).toBe(retryArchive);
+  expect(ui.target.textContent).toContain(source.title);
+  expect(ui.stop.hidden).toBe(false);
+  expect(collect).not.toHaveBeenCalled();
+  expect(deliverToReader).not.toHaveBeenCalled();
 });

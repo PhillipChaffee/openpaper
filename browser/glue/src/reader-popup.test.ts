@@ -29,6 +29,7 @@ vi.mock("./extension-reader-link", () => ({
   readerSetting: vi.fn(),
   setReaderLink: vi.fn(),
   inspectReader: vi.fn(),
+  readerInvitationMatches: () => Promise.resolve(true),
   deliverToReader: vi.fn(),
 }));
 vi.mock("./connected-capture", () => ({
@@ -48,7 +49,6 @@ const db = { close } as unknown as IDBDatabase;
 const retry = "Retry send";
 const saved = "Saved to your reader.";
 const changed = "changed";
-const help = "before switching libraries";
 let pending: ConnectedPendingCapture | undefined;
 let destination: ReaderLink | undefined;
 let generation: number;
@@ -215,9 +215,9 @@ it("keeps a pending article in its original library until an explicit removal", 
   vi.mocked(inspectReader).mockResolvedValue(other);
   await ui.connect.onclick();
   await ui.connect.onclick();
-  expect(ui.message.textContent).toContain(help);
+  expect(ui.message.textContent).toContain("before switching libraries");
   await ui.disconnect.onclick();
-  expect(ui.message.textContent).toContain(help);
+  expect(ui.message.textContent).toContain("before switching libraries");
   expect(setReaderLink).not.toHaveBeenCalled();
   vi.mocked(inspectReader).mockResolvedValue(link);
   await ui.connect.onclick();

@@ -27,7 +27,7 @@ function consentDenied(destination: Destination) {
     sharingDenied +
       (destination === "desktop"
         ? "Grant data sharing and native host access to save to the desktop. Local extension saves do not require these permissions."
-        : "Choose Send or Retry to grant it."),
+        : "Choose the same action again to grant it."),
   );
 }
 
