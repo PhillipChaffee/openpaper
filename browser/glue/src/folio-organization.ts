@@ -1,0 +1,118 @@
+import { option } from "./folder-filter";
+import type { ArticleOrganization } from "./resources";
+
+const all = "all";
+const untagged = "untagged";
+
+/** Keep a native tag filter beside the sort control whenever the library has tags.
+ * @param tools - Container holding the installed reader's sort control.
+ * @param sort - Focus target when the last tag disappears.
+ * @returns Retained selector and its literal option and result labels.
+ */
+function tagPicker(tools: HTMLElement, sort: HTMLSelectElement) {
+  const caption = document.createElement("label");
+  caption.className = "article-order folio-tag";
+  caption.textContent = "Filter by tag";
+  const select = document.createElement("select");
+  select.id = "article-tag-filter";
+  select.append(option(all, "All tags"), option(untagged, "Untagged"));
+  select.value = all;
+  caption.append(select);
+  let titles = new Map<string, string>();
+  const update = (
+    ids: readonly string[],
+    names: ReadonlyMap<string, string>,
+  ) => {
+    const next = new Map(
+      ids.map((id, index) => {
+        const ordinal = "Tag " + String(index + 1);
+        const name = names.get(id);
+        return [id, name ? name + " · " + ordinal : ordinal];
+      }),
+    );
+    if (
+      next.size === titles.size &&
+      ids.every((id) => next.get(id) === titles.get(id))
+    )
+      return false;
+    titles = next;
+    const selected = select.value;
+    select.replaceChildren(
+      option(all, "All tags"),
+      option(untagged, "Untagged"),
+      ...Array.from(titles, ([id, title]) => option(id, title)),
+    );
+    select.value =
+      ids.length && (selected === untagged || titles.has(selected))
+        ? selected
+        : all;
+    if (!ids.length && caption.contains(document.activeElement)) sort.focus();
+    caption.hidden = !ids.length;
+    if (ids.length && !tools.contains(caption)) tools.append(caption);
+    return true;
+  };
+  return {
+    select,
+    update,
+    scope: () =>
+      select.value === untagged ? "Untagged" : titles.get(select.value),
+  };
+}
+
+/** Index confirmed memberships and order from the same checkpoint as the visible rows.
+ * @param sort - Retained native sort control with its literal caption.
+ * @param sort.caption - Label sharing a toolbar group with the optional tag filter.
+ * @param sort.select - Focusable sort menu.
+ * @returns Installed organization predicates, selectors and a selection revision.
+ */
+export function folioOrganization(sort: {
+  caption: HTMLElement;
+  select: HTMLSelectElement;
+}) {
+  const tools = document.createElement("div");
+  tools.className = "folio-order-tools";
+  tools.append(sort.caption);
+  const picker = tagPicker(tools, sort.select);
+  const members = new Map<string, Set<string>>();
+  let snapshot: ArticleOrganization | undefined;
+  let signature: string | undefined;
+  let revision = 0;
+  let names: ReadonlyMap<string, string> = new Map();
+  const update = (next?: ArticleOrganization) => {
+    const key = JSON.stringify(next);
+    if (key === signature) return false;
+    signature = key;
+    revision++;
+    snapshot = next;
+    members.clear();
+    for (const { item, tag } of next?.memberships ?? []) {
+      const tags = members.get(item) ?? new Set<string>();
+      tags.add(tag);
+      members.set(item, tags);
+    }
+    picker.update(next?.tags ?? [], names);
+    return true;
+  };
+  return {
+    tools,
+    select: picker.select,
+    scope: picker.scope,
+    update,
+    get revision() {
+      return revision;
+    },
+    get order() {
+      return snapshot?.order;
+    },
+    includes(id: string) {
+      const choice = picker.select.value;
+      if (choice === all) return true;
+      if (choice === untagged) return !members.has(id);
+      return members.get(id)?.has(choice) ?? false;
+    },
+    setNames(verified: ReadonlyMap<string, string>) {
+      names = verified;
+      return picker.update(snapshot?.tags ?? [], names);
+    },
+  };
+}

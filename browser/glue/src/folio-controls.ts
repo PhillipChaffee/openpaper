@@ -82,6 +82,9 @@ function shelfElements(
   const navigation = choices(shelves, "data-shelf", selectShelf);
   const tabs = choices(filters, "data-filter", selectFilter);
   group.append(...Object.values(tabs.buttons));
+  const toolbar = document.createElement("div");
+  toolbar.className = "folio-toolbar";
+  toolbar.append(group);
   const paint = (
     shelf: keyof typeof shelves | undefined,
     filter: keyof typeof filters,
@@ -92,7 +95,7 @@ function shelfElements(
     trash.setAttribute(pressed, String(shelf === "trash"));
   };
   return {
-    elements: { nav, group, trash },
+    elements: { nav, group, toolbar, trash },
     buttons: navigation.buttons,
     paint,
   };
@@ -116,6 +119,7 @@ function resultScope(
 }
 
 type Picker = {
+  tags?: { select: HTMLSelectElement } | undefined;
   folder: HTMLSelectElement;
   folders: () => readonly { id: string }[];
 };
@@ -210,6 +214,7 @@ export function folioControls(panel: HTMLElement, actions: Element | null) {
   let picker: Picker;
   let notes: ReturnType<typeof notesShelf> | undefined;
   const selectShelf = (next: keyof typeof shelves) => {
+    if (next !== shelf && picker.tags) picker.tags.select.value = "all";
     shelf = next;
     if (next !== "notes") {
       mode = next === "folders" || next === "favorites" ? "all" : next;
@@ -240,6 +245,7 @@ export function folioControls(panel: HTMLElement, actions: Element | null) {
       return resultScope(shelf, filter);
     },
     setLifecycle(value: string) {
+      if (picker.tags) picker.tags.select.value = "all";
       mode = value;
       shelf = lifecycleShelves.get(value);
       repaint();

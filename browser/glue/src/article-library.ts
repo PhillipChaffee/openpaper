@@ -1,5 +1,6 @@
 import type { folioControls } from "./folio-controls";
-import type { ArticleSummary } from "./resources";
+import { folioOrganization } from "./folio-organization";
+import type { ArticleSummary, ArticleOrganization } from "./resources";
 import { orderRows, type LibraryRow } from "./article-order";
 import { folderFilter, option } from "./folder-filter";
 
@@ -39,6 +40,7 @@ function orderControl(folio: boolean) {
   ]);
   if (folio) {
     order.caption.className += " folio-order";
+    order.select.append(option("manual", "Manual"));
     order.select.value = "recent";
   }
   return order;
@@ -62,6 +64,7 @@ const scopes = new Map([
  * @param criteria.mode - Selected collection's option value.
  * @param criteria.folio - Optional shelf and device-local reading filters.
  * @param criteria.matches - Search result IDs when a query is active.
+ * @param criteria.tags - Optional confirmed tag filter.
  * @param criteria.inFolder - Whether the article belongs in the selected folder.
  * @param input - Search field for fallback focus.
  * @returns Count of currently visible rows.
@@ -72,6 +75,7 @@ function filterRows(
     mode: string;
     folio: ReturnType<typeof folioControls> | undefined;
     matches: Set<string> | undefined;
+    tags: ReturnType<typeof folioOrganization> | undefined;
     inFolder: (folder: string | null) => boolean;
   },
   input: HTMLElement,
@@ -84,6 +88,7 @@ function filterRows(
         : sections.get(criteria.mode) === summary.lifecycle) ||
       (criteria.folio !== undefined && !criteria.folio.includes(preferences)) ||
       !criteria.inFolder(summary.folder) ||
+      criteria.tags?.includes(summary.id) === false ||
       (!!criteria.matches && !criteria.matches.has(summary.id));
     if (
       hide &&
@@ -141,6 +146,7 @@ function legacyLifecycle(
  * @param displayed - Stable rows and their latest verified metadata.
  * @param input - Visible fallback if the selector or a row becomes hidden.
  * @param controls - Folder and shelf controls for this reader.
+ * @param controls.tags - Optional confirmed tag filter.
  * @param controls.folder - The independent folder selector.
  * @param controls.folio - Optional installed-reader navigation.
  * @returns Collection selector and combined visibility callback.
@@ -149,11 +155,12 @@ function lifecycleControl(
   displayed: Map<string, LibraryRow>,
   input: HTMLInputElement,
   controls: {
+    tags: ReturnType<typeof folioOrganization> | undefined;
     folder: ReturnType<typeof folderFilter>;
     folio?: ReturnType<typeof folioControls> | undefined;
   },
 ) {
-  const { folder, folio } = controls;
+  const { folder, folio, tags } = controls;
   const lifecycle = choiceControl("Show articles", [
     ["inbox", "Inbox"],
     ["archive", "Archive"],
@@ -186,13 +193,15 @@ function lifecycleControl(
           mode,
           folio,
           matches,
+          tags,
           inFolder: noFolders ? () => false : folder.includes,
         },
         folio && !input.getClientRects().length ? folio.group : input,
       ),
       scope:
-        [scope, folder.scope(), folio?.scope].filter(Boolean).join(", ") ||
-        undefined,
+        [scope, folder.scope(), tags?.scope(), folio?.scope]
+          .filter(Boolean)
+          .join(", ") || undefined,
     };
   };
   const sync = () => {
@@ -204,14 +213,20 @@ function lifecycleControl(
 /** Reorder stable rows and give the first visible article lead typography.
  * @param rows - List retaining original row identities.
  * @param displayed - All currently confirmed rows in recorded order.
- * @param select - Native sort control.
+ * @param sort - Selected order and the full verified manual sequence.
+ * @param sort.select - Native sort control.
+ * @param sort.tags - Organization attached to this reader.
  * @returns Repaint functions after ordering or filtering.
  */
 function rowOrdering(
   rows: HTMLElement,
   displayed: Map<string, LibraryRow>,
-  select: HTMLSelectElement,
+  sort: {
+    select: HTMLSelectElement;
+    tags: ReturnType<typeof folioOrganization> | undefined;
+  },
 ) {
+  const { select, tags } = sort;
   const markLead = () => {
     if (!rows.className) return;
     let lead = true;
@@ -222,7 +237,11 @@ function rowOrdering(
     }
   };
   const reorder = () => {
-    orderRows(rows, [...displayed.values()], select.value);
+    const manual = select.value === "manual" && tags?.order;
+    const entries = manual
+      ? manual.flatMap((id) => displayed.get(id) ?? [])
+      : [...displayed.values()];
+    orderRows(rows, entries, select.value);
     markLead();
   };
   select.onchange = reorder;
@@ -263,6 +282,27 @@ function orderNote() {
   return note;
 }
 
+/** Retain stable rows and order them using the selected library presentation.
+ * @param folio - Mount the installed controls for manual order and tag filtering.
+ * @returns Row identities, their original ordinals, and the sort controls.
+ */
+function orderedLibrary(folio: boolean) {
+  const rows = document.createElement("ol");
+  if (folio) rows.className = "folio-stories";
+  const displayed = new Map<string, LibraryRow>();
+  const order = orderControl(folio);
+  const tags = folio ? folioOrganization(order) : undefined;
+  const { reorder, markLead } = rowOrdering(rows, displayed, {
+    select: order.select,
+    tags,
+  });
+  const append = (entry: LibraryRow) => {
+    rows.append(entry.row);
+    displayed.set(entry.summary.id, entry);
+  };
+  return { rows, displayed, order, tags, append, reorder, markLead };
+}
+
 /**
  * Own confirmed rows, ordering, lifecycle filtering and the total library count.
  * @param input - Search field to focus when a selected lifecycle hides a control.
@@ -274,37 +314,36 @@ export function articleLibraryRows(
   folio?: ReturnType<typeof folioControls>,
 ) {
   const { status, unavailable, loaded, showEmpty } = libraryStatus();
-  const rows = document.createElement("ol");
-  if (folio) rows.className = "folio-stories";
-  const displayed = new Map<string, LibraryRow>();
-  const order = orderControl(!!folio);
+  const { rows, displayed, order, tags, append, reorder, markLead } =
+    orderedLibrary(!!folio);
   const folder = folderFilter(input, folio?.browsingFolders);
   const note = orderNote();
-  const lifecycle = lifecycleControl(displayed, input, { folder, folio });
+  const lifecycle = lifecycleControl(displayed, input, { folder, folio, tags });
   const { count } = lifecycle;
   if (folio) {
     count.className = "folio-count";
     status.className = "folio-empty";
   }
-  const { reorder, markLead } = rowOrdering(rows, displayed, order.select);
-  const append = (entry: LibraryRow) => {
-    rows.append(entry.row);
-    displayed.set(entry.summary.id, entry);
-  };
-  const update = (previous: number) => {
+  const update = (previous: number, organization?: ArticleOrganization) => {
     count.hidden = false;
-    if (previous !== displayed.size) reorder();
+    const changed = tags?.update(organization);
+    if (
+      previous !== displayed.size ||
+      (changed && order.select.value === "manual")
+    )
+      reorder();
     loaded(displayed.size);
   };
   return {
     displayed,
     rows,
     order: order.select,
-    orderAnchor: order.caption,
+    tags,
+    orderAnchor: tags?.tools ?? order.caption,
     unavailable,
     elements: [
       status,
-      order.caption,
+      ...(tags ? [] : [order.caption]),
       lifecycle.caption,
       folder.caption,
       note,

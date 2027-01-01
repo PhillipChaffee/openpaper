@@ -25,7 +25,7 @@ import {
 import type { FavoriteControls } from "./favorite-controls";
 import { folioSearch } from "./folio-search";
 import { articleArchive } from "./article-archive";
-import { folderPanel } from "./folder-panel";
+import { libraryPanels } from "./article-library-panels";
 import type { LibraryView } from "./article-transport";
 import { articleHighlightStore } from "./article-highlight-store";
 import type { AnnotationReader } from "./article-annotation-reader";
@@ -206,7 +206,7 @@ function reconcileRows(
       entry.row.hidden = hideNew;
       append(entry);
     }
-    update(previous);
+    update(previous, snapshot.organization);
     void archive?.refresh();
   };
 }
@@ -257,12 +257,13 @@ function librarySurface(
       active: () => active() && (selection.current?.() ?? true),
     });
   if (folio && notes) {
+    folio.toolbar.append(library.orderAnchor);
     list.className = "folio-list";
     list.append(
       folio.nav,
       folio.trash,
       folioSearch(panel, controls, notes.element),
-      folio.group,
+      folio.toolbar,
     );
   } else list.append(label("h2", "Offline articles"));
   if (archive) list.append(archive.notice);
@@ -326,9 +327,9 @@ export async function showArticles(
     {
       ...surface,
       selection: choices,
-      reconcile: (snapshot, hideNew) => {
+      reconcile: (snapshot, hideNew, refreshNames) => {
         rows(snapshot, hideNew);
-        folders.update(snapshot.folders);
+        panels.update(snapshot, refreshNames);
         if (folio)
           selection.favorites?.present([...library.displayed.values()], render);
         void notes?.refresh();
@@ -338,20 +339,17 @@ export async function showArticles(
     (query, signal) =>
       searchInWorker({ database: db.name, binding, query }, panel, signal),
   );
-  const folders = folderPanel(db, selection, {
+  const panels = libraryPanels(db, selection, {
     ...surface,
+    render,
     beforeFilterChange: choices?.leave,
-    repaint: () => {
-      render();
-      void archive?.refresh();
-    },
   });
   if (folio) observePreferences(panel, library.displayed, render);
   folio?.bind(choices?.onChange(render) ?? render, library, notes);
   const refresh = async () => {
     surface.passages?.invalidate();
     await search(!!notes);
-    void folders.refresh();
+    void panels.refresh();
   };
   await refresh();
   return refresh;
