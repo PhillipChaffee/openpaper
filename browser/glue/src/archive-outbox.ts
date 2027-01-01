@@ -1,17 +1,21 @@
 import {
   reserve_article_edit,
+  reserve_order_edit,
   reserve_tag_edit,
   validate_tag_outcome,
+  validate_order_outcome,
   validate_article_outcome,
   validate_article_group_outcome,
 } from "../../../target/browser-store/openpaper_browser";
 import { orderedHead } from "./folder-outbox";
 import {
-  tagKey,
-  type PendingTag,
-  type TagCommand,
-  type TagIntent,
-} from "./tag-intent";
+  orderJson,
+  expectedJson,
+  orderKey,
+  type OrderSelection,
+  type PendingOrder,
+} from "./order-intent";
+import { tagKey, type PendingTag, type TagCommand } from "./tag-intent";
 import { commitRows } from "./storage";
 import { resourceCheckpoint, resourceSnapshot } from "./resources";
 import type { Binding } from "./confirmed";
@@ -22,7 +26,6 @@ import {
   hasPendingEdit,
   selection,
   intentJson,
-  type ArchiveIntent,
   type ArchiveChoice,
   type ArchiveSelection,
   StaleArticleSelection,
@@ -115,7 +118,7 @@ export async function stageArchive(
 
 const changed = "The pending library edit changed.";
 type Reservation = {
-  choice: ArchiveChoice | { command: TagCommand };
+  choice: ArchiveChoice | { command: TagCommand } | OrderSelection;
   displayed: ArchiveSelection["displayed"];
   guard: () => void;
 };
@@ -140,6 +143,33 @@ function prepareEdit(
     (resources.cursor?.length ?? 0) > maxCursor
   )
     throw Error("Oversized resource checkpoint.");
+  const identity = {
+    operation: action.operation,
+    sequence: library.binding.last_sequence + 1,
+  };
+  const checkpoint = [
+    resources.cursor ?? "",
+    resources.state,
+    library.state.revision,
+    library.state.bytes,
+  ] as const;
+  if ("expected" in choice) {
+    const maxArticles = 256;
+    if (
+      choice.items.length > maxArticles ||
+      choice.expected.length > maxArticles ||
+      !resources.cursor ||
+      /[^!-~]/u.test(resources.cursor)
+    )
+      throw Error("Invalid order checkpoint.");
+    const intent = { ...choice, ...identity };
+    const edit = reserve_order_edit(
+      orderJson(library.binding, intent),
+      expectedJson(intent.expected),
+      ...checkpoint,
+    );
+    return { edit, intent, key: orderKey };
+  }
   if ("command" in choice) {
     if ("item" in choice.command)
       checkSelection([choice.command.item], displayed, resources);
@@ -147,20 +177,10 @@ function prepareEdit(
       checkSelection([displayed[0].id], displayed, resources);
   } else if (choice.items || displayed !== undefined)
     checkSelection(choice.items ?? [choice.item], displayed, resources);
-  const intent: ArchiveIntent | TagIntent = {
-    ...choice,
-    operation: action.operation,
-    sequence: library.binding.last_sequence + 1,
-  };
+  const intent = { ...choice, ...identity };
   const tagged = "command" in intent;
   const reserve = tagged ? reserve_tag_edit : reserve_article_edit;
-  const edit = reserve(
-    intentJson(library.binding, intent),
-    resources.cursor ?? "",
-    resources.state,
-    library.state.revision,
-    library.state.bytes,
-  );
+  const edit = reserve(intentJson(library.binding, intent), ...checkpoint);
 
   return { edit, intent, key: tagged ? tagKey : archiveKey };
 }
@@ -175,16 +195,11 @@ export async function reserveEdit(
   db: IDBDatabase,
   binding: Binding,
   action: Reservation,
-): Promise<PendingArchive | PendingTag> {
+): Promise<PendingArchive | PendingTag | PendingOrder> {
   const view = selection(binding, action.guard);
   const operation = "operation:" + crypto.randomUUID();
   const library = await archiveLibrary(db, view, operation);
-  if (
-    library.pending !== undefined ||
-    library.tag !== undefined ||
-    library.collision !== undefined ||
-    (await hasPendingEdit(db, library.scope))
-  )
+  if (library.collision !== undefined || (await hasPendingEdit(db, library)))
     throw new PendingLibraryEdit();
   const resources = await resourceCheckpoint(db, library.binding);
   view.check();
@@ -237,6 +252,43 @@ export async function confirmArchive(
   return confirmEdit(db, binding, { ...action, key: archiveKey });
 }
 
+type Pending = PendingArchive | PendingTag | PendingOrder;
+const markerKey = (pending: Pending) => {
+  if ("expected" in pending) return orderKey;
+  return "command" in pending ? tagKey : archiveKey;
+};
+
+/** Verify the response using the operation-specific Wasm protocol.
+ * @param binding - Independently selected current replica.
+ * @param pending - Verified head of the shared device queue.
+ * @param reply - Detached original service response.
+ * @returns Terminal result for the exact stored POST.
+ */
+function terminalResult(binding: Binding, pending: Pending, reply: Uint8Array) {
+  if ("expected" in pending)
+    return validate_order_outcome(
+      orderJson(binding, pending),
+      pending.bytes,
+      reply,
+    );
+  if ("command" in pending || pending.items) {
+    const validate =
+      "command" in pending
+        ? validate_tag_outcome
+        : validate_article_group_outcome;
+    return validate(intentJson(binding, pending), pending.bytes, reply);
+  }
+  return validate_article_outcome(
+    JSON.stringify(binding),
+    pending.item,
+    pending.target,
+    pending.operation,
+    pending.sequence,
+    pending.bytes,
+    reply,
+  );
+}
+
 /** Verify the frozen request again before consuming the selected marker.
  * @param db - Authoritative browser store.
  * @param binding - Selected replica with independent identity.
@@ -246,7 +298,7 @@ export async function confirmArchive(
 export async function confirmEdit(
   db: IDBDatabase,
   binding: Binding,
-  action: ConfirmAction & { key: typeof archiveKey | typeof tagKey },
+  action: ConfirmAction & { key: ReturnType<typeof markerKey> },
 ): Promise<ArchiveOutcome> {
   const { operation, guard, key } = action;
   const limit = 4096;
@@ -259,28 +311,9 @@ export async function confirmEdit(
   const view = selection(binding, guard);
   const library = await archiveLibrary(db, view);
   const { edit: pending } = await orderedHead(db, library);
-  if (
-    !pending ||
-    pending.operation !== operation ||
-    ("command" in pending ? tagKey : archiveKey) !== key
-  )
+  if (!pending || pending.operation !== operation || markerKey(pending) !== key)
     throw Error(changed);
-  const validate =
-    "command" in pending
-      ? validate_tag_outcome
-      : validate_article_group_outcome;
-  const outcome =
-    "command" in pending || pending.items
-      ? validate(intentJson(library.binding, pending), pending.bytes, reply)
-      : validate_article_outcome(
-          JSON.stringify(library.binding),
-          pending.item,
-          pending.target,
-          operation,
-          pending.sequence,
-          pending.bytes,
-          reply,
-        );
+  const outcome = terminalResult(library.binding, pending, reply);
   if (
     outcome !== "Accepted" &&
     outcome !== "NoOp" &&
