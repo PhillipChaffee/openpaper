@@ -1,9 +1,23 @@
+import { readFile } from "node:fs/promises";
+import { URL } from "node:url";
+
+export async function noteFixturePage() {
+  const template = await readFile(
+    new URL("../extension/saved-page.html", import.meta.url),
+    "utf8",
+  );
+  return (
+    "<!doctype html><title>Saved copy fixture</title>" +
+    template.slice(template.indexOf("<body>"))
+  );
+}
+
 export async function mountNoteProbe(page) {
   await page.evaluate(async () => {
     const { mountPassageNote } = await import(
       globalThis.location.origin + "/saved-note-dialog.js"
     );
-    mountPassageNote(document, (action, current) => {
+    mountPassageNote(globalThis.document, (action, current) => {
       globalThis.lastNoteReply = globalThis.noteAccess(action, current);
       return globalThis.lastNoteReply;
     });
@@ -16,7 +30,7 @@ export function observeWrite(page, { boundary, leave }) {
   return page.evaluate(
     ({ boundary, leave }) => {
       const control = (suffix) =>
-        document.getElementById("saved-note" + suffix);
+        globalThis.document.getElementById("saved-note" + suffix);
       const dialog = control("-dialog");
       const cancel = control("-cancel");
       const observe = () => {

@@ -5,7 +5,11 @@ import { test } from "node:test";
 import { pathToFileURL, URL } from "node:url";
 import { chromium } from "playwright";
 import { packageModules } from "./package-modules.mjs";
-import { mountNoteProbe, observeWrite } from "./saved-note-dialog-fixture.mjs";
+import {
+  mountNoteProbe,
+  noteFixturePage,
+  observeWrite,
+} from "./saved-note-dialog-fixture.mjs";
 
 test("two independent saved-copy tabs edit a long original passage in native IndexedDB", async (t) => {
   const folder = await mkdtemp(
@@ -36,13 +40,7 @@ test("two independent saved-copy tabs edit a long original passage in native Ind
   t.after(() => browser.close());
   const context = await browser.newContext({ serviceWorkers: "block" });
   const origin = "http://127.0.0.1";
-  const template = await readFile(
-    new URL("../extension/saved-page.html", import.meta.url),
-    "utf8",
-  );
-  const fixture =
-    "<!doctype html><title>Saved copy fixture</title>" +
-    template.slice(template.indexOf("<body>"));
+  const fixture = await noteFixturePage();
   await context.route("**/*", async (route) => {
     const url = new URL(route.request().url());
     if (url.origin !== origin) return route.abort();
@@ -194,10 +192,7 @@ test("two independent saved-copy tabs edit a long original passage in native Ind
         });
         assert.deepEqual(await call(right, show), committed);
         assert.equal(await cancel.textContent(), "Done");
-        assert.equal(
-          await left.evaluate(() => document.activeElement.id),
-          "saved-note-cancel",
-        );
+        assert.equal(await left.locator("#saved-note-cancel:focus").count(), 1);
         assert.equal(await draft.inputValue(), committed.note ?? "");
       }
       await left.keyboard.press("Escape");
@@ -235,14 +230,9 @@ test("two independent saved-copy tabs edit a long original passage in native Ind
           },
         );
         assert.equal(await editor.locator("#saved-note").isHidden(), true);
-        assert.equal(
-          await editor.locator("#saved-note-draft").inputValue(),
-          "",
-        );
-        assert.equal(
-          await editor.locator("#saved-note-latest").inputValue(),
-          "",
-        );
+        for (const field of ["#saved-note-draft", "#saved-note-latest"]) {
+          assert.equal(await editor.locator(field).inputValue(), "");
+        }
         assert.deepEqual(
           await call(right, show),
           boundary === "before guard"

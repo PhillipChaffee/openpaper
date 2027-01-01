@@ -86,6 +86,7 @@ it.each(["save", "remove"] as const)(
     const activate = ui(op === "save" ? "-save" : "-confirm");
     activate.click();
     activate.dispatchEvent(new Event("click"));
+    ui("-draft").dispatchEvent(new Event("input"));
     expect(ui("-status").textContent).toBe(
       op === "save" ? "Saving note…" : "Removing note…",
     );
@@ -125,8 +126,9 @@ it("offers a retry and a way out if removing a just-saved note fails", async () 
   await Promise.resolve();
   ui("-remove").click();
   ui("-confirm").click();
+  ui("-draft").focus.mockClear();
   await Promise.resolve();
-  expect(ui("-status").textContent).toMatch(/try again/i);
+  expect(ui("-status").textContent).toMatch(/try again, or copy your draft/i);
   expect(ui("-cancel").textContent).toBe("Cancel");
   expect(ui("-draft").value).toBe(stored.note);
   expect(ui("-draft").focus).toHaveBeenCalled();
