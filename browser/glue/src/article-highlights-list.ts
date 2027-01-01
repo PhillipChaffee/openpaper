@@ -1,6 +1,6 @@
 import { label } from "./reading-controls";
 import type { Highlight, HighlightAction } from "./article-highlight-store";
-import { HighlightFocus } from "./article-highlights-focus";
+import { HighlightFocus, reveal } from "./article-highlights-focus";
 
 type Draft = {
   kind: "note" | "remove";
@@ -209,9 +209,7 @@ class HighlightList {
   }
 
   private focusReturn(draft: Draft) {
-    (this.targets.get(draft.id)?.[draft.kind] ?? this.controls.summary).focus({
-      preventScroll: true,
-    });
+    reveal(this.targets.get(draft.id)?.[draft.kind] ?? this.controls.summary);
   }
 
   private cancel = () => {
@@ -224,7 +222,7 @@ class HighlightList {
 
   private submit = async (action: HighlightAction) => {
     const draft = this.draft;
-    if (this.pending || !draft) return;
+    if (this.pending || !draft || !this.actions.active()) return;
     this.pending = true;
     const owner = (this.pendingFocus = this.focus.claimEditor(draft.id));
     if (this.draftInput) this.draftInput.readOnly = true;
@@ -236,7 +234,7 @@ class HighlightList {
     if (!this.actions.active()) return;
     if (!result) {
       if (this.draftInput) this.draftInput.readOnly = false;
-      if (returnFocus) this.draftTarget?.focus({ preventScroll: true });
+      if (returnFocus) reveal(this.draftTarget);
       return;
     }
     this.draft = undefined;
@@ -248,7 +246,7 @@ class HighlightList {
     if (this.draft || !this.actions.active()) return;
     this.draft = { id: row.id, revision: row.revision, value: row.note, kind };
     this.render();
-    this.draftTarget?.focus({ preventScroll: true });
+    reveal(this.draftTarget);
   }
 
   private editor(row: Highlight | undefined) {

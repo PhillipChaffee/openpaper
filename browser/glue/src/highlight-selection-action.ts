@@ -5,6 +5,7 @@ type Passage = NonNullable<ReturnType<typeof selectedPassage>>;
 const messageDuration = 6000;
 const clearance = 8;
 const targetHeight = 52;
+const inlineClass = "article-highlight-context-inline";
 const offscreenClass = "article-highlight-context-offscreen";
 type Source = {
   text: string;
@@ -121,7 +122,7 @@ type Controls = {
  * @param body - Original scrollable article region.
  * @param selection - Current valid native selection.
  * @param height - Measured action and announcement space including clearance.
- * @returns A top coordinate in the window, or no visible space for the action.
+ * @returns A window coordinate, an in-flow row for short text, or no visible article.
  */
 function contextualTop(
   body: HTMLElement,
@@ -129,16 +130,19 @@ function contextualTop(
   height: number,
 ) {
   const { top, bottom } = body.getBoundingClientRect();
+  if (bottom <= 0 || top >= window.innerHeight) return undefined;
+  const short = bottom - top < height + height + clearance;
   const first = Math.max(top + clearance, clearance);
   const last = Math.min(bottom - height, window.innerHeight - height);
-  if (first > last) return undefined;
+  if (first > last) return short ? "inline" : undefined;
   const rect = selection?.getRangeAt(0).getBoundingClientRect();
   if (!rect) return last;
   const below = rect.bottom + clearance;
   if (below >= first && below <= last) return below;
   const above = rect.top - height;
   if (above >= first && above <= last) return above;
-  return last;
+  // A short excerpt can fill the entire article even when the button alone fits.
+  return short ? "inline" : last;
 }
 
 /** Track only the current native selection and one activation in this opening. */
@@ -177,14 +181,20 @@ class SelectionActionState {
     this.sync();
   };
 
-  private position(selection: Selection | null) {
+  private position(selection: Selection | null, reveal = false) {
     const { panel } = this.controls;
     const height = Math.max(
       targetHeight,
       panel.getBoundingClientRect().height + clearance,
     );
     const top = contextualTop(this.body, selection, height);
+    panel.classList.toggle(inlineClass, top === "inline");
     panel.classList.toggle(offscreenClass, top === undefined);
+    if (top === "inline") {
+      if (reveal && panel.getBoundingClientRect().bottom > window.innerHeight)
+        panel.scrollIntoView({ block: "nearest" });
+      return true;
+    }
     if (top === undefined) {
       return false;
     }
@@ -196,7 +206,7 @@ class SelectionActionState {
     this.sync();
   };
 
-  sync = () => {
+  sync = (event?: Event) => {
     const { button } = this.controls;
     const offered = this.read();
     const preserved =
@@ -215,9 +225,15 @@ class SelectionActionState {
     button.hidden =
       !this.source.active() || this.pending || !(offered || preserved);
     if (offered && !this.pending)
-      button.hidden = !this.position(document.getSelection());
+      button.hidden = !this.position(
+        document.getSelection(),
+        event?.type === "selectionchange",
+      );
     else if (this.controls.status.textContent) this.position(null);
-    else this.controls.panel.classList.toggle(offscreenClass, false);
+    else if (!preserved) {
+      this.controls.panel.classList.toggle(inlineClass, false);
+      this.controls.panel.classList.toggle(offscreenClass, false);
+    }
   };
 
   focus = () => {

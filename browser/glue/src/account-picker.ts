@@ -24,6 +24,7 @@ import { readRow } from "./storage";
 import { retireReceiver } from "./reader-receiver";
 
 export type Controls = {
+  sessionCurrent?: (() => boolean) | undefined;
   picker: HTMLSelectElement;
   status: HTMLOutputElement;
   articles: HTMLElement;
@@ -282,7 +283,7 @@ function mountReader(
   const reader = showArticles(controls.articles, db, {
     binding,
     archive,
-    current,
+    current: () => current() && (controls.sessionCurrent?.() ?? true),
     ...(favorites ? { favorites } : {}),
     positions,
   });

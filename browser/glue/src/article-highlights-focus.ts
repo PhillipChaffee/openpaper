@@ -10,6 +10,16 @@ type Snapshot = Target & {
 };
 const inputRole = "editor-input";
 
+/** Reveal only the new destination of a deliberate editor action.
+ * @param target - Editor, original action or surviving disclosure.
+ */
+export function reveal(target: HTMLElement | undefined) {
+  if (!target) return;
+  target.focus({ preventScroll: true });
+  if (document.activeElement === target)
+    target.scrollIntoView({ block: "nearest" });
+}
+
 /** Remember the current control by its stable annotation identity across a checked list update. */
 export class HighlightFocus {
   private readonly targets: Target[] = [];
