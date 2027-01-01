@@ -160,14 +160,12 @@ it("rereads each selected page once and rejects a change on a previously visited
   ui.tags.toggle();
   await ui.tags.next.onclick();
   ui.tags.toggle();
-  lookup
-    .mockClear()
-    .mockImplementation((_link, offset) =>
-      Promise.resolve({
-        choices: [offset ? pageTwo : { ...pageOne, title: "Other · Tag 1" }],
-        more: !offset,
-      }),
-    );
+  lookup.mockClear().mockImplementation((_link, offset) =>
+    Promise.resolve({
+      choices: [offset ? pageTwo : { ...pageOne, title: "Other · Tag 1" }],
+      more: !offset,
+    }),
+  );
   await ui.tags.save.onclick();
   expect(ui.message.textContent).toContain("changed");
   expect(collect).not.toHaveBeenCalled();
