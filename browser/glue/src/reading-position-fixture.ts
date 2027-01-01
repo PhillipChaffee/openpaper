@@ -47,14 +47,10 @@ export class Plaintext {
 class ScrollPane extends EventTarget {
   large = false;
   setAttribute = vi.fn((name: string, value: string) => {
-    if (name === "data-reading-size") this.large = value === "large" || value === "extra-large";
+    if (name === "data-reading-size")
+      this.large = value === "large" || value === "extra-large";
   });
   glyphSize = normalGlyph;
-  classList = {
-    toggle: vi.fn((_name: string, value: boolean) => {
-      this.large = value;
-    }),
-  };
   private top = 0;
   clampScroll = false;
   scrollExtentAdjustment = 0;
@@ -135,6 +131,7 @@ export function viewport(
 ) {
   const node = new Plaintext(text);
   const button = {
+    isConnected: true,
     setAttribute: vi.fn(),
     onclick: null as (() => void) | null,
   };

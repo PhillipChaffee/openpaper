@@ -1,4 +1,5 @@
 import { confirmedScope, type Binding } from "./confirmed";
+import { bindReadingSize } from "./reading-size";
 import { readingTime } from "./reading-time";
 import {
   PositionTracking,
@@ -16,7 +17,6 @@ type BindNavigation = (
 ) => () => void;
 
 const prefix = "openpaper:browser:position:1:";
-const sizePreference = "openpaper:browser:large-type:1";
 const hexRadix = 16;
 const hexDigits = 2;
 
@@ -62,35 +62,6 @@ export async function positionKey(
   text: string,
 ) {
   return (await positionIdentity(binding, item, text))?.key;
-}
-
-/**
- * Apply the device-local display preference before restoring a reading anchor.
- * @param body - Plaintext viewport whose type size can change.
- * @param button - Toggle with a stable accessible name.
- * @returns An action that changes the size and attempts to persist it.
- */
-function textSize(body: HTMLElement, button: HTMLButtonElement) {
-  let large = false;
-  try {
-    large = localStorage.getItem(sizePreference) === "true";
-  } catch {
-    // The toggle remains usable when its preference cannot be read.
-  }
-  const apply = () => {
-    body.classList.toggle("large-type", large);
-    button.setAttribute("aria-pressed", String(large));
-  };
-  apply();
-  return () => {
-    large = !large;
-    apply();
-    try {
-      localStorage.setItem(sizePreference, String(large));
-    } catch {
-      // A blocked preference store cannot block the display change.
-    }
-  };
 }
 
 /** Subscribe to position events for one article until its binding retires.
@@ -163,9 +134,10 @@ export function bindReadingPosition(
   const { button, indicator, estimate, words } = controls;
   let phase: BindingPhase = "active";
   const print = window.matchMedia("print");
-  const toggle = textSize(body, button);
+
   indicator.textContent = "Reading progress: No text";
   estimate.textContent = readingTime(words, 0);
+  const stopSize = bindReadingSize(body, button, controls.style?.size, reflow);
   const tracking =
     body.firstChild instanceof Text
       ? new PositionTracking(body, body.firstChild, {
@@ -175,19 +147,16 @@ export function bindReadingPosition(
           phase: () => phase,
         })
       : undefined;
-  const reflow = (change: () => void) => {
+  function reflow(change: () => void) {
     if (!body.isConnected || phase !== "active") return;
     tracking?.flush();
     change();
     tracking?.restore();
-  };
-  button.onclick = () => {
-    reflow(toggle);
-  };
+  }
   const stopStyle = controls.style?.bind(reflow);
   const stopControls = () => {
     phase = "retired";
-    button.onclick = null;
+    stopSize();
     stopStyle?.();
   };
   if (!tracking) return stopControls;

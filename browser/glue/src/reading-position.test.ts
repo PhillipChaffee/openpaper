@@ -177,6 +177,7 @@ it("restores the anchor through a typography reflow and unbinds its controls", (
   let reflow!: (change: () => void) => void;
   const close = view.bind("key", {
     panel: {} as HTMLDetailsElement,
+    size: {} as HTMLSelectElement,
     bind: (change) => {
       reflow = change;
       return cleanup;

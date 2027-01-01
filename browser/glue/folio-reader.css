@@ -163,21 +163,21 @@
     max-height: round(down, clamp(11rem, 100dvh - 20rem, 65dvh), 1lh);
     font-family: var(--font-serif);
     --reading-size: clamp(1.33rem, 1.8vw, 1.5rem);
-    font-size: var(--reading-size);
+    --standard-type: var(--reading-size);
+    --large-type: clamp(var(--reading-size) * 1.2, 3vw, 2rem);
     line-height: 1.6;
     scrollbar-width: thin;
     scrollbar-color: var(--reader-control-border) transparent;
   }
   #offline-articles .folio-reader .article-text[data-reading-font="sans"] {
-    font: 400 1.1875rem/1.7 var(--font-sans);
+    --standard-type: 1.1875rem;
+    font-family: var(--font-sans);
+    line-height: 1.7;
   }
   #offline-articles .folio-reader .article-text[data-reading-font="mono"] {
-    font:
-      400 1.0625rem/1.7 ui-monospace,
-      monospace;
-  }
-  #offline-articles .folio-reader .article-text.large-type {
-    font-size: clamp(var(--reading-size) * 1.2, 3vw, 2rem);
+    --standard-type: 1.0625rem;
+    font-family: ui-monospace, monospace;
+    line-height: 1.7;
   }
   #offline-articles
     .folio-reader
