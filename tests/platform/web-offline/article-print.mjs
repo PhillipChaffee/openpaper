@@ -1,6 +1,67 @@
 import assert from "node:assert/strict";
 import { checkPalette } from "./appearance.mjs";
 
+export async function printPages(page) {
+  const pdf = await page.pdf({ format: "A4" });
+  return [...pdf.toString("latin1").matchAll(/\/Type\s*\/Page\b/gu)].length;
+}
+
+async function printLayout(body) {
+  return body.evaluate((node) => {
+    const source = node.firstChild;
+    const points = [0, Math.floor(source.length / 2), source.length - 1];
+    const bounds = points.map((offset) => {
+      const range = document.createRange();
+      range.setStart(source, offset);
+      range.setEnd(source, offset + 1);
+      const { top, bottom } = range.getBoundingClientRect();
+      return { top, bottom };
+    });
+    return {
+      text: node.textContent,
+      printText: document.body.innerText,
+      layout: getComputedStyle(node).overflow,
+      height: node.clientHeight,
+      scrollHeight: node.scrollHeight,
+      bounds,
+      box: node.getBoundingClientRect().toJSON(),
+      elements: node.childElementCount,
+    };
+  });
+}
+
+function checkPrintLayout(layout, text, screenHeight, url) {
+  assert.equal(layout.text, text);
+  assert.equal(layout.elements, 0);
+  assert.equal(layout.layout, "visible");
+  assert.equal(layout.height, layout.scrollHeight);
+  assert.ok(layout.height > screenHeight * 3);
+  assert.ok(layout.bounds[0].top >= layout.box.top);
+  assert.ok(layout.bounds[1].top > layout.bounds[0].bottom);
+  assert.ok(layout.bounds[2].top > layout.bounds[1].bottom);
+  assert.ok(layout.bounds[2].bottom <= layout.box.bottom);
+  const printed = layout.printText.trim();
+  assert.ok(printed.endsWith(text.trim()));
+  assert.deepEqual(printed.slice(0, -text.trim().length).trim().split(/\n+/u), [
+    "Downloaded article handbook",
+    url,
+  ]);
+}
+
+export async function checkFullscreenPrintLayout(page, text, screenHeight) {
+  // Hold print media open to inspect the full-screen layout and simulate returning from preview.
+  await page.evaluate(() => window.dispatchEvent(new Event("beforeprint")));
+  try {
+    await page.emulateMedia({ media: "print" });
+    const body = page.locator("#offline-articles .article-text:visible");
+    const layout = await printLayout(body);
+    checkPrintLayout(layout, text, screenHeight, "https://example.invalid/first");
+  } finally {
+    await page.emulateMedia({ media: null });
+    await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
+  }
+}
+
 // Use the actual packaged reader; the stub only prevents dispatch to a real printer.
 export async function watchArticlePrint(page) {
   await page.addInitScript(() => {
@@ -42,46 +103,11 @@ export async function checkArticlePrint({ page, chromium, articles, body, text, 
       getComputedStyle(document.querySelector("#offline-articles")).backgroundColor,
       getComputedStyle(document.querySelector(".article-text")).color,
     ]), ["rgb(255, 255, 255)", "light", "rgb(255, 255, 255)", "rgb(0, 0, 0)"]);
-    const layout = await body.evaluate((node) => {
-      const source = node.firstChild;
-      const points = [0, Math.floor(source.length / 2), source.length - 1];
-      const bounds = points.map((offset) => {
-        const range = document.createRange();
-        range.setStart(source, offset);
-        range.setEnd(source, offset + 1);
-        const { top, bottom } = range.getBoundingClientRect();
-        return { top, bottom };
-      });
-      return {
-        text: node.textContent,
-        printText: document.body.innerText,
-        layout: getComputedStyle(node).overflow,
-        height: node.clientHeight,
-        scrollHeight: node.scrollHeight,
-        bounds,
-        box: node.getBoundingClientRect().toJSON(),
-        elements: node.childElementCount,
-      };
-    });
+    const layout = await printLayout(body);
     await page.evaluate(() => window.dispatchEvent(new Event("resize")));
-    assert.equal(layout.text, text);
-    assert.equal(layout.elements, 0);
-    assert.equal(layout.layout, "visible");
-    assert.equal(layout.height, layout.scrollHeight);
-    assert.ok(layout.height > screen.height * 3);
-    assert.ok(layout.bounds[0].top >= layout.box.top);
-    assert.ok(layout.bounds[1].top > layout.bounds[0].bottom);
-    assert.ok(layout.bounds[2].top > layout.bounds[1].bottom);
-    assert.ok(layout.bounds[2].bottom <= layout.box.bottom);
-    const printed = layout.printText.trim();
-    assert.ok(printed.endsWith(text.trim()));
-    assert.deepEqual(printed.slice(0, -text.trim().length).trim().split(/\n+/u), [
-      "Downloaded article handbook",
-      "https://example.invalid/second",
-    ]);
+    checkPrintLayout(layout, text, screen.height, "https://example.invalid/second");
     if (chromium) {
-      const pdf = await page.pdf({ format: "A4" });
-      const pages = [...pdf.toString("latin1").matchAll(/\/Type\s*\/Page\b/gu)].length;
+      const pages = await printPages(page);
       assert.ok(pages >= 3, `Expected multipage PDF, saw ${pages} pages`);
       console.log(`offline article print PDF: ${pages} pages`);
     }

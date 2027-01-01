@@ -228,10 +228,11 @@ export function folioArticleTags(selection: Selection, source: Source) {
   });
   observer.observe(document.body, { subtree: true, childList: true });
   return {
-    open(article: Story, generation: number | undefined) {
+    open(article: Story, generation: number | undefined, host = panel) {
       recovery?.leave();
       reader = opening(article, generation, {
         ...source,
+        panel: host,
         active,
         binding: selection.binding,
       });

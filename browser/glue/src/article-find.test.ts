@@ -215,3 +215,43 @@ it.each(["Highlight", "CSS", "registry"])(
     view.stop();
   },
 );
+
+it.each([
+  [{ top: 260, bottom: 308 }, 100],
+  [{ top: -4, bottom: 40 }, -12],
+  [{ top: 80, bottom: 410 }, 72],
+] as const)(
+  "reveals a wrapped range within the full-screen reader scrollport at %o",
+  (bounds, distance) => {
+    const view = setup(bounds);
+    const scrollBy = vi.fn();
+    Object.assign(document, {
+      fullscreenElement: {
+        contains: (node: unknown) => node === view.panel,
+        matches: (selector: string) => selector === ".folio-reader",
+        getBoundingClientRect: () => ({ top: 8 }),
+        clientTop: 0,
+        clientHeight: 200,
+        scrollBy,
+      },
+    });
+    search.mockReturnValueOnce(Uint32Array.of(2, 7));
+    view.submit();
+    expect(scrollBy).toHaveBeenCalledExactlyOnceWith(0, distance);
+    expect(view.scrollBy).not.toHaveBeenCalled();
+    view.stop();
+  },
+);
+
+it("leaves an unrelated full-screen element alone when revealing a match", () => {
+  const view = setup({ top: 478, bottom: 509 });
+  const scrollBy = vi.fn();
+  Object.assign(document, {
+    fullscreenElement: { matches: () => true, contains: () => false, scrollBy },
+  });
+  search.mockReturnValueOnce(Uint32Array.of(2, 7));
+  view.submit();
+  expect(view.scrollBy).toHaveBeenCalledExactlyOnceWith(0, 29);
+  expect(scrollBy).not.toHaveBeenCalled();
+  view.stop();
+});

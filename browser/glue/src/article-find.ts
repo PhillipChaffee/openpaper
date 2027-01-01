@@ -6,15 +6,25 @@ const pairLength = 2;
 const inputLimit = 1024;
 const previewLimit = 160;
 
-/** Bring the matched text into the outer page even when the article itself
- * has already scrolled as far as it can.
+/** Reveal the matched passage in the scrollport surrounding the article text.
  * @param span - Selected match in the article scroll region.
+ * @param panel - Find disclosure in the article holding the match.
  */
-function reveal(span: Range) {
+function reveal(span: Range, panel: HTMLElement) {
+  const owner = document.fullscreenElement;
+  const reader =
+    owner?.matches(".folio-reader") && owner.contains(panel)
+      ? owner
+      : undefined;
+  const start = reader
+    ? reader.getBoundingClientRect().top + reader.clientTop
+    : 0;
+  const end = start + (reader?.clientHeight ?? window.innerHeight);
   const { top, bottom } = span.getBoundingClientRect();
-  if (top < 0) window.scrollBy(0, top);
-  else if (bottom > window.innerHeight)
-    window.scrollBy(0, Math.min(top, bottom - window.innerHeight));
+  const scroller = reader ?? window;
+  if (top < start) scroller.scrollBy(0, top - start);
+  else if (bottom > end)
+    scroller.scrollBy(0, Math.min(top - start, bottom - end));
 }
 
 /** Mark one live range without replacing article nodes or changing text selection.
@@ -121,7 +131,7 @@ function findResults(
       `Match ${String(current + 1)} of ${String(count)}` + mark.suffix;
     panel.scrollIntoView({ block: "start" });
     navigation.seek(start);
-    reveal(span);
+    reveal(span, panel);
   };
   const run = () => {
     if (matches.length) {

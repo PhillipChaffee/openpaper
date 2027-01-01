@@ -622,6 +622,14 @@ These choices apply to this browser profile on this site, including when
 offline. If the browser blocks local storage, you can still change how the
 current article looks. Other devices keep their own settings.
 
+In the installed reader, open a downloaded article. If your browser supports
+and allows full screen, choose **Enter full screen** under **Reading style**.
+The panel closes and focus moves to the text at your reading place. To leave,
+reopen **Reading style** and choose **Exit full screen**, or use your browser’s
+exit control. Full screen works offline. Each article opens with full screen
+off until you turn it on. The reader never saves or syncs that choice. If the
+browser declines, you can keep reading and try again.
+
 Expand **Export and print** to choose **Save article JSON**, **Save EPUB**
 or **Print article**. The display settings leave the saved text and print
 layout unchanged.

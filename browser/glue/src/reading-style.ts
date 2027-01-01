@@ -1,3 +1,7 @@
+import {
+  bindArticleFullscreen,
+  type FullscreenArticle,
+} from "./article-fullscreen";
 import { sizePreset } from "./reading-size";
 
 const preference = "openpaper:browser:reading-style:1";
@@ -81,11 +85,10 @@ function styleChoice(preset: Preset, saved: unknown) {
   return { caption, select, initial, valid, key: preset.key };
 }
 
-/** Create local typography choices for the confirmed article's plaintext viewport.
- * @param body - The article scroll viewport, carrying only validated style attributes.
- * @returns Compact panel and a binder that applies changes through the reading anchor.
+/** Build the disclosure around the native typography and display controls.
+ * @returns The panel, focus target and its scrollable fields.
  */
-export function readingStyle(body: HTMLElement) {
+function stylePanel() {
   const panel = document.createElement("details");
   panel.className = "article-typography";
   panel.hidden = true;
@@ -94,6 +97,17 @@ export function readingStyle(body: HTMLElement) {
   summary.title = "Reading style";
   const fields = document.createElement("section");
   fields.className = "article-typography-fields";
+  panel.append(summary, fields);
+  return { panel, summary, fields };
+}
+
+/** Create local typography choices for the confirmed article's plaintext viewport.
+ * @param body - The article scroll viewport, carrying only validated style attributes.
+ * @param article - Full-screen target for this Folio opening, when available.
+ * @returns Compact panel and a binder that applies changes through the reading anchor.
+ */
+export function readingStyle(body: HTMLElement, article?: FullscreenArticle) {
+  const { panel, summary, fields } = stylePanel();
   const saved = savedStyle();
   const choices = presets.map((preset) =>
     styleChoice(preset, saved[preset.key]),
@@ -103,7 +117,6 @@ export function readingStyle(body: HTMLElement) {
   reset.textContent = "Reset reading style";
   const size = styleChoice(sizePreset, "standard");
   fields.append(...choices.map(({ caption }) => caption), size.caption, reset);
-  panel.append(summary, fields);
   const apply = () => {
     const values: Record<string, string> = {};
     for (const { select, initial, valid, key } of choices) {
@@ -122,7 +135,15 @@ export function readingStyle(body: HTMLElement) {
       // The current style works even when storage is blocked.
     }
   };
-  const bind = (reflow: (change: () => void) => void) => {
+  const bind = (
+    reflow: (change: () => void) => void,
+    checkpoint = () => {},
+  ) => {
+    const stopFullscreen = bindArticleFullscreen(
+      article,
+      { body, panel, summary, fields },
+      checkpoint,
+    );
     for (const { select } of choices)
       select.onchange = () => {
         reflow(persist);
@@ -136,6 +157,7 @@ export function readingStyle(body: HTMLElement) {
     return () => {
       for (const { select } of choices) select.onchange = null;
       reset.onclick = null;
+      stopFullscreen?.();
     };
   };
   return { panel, bind, size: size.select };
