@@ -149,7 +149,9 @@ function placeTools(
   article: Article,
   active: () => boolean,
 ) {
-  const controls = readingControls();
+  const controls = readingControls(
+    article.preferences ? { target: panel, active } : undefined,
+  );
   const { size, share, indicator, estimate, body, style, tools } = controls;
   if (!article.preferences) {
     panel.append(
@@ -244,6 +246,18 @@ export async function openArticle(
   show(await prepareOpening(article));
 }
 
+/** Give each Folio opening a distinct native fullscreen target.
+ * @param host - Account-scoped container retaining the library between openings.
+ * @param article - Selected row and its installed reader preferences.
+ * @returns Panel containing every control for this opening.
+ */
+function articlePanel(host: HTMLElement, article: Article) {
+  if (!article.preferences) return host;
+  const panel = document.createElement("div");
+  host.replaceChildren(panel);
+  return panel;
+}
+
 /** Install the shared article surface for a normal read or a prevalidated passage.
  * @param origin - Selected panel and library contents retained until Back.
  * @param article - Stable row that owns lifecycle and favorite updates.
@@ -257,7 +271,7 @@ export function mountArticle(
   article: Article,
   passage?: { initial: number; restoreFocus: () => void },
 ) {
-  const { panel } = origin;
+  const panel = articlePanel(origin.panel, article);
   const back = label("button", "← Back to articles");
   back.type = "button";
   const meter = readingMeter(panel, article, back);
@@ -304,7 +318,7 @@ export function mountArticle(
       ...(connection && { connect: connection(panel, body) }),
       ...(passage && { initial: passage.initial }),
     });
-    const tags = article.tags?.open(article, result.generation);
+    const tags = article.tags?.open(article, result.generation, panel);
     const afterTools = tags ?? (state && controls.tools.panel);
     void article.archive?.open(article, indicator, afterTools);
     if (passage) body.focus();

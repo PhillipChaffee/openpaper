@@ -64,6 +64,21 @@ export async function positionKey(
   return (await positionIdentity(binding, item, text))?.key;
 }
 
+/** Release document listeners when this article's library is replaced.
+ * @param body - Viewport unique to this opening, including empty articles.
+ * @param stop - Retirement for the controls and any position tracker.
+ * @returns Disconnect this observer during explicit retirement.
+ */
+function observeRemoval(body: HTMLElement, stop: () => void) {
+  const removal = new MutationObserver(() => {
+    if (!body.isConnected) stop();
+  });
+  removal.observe(document.body, { childList: true, subtree: true });
+  return () => {
+    removal.disconnect();
+  };
+}
+
 /** Subscribe to position events for one article until its binding retires.
  * @param body - Scroll viewport within the original reader.
  * @param tracking - Bound callbacks for this revision, including print transitions.
@@ -80,11 +95,8 @@ function observePosition(
   const { checkpoint, flush, resized, beforePrint, afterPrint } = tracking;
   const { stop, print } = options;
   const layout = new ResizeObserver(resized);
-  const removal = new MutationObserver(() => {
-    if (!body.isConnected) stop();
-  });
   layout.observe(body);
-  removal.observe(document.body, { childList: true, subtree: true });
+  const stopRemoval = observeRemoval(body, stop);
   body.addEventListener("scroll", checkpoint);
   window.addEventListener("pagehide", flush);
   window.addEventListener("resize", resized);
@@ -93,7 +105,7 @@ function observePosition(
   print.addEventListener("change", resized);
   return () => {
     layout.disconnect();
-    removal.disconnect();
+    stopRemoval();
     body.removeEventListener("scroll", checkpoint);
     window.removeEventListener("pagehide", flush);
     window.removeEventListener("resize", resized);
@@ -160,27 +172,26 @@ export function bindReadingPosition(
     change();
     tracking?.restore();
   }
-  const stopStyle = controls.style?.bind(reflow);
-  const stopControls = () => {
-    phase = "retired";
-    stopSize();
-    stopStyle?.();
-  };
-  if (!tracking) return stopControls;
-  const stopNavigation = controls.navigate?.(tracking.navigation, words);
+  const stopStyle = controls.style?.bind(reflow, tracking?.checkpoint);
+  const stopNavigation =
+    tracking && controls.navigate?.(tracking.navigation, words);
   const stop = () => {
     if (phase !== "active") return;
-    tracking.checkpoint();
+    tracking?.checkpoint();
     phase = "retiring";
     try {
-      tracking.flush();
+      tracking?.flush();
       stopNavigation?.();
     } finally {
-      stopControls();
+      phase = "retired";
+      stopSize();
+      stopStyle?.();
       stopWatching();
-      tracking.stop();
+      tracking?.stop();
     }
   };
-  const stopWatching = observePosition(body, tracking, { stop, print });
+  const stopWatching = tracking
+    ? observePosition(body, tracking, { stop, print })
+    : observeRemoval(body, stop);
   return stop;
 }

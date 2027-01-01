@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { db, first } from "./articles-fixture";
+import { db, first, position } from "./articles-fixture";
 import { articleArchive } from "./article-archive";
 import { openArticle } from "./article-reader";
 import { binding, identity } from "./favorites-transport-fixture";
@@ -54,9 +54,70 @@ it("keeps Folio filing actions after the text and reading tools in keyboard orde
     "article-trash",
     "article-placement",
   ];
+  const reader = root
+    .find("div")
+    .find((node) => (node as Element).className === "folio-reader");
   expect(
-    root.children
+    reader?.children
       .map((node) => (node as Element).className)
       .filter((name) => ordered.includes(name)),
   ).toEqual(ordered);
+});
+
+it("targets only the mounted Folio article and gives each reopened article a fresh target", async () => {
+  const { root, doc, button } = installed();
+  const request = vi.fn<(target: Element) => void>();
+  const create = doc.createElement;
+  Object.assign(doc, {
+    fullscreenEnabled: true,
+    fullscreenElement: null,
+    exitFullscreen: vi.fn(),
+    createElement: (tag: string) => {
+      const node = create(tag);
+      return Object.assign(node, {
+        requestFullscreen: () => {
+          request(node);
+          return Promise.resolve();
+        },
+      });
+    },
+  });
+  position.mockImplementation(
+    (_body, _key, { style }) =>
+      style?.bind((change) => {
+        change();
+      }) ?? vi.fn(),
+  );
+  const list = document.createElement("div");
+  const open = () =>
+    openArticle(root as unknown as HTMLElement, list, {
+      active: () => true,
+      archive: undefined,
+      preferences: folioPreferences(binding, first),
+      summary: first,
+      restoreFocus: vi.fn(),
+      read: () =>
+        Promise.resolve({
+          text: "One verified article.",
+          key: undefined,
+          digest: undefined,
+          generation: first.generation,
+          portable: undefined,
+          wordEnds: new Uint32Array(),
+        }),
+    });
+  const activate = async () => {
+    const action = button("Enter full screen") as unknown as HTMLButtonElement;
+    await action.onclick?.({ isTrusted: true } as PointerEvent);
+  };
+  await open();
+  await activate();
+  const original = request.mock.lastCall?.[0];
+  expect(original?.className).toBe("folio-reader");
+  expect(original?.contains(root.at("button"))).toBe(true);
+  await root.at("button").onclick();
+  expect(original?.isConnected).toBe(false);
+  await open();
+  await activate();
+  expect(request.mock.lastCall?.[0]).not.toBe(original);
 });
