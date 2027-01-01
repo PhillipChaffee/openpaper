@@ -53,30 +53,41 @@ impl LibraryQuery {
         for (end, separator) in plain
             .split_word_bound_indices()
             .filter(|(_, part)| part.chars().all(char::is_whitespace))
-            .chain([(plain.len(), "")])
         {
             let term = plain.get(start..end).ok_or(SearchError("invalid term"))?;
+            self.add_term(term, None)?;
             start = end + separator.len();
-            let (name, value) = term.split_once(':').unwrap_or(("", term));
-            let field = if name.eq_ignore_ascii_case("title") {
-                &mut self.title
-            } else if name.eq_ignore_ascii_case("body") {
-                &mut self.body
-            } else if name.eq_ignore_ascii_case("domain") {
+        }
+        // Only the last term can touch the opening quote.
+        let last = plain.get(start..).ok_or(SearchError("invalid term"))?;
+        self.add_term(last, phrase)
+    }
+
+    fn add_term(&mut self, term: &str, phrase: Option<&str>) -> Result<(), SearchError> {
+        let scoped = match term.split_once(':') {
+            Some((name, value)) if name.eq_ignore_ascii_case("title") => {
+                Some((&mut self.title, value))
+            }
+            Some((name, value)) if name.eq_ignore_ascii_case("body") => {
+                Some((&mut self.body, value))
+            }
+            Some((name, value)) if name.eq_ignore_ascii_case("domain") => {
                 if self.domain.is_some() {
                     return Err(SearchError("multiple domains"));
                 }
                 self.domain = Some(parse_domain(value)?);
-                continue;
-            } else {
+                None
+            }
+            _ => {
                 self.any.add_words(tokens(term));
-                continue;
-            };
+                None
+            }
+        };
+        if let Some((field, value)) = scoped {
             if value.starts_with(char::is_whitespace) {
                 return Err(SearchError("missing field value"));
             }
             if value.is_empty()
-                && separator.is_empty()
                 && let Some(text) = phrase
             {
                 return field.add_phrase(text);
