@@ -90,6 +90,7 @@ function filing(send: Send) {
   };
   return {
     group,
+    controls: [select, move],
     paint,
     reset: () => {
       select.value = "";
@@ -154,7 +155,44 @@ function trashActions(send: Send) {
       keep.focus();
     });
   };
-  return { trash, prompt, paint, dismiss };
+  return { trash, confirm, prompt, paint, dismiss };
+}
+
+/** Hold focus on the visible count while verification disables a native control.
+ * @param count - Stable selection summary outside the tab order.
+ * @param controls - Controls temporarily disabled by verification.
+ * @returns Focus handling scoped to the current selection.
+ */
+function verificationFocus(
+  count: HTMLElement,
+  controls: (HTMLButtonElement | HTMLSelectElement)[],
+) {
+  count.tabIndex = -1;
+  let previous: (typeof controls)[number] | undefined;
+  const clear = () => {
+    previous = undefined;
+  };
+  count.onblur = clear;
+  return {
+    clear,
+    pause: () => {
+      const focused = controls.find((node) => node === document.activeElement);
+      if (!focused || !document.hasFocus()) return;
+      previous = focused;
+      count.focus({ preventScroll: true });
+    },
+    resume: () => {
+      if (
+        previous &&
+        document.activeElement === count &&
+        document.hasFocus() &&
+        !previous.disabled &&
+        previous.getClientRects().length
+      )
+        previous.focus({ preventScroll: true });
+      clear();
+    },
+  };
 }
 
 /** Present only meaningful commands for selected live or trashed stories.
@@ -165,9 +203,11 @@ export function selectionActions(send: Send) {
   const archive = command("Archive");
   const inbox = command("Move to Inbox");
   const folder = filing(send);
-  const { trash, prompt, paint, dismiss } = trashActions(send);
+  const { trash, confirm, prompt, paint, dismiss } = trashActions(send);
   const count = label("span", "");
   count.setAttribute("role", "status");
+  const commands = [archive, inbox, trash, confirm, ...folder.controls];
+  const focus = verificationFocus(count, commands);
   let verified = false;
   let repaint: (() => void) | undefined;
   const render = (stories: ArticleSummary[], folders: readonly Folder[]) => {
@@ -194,6 +234,7 @@ export function selectionActions(send: Send) {
     count,
     elements: [archive, inbox, trash, folder.group, prompt],
     update: (stories: ArticleSummary[], folders: readonly Folder[]) => {
+      focus.clear();
       dismiss();
       repaint = () => {
         render(stories, folders);
@@ -201,10 +242,13 @@ export function selectionActions(send: Send) {
       repaint();
     },
     ready: (value: boolean) => {
+      if (!value) focus.pause();
       verified = value;
       repaint?.();
+      if (value) focus.resume();
     },
     reset: () => {
+      focus.clear();
       repaint = undefined;
       dismiss();
       folder.reset();

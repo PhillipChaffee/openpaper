@@ -182,6 +182,21 @@ export function folioSelection(
   };
 }
 
+/** Restore keyboard context after the selected controls retire.
+ * @param start - Selection trigger on the current shelf.
+ * @param origin - Control where this draft began.
+ * @param fallback - Visible shelf navigation when selection is unavailable.
+ */
+function returnFocus(
+  start: HTMLButtonElement,
+  origin: HTMLButtonElement,
+  fallback: HTMLElement,
+) {
+  if (!document.hasFocus()) return;
+  const target = origin.getClientRects().length ? origin : start;
+  (start.disabled ? fallback : target).focus({ preventScroll: true });
+}
+
 /** Capture the display state and check it again throughout dispatch.
  * @param source - Shared article coordinator and live view.
  * @returns Draft selection and retained controls for this library.
@@ -225,8 +240,7 @@ function selectionState(source: Source) {
     bar.hidden = true;
     start.hidden = false;
     actions.reset();
-    if (focus && current())
-      (start.disabled ? source.fallback : old.origin).focus();
+    if (focus && current()) returnFocus(start, old.origin, source.fallback);
   };
   const state = {
     current,
