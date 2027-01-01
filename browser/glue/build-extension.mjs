@@ -31,7 +31,12 @@ for (const engine of ["chrome", "firefox"]) {
   ]) {
     await cp(new URL(file, import.meta.url), new URL(file, output));
   }
-  await packageModules(output, ["popup", "background", "saved-page"]);
+  await packageModules(output, [
+    "popup",
+    "background",
+    "saved-page",
+    "extension-passage",
+  ]);
   const icons = {};
   for (const size of [16, 32, 48, 128]) {
     const name = "openpaper-" + size + ".png";
