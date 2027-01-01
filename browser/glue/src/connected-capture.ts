@@ -31,14 +31,15 @@ export type {
   ConnectedPendingCapture,
 } from "./connected-capture-wire";
 
-import type {
-  LinkedCaptureView,
-  FolderSelection,
-  FolderDraft,
-  StageSelection,
-  DiscardSelection,
-  ExpectedCapture,
-  CaptureAction,
+import {
+  isLinked,
+  type LinkedCaptureView,
+  type FolderSelection,
+  type FolderDraft,
+  type StageSelection,
+  type DiscardSelection,
+  type ExpectedCapture,
+  type CaptureAction,
 } from "./connected-capture-selection";
 export type { LinkedCaptureView } from "./connected-capture-selection";
 const pendingChanged = "The selected pending save has changed.";
@@ -56,15 +57,6 @@ function requireSelectedBegin(
 ) {
   if (beginHash === undefined && !isCaptureFolderId(filing)) return;
   if (plan.hash() !== beginHash) throw Error(pendingChanged);
-}
-
-/**
- * Detect the queue selected by the caller, including through structural typing.
- * @param view - Reader or linked extension selection.
- * @returns Whether the view names an independent linked-reader origin.
- */
-function isLinked(view: ConnectedCaptureView): view is LinkedCaptureView {
-  return "linkedOrigin" in view;
 }
 
 /**
