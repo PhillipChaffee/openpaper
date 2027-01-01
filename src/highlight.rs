@@ -13,7 +13,10 @@ pub const MAX_TOTAL_BYTES: usize = 1024 * 1024;
 ///
 /// The caller verifies article identity before constructing the index. The
 /// index borrows the body and builds its byte offsets once for repeated lookups.
-#[derive(Debug)]
+#[allow(
+    missing_debug_implementations,
+    reason = "The index borrows private article text."
+)]
 pub struct SelectionIndex<'a> {
     body: &'a str,
     offsets: Vec<usize>,
