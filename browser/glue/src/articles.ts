@@ -304,7 +304,7 @@ export async function showArticles(
 ) {
   const { binding } = selection;
   const surface = librarySurface(host, db, selection);
-  const { panel, controls, library, archive, folio, choices, notes } = surface;
+  const { panel, library, archive, folio, choices, notes } = surface;
   const rows = reconcileRows(surface, {
     db,
     binding,
@@ -324,9 +324,7 @@ export async function showArticles(
   });
   const { search, render } = articleSearch(
     {
-      panel,
-      library,
-      controls,
+      ...surface,
       selection: choices,
       reconcile: (snapshot, hideNew) => {
         rows(snapshot, hideNew);
