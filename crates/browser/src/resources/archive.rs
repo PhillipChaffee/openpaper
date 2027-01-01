@@ -231,6 +231,7 @@ pub fn validate_article_outcome(
 }
 
 /// Verify a terminal outcome for one reserved group and its exact V2 request.
+///
 /// Supply the tuple used for reservation, with the current binding and original ordered IDs.
 /// Returns the same terminal result strings as [`validate_article_outcome`].
 ///

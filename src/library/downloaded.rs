@@ -27,7 +27,7 @@ impl DownloadedTarget {
         self.command_for(vec![item])
     }
 
-    fn command_for(self, items: Vec<ItemId>) -> LibraryCommand {
+    const fn command_for(self, items: Vec<ItemId>) -> LibraryCommand {
         match self {
             Self::Inbox => LibraryCommand::SetLifecycle {
                 items,
