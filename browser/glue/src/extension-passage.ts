@@ -8,6 +8,12 @@ type Passage = {
   end: number;
 };
 
+type DispatchProof = {
+  addressHash: string;
+  timeOrigin: number;
+  entryId: string | null;
+};
+
 /** Recheck the page address and the document's privacy boundaries on each traversal.
  * @param url - Canonical saved source address without a query or fragment.
  * @returns The visible article root in an eligible top-level document.
@@ -130,13 +136,22 @@ async function verifiedText(text: string, target: Passage) {
     return false;
   const bytes = new TextEncoder().encode(text);
   if (bytes.length !== target.length) return false;
+  return matchesDigest(bytes, target.blob);
+}
+
+/** Compare transient bytes to their expected lowercase SHA-256 identity.
+ * @param bytes - UTF-8 encoding of the full address or the page projection.
+ * @param expected - Digest independently supplied by the popup.
+ * @returns Whether WebCrypto produced the expected identity.
+ */
+async function matchesDigest(bytes: Uint8Array<ArrayBuffer>, expected: string) {
   const hash = await crypto.subtle.digest("SHA-256", bytes);
   const radix = 16;
   const width = 2;
   const hex = Array.from(new Uint8Array(hash), (byte) =>
     byte.toString(radix).padStart(width, "0"),
   );
-  return hex.join("") === target.blob;
+  return hex.join("") === expected;
 }
 
 type ScrollPositions = Map<Element, { left: number; top: number }>;
@@ -212,10 +227,11 @@ function applyPassageRange(
 }
 
 /** Observe transitions that can leave the address and visibility unchanged after hashing.
+ * @param proof - Document lifetime and optional history entry observed before dispatch.
  * @param lifetime - Aborted on a transition or when this selection attempt finishes.
  * @returns Whether the initial visible document, address and history entry still apply.
  */
-function watchPassagePage(lifetime: AbortController) {
+function watchPassagePage(proof: DispatchProof, lifetime: AbortController) {
   const doc = document;
   const href = location.href;
   const navigation = (window as { navigation?: Navigation }).navigation;
@@ -234,6 +250,10 @@ function watchPassagePage(lifetime: AbortController) {
   }
   return () =>
     !lifetime.signal.aborted &&
+    Number.isFinite(proof.timeOrigin) &&
+    proof.timeOrigin > 0 &&
+    performance.timeOrigin === proof.timeOrigin &&
+    (entry?.id ?? null) === proof.entryId &&
     document === doc &&
     doc.visibilityState === "visible" &&
     location.href === href &&
@@ -243,9 +263,13 @@ function watchPassagePage(lifetime: AbortController) {
 /** Select a verified saved passage on the matching top-frame source.
  * Packaging places the private functions inside this function for isolated-world serialization.
  * @param target - Canonical address, UTF-8 byte identity and UTF-16 projection offsets.
+ * @param proof - Transient address and document identity pinned by this toolbar gesture.
  * @returns Whether a visible native selection was restored.
  */
-export async function selectSavedPassage(target: Passage): Promise<boolean> {
+export async function selectSavedPassage(
+  target: Passage,
+  proof: DispatchProof,
+): Promise<boolean> {
   const lifetime = new AbortController();
   try {
     const { start, end } = target;
@@ -256,8 +280,11 @@ export async function selectSavedPassage(target: Passage): Promise<boolean> {
       end <= start
     )
       return false;
-    const stillCurrent = watchPassagePage(lifetime);
+    const stillCurrent = watchPassagePage(proof, lifetime);
     if (!stillCurrent()) return false;
+    const address = new TextEncoder().encode(location.href);
+    if (!(await matchesDigest(address, proof.addressHash)) || !stillCurrent())
+      return false;
     const root = articleRoot(target.url);
     const first = root && projectPassage(root, target);
     if (!first || !(await verifiedText(first.text, target))) return false;

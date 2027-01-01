@@ -42,6 +42,63 @@ export async function stillCurrent(
   return tab?.id === original.id && tab.url === original.url;
 }
 
+/** Read only the lifetime and history identity of the visible top frame.
+ * This function is serialized into the browser's isolated world.
+ * @returns Document evidence for this gesture, or null when unavailable.
+ */
+function probePassageDocument() {
+  const navigation = (window as { navigation?: Navigation }).navigation;
+  const entryId = navigation?.currentEntry?.id ?? null;
+  const { timeOrigin } = performance;
+  if (
+    window.top !== window ||
+    document.visibilityState !== "visible" ||
+    !Number.isFinite(timeOrigin) ||
+    timeOrigin <= 0 ||
+    (navigation && !entryId)
+  )
+    return null;
+  return { timeOrigin, entryId };
+}
+
+/** Bind the browser-reported address to the verified click's top-frame document.
+ * @param tab - Normal active tab captured at the gesture.
+ * @param live - Whether the popup, receipt and original tab still apply.
+ * @returns Transient isolated execution target and identity, or null after a transition.
+ */
+export async function pinPassageDocument(
+  tab: NonNullable<Awaited<ReturnType<typeof sourceTab>>>,
+  live: () => boolean,
+) {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(tab.url),
+  );
+  if (!live()) return null;
+  const [frame] = await api.scripting.executeScript({
+    target: { tabId: tab.id },
+    func: probePassageDocument,
+  });
+  if (!frame?.result || !live() || !(await stillCurrent(tab)) || !live())
+    return null;
+  const radix = 16;
+  const width = 2;
+  const addressHash = Array.from(new Uint8Array(digest), (byte) =>
+    byte.toString(radix).padStart(width, "0"),
+  ).join("");
+  const {
+    documentId,
+    result: { timeOrigin, entryId },
+  } = frame;
+  return {
+    target: {
+      tabId: tab.id,
+      ...(documentId ? { documentIds: [documentId] } : {}),
+    },
+    proof: { addressHash, timeOrigin, entryId },
+  };
+}
+
 /** Observe browser tab changes from the gesture through verification and dispatch.
  * @param work - Selection attempt with the pinned tab and a synchronous liveness check.
  * @returns False if the original tab navigated, closed, or lost its active position.

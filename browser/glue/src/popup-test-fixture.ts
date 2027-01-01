@@ -2,7 +2,7 @@ import { afterEach, beforeEach, vi } from "vitest";
 import { browserStoreBinary } from "../../../tests/platform/web-offline/wasm.mjs";
 import type { openLibrary as open, replay as resume } from "./client";
 import type { stagePage as stage } from "./extension-capture";
-import type { readActivePage, PageSnapshot } from "./extension-page";
+import type { PageSnapshot } from "./extension-page";
 import type { readRow as read } from "./storage";
 import type { CapturePermission } from "./capture-consent";
 
@@ -29,7 +29,6 @@ export const tabEvents = {
   onUpdated: tabEvent<[number, { url?: string; status?: string }]>(),
   onRemoved: tabEvent<[number]>(),
 };
-type Snapshot = ReturnType<typeof readActivePage>;
 const {
   openLibrary,
   replay,
@@ -50,7 +49,13 @@ const {
     vi.fn<
       () => Promise<{ id?: number; incognito?: boolean; url?: string }[]>
     >(),
-  executeScript: vi.fn<() => Promise<{ result?: Snapshot | boolean }[]>>(),
+  executeScript:
+    vi.fn<
+      (call: {
+        func: (...args: never[]) => unknown;
+        args?: unknown[];
+      }) => Promise<{ result?: unknown; documentId?: string }[]>
+    >(),
   contains: vi.fn<() => Promise<boolean>>(),
   request: vi.fn<() => Promise<boolean>>(),
   getAll: vi.fn<() => Promise<CapturePermission>>(),
