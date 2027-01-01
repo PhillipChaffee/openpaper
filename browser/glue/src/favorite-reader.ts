@@ -177,11 +177,15 @@ export class Favorites {
     void this.read(this.controls.checkbox.disabled);
   }
 
-  private paint(values: (boolean | null)[] = []) {
+  private paint(
+    values?: (boolean | null)[],
+    countKnown = values !== undefined || this.disabledHere,
+  ) {
     for (const [index, row] of this.rows.entries()) {
+      if (row.preferences) row.preferences.favoriteCountKnown = countKnown;
       const choice = this.optimistic.get(rowKey(refOf(row.summary)));
       row.favoriteChanged?.(
-        choice?.value ?? values[index] ?? null,
+        choice?.value ?? values?.[index] ?? null,
         !!this.token,
         this.ready,
       );
@@ -272,7 +276,7 @@ export class Favorites {
           this.token = null;
           this.ready = !wanted;
           this.optimistic.clear();
-          this.paint();
+          this.paint(undefined, !wanted);
           this.status(
             wanted ? "Enabling favorites sync…" : favoriteStatus.turnedOff,
           );

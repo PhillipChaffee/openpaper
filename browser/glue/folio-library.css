@@ -577,6 +577,12 @@
     [data-shelf="archive"] {
     color: var(--reader-accent);
   }
+  #offline-articles
+    .folio-nav:has([data-shelf="trash"][aria-pressed="true"])
+    [data-shelf="archive"]
+    .folio-shelf-total {
+    color: inherit;
+  }
   #offline-articles .folio-list .folio-nav .folio-short,
   #offline-articles .folio-list .folio-trash-shortcut:not([hidden]) {
     display: block;

@@ -11,12 +11,17 @@ function shelfTotal(button: HTMLButtonElement) {
   badge.className = "folio-shelf-total";
   badge.setAttribute("aria-hidden", "true");
   button.append(badge);
-  return (count: number) => {
-    const number = String(count);
+  return (count: number | undefined) => {
+    const number = count === undefined ? "" : String(count);
     if (badge.textContent === number) return;
+    badge.textContent = number;
+    if (count === undefined) {
+      badge.removeAttribute("title");
+      button.removeAttribute("aria-description");
+      return;
+    }
     const description =
       number + (count === 1 ? " downloaded article" : " downloaded articles");
-    badge.textContent = number;
     badge.title = description;
     button.setAttribute("aria-description", description);
   };
@@ -38,15 +43,17 @@ export function shelfTotals(
   const favorites = shelfTotal(buttons.favorites);
   return (entries: Iterable<LibraryRow>) => {
     const counts = { Inbox: 0, Archived: 0, Trashed: 0, favorites: 0 };
+    let favoritesKnown = true;
     for (const { summary, preferences } of entries) {
       counts[summary.lifecycle]++;
-      if (summary.lifecycle !== "Trashed" && preferences?.favorite)
-        counts.favorites++;
+      if (summary.lifecycle === "Trashed") continue;
+      if (preferences?.favoriteCountKnown === false) favoritesKnown = false;
+      if (preferences?.favorite) counts.favorites++;
     }
     inbox(counts.Inbox);
     archive(counts.Archived);
     trash(counts.Trashed);
     compactTrash(counts.Trashed);
-    favorites(counts.favorites);
+    favorites(favoritesKnown ? counts.favorites : undefined);
   };
 }
