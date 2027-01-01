@@ -48,7 +48,7 @@ export function readerPopupFixture(
   const target = { textContent: "" },
     code = { textContent: "", title: "" },
     identifier = { textContent: "" },
-    message = { textContent: "", scrollIntoView: () => {} };
+    message = { textContent: "", scrollIntoView: () => {}, focus: () => {} };
   const stop = { open: false, hidden: true };
   const folders = folderControls();
   const controls = new Map<string, unknown>([
@@ -70,10 +70,12 @@ export function readerPopupFixture(
     hidden: true,
     querySelector: (selector: string) => controls.get(selector),
   };
+  const focused = trackFocus(controls);
   const mount = () =>
     mountReaderPopup(panel as unknown as HTMLElement, collect);
   return {
     ...folders,
+    focused,
     mount,
     panel,
     send,
@@ -131,4 +133,24 @@ function folderControls() {
     select,
     elements,
   };
+}
+
+/** Record the latest focus transfer to an enabled visible control.
+ * @param elements - Focusable elements mounted in the test popup.
+ * @returns A reader for the control that received focus.
+ */
+function trackFocus(elements: Map<string, unknown>) {
+  let active: unknown;
+  for (const node of elements.values()) {
+    const control = node as {
+      focus?: () => void;
+      disabled?: boolean;
+      hidden?: boolean;
+    };
+    if (control.focus)
+      control.focus = () => {
+        if (!control.disabled && !control.hidden) active = control;
+      };
+  }
+  return () => active;
 }

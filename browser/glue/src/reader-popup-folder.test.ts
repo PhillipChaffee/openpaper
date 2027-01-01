@@ -1,13 +1,21 @@
-import "fake-indexeddb/auto";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { browserStoreBinary } from "../../../tests/platform/web-offline/wasm.mjs";
-import { folder, other, receipt } from "./linked-folder-test-fixture";
+import {
+  chosen,
+  collect,
+  db,
+  firefox,
+  getAll,
+  link,
+  name,
+  page,
+  permission,
+  request,
+} from "./reader-popup-folder-test-setup";
+import { expect, it, vi } from "vitest";
+import { folder, other } from "./linked-folder-test-fixture";
 import * as captures from "./connected-capture";
 import { folderPageSize } from "./linked-folder-protocol";
-import { initializeStore } from "./web";
-import { openStore } from "./storage";
-import { readerExample, readerPopupFixture } from "./reader-popup-test-fixture";
-import { identity, linked, source } from "./linked-archive-test-fixture";
+import { readerPopupFixture } from "./reader-popup-test-fixture";
+import { linked, source } from "./linked-archive-test-fixture";
 import { readPendingCapture, stageConnectedCapture } from "./connected-capture";
 import {
   readerFolderPage,
@@ -17,76 +25,9 @@ import {
   setReaderLink,
   deliverToReader,
 } from "./extension-reader-link";
-import { openLibrary } from "./client";
-import type { CapturePermission } from "./capture-consent";
-
-const { request, getAll } = vi.hoisted(() => ({
-  request: vi.fn<(permission: CapturePermission) => Promise<boolean>>(),
-  getAll: vi.fn<() => Promise<CapturePermission>>(),
-}));
-vi.mock("./client", () => ({
-  api: { permissions: { request, getAll } },
-  openLibrary: vi.fn(),
-}));
-vi.mock("./extension-reader-link", () => ({
-  readerFolderPage: vi.fn(),
-  readerInvitationMatches: vi.fn(),
-  inspectReader: vi.fn(),
-  readerSetting: vi.fn(),
-  deliverToReader: vi.fn(),
-  setReaderLink: vi.fn(),
-}));
-
-await initializeStore({ module_or_path: browserStoreBinary() });
-const link = { ...readerExample.link, identity };
-const name = "<b>ملف 🧪</b> · Folder 1";
-const first = { id: folder, title: name };
 const last = { id: other, title: "Folder 17" };
-const page = { choices: [first], more: false };
-const retry = "Retry folder save";
-const collect = vi.fn((tab: number) => {
-  expect(tab).toBe(link.tabId);
-  return Promise.resolve({ ...source, selections: [] });
-});
-const firefox = { protocol: "moz-extension:" };
-const permission = { data_collection: ["browsingActivity", "websiteContent"] };
 const saved = "Saved to folder.";
-let db: IDBDatabase;
-
-beforeEach(async () => {
-  vi.resetAllMocks();
-  db = await openStore(crypto.randomUUID(), () => {});
-  vi.mocked(openLibrary).mockImplementation(async () => ({
-    db: await openStore(db.name, () => {}),
-    library: "local",
-  }));
-  vi.mocked(readerSetting).mockResolvedValue({ generation: 1, link });
-  vi.mocked(inspectReader).mockResolvedValue(link);
-  vi.mocked(readerFolderPage).mockResolvedValue(page);
-  vi.mocked(deliverToReader).mockImplementation((_link, body) => receipt(body));
-  vi.mocked(readerInvitationMatches).mockResolvedValue(true);
-  vi.stubGlobal("navigator", {
-    locks: { request: (_: string, work: () => Promise<void>) => work() },
-  });
-});
-afterEach(() => {
-  vi.restoreAllMocks();
-  db.close();
-  vi.unstubAllGlobals();
-});
-
-/** Open an explicit folder choice and select its literal first option.
- * @returns The popup still waiting for the final save gesture.
- */
-async function chosen() {
-  const ui = readerPopupFixture(collect);
-  await ui.mount();
-  await ui.choose.onclick();
-  ui.select.value = folder;
-  ui.select.onchange();
-  return ui;
-}
-
+const retry = "Retry folder save";
 it("browses one page per gesture, clears selections across pages and returns without sharing", async () => {
   vi.stubGlobal("location", firefox);
   const ui = readerPopupFixture(collect);
@@ -285,9 +226,9 @@ it.each(["send", "remove"] as const)(
     const ui = readerPopupFixture(collect);
     await ui.mount();
     ui.stop.open = true;
-    vi.spyOn(captures, "readPendingCapture").mockResolvedValueOnce({
-      ...draft,
-      beginHash: "other",
+    vi.spyOn(captures, "readPendingCheckpoint").mockResolvedValueOnce({
+      generation: 1,
+      pending: { ...draft, beginHash: "other" },
     });
     await ui[action].onclick();
     expect(ui.message.textContent).toContain("changed");

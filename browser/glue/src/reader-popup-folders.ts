@@ -7,8 +7,9 @@ import { folderPageSize } from "./linked-folder-protocol";
 
 export type FolderChoice = { id: `folder:${string}`; title: string };
 type Page = Awaited<ReturnType<typeof readerFolderPage>>;
+type Revision = { generation: number; queueGeneration: number };
 type Browsing = {
-  generation: number;
+  revision: Revision;
   offset: number;
   page: Page;
   selection?: FolderChoice;
@@ -84,7 +85,7 @@ export class FolderPicker {
 
   async load(
     link: ReaderLink,
-    generation: number,
+    revision: Revision,
     action: "choose" | "next" | "previous",
   ) {
     const offset =
@@ -95,7 +96,7 @@ export class FolderPicker {
     this.clear();
     const page = await readerFolderPage(link, offset);
     if (!this.root.isConnected) throw Error(stale);
-    this.browsing = { generation, offset, page };
+    this.browsing = { revision, offset, page };
     this.renderPage(this.browsing);
   }
 
@@ -130,8 +131,12 @@ export class FolderPicker {
     (this.select.disabled ? this.buttons.cancel : this.select).focus();
   }
 
-  show(generation: number | undefined) {
-    if (generation === undefined || this.browsing?.generation !== generation)
+  show(revision: Revision | undefined) {
+    if (
+      !revision ||
+      this.browsing?.revision.generation !== revision.generation ||
+      this.browsing.revision.queueGeneration !== revision.queueGeneration
+    )
       this.clear();
     this.panel.hidden = !this.browsing;
     this.buttons.cancel.hidden = !this.browsing;

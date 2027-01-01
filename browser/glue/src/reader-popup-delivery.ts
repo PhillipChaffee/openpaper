@@ -60,6 +60,7 @@ async function removePending(
  * @param db - Extension profile database.
  * @param snapshot - Selection rechecked inside the popup lock.
  * @param snapshot.link - Revalidated reader invitation.
+ * @param snapshot.queueGeneration - Storage revision reviewed before this operation.
  * @param snapshot.pending - Frozen article selected for retry or removal.
  * @param operation - Action context for collecting and delivering page text.
  * @param operation.panel - Controls belonging to this popup instance.
@@ -73,6 +74,7 @@ export async function publish(
   snapshot: {
     link: ReaderLink | undefined;
     pending: ConnectedPendingCapture | undefined;
+    queueGeneration: number;
   },
   operation: {
     panel: HTMLElement;
@@ -83,7 +85,10 @@ export async function publish(
 ) {
   const { link, pending } = snapshot;
   if (!link) throw Error("The pending article changed.");
-  const selected = readerView(operation.panel, link);
+  const selected = {
+    ...readerView(operation.panel, link),
+    expectedQueueGeneration: snapshot.queueGeneration,
+  };
   if (operation.action === "remove")
     return removePending(db, selected, pending);
   selected.check();
@@ -107,6 +112,7 @@ export async function publish(
         ? await stageConnectedCapture(db, selected, article, "archive")
         : await stageConnectedCapture(db, selected, article);
   }
+  if (!pending) selected.expectedQueueGeneration++;
   return deliverDraft(db, selected, { link, draft, retry: !!pending });
 }
 
