@@ -28,6 +28,15 @@ fn gaps_and_tails_preserve_cursor_and_allow_partial_overlap() -> Result {
     let tail = page(TEXT, 9, &[], false)?;
     assert_eq!(verify(TEXT, &json!({"after":9}), &tail)?, tail);
     assert!(verify(TEXT, &json!({"after":1}), &response).is_err());
+    let last = entry(&set(0, 2, 4, ""), u32::MAX)?;
+    let final_page = page(TEXT, 2, std::slice::from_ref(&last), false)?;
+    assert_eq!(verify(TEXT, &operation, &final_page)?, final_page);
+    assert!(verify(TEXT, &operation, &page(TEXT, 2, &[last], true)?).is_err());
+    let final_tail = page(TEXT, u32::MAX, &[], false)?;
+    assert_eq!(
+        verify(TEXT, &json!({"after":u32::MAX}), &final_tail)?,
+        final_tail
+    );
     assert!(verify(TEXT, &json!({"after":9}), &page(TEXT, 9, &[], true)?).is_err());
     let mut wrong = response.clone();
     wrong["more"] = json!("true");

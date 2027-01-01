@@ -55,5 +55,8 @@ pub(super) fn verify(value: &Value, after: u32, text: &SelectionIndex<'_>) -> Ch
         seen.add(annotation)?;
         previous = revision;
     }
+    if more && previous == u32::MAX {
+        return Err(INVALID);
+    }
     Ok(())
 }
