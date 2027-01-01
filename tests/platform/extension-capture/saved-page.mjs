@@ -349,6 +349,7 @@ function renderedMessage({ selector, describedBy, pattern, flags }) {
     : [control];
   const text = [];
   for (const message of messages) {
+    text.push(" ");
     const walker = document.createTreeWalker(message, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       const parent = node.parentElement;
