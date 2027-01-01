@@ -365,7 +365,7 @@ async function resolveConflict(first, second, id) {
     "Note sync · Review changes",
   );
   const review = first.controls.locator(".article-annotation-review");
-  await expect(review).toContainText("Review changes (1 of 1)");
+  await expect(review.locator("p").first()).toHaveText("Review changes");
   await literal(review.locator("blockquote"), passage);
   const sources = review.locator(".article-annotation-source");
   await expect(sources).toHaveText([

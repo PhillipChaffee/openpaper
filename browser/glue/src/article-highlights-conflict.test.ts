@@ -37,7 +37,7 @@ it("does not silently rebase a note draft when an unrelated add discovers a conc
   const original = f.host.get("textarea");
   original.value = draftText;
   original.dispatchEvent(new Event("input"));
-  await store.change(edit);
+  await store.change({ ...edit, original: { ...edit.original, note: "" } });
   await addUnrelated(f);
   expect(f.host.get("textarea").value).toBe(draftText);
   const save = f.host.get(saveLabel);

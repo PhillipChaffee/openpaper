@@ -112,7 +112,11 @@ it("keeps an unaffected assignment moving and rejects changes to a reviewed conf
   await f.enable();
   f.model.save(entry);
   await f.run();
-  await f.notes.change({ op: "edit", id: first, revision: 1, note: "my edit" });
+  await f.notes.change({
+    op: "edit",
+    original: await f.savedNote(),
+    note: "my edit",
+  });
   await f.notes.change({ ...localNote, id: second, start: 5, end: 11 });
   f.model.save({ ...entry, revision: 2, note: "their edit" });
   const review = await f.run();
@@ -158,8 +162,7 @@ it("retains a local edit under a fresh ID when the reviewed service version was 
   await f.run();
   await f.notes.change({
     op: "edit",
-    id: first,
-    revision: 1,
+    original: await f.savedNote(),
     note: localNote.note,
   });
   f.model.save(tombstone);
@@ -198,7 +201,11 @@ it("recovers a lost set reply from a full fresh pull before sending the next edi
   const failed = await f.run();
   expect(failed.status).toBe("retry");
   expect(failed.checkpoint.generation).toBe(checkpoint.generation + 1);
-  await f.notes.change({ op: "edit", id: first, revision: 1, note: "later" });
+  await f.notes.change({
+    op: "edit",
+    original: await f.savedNote(),
+    note: "later",
+  });
   expect((await f.run()).status).toBe("synced");
   expect(
     f.model.set.mock.calls.map(([a]) => [a.expected_revision, a.note]),
@@ -208,7 +215,7 @@ it("recovers a lost set reply from a full fresh pull before sending the next edi
   ]);
 });
 
-it("keeps a removed pending create waiting until the server proves its fate", async () => {
+it("distinguishes an ambiguous removed create and suppresses a late arrival", async () => {
   const f = await deliveryFixture();
   await f.notes.change(localNote);
   await f.enable();
@@ -216,8 +223,8 @@ it("keeps a removed pending create waiting until the server proves its fate", as
     throw Error("unknown outcome");
   });
   await f.run();
-  await f.notes.change({ op: "remove", id: first, revision: 1 });
-  expect(await f.run()).toMatchObject({ status: "pending", conflicts: [] });
+  await f.notes.change({ op: "remove", original: await f.savedNote() });
+  expect(await f.run()).toMatchObject({ status: "uncertain", conflicts: [] });
   expect(f.model.set).toHaveBeenCalledTimes(1);
   f.model.save({ ...entry, note: localNote.note });
   expect((await f.run()).status).toBe("synced");

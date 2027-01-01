@@ -94,8 +94,7 @@ async function reviewedNote(step: "session" | "set") {
   await reader.see(synced);
   await f.notes.change({
     op: "edit",
-    id: first,
-    revision: 1,
+    original: await f.savedNote(),
     note: localNote.note,
   });
   f.model.save({ ...entry, revision: 2, note: "other version" });
@@ -143,3 +142,22 @@ it.each(["session", "set"] as const)(
     });
   },
 );
+
+it("does not report a pending write after a 429 before the first set and local removal", async () => {
+  const f = await deliveryFixture();
+  const [original] = await f.notes.change(localNote);
+  expect.assert(original);
+  await f.enable();
+  f.committed.mockImplementationOnce(() => {
+    f.service.session.mockResolvedValueOnce(limited());
+  });
+  expect((await f.run()).status).toBe("rate-limited");
+  expect(f.service.fetcher.mock.lastCall?.[0]).toBe("/v1/session");
+  await f.notes.change({ op: "remove", original });
+  const removed = await f.store.read();
+  const result = { status: "uncertain", conflicts: [], checkpoint: removed };
+  expect(await f.run()).toEqual(result);
+  expect(await f.run()).toEqual(result);
+  expect(await f.notes.read()).toEqual([]);
+  expect(f.model.set).not.toHaveBeenCalled();
+});

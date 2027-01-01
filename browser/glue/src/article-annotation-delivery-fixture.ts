@@ -103,6 +103,11 @@ export async function deliveryFixture(selectedArticle = article) {
     if (path !== setRoute) throw Error("Unexpected test route");
     return Promise.resolve(model.set(body));
   });
+  const savedNote = async () => {
+    const [original] = await notes.read();
+    if (!original) throw Error("No saved highlight");
+    return original;
+  };
   const token = crypto.randomUUID();
   const enable = async () =>
     store.consent((await store.read()).generation, { op: "enable", token });
@@ -121,6 +126,7 @@ export async function deliveryFixture(selectedArticle = article) {
     service,
     store,
     notes,
+    savedNote,
     model,
     token,
     committed,

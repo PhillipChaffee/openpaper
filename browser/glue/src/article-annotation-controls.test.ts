@@ -64,7 +64,7 @@ it.each(["working", "offline", "unavailable", "full", "sign-in"] as const)(
     expect(f.dispatch).toHaveBeenCalledExactlyOnceWith({ op: "pause" });
   },
 );
-it.each(["idle", "pending", "synced", "retry", "stale"] as const)(
+it.each(["idle", "pending", "uncertain", "synced", "retry", "stale"] as const)(
   "offers explicit sync when %s",
   (status) => {
     const f = setup();
@@ -86,6 +86,9 @@ it("uses literal, selectable versions and version-bound choices", () => {
   });
   expect(f.panel.all("summary")[0]?.textContent).toBe(
     "Note sync · Review changes",
+  );
+  expect(f.panel.all("p").map((node) => node.textContent)).toContain(
+    "Review changes",
   );
   expect(f.panel.text).toContain(conflict.local);
   expect(f.panel.text).toContain(conflict.quote);
@@ -247,3 +250,23 @@ it.each([
     );
   },
 );
+
+it("explains how to keep unsent notes when a sign-in creates a separate copy", () => {
+  const f = setup();
+  f.set({ mode: "on", status: "sign-in" });
+  const status = f.panel
+    .all("p")
+    .find((p) => p.attributes.get("role") === "status");
+  expect(status?.textContent).toMatch(/unsent.*saved copy/i);
+  expect(status?.textContent).toContain("Saved account and library");
+  expect(status?.textContent).toContain("Export notes");
+  expect(status?.textContent).toMatch(/download.*Enable note sync/i);
+});
+
+it("distinguishes a late arrival from changes ready to send", () => {
+  const f = setup();
+  f.set({ mode: "on", status: "uncertain" });
+  expect(f.panel.text).toContain("No changes to send");
+  expect(f.panel.text).toContain("late copy");
+  expect(f.panel.text).not.toContain("waiting to sync");
+});

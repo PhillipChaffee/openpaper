@@ -609,9 +609,26 @@ that opening and on reconnect while the article is open. Choose **Sync now**
 to check manually. If the reader opened from its offline cache, use
 **Sync now** or reconnect while the article is open to verify the session
 and start syncing. Note sync has no periodic checks or background sync.
-You can keep editing and removing highlights offline. Saved changes stay
-in this browser until sync continues. Sign in again if prompted. Older
-services without note sync support still allow local highlights and notes.
+You can keep editing and removing highlights offline. Older services
+without note sync support still allow local highlights and notes.
+
+If your session expires, unsent changes stay in the old saved copy on this
+browser. Signing in again creates a separate local copy. It cannot send
+the old copy’s unsent changes or inherit its note sync permission.
+
+1. Copy any drafts. In **Highlights and notes**, choose **Export notes**
+   for each affected article. Exports include saved notes and highlights
+   only. Make a separate record of any removals. In **Settings**, open
+   **Library details** and note the **Local copy** identifier.
+2. Reload and sign in to the same account and library in the same browser
+   profile or installation. To find the old copy later, open **Settings**.
+   Use **Saved account and library** to select it and check the identifier
+   in **Library details**. Open the downloaded article to copy or export
+   your saved notes. This copy has local tools only.
+3. In the new signed-in copy, choose **Download articles** in **Settings**.
+   Open the same article version. To sync it, choose **Enable note sync**
+   and review the server’s notes. Reapply any unsent edits or removals you
+   still want by hand.
 
 Choose **Pause note sync** to stop syncing this article in this browser.
 Choose **Resume note sync** to restart sync and share changes made during
@@ -630,6 +647,11 @@ downloaded articles. Copies already saved on the server remain there.
 If the reader reports that the server is limiting requests, your saved
 changes and any saved review choice stay in this browser. Wait a minute,
 then choose **Sync now**. The reader does not schedule a timed retry.
+
+If you remove a highlight before the server confirms its creation, the reader
+may report **No changes to send**. The last sync found no server entry for
+that request. Future syncs check for a late copy without resending the
+removed text.
 
 If **Note sync** shows **Review changes**, compare the two versions of the
 highlight, including any removal. Copy any note text you want to preserve
