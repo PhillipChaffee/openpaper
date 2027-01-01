@@ -192,6 +192,12 @@ export async function checkToolbarTags(
     await expect(filter).toHaveValue(id);
     await expect(rows.locator("strong")).toHaveText([taggedArticle.title]);
   }
+  await panel
+    .locator(".folio-nav")
+    .getByRole("button", { name: "Reading list", exact: true })
+    .click();
+  await filter.selectOption({ label: choices[0].title });
+  await expect(rows.locator("strong")).toHaveText([taggedArticle.title]);
   await rows.getByRole("button", { name: taggedArticle.title }).click();
   await expect(panel.getByText(url, { exact: true })).toBeVisible();
   await expect(panel.locator(".article-text")).toHaveText(taggedArticle.text);
