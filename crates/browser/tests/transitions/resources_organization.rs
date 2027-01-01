@@ -445,3 +445,6 @@ fn terminal_results_advance_without_projecting_contradictory_effects() -> Result
 
 #[path = "tag_reservations.rs"]
 mod reservations;
+
+#[path = "order_reservations.rs"]
+mod order_reservations;

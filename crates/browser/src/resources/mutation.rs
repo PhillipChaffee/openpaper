@@ -2,7 +2,7 @@
 use super::{PreparedResources, decode, project_with_state};
 use crate::{PreparedEdit, error_text};
 use openpaper_core::{
-    ids::OperationId,
+    ids::{ItemId, OperationId, PayloadHash},
     library::{CommandReceipt, ConfirmedProjection, LibraryCommand, LibraryState},
     policy::SchemaVersion,
     resource_feed::ResourceChange,
@@ -71,6 +71,64 @@ pub(super) fn prepared(
     let inner = receipt.encoded_request().ok_or("Missing mutation frame")?;
     let request = EncodedRequest::new(wrap(inner.bytes(), generations)?);
     PreparedEdit::from_receipt(state, receipt, Some(&request), false)
+}
+
+// A plain connected edit also has a command receipt. Prefix downloaded tag and
+// order receipts with a distinct local version and the 64-byte hex POST digest.
+// Orders also include the canonical pre-edit array before the command receipt.
+// Existing article edits retain the original unprefixed representation.
+const RECEIPT_LIMIT: usize = 3 << 20;
+
+#[derive(Clone, Copy)]
+pub(super) enum PostReceipt<'a> {
+    Tag,
+    Order(&'a [ItemId]),
+}
+
+impl PostReceipt<'_> {
+    const fn format(self) -> (&'static str, &'static [u8]) {
+        match self {
+            Self::Tag => ("tag", b"OPT1"),
+            Self::Order(_) => ("order", b"OPO1"),
+        }
+    }
+
+    // On retry, encode the independently supplied original IDs. Require those
+    // exact bytes before reading the inner receipt, without parsing stored JSON.
+    fn original_order(self) -> Result<Vec<u8>, String> {
+        match self {
+            Self::Tag => Ok(Vec::new()),
+            Self::Order(items) => serde_json::to_vec(items).map_err(error_text),
+        }
+    }
+
+    pub(super) fn bind(self, mut edit: PreparedEdit) -> Result<PreparedEdit, String> {
+        let (kind, prefix) = self.format();
+        let digest = edit
+            .hash
+            .as_deref()
+            .ok_or_else(|| format!("Missing {kind} POST digest"))?;
+        let order = self.original_order()?;
+        if prefix.len() + digest.len() + order.len() + edit.receipt.len() > RECEIPT_LIMIT {
+            return Err(format!("Oversized {kind} receipt"));
+        }
+        edit.receipt = [prefix, digest.as_bytes(), &order, &edit.receipt].concat();
+        Ok(edit)
+    }
+
+    pub(super) fn inner<'a>(self, image: &'a [u8], request: &[u8]) -> Result<&'a [u8], String> {
+        let (kind, prefix) = self.format();
+        if image.len() > RECEIPT_LIMIT || request.len() > WireMessage::MAX_BYTES {
+            return Err(format!("Oversized {kind} receipt or POST"));
+        }
+        let digest = PayloadHash::of(request).to_string();
+        let order = self.original_order()?;
+        image
+            .strip_prefix(prefix)
+            .and_then(|bytes| bytes.strip_prefix(digest.as_bytes()))
+            .and_then(|bytes| bytes.strip_prefix(order.as_slice()))
+            .ok_or_else(|| format!("Missing {kind} reservation or changed POST"))
+    }
 }
 
 fn wrap(frame: &[u8], generations: &Generations) -> Result<Vec<u8>, String> {
@@ -164,15 +222,18 @@ pub(super) fn validate_outcome(
     }
     // The service sends an object with three fields and, for rejections, a
     // one-field result object. Serde also accepts positional or null variants.
-    if matches!(
-        envelope.command,
+    let strict = match envelope.command {
         LibraryCommand::CreateTag { .. }
-            | LibraryCommand::AddTag { .. }
-            | LibraryCommand::RemoveTag { .. }
-    ) && crate::members(reply)
-        != crate::members(&serde_json::to_vec(&outcome).map_err(error_text)?)
+        | LibraryCommand::AddTag { .. }
+        | LibraryCommand::RemoveTag { .. } => Some("tag"),
+        LibraryCommand::Reorder { .. } => Some("order"),
+        _ => None,
+    };
+    if let Some(kind) = strict
+        && crate::members(reply)
+            != crate::members(&serde_json::to_vec(&outcome).map_err(error_text)?)
     {
-        return Err("Invalid tag outcome fields".into());
+        return Err(format!("Invalid {kind} outcome fields"));
     }
     // Tag creation has no item generation to lose. Once both entities are
     // confirmed, removal can be redundant but cannot spend a duplicate ID.

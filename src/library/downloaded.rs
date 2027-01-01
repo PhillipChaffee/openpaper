@@ -242,3 +242,46 @@ impl LibraryState {
             .ok_or(ContractError::UnknownEntity)
     }
 }
+
+impl LibraryState {
+    /// Reserve one new manual order without changing either article projection.
+    ///
+    /// Supply the complete confirmed order the user saw, including archived and
+    /// trashed items. The caller checks the download boundary, generations and
+    /// operation history and commits the receipt and POST against both checkpoints.
+    ///
+    /// # Errors
+    /// Rejects other commands, unchanged or partial permutations, stale orders,
+    /// mismatched replicas, field bases and invalid sequence or revision allocations.
+    pub fn reserve_downloaded_order(
+        &mut self,
+        command: &LibraryCommand,
+        expected_order: &[ItemId],
+        identity: MutationIdentity,
+        confirmed: &super::ConfirmedProjection,
+    ) -> Result<CommandReceipt, ContractError> {
+        let LibraryCommand::Reorder { items } = command else {
+            return Err(ContractError::InvalidState);
+        };
+        let state = confirmed.state();
+        if state.library != self.library {
+            return Err(ContractError::ForeignLibrary);
+        }
+        state
+            .binding()
+            .ok_or(ContractError::InvalidState)?
+            .check(&identity)?;
+        let binding = self.binding().ok_or(ContractError::InvalidState)?;
+        if binding.last_sequence.checked_add(1) != Some(identity.sequence)
+            || !identity.base.as_ref().is_empty()
+            || expected_order != state.order()
+            || items.len() < 2
+            || items.len() != expected_order.len()
+            || items == expected_order
+        {
+            return Err(ContractError::InvalidState);
+        }
+        state.validate_targets(items)?;
+        self.author(command, Some(identity), None, |_| Ok(()))
+    }
+}
