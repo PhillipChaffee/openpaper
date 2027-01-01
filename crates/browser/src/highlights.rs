@@ -1,5 +1,6 @@
 //! Local selections bound to the verified article and replica.
 use crate::CAPTURE_BODY_LIMIT;
+use openpaper_core::highlight::{MAX_FIELD_BYTES, MAX_RECORDS, MAX_TOTAL_BYTES, SelectionIndex};
 use wasm_bindgen::prelude::*;
 
 mod export;
@@ -7,21 +8,23 @@ mod input;
 mod record;
 mod search;
 mod state;
+mod wire;
+
+pub use wire::{
+    article_annotations_request, supports_article_annotations, verify_article_annotations_reply,
+};
 
 pub use search::{HighlightSearch, prepare_highlight_search};
 
-use record::Text;
 use state::{Action, State};
 
 const INVALID: &str = "Invalid article highlights";
-const MAX_RECORDS: usize = 512;
-const MAX_FIELD: usize = 16 * 1024;
-const MAX_TOTAL: usize = 1024 * 1024;
 const SCOPE_LIMIT: usize = 4096;
+
 // Each UTF-8 byte can expand to six JSON bytes. Allow ample space for all
 // fixed record fields and scope metadata, including their enclosing objects.
-const IMAGE_LIMIT: usize = 6 * MAX_TOTAL + 160 * MAX_RECORDS + SCOPE_LIMIT;
-const ACTION_LIMIT: usize = 6 * MAX_FIELD + SCOPE_LIMIT;
+const IMAGE_LIMIT: usize = 6 * MAX_TOTAL_BYTES + 160 * MAX_RECORDS + SCOPE_LIMIT;
+const ACTION_LIMIT: usize = 6 * MAX_FIELD_BYTES + SCOPE_LIMIT;
 
 type Checked<T> = Result<T, &'static str>;
 
@@ -90,12 +93,12 @@ fn restore<'a>(
     reference_json: &str,
     body: &'a str,
     image_json: &str,
-) -> Checked<(input::Scope, Text<'a>, State<'a>)> {
+) -> Checked<(input::Scope, SelectionIndex<'a>, State<'a>)> {
     if body.len() > CAPTURE_BODY_LIMIT {
         return Err(INVALID);
     }
     let scope = input::scope(binding_json, reference_json, body)?;
-    let text = Text::new(body);
+    let text = SelectionIndex::new(body);
     let state = State::restore(&scope.saved, &text, image_json)?;
     Ok((scope, text, state))
 }

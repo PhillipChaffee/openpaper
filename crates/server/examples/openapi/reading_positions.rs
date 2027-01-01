@@ -28,7 +28,7 @@ fn entry_shapes(spec: &mut Value) {
     }
 }
 
-fn article_key() -> Value {
+pub(super) fn article_key() -> Value {
     json!({"item":{"$ref":"#/x-wire-definitions/ItemId"},"generation":{"type":"integer","minimum":1,"maximum":u32::MAX},
         "digest":{"type":"string","pattern":"^[0-9a-f]{64}$","description":"SHA-256 of the exact plaintext UTF-8 bytes without normalization."}})
 }

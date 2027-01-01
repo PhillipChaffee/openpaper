@@ -1,7 +1,10 @@
 //! Account and generation verification for private article metadata.
 use crate::{Failure, Result, auth::Principal, feed, protocol};
-use openpaper_core::{ids::IncarnationId, wire::ConnectedDestination};
-use rusqlite::Connection;
+use openpaper_core::{
+    ids::{BlobId, IncarnationId, ItemId},
+    wire::ConnectedDestination,
+};
+use rusqlite::{Connection, OptionalExtension as _, params};
 use serde_json::{Value, json};
 
 pub(super) struct Scope<'a> {
@@ -60,4 +63,91 @@ pub(super) fn number(body: &Value, field: &str) -> Result<u32> {
         .as_u64()
         .and_then(|n| u32::try_from(n).ok())
         .ok_or(Failure(400))
+}
+
+// The HTTP transport first validates JSON into a Value, which discards duplicate keys.
+// Walk its original object members and validate the sole nested object as a typed destination.
+pub(super) fn verify_transport(body: &Value, raw: &[u8]) -> Result<()> {
+    let fields = body.as_object().ok_or(Failure(400))?;
+    let mut rest = raw.trim_ascii().strip_prefix(b"{").ok_or(Failure(400))?;
+    for index in 0..fields.len() {
+        if index > 0 {
+            rest = rest.trim_ascii().strip_prefix(b",").ok_or(Failure(400))?;
+        }
+        rest = member(rest)?;
+    }
+    if rest.trim_ascii() != b"}" {
+        return Err(Failure(400));
+    }
+    Ok(())
+}
+
+fn member(raw: &[u8]) -> Result<&[u8]> {
+    let mut names = serde_json::Deserializer::from_slice(raw).into_iter::<String>();
+    let name = names
+        .next()
+        .ok_or(Failure(400))?
+        .map_err(|_| Failure(400))?;
+    let value = raw[names.byte_offset()..]
+        .trim_ascii()
+        .strip_prefix(b":")
+        .ok_or(Failure(400))?;
+    let mut values = serde_json::Deserializer::from_slice(value).into_iter::<Value>();
+    values
+        .next()
+        .ok_or(Failure(400))?
+        .map_err(|_| Failure(400))?;
+    let (raw_value, rest) = value.split_at(values.byte_offset());
+    if name == "destination" {
+        let _: ConnectedDestination =
+            serde_json::from_slice(raw_value).map_err(|_| Failure(400))?;
+    }
+    Ok(rest)
+}
+
+pub(super) struct ExactArticle<'a> {
+    pub(super) item: &'a str,
+    pub(super) generation: u32,
+    pub(super) digest: &'a str,
+}
+
+impl<'a> ExactArticle<'a> {
+    pub(super) fn read(body: &'a Value) -> Result<Self> {
+        let item = body["item"].as_str().ok_or(Failure(400))?;
+        item.parse::<ItemId>().map_err(|_| Failure(400))?;
+        let generation = number(body, "generation")?;
+        if generation == 0 {
+            return Err(Failure(400));
+        }
+        let digest = body["digest"].as_str().ok_or(Failure(400))?;
+        digest.parse::<BlobId>().map_err(|_| Failure(400))?;
+        Ok(Self {
+            item,
+            generation,
+            digest,
+        })
+    }
+
+    pub(super) fn plaintext(&self, db: &Connection, scope: &Scope<'_>) -> Result<String> {
+        scope.require_live_item(db, self.item, self.generation)?;
+        let data: String = db
+            .query_row(
+                "SELECT body FROM objects WHERE owner=?1 AND kind='items' AND id=?2",
+                params![scope.owner, self.item],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or(Failure(404))?;
+        let mut body: Value = serde_json::from_str(&data).map_err(|_| Failure(500))?;
+        let Some(Value::String(text)) = body.get_mut("text").map(Value::take) else {
+            return Err(Failure(409));
+        };
+        if text.is_empty() {
+            return Err(Failure(409));
+        }
+        if self.digest != BlobId::of(text.as_bytes()).to_string() {
+            return Err(Failure(422));
+        }
+        Ok(text)
+    }
 }

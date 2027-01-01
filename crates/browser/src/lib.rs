@@ -29,7 +29,7 @@ fn members(bytes: &[u8]) -> usize {
     count
 }
 
-// Both private preference protocols use the same authenticated capabilities document.
+// Private preference protocols use the same authenticated capabilities document.
 fn supports_feature(
     binding: &openpaper_core::wire::ReplicaBinding,
     bytes: &[u8],
@@ -111,5 +111,6 @@ pub use reading_positions::{
 
 mod highlights;
 pub use highlights::{
-    HighlightSearch, article_highlight_export, article_highlights, prepare_highlight_search,
+    HighlightSearch, article_annotations_request, article_highlight_export, article_highlights,
+    prepare_highlight_search, supports_article_annotations, verify_article_annotations_reply,
 };

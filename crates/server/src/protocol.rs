@@ -304,6 +304,8 @@ pub(crate) fn account_available(db: &Connection, owner: &str) -> Result<i64> {
         (SELECT coalesce(sum(length(folder)+length(epoch)+length(CAST(name AS BLOB))),0) FROM folder_names WHERE owner=?1) +
         (SELECT coalesce(sum(length(epoch)+length(item)+9),0) FROM favorites WHERE owner=?1) +
         (SELECT coalesce(sum(length(epoch)+length(item)+length(digest)+12),0) FROM reading_positions WHERE owner=?1) +
+        (SELECT coalesce(sum(length(owner)+length(epoch)+length(item)+length(digest)+length(id)+8+
+          CASE WHEN start IS NULL THEN 0 ELSE 12+length(CAST(note AS BLOB)) END),0) FROM article_annotations WHERE owner=?1) +
         (SELECT coalesce(sum(length(image)),0) FROM mutation_state WHERE owner=?1) +
         (SELECT coalesce(sum(length(CAST(record AS BLOB))),0) FROM mutation_changes WHERE owner=?1)",
         [owner], |r|r.get(0))?;
