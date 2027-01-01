@@ -76,7 +76,11 @@ export async function checkCompactReview(page, review, retry) {
   const original = page.viewportSize();
   for (const width of phones) {
     await page.setViewportSize({ ...original, width });
-    await checkTargets(page, [review, retry]);
+    await checkTargets(page, [
+      review,
+      retry,
+      page.locator("#article-lifecycle-filter"),
+    ]);
   }
   await page.setViewportSize(original);
 }
