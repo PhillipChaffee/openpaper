@@ -277,3 +277,35 @@ fn links_only_exclude_their_own_span_in_unspaced_prose() -> Result {
     }
     Ok(())
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn nested_query_urls_do_not_hide_the_outer_host() -> Result {
+    for link in [
+        "example.org/go?next=https://example.net.",
+        "https://example.org/go?next=https://example.net.",
+        "example。org/go?next=https://example｡net.",
+    ] {
+        assert!(article_summary_ranges(link)?.is_empty(), "{link}");
+        let text = format!("海鸟迁徙。{link}");
+        assert_eq!(article_summary_ranges(&text)?, [0, 5]);
+    }
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn international_host_dots_and_adjacent_sentence_stops_are_distinct() -> Result {
+    for dot in ['。', '．', '｡'] {
+        for prefix in ["https://", ""] {
+            let link = format!("{prefix}example{dot}org/path.");
+            assert!(article_summary_ranges(&link)?.is_empty(), "{link}");
+            let text = format!("海鸟迁徙。{link}。湿地扩大。");
+            let start = u32::try_from(6 + link.chars().count())?;
+            let mut ranges = article_summary_ranges(&text)?.as_chunks::<2>().0.to_vec();
+            ranges.sort_unstable();
+            assert_eq!(ranges, [[0, 5], [start, start + 5]]);
+        }
+    }
+    Ok(())
+}
