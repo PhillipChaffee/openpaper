@@ -1,6 +1,7 @@
 import { mountAccountPicker, type Controls } from "./account-picker";
 import { stopAutomaticDownloads } from "./automatic-downloads";
 import { stopFavorites } from "./favorite-controls";
+import { mountListDensity, syncListDensity } from "./folio-preferences";
 import {
   readingPositionControls,
   retireReadingPositions,
@@ -100,9 +101,6 @@ function libraryControls(fragment: DocumentFragment) {
   const items = element(fragment, "pre", "pre");
   const create = element(fragment, "#replica-create", "button");
   const panel = fragment.querySelector<HTMLElement>("#folder-recovery");
-  const capture =
-    fragment.querySelector<HTMLDetailsElement>("#article-capture");
-  const receiver = fragment.querySelector<HTMLElement>("#extension-receiver");
   const automatic = fragment.querySelector<HTMLInputElement>(
     "#automatic-downloads",
   );
@@ -125,8 +123,8 @@ function libraryControls(fragment: DocumentFragment) {
     download,
     downloadStatus,
     downloadNotice,
-    capture,
-    receiver,
+    capture: fragment.querySelector<HTMLDetailsElement>("#article-capture"),
+    receiver: fragment.querySelector<HTMLElement>("#extension-receiver"),
     automatic,
     favorites:
       checkbox && favoriteStatus
@@ -171,6 +169,7 @@ async function showLibrary(
       ? "Offline. Reconnect to download articles."
       : "";
   view.replaceChildren(fragment);
+  mountListDensity(view);
   try {
     const active = identity
       ? {
@@ -241,11 +240,13 @@ function sessionControls() {
 
 /**
  * Hide the previous library and recheck the cookie when a sibling tab signs in or out.
+ * @param view - Current library and its device-local presentation controls.
  * @param refresh - Session reconciliation callback.
  */
-function subscribe(refresh: () => Promise<void>) {
+function subscribe(view: HTMLElement, refresh: () => Promise<void>) {
   window.addEventListener("storage", (event) => {
     if (event.key === sessionKey) void refresh();
+    else syncListDensity(view, event);
   });
 }
 
@@ -370,6 +371,6 @@ export async function mountSession(db: IDBDatabase) {
     }
   };
   name.disabled = secret.disabled = submit.disabled = false;
-  subscribe(refresh);
+  subscribe(view, refresh);
   await refresh();
 }
