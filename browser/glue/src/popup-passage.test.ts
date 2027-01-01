@@ -37,7 +37,9 @@ const refused =
 
 beforeEach(() => {
   active.mockReturnValue(true);
-  read.mockResolvedValue(target);
+  read.mockImplementation(async (_db, _receipt, current) =>
+    !current || (await current()) ? target : null,
+  );
   query.mockResolvedValue([tab]);
   executeScript.mockResolvedValue([{ result: true }]);
 });
@@ -57,7 +59,7 @@ async function history() {
   await vi.waitFor(() => {
     expect(row.entries.length).toBeGreaterThan(2);
   });
-  const [, , button, note, status] = row.entries;
+  const [, , note, button, status] = row.entries;
   if (!button || !note || !status) throw Error("Selection controls missing");
   return { details, button, note, status, view };
 }
@@ -71,7 +73,7 @@ it("discloses the selection before use, keeps its saved link, and sends only the
   expect(note.textContent).toBe("This site can see your selection.");
   expect(note.id).toBeTruthy();
   expect(button.attributes.get("aria-describedby")).toBe(note.id);
-  expect(view.receipts.entries[1]?.entries[3]?.id).not.toBe(note.id);
+  expect(view.receipts.entries[1]?.entries[2]?.id).not.toBe(note.id);
   expect(status.tag).toBe("output");
   expect(query).not.toHaveBeenCalled();
   expect(read).not.toHaveBeenCalled();
@@ -145,7 +147,14 @@ it.each(["collapse", "replacement", "closed", "detached", "library"])(
     await vi.waitFor(() => {
       expect(read).toHaveBeenCalledOnce();
     });
-    expect(button.disabled).toBe(true);
+    const other = view.receipts.entries[1]?.entries.find(
+      (node) => node.tag === "button",
+    );
+    if (!other) throw Error("Missing second action");
+    expect(button.disabled).toBe(false);
+    expect(button.attributes.get("aria-disabled")).toBe("true");
+    expect(other.attributes.get("aria-disabled")).toBe("true");
+    await other.onclick();
     await button.onclick();
     if (reason === "collapse") {
       details.open = false;
@@ -160,6 +169,8 @@ it.each(["collapse", "replacement", "closed", "detached", "library"])(
     if (reason === "library") active.mockReturnValue(false);
     release(target);
     await selecting;
+    if (details.open && reason !== "replacement")
+      expect(other.attributes.get("aria-disabled")).toBe("false");
     expect(executeScript).not.toHaveBeenCalled();
     expect(read).toHaveBeenCalledOnce();
     expect(status.textContent).toBe(reason === "library" ? refused : "");
@@ -175,4 +186,36 @@ it("withholds success if the active tab changes before the adapter returns", asy
   await button.onclick();
   expect(executeScript).toHaveBeenCalledOnce();
   expect(status.textContent).toBe(refused);
+});
+
+it("keeps replacement rows unavailable until the previous tab query settles", async () => {
+  const { button, view } = await history();
+  let resume!: (value: (typeof tab)[]) => void;
+  query.mockResolvedValueOnce([tab]).mockReturnValueOnce(
+    new Promise((resolve) => {
+      resume = resolve;
+    }),
+  );
+  const selecting = button.onclick();
+  await vi.waitFor(() => {
+    expect(query).toHaveBeenCalledTimes(2);
+  });
+  (await import("./popup-saved-page")).renderReceipts([receipt()]);
+  await vi.waitFor(() => {
+    expect(
+      view.receipts.entries[0]?.entries.some((node) => node.tag === "button"),
+    ).toBe(true);
+  });
+  const fresh = view.receipts.entries[0]?.entries.find(
+    (node) => node.tag === "button",
+  );
+  if (!fresh) throw Error("Missing replacement action");
+  expect(fresh.attributes.get("aria-disabled")).toBe("true");
+  await fresh.onclick();
+  resume([tab]);
+  await selecting;
+  expect(executeScript).not.toHaveBeenCalled();
+  expect(fresh.attributes.get("aria-disabled")).toBe("false");
+  await fresh.onclick();
+  expect(executeScript).toHaveBeenCalledOnce();
 });

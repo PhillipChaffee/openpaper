@@ -193,7 +193,14 @@ export function fixture(reader?: object) {
     },
     body: focus.body,
     querySelector: (selector: keyof typeof controls) => controls[selector],
-    querySelectorAll: () => [page, save],
+    querySelectorAll: (selector: string) =>
+      selector === ".select-passage"
+        ? receipts.entries.flatMap((row) =>
+            row.entries.filter(
+              (control) => control.className === "select-passage",
+            ),
+          )
+        : [page, save],
     createDocumentFragment: () => new ReceiptNode("fragment"),
     createElement: (tag: string) => new ReceiptNode(tag),
   });

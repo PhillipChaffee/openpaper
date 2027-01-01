@@ -216,11 +216,13 @@ export async function savedPageLabel(
 /** Read only the named primary blob, then recheck the publication after asynchronous I/O.
  * @param db - Open extension database.
  * @param saved - Verified publication and live Wasm plan.
+ * @param current - Optional caller check completed before the final publication snapshot.
  * @returns Verified page, or null on missing, inconsistent or stale input.
  */
 async function readBody(
   db: IDBDatabase,
   saved: Verified,
+  current?: () => Promise<boolean>,
 ): Promise<{ page: Page; selection: Details["selection"] } | null> {
   const {
     generation,
@@ -263,14 +265,15 @@ async function readBody(
     page.text.slice(page.selection.start, page.selection.end) !== metadata.quote
   )
     return null;
-  const current = await snapshot(db, saved);
+  if (current && !(await current())) return null;
+  const latest = await snapshot(db, saved);
   if (
-    !current ||
-    current.generation !== generation ||
-    current.item !== saved.item ||
-    current.hash !== saved.hash ||
-    !sameBytes(saved.begin, current.begin) ||
-    !sameBytes(saved.receipt, current.receipt)
+    !latest ||
+    latest.generation !== generation ||
+    latest.item !== saved.item ||
+    latest.hash !== saved.hash ||
+    !sameBytes(saved.begin, latest.begin) ||
+    !sameBytes(saved.receipt, latest.receipt)
   )
     return null;
   return page && { page, selection };
@@ -303,16 +306,18 @@ export type SavedPassage = {
 /** Verify a selected passage against the original committed UTF-8 bytes.
  * @param db - Caller-owned extension database with Wasm already initialized.
  * @param receipt - Popup receipt identifying the local publication.
+ * @param current - Optional final tab check before revalidating the publication.
  * @returns Source URL, lowercase SHA-256 digest, byte length and whole-page UTF-16
  * offsets, or null for a missing selection, changed publication or verification failure.
  */
 export async function readSavedPassage(
   db: IDBDatabase,
   receipt: Receipt,
+  current?: () => Promise<boolean>,
 ): Promise<SavedPassage | null> {
   return withReceipt(db, receipt, async (saved) => {
     if (!saved.metadata.quote) return null;
-    const body = await readBody(db, saved);
+    const body = await readBody(db, saved, current);
     if (!body?.selection) return null;
     return {
       url: saved.metadata.url,

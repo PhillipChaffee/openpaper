@@ -7,6 +7,16 @@ import { readSavedPassage } from "./saved-page-store";
 type Receipt = Parameters<typeof readSavedPassage>[1];
 let pending = false;
 let noteId = 0;
+const actionClass = "select-passage";
+
+/** Keep every visible selection action focusable while one verification owns the popup.
+ * @param busy - Whether another gesture must wait for completion.
+ */
+function setPending(busy: boolean) {
+  pending = busy;
+  for (const control of document.querySelectorAll("." + actionClass))
+    control.setAttribute("aria-disabled", String(busy));
+}
 
 /** Pin the full browser-reported address for drift checks, and its public source for receipt matching.
  * @returns An eligible active tab, or null if the browser cannot identify one.
@@ -59,9 +69,12 @@ async function select(receipt: Receipt, current: () => boolean) {
   return withSavedLibrary(async (db, active) => {
     const live = () => current() && active();
     if (!live()) return false;
-    const target = await readSavedPassage(db, receipt);
+    const target = await readSavedPassage(
+      db,
+      receipt,
+      async () => live() && (await stillCurrent(tab)) && live(),
+    );
     if (!live() || target?.url !== tab.source) return false;
-    if (!(await stillCurrent(tab)) || !live()) return false;
     const { url, blob, length, start, end } = target;
     const [result] = await api.scripting.executeScript({
       target: { tabId: tab.id },
@@ -89,12 +102,13 @@ export function appendPassageAction(
   note.id = "passage-disclosure-" + String(++noteId);
   note.textContent = "This site can see your selection.";
   button.type = "button";
+  button.className = actionClass;
+  button.setAttribute("aria-disabled", String(pending));
   button.textContent = "Select on this page";
   button.setAttribute("aria-describedby", note.id);
   button.onclick = async () => {
     if (pending || !current()) return;
-    pending = true;
-    button.disabled = true;
+    setPending(true);
     status.textContent = "";
     let selected = false;
     try {
@@ -102,13 +116,12 @@ export function appendPassageAction(
     } catch {
       // Browser access can be revoked or the tab closed during verification.
     } finally {
-      pending = false;
-      button.disabled = false;
+      setPending(false);
       if (current())
         status.textContent = selected
           ? "Passage selected on this page."
           : "Couldn’t select this passage. Open the original article or read the saved copy above.";
     }
   };
-  entry.append(button, note, status);
+  entry.append(note, button, status);
 }
