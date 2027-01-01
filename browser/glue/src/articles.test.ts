@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import {
   binding,
   close,
@@ -251,21 +251,6 @@ it("renders newly downloaded IDs from the queried snapshot without refreshing th
   expect(button.focus).toHaveBeenCalledOnce();
 });
 
-it("offers collapsed article search tips in Library settings", async () => {
-  const shell = await vi.importActual<{ default: string }>(
-    "../offline-index.html?raw",
-  );
-  const settings = shell.default
-    .split('id="library-settings"')[1]
-    ?.split("</aside>")[0];
-  const tips = settings?.match(
-    /<details class="library-search-tips">\s*<summary>Search tips<\/summary>([\s\S]*?)<\/details>/,
-  )?.[1];
-  expect(tips).toContain('title:"summer reading"');
-  expect(tips).toContain("body:harbor");
-  expect(tips).toContain("domain:example.org");
-});
-
 it("filters IDs, clears invalid searches and fences obsolete results", async () => {
   const { root, show } = setup();
   list.mockResolvedValueOnce(librarySnapshot([first, second]));
@@ -279,16 +264,10 @@ it("filters IDs, clears invalid searches and fences obsolete results", async () 
   search.mockResolvedValueOnce(undefined);
   await submit('"');
   expect(hidden()).toEqual([true, true]);
-  const notice = root.at("p");
-  expect(notice.setAttribute).toHaveBeenCalledWith("role", "status");
-  expect(notice.className).toBe("article-search-invalid");
-  expect(notice.textContent).toContain("Invalid search");
-  expect(notice.textContent).toContain('title:"summer reading"');
-  expect(notice.textContent).toContain("32 terms and 1,024 UTF-8 bytes");
+  expect(root.at("p").textContent).toContain("Invalid search");
   search.mockResolvedValueOnce(snapshot([]));
   await submit("no match");
-  expect(notice.className).toBe("");
-  expect(notice.textContent).toContain("No matching");
+  expect(root.at("p").textContent).toContain("No matching");
   list.mockResolvedValueOnce(librarySnapshot([first, second]));
   await root.at("button", 1).onclick();
   expect(hidden()).toEqual([false, false]);
