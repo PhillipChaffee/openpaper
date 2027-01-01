@@ -1,5 +1,3 @@
-/// <reference lib="dom" />
-
 export type NoteAction =
   | { op: "show" }
   | { op: "save"; revision: number; note: string }
@@ -40,6 +38,8 @@ function elements(doc: Document) {
 
 class PassageEditor {
   private readonly listeners = new AbortController();
+  private fallbackView: Window | null = null;
+  private frame: number | null = null;
   private generation = 0;
   private busy = false;
   private revision: number | null = null;
@@ -82,7 +82,7 @@ class PassageEditor {
     );
     for (const event of ["pagehide", "hashchange", "popstate"])
       view?.addEventListener(event, this.cleanup, options);
-    if (view && "navigation" in view) {
+    if (view?.navigation) {
       view.navigation.addEventListener(
         "currententrychange",
         () => {
@@ -90,7 +90,7 @@ class PassageEditor {
         },
         options,
       );
-    }
+    } else this.fallbackView = view;
     this.reset();
     ui.entry.hidden = false;
   }
@@ -137,8 +137,15 @@ class PassageEditor {
     if (!this.live() || this.ui.dialog.open) return;
     this.reset();
     this.ui.dialog.showModal();
+    this.guardNextPaint();
     void this.request({ op: "show" });
   }
+
+  private readonly guardNextPaint = () => {
+    this.frame = null;
+    if (this.fallbackView && this.ui.dialog.open && this.live())
+      this.frame = this.fallbackView.requestAnimationFrame(this.guardNextPaint);
+  };
 
   private close() {
     const { dialog, entry } = this.ui;
@@ -148,6 +155,10 @@ class PassageEditor {
   }
 
   private reset() {
+    if (this.frame !== null) {
+      this.fallbackView?.cancelAnimationFrame(this.frame);
+      this.frame = null;
+    }
     this.generation++;
     this.busy = false;
     this.revision = null;
@@ -235,7 +246,7 @@ class PassageEditor {
     if (!current()) return;
     this.busy = false;
     if (reply.ok) this.success(action.op, reply);
-    else this.failure(reply.reason);
+    else this.failure(action.op, reply.reason);
     this.render();
   }
 
@@ -267,16 +278,20 @@ class PassageEditor {
     }
   }
 
-  private failure(reason: Extract<NoteReply, { ok: false }>["reason"]) {
+  private failure(
+    op: NoteAction["op"],
+    reason: Extract<NoteReply, { ok: false }>["reason"],
+  ) {
     const { ui } = this;
     if (reason === "stale") {
       this.revision = null;
-      this.conflict = true;
+      this.conflict ||= op !== "show";
       this.clearComparison();
     }
     const messages = {
-      stale:
-        "This note changed. Review the latest note before saving your draft.",
+      stale: this.conflict
+        ? "This note changed. Review the latest note before saving your draft."
+        : "The note changed while opening. Try again.",
       size: "This note is too long. Shorten it and try again.",
       invalid: "This note could not be accepted. Edit it and try again.",
       unavailable: "Local storage is unavailable. Try again.",

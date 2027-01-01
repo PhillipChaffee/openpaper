@@ -179,15 +179,15 @@ it("offers an explicit retry after an initial read fails and hides removal for a
 });
 
 it("revokes the entry immediately when the navigation API reports a changed address", async () => {
-  const { ui, view, doc, cleanup } = noteFixture(
+  const { ui, navigation, doc, cleanup } = noteFixture(
     vi.fn<NoteAccess>().mockResolvedValue(original),
   );
   ui("").click();
   await Promise.resolve();
-  view.navigation.dispatchEvent(new Event("currententrychange"));
+  navigation.dispatchEvent(new Event("currententrychange"));
   expect(ui(body).value).toBe(original.note);
   doc.URL += "-changed";
-  view.navigation.dispatchEvent(new Event("currententrychange"));
+  navigation.dispatchEvent(new Event("currententrychange"));
   expect(ui(body).value).toBe("");
   expect(ui("-dialog").open).toBe(false);
   expect(ui("").hidden).toBe(true);
