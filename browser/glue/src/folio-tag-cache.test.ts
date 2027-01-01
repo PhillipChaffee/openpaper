@@ -3,12 +3,15 @@ import { expect, it, vi } from "vitest";
 import { browserStoreBinary } from "../../../tests/platform/web-offline/wasm.mjs";
 import { initializeStore } from "./web";
 import { openStore } from "./storage";
-import { first, list } from "./articles-fixture";
+import { first, list, search } from "./articles-fixture";
+import { downloadArticles } from "./article-download";
+import { enableDownload } from "./download-action";
 import { showArticles } from "./articles";
 import { installed, type Element } from "./folio-fixture";
 import { binding, identity, remote } from "./favorites-transport-fixture";
 import { csrfFor, currentSession } from "./session";
 
+vi.mock("./article-download", () => ({ downloadArticles: vi.fn() }));
 vi.mock("./session", () => ({
   csrfFor: vi.fn(),
   currentSession: vi.fn(),
@@ -31,11 +34,12 @@ const saved = tags.slice(0, 64).map((tag, i) => ({
 
 /** Open a new Folio reader on the same saved library, including without a session.
  * @param database - Local store retained across reader mounts.
- * @param online - Whether a signed-in editor is available.
+ * @param signedIn - Whether a signed-in editor is available.
+ * @param online - Browser connectivity hint independent of the session.
  * @returns Visible tag options and the story list.
  */
-async function mount(database: string, online: boolean) {
-  const { root, visibility } = installed();
+async function mount(database: string, signedIn: boolean, online = signedIn) {
+  const { root, visibility, events } = installed();
   vi.stubGlobal("navigator", { onLine: online });
   list.mockResolvedValue({
     summaries: [first],
@@ -49,10 +53,11 @@ async function mount(database: string, online: boolean) {
     },
   });
   const db = await openStore(database, () => {});
+  const active = vi.fn(() => true);
   const archive = {
     binding,
     identity,
-    active: () => true,
+    active,
     refresh: vi.fn(async () => {}),
     download: vi.fn(() => Promise.resolve(true)),
     recheck: vi.fn(() => {
@@ -60,9 +65,9 @@ async function mount(database: string, online: boolean) {
       return Promise.resolve();
     }),
   };
-  await showArticles(root as unknown as HTMLElement, db, {
+  const refresh = await showArticles(root as unknown as HTMLElement, db, {
     binding,
-    archive: online ? archive : undefined,
+    archive: signedIn ? archive : undefined,
   });
   const picker = root
     .find("select")
@@ -70,6 +75,10 @@ async function mount(database: string, online: boolean) {
   if (!picker) throw Error("Missing tag menu");
   return {
     db,
+    root,
+    refresh,
+    active,
+    events,
     visibility,
     picker,
     recheck: archive.recheck,
@@ -141,3 +150,106 @@ it("rechecks a rejected session and leaves the retired picker unchanged", async 
     db.close();
   }
 });
+
+/** Attach the production download button to the retained offline-hint reader.
+ * @param reader - Mounted library and scoped controls.
+ * @returns Explicit manual click and internal refresh entry points.
+ */
+function attachDownload(reader: Awaited<ReturnType<typeof mount>>) {
+  const button = { disabled: true, isConnected: true, onclick: async () => {} };
+  const view = enableDownload(
+    reader.db,
+    {
+      download: button as unknown as HTMLButtonElement,
+      downloadStatus: { value: "" } as HTMLOutputElement,
+    },
+    {
+      identity,
+      binding,
+      current: reader.active,
+      reader: () => Promise.resolve(reader.refresh),
+      refresh: async () => {},
+      recheck: reader.recheck,
+    },
+  );
+  if (!view) throw Error("Missing verified download control");
+  return { click: () => button.onclick(), internal: view.download };
+}
+
+it("gets missing names only after a completed explicit LAN download and reopens the cache signed out", async () => {
+  const database = "lan-tags-" + crypto.randomUUID();
+  const post = interruptedLookup(503);
+  const reader = await mount(database, true, false);
+  try {
+    const action = attachDownload(reader);
+    vi.mocked(downloadArticles)
+      .mockRejectedValueOnce(new TypeError("Offline"))
+      .mockResolvedValueOnce(false)
+      .mockResolvedValue(true);
+    await action.click();
+    await action.click();
+    await action.internal();
+    await action.internal(new AbortController().signal);
+    reader.root.at("input").value = "filtered";
+    search.mockResolvedValue({ summaries: [first], folders: [], organization: { tags, memberships: [], order: [first.id] }, matches: [] });
+    await reader.root.at("form").onsubmit({ preventDefault() {} });
+    await action.click();
+    search.mockRejectedValueOnce(Error("Unavailable"));
+    await action.click();
+    await reader.root.at("form").at("button", 1).onclick();
+    expect(post).not.toHaveBeenCalled();
+    expect(currentSession).not.toHaveBeenCalled();
+    await action.click();
+    await vi.waitFor(() => {
+      expect(reader.labels()[0]).toBe("Field 1 · Tag 1");
+    });
+    expect(post.mock.calls.map(([url]) => url)).toEqual([
+      "/v2/tags/names",
+      "/v2/tags/names",
+    ]);
+  } finally {
+    reader.db.close();
+  }
+  const reopened = await mount(database, false);
+  try {
+    await vi.waitFor(() => {
+      expect(reopened.labels()[0]).toBe("Field 1 · Tag 1");
+    });
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(currentSession).toHaveBeenCalledOnce();
+  } finally {
+    reopened.db.close();
+  }
+});
+
+it.each(["offline transition", "retired selection"])(
+  "retires a LAN name lookup during session verification on %s",
+  async (reason) => {
+    const post = interruptedLookup(503);
+    const reader = await mount("retire-" + crypto.randomUUID(), true, false);
+    let release!: () => void;
+    const pending = new Promise<typeof identity>((resolve) => {
+      release = () => {
+        resolve(identity);
+      };
+    });
+    vi.mocked(currentSession).mockReset().mockReturnValueOnce(pending);
+    vi.mocked(downloadArticles).mockResolvedValue(true);
+    try {
+      const clicking = attachDownload(reader).click();
+      await vi.waitFor(() => {
+        expect(currentSession).toHaveBeenCalledOnce();
+      });
+      if (reason === "offline transition")
+        reader.events.dispatchEvent(new Event("offline"));
+      else reader.active.mockReturnValue(false);
+      release();
+      await clicking;
+      expect(post).not.toHaveBeenCalled();
+      expect(reader.labels()[0]).toBe("Tag 1");
+    } finally {
+      release();
+      reader.db.close();
+    }
+  },
+);
