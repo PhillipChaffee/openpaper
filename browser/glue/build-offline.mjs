@@ -119,6 +119,7 @@ const sources = await packageModules(app, [
   "web",
   "session-ui",
   "article-search-worker",
+  "article-summary-worker",
   "notes-library-worker",
   ...(proof ? [] : ["appearance"]),
 ]);
