@@ -258,3 +258,35 @@ it("ignores a late read failure and detached controls after replacing a page", a
   expect(ui.text.textContent).toBe(page.text);
   expect(ui.part.hidden).toBe(true);
 });
+
+it.each(["success", "failure"])(
+  "ignores part %s after the URL changes before hashchange",
+  async (outcome) => {
+    const { doc, ui, location } = savedReader();
+    const copy = longCopy(null)(0);
+    copy.parts.open = () =>
+      outcome === "success"
+        ? Promise.resolve(longCopy(null)(1))
+        : Promise.reject(new Error("old read"));
+    showSavedPage(doc, copy);
+    ui.next.click();
+    location.href += "-changed";
+    await Promise.resolve();
+    expect(ui.text.textContent).toBe(copy.text);
+    expect(ui.title.focus).toHaveBeenCalledOnce();
+    expect(ui.status.focus).not.toHaveBeenCalled();
+  },
+);
+
+it("ignores gestures when the URL has changed before hashchange", () => {
+  const { doc, ui, location } = savedReader();
+  const copy = longCopy(null)(0);
+  const open = vi.fn(copy.parts.open);
+  copy.parts.open = open;
+  showSavedPage(doc, copy);
+  location.href += "-changed";
+  ui.start.click();
+  ui.next.click();
+  expect(ui.title.focus).toHaveBeenCalledOnce();
+  expect(open).not.toHaveBeenCalled();
+});

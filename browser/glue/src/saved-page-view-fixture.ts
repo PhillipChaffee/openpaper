@@ -46,10 +46,14 @@ export function savedReader() {
   const elements = new Map(
     Object.entries(ui).map(([key, element]) => ["saved-" + key, element]),
   );
+  const location = { href: "chrome-extension://test/saved-page.html#one" };
   const doc = {
+    get URL() {
+      return location.href;
+    },
     title: "Saved copy · Openpaper",
     getElementById: (id: string) => elements.get(id) ?? null,
     createElement: (tag: string) => new ReaderElement(tag),
   };
-  return { ui, doc: doc as unknown as Document };
+  return { ui, location, doc: doc as unknown as Document };
 }

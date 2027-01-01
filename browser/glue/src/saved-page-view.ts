@@ -154,6 +154,8 @@ export function showSavedPage(
   destination: Destination = "passage",
 ): void {
   const view = Symbol();
+  const address = doc.URL;
+  const isCurrent = () => currentView.get(doc) === view && doc.URL === address;
   currentView.set(doc, view);
   const ui = controls(doc);
   resetNavigation(ui);
@@ -180,7 +182,7 @@ export function showSavedPage(
   };
   let latest = 0;
   bindNavigation(ui, page, async (index, where) => {
-    if (currentView.get(doc) !== view) return;
+    if (!isCurrent()) return;
     const request = ++latest;
     if (!page.parts || index === page.parts.index) {
       focus(where);
@@ -192,8 +194,7 @@ export function showSavedPage(
     } catch {
       result = null;
     }
-    if (request === latest && currentView.get(doc) === view)
-      showSavedPage(doc, result, where);
+    if (request === latest && isCurrent()) showSavedPage(doc, result, where);
   });
   focus(destination);
 }
