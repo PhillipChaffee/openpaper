@@ -7,19 +7,21 @@ pub mod favorites;
 pub mod folder_names;
 #[path = "http/reading_positions.rs"]
 pub mod reading_positions;
+#[path = "http/response_framing.rs"]
+mod response_framing;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use openpaper_server::web_reader::ReaderAssets;
 use sha2::{Digest as _, Sha256};
 use std::{
     error::Error,
     fs,
-    io::{Read as _, Write as _},
-    net::{Shutdown, TcpStream},
+    io::{self, BufRead as _, BufReader, Read, Write as _},
+    net::TcpStream,
     path::Path,
     thread,
     time::Duration,
 };
-fn send(port: u16, method: &str, path: &str, headers: &str, body: &str) -> std::io::Result<String> {
+fn send(port: u16, method: &str, path: &str, headers: &str, body: &str) -> io::Result<String> {
     let mut socket = TcpStream::connect(("127.0.0.1", port))?;
     socket.set_read_timeout(Some(Duration::from_secs(8)))?;
     write!(
@@ -27,11 +29,60 @@ fn send(port: u16, method: &str, path: &str, headers: &str, body: &str) -> std::
         "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: {}\r\n{headers}\r\n{body}",
         body.len()
     )?;
-    socket.shutdown(Shutdown::Write)?;
+    read_response(BufReader::new(socket), method)
+}
+fn read_response(mut reader: BufReader<impl Read>, method: &str) -> io::Result<String> {
     let mut response = String::new();
-    socket.read_to_string(&mut response)?;
+    while !response.ends_with("\r\n\r\n") {
+        if reader.read_line(&mut response)? == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "incomplete HTTP headers",
+            ));
+        }
+    }
+    if response
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .any(|(name, _)| name.eq_ignore_ascii_case("transfer-encoding"))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "unexpected Transfer-Encoding",
+        ));
+    }
+    if method == "HEAD" {
+        reader.read_to_string(&mut response)?;
+    } else {
+        // An early rejection can reset the connection after delivering its complete reply.
+        let mut lengths = response
+            .lines()
+            .filter_map(|line| line.split_once(':'))
+            .filter(|(name, _)| name.eq_ignore_ascii_case("content-length"));
+        let length = lengths
+            .next()
+            .map(|(_, value)| value.trim())
+            .filter(|value| value.bytes().all(|byte| byte.is_ascii_digit()))
+            .and_then(|value| value.parse::<u64>().ok())
+            .filter(|_| lengths.next().is_none())
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid Content-Length"))?;
+        let received = reader.by_ref().take(length).read_to_string(&mut response)?;
+        if received as u64 != length {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "incomplete HTTP body",
+            ));
+        }
+        if !reader.buffer().is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "excess HTTP body bytes",
+            ));
+        }
+    }
     Ok(response)
 }
+
 #[test]
 fn session_cookie_headers_and_input_boundaries() -> Result<(), Box<dyn Error>> {
     session_cookie_behavior(Running::start(0)?)
