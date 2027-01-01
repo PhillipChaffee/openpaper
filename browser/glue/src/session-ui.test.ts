@@ -253,3 +253,53 @@ it("retires a stalled session recheck and ignores its late successful response",
     db.close();
   }
 });
+
+it.each(["unreadable", "replaced"])(
+  "keeps the rejected cache retired after the second grant read is %s",
+  async (failure) => {
+    const ui = controls();
+    const db = await openStore("retire-rejected-identity", () => {});
+    const network = vi.fn<typeof fetch>(() =>
+      Promise.resolve(Response.json(identity)),
+    );
+    vi.stubGlobal("fetch", network);
+    try {
+      mount.mockClear();
+      ui.grant(identity.device);
+      await mountSession(db);
+      const saved = ui.memory.get(cacheKey);
+      expect(mount).toHaveBeenCalledOnce();
+      network.mockImplementationOnce(() => {
+        if (failure === "unreadable") {
+          vi.spyOn(localStorage, "getItem").mockImplementationOnce(() => {
+            throw Error("Storage denied");
+          });
+        } else ui.grant("replacement");
+        return Promise.resolve(new Response(null, { status: 401 }));
+      });
+      ui.change(sessionKey);
+      await vi.waitFor(() => {
+        expect(ui.status.value).toMatch(
+          /storage is unavailable|session changed/i,
+        );
+      });
+      expect(ui.memory.get(cacheKey)).toBe(saved);
+      ui.grant(identity.device);
+      network.mockRejectedValueOnce(new TypeError("Offline"));
+      ui.change(sessionKey);
+      await vi.waitFor(() => {
+        expect(ui.status.value).toContain("storage is unavailable");
+      });
+      expect(mount).toHaveBeenCalledOnce();
+      expect(ui.logout.hidden).toBe(true);
+      ui.change(sessionKey);
+      await vi.waitFor(() => {
+        expect(mount).toHaveBeenCalledTimes(2);
+      });
+      expect(ui.status.value).toContain(identity.account);
+    } finally {
+      vi.restoreAllMocks();
+      db.close();
+    }
+  },
+);

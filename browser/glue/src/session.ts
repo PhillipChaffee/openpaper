@@ -314,16 +314,20 @@ async function readReaderIdentity(trusted: boolean) {
  */
 export function readerSession() {
   let trusted = true;
-  const confirm = (identity: SessionIdentity | null) => {
-    trusted = false;
+  const confirm = (identity: SessionIdentity | null, grant: string | null) => {
     sessionStorageAccess(() => {
       const value = JSON.stringify(identity);
-      if (localStorage.getItem(cacheKey) === value) return;
+      const previous = localStorage.getItem(cacheKey);
+      if (previous === value) return;
       try {
         localStorage.setItem(cacheKey, value);
       } catch (error) {
-        // A remaining grant still identifies this as a service-backed profile.
-        if (localStorage.getItem(sessionKey) !== null)
+        // Remove only this grant's stale cache if a peer has not replaced it.
+        if (
+          grant !== null &&
+          localStorage.getItem(sessionKey) === grant &&
+          localStorage.getItem(cacheKey) === previous
+        )
           localStorage.removeItem(cacheKey);
         throw error;
       }
@@ -333,13 +337,16 @@ export function readerSession() {
   const grantValue = () =>
     sessionStorageAccess(() => localStorage.getItem(sessionKey));
   return async (current: () => boolean, invalidate: boolean) => {
-    if (invalidate) confirm(null);
+    if (invalidate) trusted = false;
     const grant = grantValue();
+    if (invalidate) confirm(null, grant);
     const { identity, offline } = await readReaderIdentity(trusted);
     if (!current()) return undefined;
+    const definitive = !offline && identity !== undefined;
+    if (definitive) trusted = false;
     if (grant !== grantValue())
       throw Error("Your session changed. Reload to verify it.");
-    if (!offline && identity !== undefined) confirm(identity);
+    if (definitive) confirm(identity, grant);
     if (!trusted) throw Error(sessionStorageUnavailable);
     return {
       grant,
