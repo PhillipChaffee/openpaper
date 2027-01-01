@@ -201,14 +201,19 @@ it("aborts if the article moves between the witness and the reservation", async 
 it("rolls back every staged row when the last put fails", async () => {
   const before = await library();
   const commit = storage.commitRows;
-  vi.spyOn(storage, "commitRows").mockImplementationOnce(
-    (store, where, action) =>
-      commit(store, where, {
-        ...action,
-        rows: [...action.rows, ["uncloneable", guard]],
-      }),
+  const attempt = vi.spyOn(storage, "commitRows");
+  attempt.mockImplementationOnce((store, where, action) =>
+    commit(store, where, {
+      ...action,
+      rows: [...action.rows, ["uncloneable", guard]],
+    }),
   );
   await expect(stage()).rejects.toBeDefined();
+  const { operation } = attempt.mock.calls[0]?.[2].rows.find(
+    ([key]) => key === marker,
+  )?.[1] as { operation: string };
+  expect(await row(receipt(operation))).toBeUndefined();
+  expect(await row(outbox(operation))).toBeUndefined();
   expect(await library()).toEqual(before);
   expect(await read()).toBeUndefined();
 });
@@ -283,4 +288,25 @@ it("blocks both readers when two valid later folders claim the same sequence", a
   await expect(read()).rejects.toThrow(duplicate);
   await expect(folder()).rejects.toThrow(duplicate);
   await expect(confirm(pending)).rejects.toThrow(duplicate);
+});
+
+it("rejects oversized archive markers before serializing them during tag recovery", async () => {
+  const long = "x".repeat(20000);
+  const operation = operationPrefix + another;
+  const base = { operation, sequence: 1, target: "Inbox" };
+  for (const fields of [
+    { item: long },
+    { items: [item, long] },
+    { item, target: "folder:" + long },
+    { item, operation: operationPrefix + long },
+  ]) {
+    await write([[archiveKey, { ...base, ...fields }]]);
+    const encode = vi.spyOn(JSON, "stringify");
+    await expect(read()).rejects.toBeDefined();
+    const copied = encode.mock.results.some(
+      ({ value }) => typeof value === "string" && value.includes(long),
+    );
+    encode.mockRestore();
+    expect(copied).toBe(false);
+  }
 });

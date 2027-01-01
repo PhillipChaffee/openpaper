@@ -200,6 +200,15 @@ export function intentJson(
 
 type RawChoice = { item?: unknown; items?: unknown; target?: unknown };
 
+/** Bound identifiers before serialization. Wasm checks the exact typed UUID.
+ * @param value - Caller selection or untrusted marker field.
+ * @returns Whether a primitive identifier fits the input bound.
+ */
+function boundedId(value: unknown): value is string {
+  const maxId = 64;
+  return typeof value === "string" && value.length > 0 && value.length <= maxId;
+}
+
 /** Copy the exact selection before yielding to a session or database read.
  * @param raw - A caller action or an untrusted IndexedDB marker.
  * @returns A single item or a dense, ordered copy for the Wasm verifier.
@@ -210,12 +219,11 @@ function copyChoice(raw: RawChoice): ArchiveChoice {
     target !== "Inbox" &&
     target !== "Archived" &&
     target !== "Trashed" &&
-    !isMoveTarget(target)
+    (!isMoveTarget(target) || !boundedId(target))
   )
     throw Error(invalid);
   if ("item" in raw) {
-    if ("items" in raw || typeof item !== "string" || !item)
-      throw Error(invalid);
+    if ("items" in raw || !boundedId(item)) throw Error(invalid);
     return { item, target };
   }
   const maxArticles = 256;
@@ -225,8 +233,7 @@ function copyChoice(raw: RawChoice): ArchiveChoice {
   const copy: string[] = [];
   for (let index = 0; index < count; index++) {
     const id: unknown = items[index];
-    if (!Object.hasOwn(items, index) || typeof id !== "string" || !id)
-      throw Error(invalid);
+    if (!Object.hasOwn(items, index) || !boundedId(id)) throw Error(invalid);
     copy.push(id);
   }
   return { items: copy, target };
@@ -241,6 +248,7 @@ export function archiveChoice(
   raw: RawChoice,
   operation?: string,
 ): ArchiveChoice {
+  if (operation !== undefined && !boundedId(operation)) throw Error(invalid);
   const choice = copyChoice(raw);
   validate_article_choice(
     JSON.stringify([

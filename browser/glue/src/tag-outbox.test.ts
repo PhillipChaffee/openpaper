@@ -32,6 +32,7 @@ import {
   queueFolder,
   reopen,
 } from "./tag-outbox-fixture";
+import { archiveChoice } from "./archive-outbox-store";
 import { readPendingFolder } from "./folder-outbox";
 import {
   readPendingArchive,
@@ -50,6 +51,7 @@ import {
 import type { ArticleOrganization } from "./resources";
 import * as storage from "./storage";
 
+const otherOperation = "operation:" + another;
 const stale = "selection changed";
 
 it("reserves, reopens and settles a tag without predicting a downloaded change", async () => {
@@ -258,7 +260,7 @@ it("retains the original marker and receipt on malformed or unrelated replies", 
     new Uint8Array(4097),
     bytes({}),
     reply(pending, { PermanentRejection: "Deleted" }),
-    reply({ ...pending, operation: "operation:" + another }),
+    reply({ ...pending, operation: otherOperation }),
     bytes({
       operation: pending.operation,
       result: "Accepted",
@@ -268,7 +270,7 @@ it("retains the original marker and receipt on malformed or unrelated replies", 
     await expect(confirm(pending, body)).rejects.toBeDefined();
   }
   await expect(
-    confirm({ ...pending, operation: "operation:" + another }, reply(pending)),
+    confirm({ ...pending, operation: otherOperation }, reply(pending)),
   ).rejects.toThrow();
   expect(await read()).toEqual(pending);
   expect(await row(marker)).toEqual({
@@ -276,4 +278,10 @@ it("retains the original marker and receipt on malformed or unrelated replies", 
     operation: pending.operation,
     sequence: 1,
   });
+});
+
+it("keeps a full 256-item archive selection with a typed filing target and retry", () => {
+  const ids = Array.from({ length: 256 }, () => "item:" + crypto.randomUUID());
+  const choice = { items: ids, target: folder };
+  expect(archiveChoice(choice, otherOperation)).toEqual(choice);
 });
