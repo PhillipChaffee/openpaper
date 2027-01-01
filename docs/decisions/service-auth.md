@@ -226,9 +226,17 @@ replacement preserves its complete JSON, while hard deletion removes the
 item from the order. Recreating the key starts a new generation.
 
 Capabilities advertise `resource_changes_v2` and `generation_mutations_v2`.
-POST the current epoch, optional cursor and optional limit (1–256) to
-`/v2/changes`. Each owner-scoped fixed-boundary page includes complete puts,
-hard deletes and terminal typed outcomes in commit order. V1 finishes any
+POST the current epoch, optional cursor and optional counts to `/v2/changes`.
+The reader sends `limit: 2` and `bounded_limit: 64`. Older servers ignore
+`bounded_limit` and return up to two changes. Servers supporting bounded
+pages validate each supplied count as an integer from 1 to 256. When present,
+`bounded_limit` takes precedence and the entire serialized frame, including
+metadata, must fit within 1 MiB. A single event that cannot fit returns HTTP
+413 without skipping its cursor. Readers that omit `bounded_limit` receive
+the same pages as before.
+
+Each owner-scoped fixed-boundary page includes complete puts, hard deletes
+and terminal typed outcomes in commit order. V1 finishes any
 compatible fixed boundary. At the first incompatible record it returns HTTP
 426 with the previous cursor, the recovery endpoint and a null restart cursor.
 

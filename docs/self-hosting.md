@@ -484,7 +484,9 @@ once you have resolved any pending send.
 
 Sign in, open **Settings** and choose the matching account under **Saved
 account and library**. Select **Download articles** while online. The reader
-saves each verified page to browser storage. If it pauses after 64 pages,
+saves each verified page to browser storage. After you update both the reader
+and server, each page can contain up to 64 changes within 1 MiB.
+If the reader pauses after 64 pages,
 select **Download articles** again to continue. Once downloaded, articles can be searched,
 read, printed or saved individually as JSON or EPUB.
 

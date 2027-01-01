@@ -235,7 +235,8 @@ fn plaintext_poll_uses_only_the_verified_continuation() -> Result {
             &scope, cursor, image,
         )?)?)
     };
-    let mut expected = json!({"epoch":binding["epoch"],"cursor":null,"limit":2});
+    let mut expected =
+        json!({"epoch":binding["epoch"],"cursor":null,"limit":2,"bounded_limit":64});
     assert_eq!(poll("", &[])?, expected);
     assert!(poll("unbound", &[]).is_err());
     assert!(resource_poll("{}", "", &[]).is_err());
@@ -626,7 +627,7 @@ fn legacy_pending_metadata_survives_poll_and_matching_add() -> Result {
     let request: Value = serde_json::from_slice(&resource_poll(&scope, "next", &image)?)?;
     assert_eq!(
         request,
-        json!({"epoch":binding["epoch"],"cursor":"next","limit":2})
+        json!({"epoch":binding["epoch"],"cursor":"next","limit":2,"bounded_limit":64})
     );
     let put = page["events"][0].clone();
     page["start"] = json!(1);
@@ -698,7 +699,7 @@ fn registered_library_advances_raw_cursor_without_typed_items() -> Result {
         serde_json::from_slice(&resource_poll(&scope, &pending.cursor, &pending.state)?)?;
     assert_eq!(
         request,
-        json!({"epoch":binding["epoch"],"cursor":"pending","limit":2})
+        json!({"epoch":binding["epoch"],"cursor":"pending","limit":2,"bounded_limit":64})
     );
     page["start"] = json!(2);
     page["cursor"] = json!("confirmed");
