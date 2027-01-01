@@ -1,6 +1,7 @@
 //! Read-only V2 plaintext captures and confirmed library organization. Replay the
 //! bounded prefix on restore so only checked events supply visible reader state.
 mod archive;
+mod organization;
 mod replay;
 pub use archive::{
     prepare_article_request, reserve_article_edit, validate_article_outcome, verify_article_retry,
@@ -210,6 +211,11 @@ pub struct ResourceSearch {
     /// Confirmed folder identities in creation order, including empty folders.
     #[wasm_bindgen(readonly)]
     pub folders: Vec<String>,
+    /// Confirmed JSON with manual `order`, creation-ordered `tags` and live
+    /// `memberships` in feed order then tag ID. Each pair lists its ascending
+    /// `observed` addition IDs. Empty collections are arrays.
+    #[wasm_bindgen(readonly)]
+    pub organization: String,
 }
 
 /// Browser checkpoint for the V2 feed. Persist the opaque image and cursor together.
@@ -231,6 +237,11 @@ pub struct PreparedResources {
     /// Confirmed folder identities in creation order, including empty folders.
     #[wasm_bindgen(readonly)]
     pub folders: Vec<String>,
+    /// Confirmed JSON with manual `order`, creation-ordered `tags` and live
+    /// `memberships` in feed order then tag ID. Each pair lists its ascending
+    /// `observed` addition IDs. Empty collections are arrays.
+    #[wasm_bindgen(readonly)]
+    pub organization: String,
     text: HashMap<ItemId, String>,
     summaries: Vec<ConfirmedSummary>,
 }
@@ -369,6 +380,7 @@ pub fn search_resources(
             matches: Vec::new(),
             summaries: Vec::new(),
             folders: Vec::new(),
+            organization: organization::EMPTY.into(),
         }));
     }
     let page = decode(&scope, cursor, image)?;
@@ -386,6 +398,7 @@ pub fn search_resources(
         matches: hits,
         summaries,
         folders: view.folders,
+        organization: view.organization,
     }))
 }
 
@@ -490,9 +503,10 @@ fn project(scope: ReplicaBinding, page: ResourcePageV2) -> Result<PreparedResour
     state.extend_from_slice(&data);
     let replay::Articles {
         changes,
-        summaries,
+        mut summaries,
         text,
         folders,
+        tags,
     } = replay::articles(article_events, position == page.high_water)?;
     let items = summaries
         .iter()
@@ -509,8 +523,9 @@ fn project(scope: ReplicaBinding, page: ResourcePageV2) -> Result<PreparedResour
     .map_err(error_text)?;
     let mut confirmed = ConfirmedProjection::new(scope.local, scope).map_err(error_text)?;
     confirmed
-        .apply_changes(&page.destination, &batch)
+        .apply_effective_changes(&page.destination, &batch)
         .map_err(error_text)?;
+    let organization = organization::project(confirmed.state(), &tags, &mut summaries)?;
     Ok(PreparedResources {
         state,
         cursor: page.cursor,
@@ -519,6 +534,7 @@ fn project(scope: ReplicaBinding, page: ResourcePageV2) -> Result<PreparedResour
         high_water: page.high_water,
         items,
         folders,
+        organization,
         summaries,
         text,
     })
