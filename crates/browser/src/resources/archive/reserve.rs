@@ -1,34 +1,7 @@
 //! Author and recover one article mutation using the same local revision and sequence as other edits.
-use super::{Generations, Intent, selection, wrap};
+use super::{mutation, selection};
 use crate::{PreparedEdit, error_text};
-use openpaper_core::{
-    library::{CommandReceipt, LibraryState},
-    wire::{EncodedRequest, ReplicaBinding},
-};
 use wasm_bindgen::prelude::*;
-
-fn reserve(
-    state: &mut LibraryState,
-    binding: &ReplicaBinding,
-    intent: &Intent,
-    prior: Option<&CommandReceipt>,
-) -> Result<CommandReceipt, String> {
-    state
-        .reserve_downloaded_selection(
-            &intent.selection,
-            intent.target,
-            intent.identity(binding)?,
-            prior,
-        )
-        .map_err(error_text)
-}
-
-fn body(receipt: &CommandReceipt, generations: &Generations) -> Result<Vec<u8>, String> {
-    let inner = receipt
-        .encoded_request()
-        .ok_or("Missing article mutation frame")?;
-    wrap(inner.bytes(), generations)
-}
 
 /// Prepare one atomic library write set from a verified download checkpoint.
 ///
@@ -51,14 +24,16 @@ pub fn reserve_article_edit(
 ) -> Result<PreparedEdit, String> {
     let (binding, intent) = selection(intent_json)?;
     let generations = intent.confirmed_generations(&binding, cursor, image)?;
-    if state_image.is_empty() && binding.last_sequence != 0 {
-        return Err("Missing existing authoring state".into());
-    }
-    let mut state =
-        PreparedEdit::restore_state(binding.local, Some(&binding), revision, state_image)?;
-    let receipt = reserve(&mut state, &binding, &intent, None)?;
-    let request = EncodedRequest::new(body(&receipt, &generations)?);
-    PreparedEdit::from_receipt(&state, &receipt, Some(&request), false)
+    let mut state = mutation::authoring_state(&binding, revision, state_image)?;
+    let receipt = state
+        .reserve_downloaded_selection(
+            &intent.selection,
+            intent.target,
+            mutation::identity(&binding, intent.operation, intent.sequence)?,
+            None,
+        )
+        .map_err(error_text)?;
+    mutation::prepared(&state, &receipt, &generations)
 }
 
 /// Verify stored V2 bytes before sending a recovered article edit.
@@ -80,28 +55,13 @@ pub fn verify_article_retry(
     request: &[u8],
 ) -> Result<(), String> {
     let (binding, intent) = selection(intent_json)?;
-    let mut state = LibraryState::restore_at(binding.local, revision, Some(&binding), state_image)
-        .map_err(error_text)?;
-    let subsequent = binding
-        .last_sequence
-        .checked_sub(intent.sequence)
-        .ok_or("Unreserved article sequence")?;
-    if revision
-        .checked_sub(receipt_revision)
-        .is_none_or(|elapsed| elapsed < u64::from(subsequent))
-    {
-        return Err("Receipt revision disagrees with device sequence".into());
-    }
-    let prior = CommandReceipt::restore_at(
-        binding.local,
+    mutation::verify_retry(
+        &binding,
+        &intent.envelope(&binding)?,
+        revision,
+        state_image,
         receipt_revision,
-        Some(&intent.identity(&binding)?),
         receipt_image,
+        request,
     )
-    .map_err(error_text)?;
-    let receipt = reserve(&mut state, &binding, &intent, Some(&prior))?;
-    if body(&receipt, &intent.original_generations())? != request {
-        return Err("Pending bytes disagree with article receipt".into());
-    }
-    Ok(())
 }

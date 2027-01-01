@@ -442,3 +442,6 @@ fn terminal_results_advance_without_projecting_contradictory_effects() -> Result
     assert_eq!(next.organization, expected);
     Ok(())
 }
+
+#[path = "tag_reservations.rs"]
+mod reservations;
