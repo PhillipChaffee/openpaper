@@ -753,3 +753,6 @@ mod trash;
 
 #[path = "protocol_faults/reading_positions.rs"]
 mod reading_positions;
+
+#[path = "protocol_faults/article_annotations.rs"]
+mod article_annotations;
