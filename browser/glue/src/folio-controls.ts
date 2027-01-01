@@ -1,3 +1,4 @@
+import type { notesShelf } from "./notes-shelf";
 import { label } from "./reading-controls";
 import { completedPercent, type FolioPreferences } from "./folio-preferences";
 
@@ -5,6 +6,7 @@ const shelves = {
   inbox: "Reading list",
   favorites: "Favorites",
   archive: "Archive",
+  notes: "Notes",
   trash: "Trash",
   folders: "Folders",
 };
@@ -55,9 +57,14 @@ function choices<K extends string>(
 }
 
 /** Create the responsive navigation and accessible filter group.
+ * @param selectShelf - Change the current collection from navigation or the compact Trash shortcut.
+ * @param selectFilter - Change the reading status restriction.
  * @returns Persistent shelf controls for one selected library.
  */
-function shelfElements() {
+function shelfElements(
+  selectShelf: (shelf: keyof typeof shelves) => void,
+  selectFilter: (filter: keyof typeof filters) => void,
+) {
   const nav = document.createElement("nav");
   nav.className = "folio-nav";
   nav.setAttribute("aria-label", "Library");
@@ -68,8 +75,27 @@ function shelfElements() {
   group.setAttribute("aria-label", "Reading status on this device");
   const trash = label("button", "Trash");
   trash.type = "button";
+  trash.onclick = () => {
+    selectShelf("trash");
+  };
   trash.className = "folio-trash-shortcut";
-  return { nav, group, trash };
+  const navigation = choices(shelves, "data-shelf", selectShelf);
+  const tabs = choices(filters, "data-filter", selectFilter);
+  group.append(...Object.values(tabs.buttons));
+  const paint = (
+    shelf: keyof typeof shelves | undefined,
+    filter: keyof typeof filters,
+  ) => {
+    navigation.paint(shelf);
+    tabs.paint(filter);
+    trash.hidden = shelf !== "archive" && shelf !== "trash";
+    trash.setAttribute(pressed, String(shelf === "trash"));
+  };
+  return {
+    elements: { nav, group, trash },
+    buttons: navigation.buttons,
+    paint,
+  };
 }
 
 /** Describe the local predicates applied alongside the native selectors.
@@ -132,22 +158,29 @@ function matchesProgress(
 
 /** Keep shelf source order aligned with the painted layout until account removal.
  * @param panel - Retained account-scoped reader root.
- * @param nav - Shelf navigation retained while reading an article.
+ * @param layout - Shelf navigation and original home of the settings link.
+ * @param layout.nav - Navigation retained while reading an article.
+ * @param layout.actions - Library toolbar outside the selected reader.
  * @param buttons - The existing shelf buttons, with no replacement controls.
  */
 function responsiveShelves(
   panel: HTMLElement,
-  nav: HTMLElement,
+  layout: { nav: HTMLElement; actions: Element | null },
   buttons: Record<keyof typeof shelves, HTMLButtonElement>,
 ) {
   const { folders, favorites, archive, trash } = buttons;
+  const { nav, actions } = layout;
+  const settings =
+    actions?.querySelector('a[href="#library-settings"]') ?? null;
+  nav.append(...Object.values(buttons));
+  if (settings) nav.append(settings);
   const media = window.matchMedia("screen and (max-width: 760px)");
   const arrange = () => {
     const focused = document.activeElement;
     if (media.matches && focused === trash)
       archive.focus({ preventScroll: true });
     trash.hidden = media.matches;
-    nav.insertBefore(folders, media.matches ? favorites : null);
+    nav.insertBefore(folders, media.matches ? favorites : settings);
     if (focused === folders) folders.focus({ preventScroll: true });
   };
   arrange();
@@ -159,48 +192,44 @@ function responsiveShelves(
     if (panel.isConnected) return;
     observer.disconnect();
     media.removeEventListener("change", change);
+    if (settings) actions?.append(settings);
   });
   observer.observe(document.body, { childList: true, subtree: true });
 }
 
 /** Build the shelves and progress filters for one confirmed installed reader.
  * @param panel - Selected reader whose removal retires the responsive navigation.
+ * @param actions - Original toolbar containing the installed Settings link.
  * @returns Controls, their current predicates and a callback for repainting the list.
  */
-export function folioControls(panel: HTMLElement) {
-  const elements = shelfElements();
-  const { nav, group, trash } = elements;
+export function folioControls(panel: HTMLElement, actions: Element | null) {
   let shelf: keyof typeof shelves | undefined = "inbox";
   let mode = "inbox";
   let filter: keyof typeof filters = "all";
   let change = () => {};
   let picker: Picker;
+  let notes: ReturnType<typeof notesShelf> | undefined;
   const selectShelf = (next: keyof typeof shelves) => {
     shelf = next;
-    mode = next === "folders" || next === "favorites" ? "all" : next;
-    filter = "all";
+    if (next !== "notes") {
+      mode = next === "folders" || next === "favorites" ? "all" : next;
+      filter = "all";
+    }
     repaint();
     change();
     revealShelf(next === "folders" ? picker : undefined);
   };
-  const navigation = choices(shelves, "data-shelf", selectShelf);
-  const tabs = choices(filters, "data-filter", (next) => {
+  const { elements, buttons, paint } = shelfElements(selectShelf, (next) => {
     filter = next;
     repaint();
     change();
   });
   const repaint = () => {
-    navigation.paint(shelf);
-    tabs.paint(filter);
-    trash.hidden = shelf !== "archive" && shelf !== "trash";
-    trash.setAttribute(pressed, String(shelf === "trash"));
+    paint(shelf, filter);
+    if (shelf === "notes") void notes?.show();
+    else notes?.hide();
   };
-  trash.onclick = () => {
-    selectShelf("trash");
-  };
-  nav.append(...Object.values(navigation.buttons));
-  responsiveShelves(panel, nav, navigation.buttons);
-  group.append(...Object.values(tabs.buttons));
+  responsiveShelves(panel, { nav: elements.nav, actions }, buttons);
   repaint();
   return {
     ...elements,
@@ -216,7 +245,8 @@ export function folioControls(panel: HTMLElement) {
       repaint();
     },
     browsingFolders: () => shelf === "folders",
-    bind(update: () => void, library: Picker) {
+    bind(update: () => void, library: Picker, privateShelf: typeof notes) {
+      notes = privateShelf;
       picker = library;
       change = update;
     },

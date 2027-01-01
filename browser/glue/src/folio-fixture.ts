@@ -35,6 +35,7 @@ export class Element extends Control {
   }
   getClientRects = () => [0];
   closest = vi.fn();
+  querySelector = (tag: string) => this.find(tag)[0] ?? null;
   click = () => this.onclick();
   dispatchEvent = () => {
     this.onchange();

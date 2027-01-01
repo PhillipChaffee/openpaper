@@ -51,10 +51,12 @@ class NotesSession {
   private pending: AbortController | undefined;
   private hits: Hit[] = [];
 
-  constructor(
-    private element: HTMLElement,
-    private options: Options,
-  ) {
+  private readonly element: HTMLElement;
+  private readonly options: Options;
+
+  constructor(element: HTMLElement, options: Options) {
+    this.element = element;
+    this.options = options;
     this.controls = notesControls(element);
     this.bind();
   }

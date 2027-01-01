@@ -1,3 +1,13 @@
+#session-library
+  .library-actions:has(+ #offline-articles .folio-notes:not([hidden]))
+  #article-capture,
+#session-library
+  #offline-articles
+  .folio-list:has(> .folio-notes:not([hidden]))
+  > :not(.folio-nav, .folio-notes) {
+  display: none;
+}
+
 @media screen {
   #offline-articles .folio-list:has(> .folio-notes:not([hidden])) {
     grid-template-rows: auto;

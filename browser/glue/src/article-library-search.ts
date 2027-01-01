@@ -1,13 +1,30 @@
+import { label } from "./reading-controls";
 import type { ArticleSnapshot } from "./resources";
 import type { searchInWorker } from "./article-search-client";
 import type { articleLibraryRows } from "./article-library";
 
-type SearchControls = {
-  form: HTMLFormElement;
-  input: HTMLInputElement;
-  clear: HTMLButtonElement;
-  notice: HTMLElement;
-};
+/**
+ * Build the keyboard-accessible search controls once per selected reader.
+ * @returns Search form, input, clear button and live status region.
+ */
+export function searchControls() {
+  const form = document.createElement("form");
+  form.className = "article-search";
+  const input = document.createElement("input");
+  input.type = "search";
+  const caption = label("label", "Search offline articles");
+  caption.append(input);
+  const submit = label("button", "Search");
+  submit.type = "submit";
+  const clear = label("button", "Clear search");
+  clear.type = "button";
+  const notice = label("p", "");
+  notice.setAttribute("role", "status");
+  form.append(caption, submit, clear);
+  return { form, input, clear, notice };
+}
+
+type SearchControls = ReturnType<typeof searchControls>;
 type SearchPhase = "idle" | "searching" | "results" | "invalid" | "unavailable";
 
 /** Distinguish the visible results from the total confirmed library count.
@@ -106,7 +123,7 @@ export function articleSearch(view: SearchView, find: Find) {
   const render = () => {
     notice.textContent = searchNotice(phase, library.filter(matches));
   };
-  const search = async () => {
+  const search = async (refreshSources = false) => {
     const current = beginRead();
     if (!query) {
       matches = undefined;
@@ -124,13 +141,15 @@ export function articleSearch(view: SearchView, find: Find) {
       matches = new Set(result?.matches);
       phase = result ? "results" : "invalid";
       render();
+      if (result) return;
     } catch {
-      if (current()) {
-        matches = new Set();
-        phase = "unavailable";
-        render();
-      }
+      if (!current()) return;
+      matches = new Set();
+      phase = "unavailable";
+      render();
     }
+    // Notes still needs the newly downloaded source rows after a failed article query.
+    if (refreshSources) return readUnfiltered(view, current, render);
   };
   const apply = (next: string) => {
     if (next !== query && next) matches = new Set();

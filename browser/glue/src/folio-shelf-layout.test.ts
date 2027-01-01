@@ -1,9 +1,23 @@
 import { expect, it, vi } from "vitest";
 import { read } from "./articles-fixture";
-import { installed } from "./folio-fixture";
+import { Element, installed } from "./folio-fixture";
 
-const desktop = ["Reading list", "Favorites", "Archive", "Trash", "Folders"];
-const phone = ["Reading list", "Folders", "Favorites", "Archive", "Trash"];
+const desktop = [
+  "Reading list",
+  "Favorites",
+  "Archive",
+  "Notes",
+  "Trash",
+  "Folders",
+];
+const phone = [
+  "Reading list",
+  "Folders",
+  "Favorites",
+  "Archive",
+  "Notes",
+  "Trash",
+];
 
 it("moves the same shelf controls across the compact breakpoint without changing the selection", async () => {
   const { root, show, button, media, doc, scrollTo, visibility } = installed();
@@ -80,4 +94,25 @@ it("keeps responsive navigation available after reading without disturbing the a
   await back.onclick();
   expect(root.at("nav")).toBe(nav);
   expect(nav.find("button").map((node) => node.textContent)).toEqual(phone);
+});
+
+it("retains the installed Settings link after the last button and returns it on removal", async () => {
+  const { root, show, media, removed } = installed();
+  const settings = new Element("a");
+  const actions = { querySelector: vi.fn(() => settings), append: vi.fn() };
+  Object.assign(root, { previousElementSibling: actions });
+  await show();
+  const nav = root.at("nav");
+  expect(actions.querySelector).toHaveBeenCalledWith(
+    'a[href="#library-settings"]',
+  );
+  expect(nav.children.at(-1)).toBe(settings);
+  for (const matches of [true, false]) {
+    media.matches = matches;
+    media.dispatchEvent(new Event("change"));
+    expect(nav.children.at(-1)).toBe(settings);
+  }
+  root.replaceChildren();
+  removed();
+  expect(actions.append).toHaveBeenCalledExactlyOnceWith(settings);
 });
