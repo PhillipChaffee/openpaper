@@ -130,6 +130,7 @@ function timeoutService(phase: Phase) {
  */
 function mountedReader() {
   const host = { isSecureContext: true };
+  vi.stubGlobal("location", { origin: "https://reader.example.test" });
   vi.stubGlobal("window", Object.assign(host, { top: host }));
   const button = { textContent: "", onclick: () => {}, setAttribute: vi.fn() };
   const status = { textContent: "" };
@@ -145,6 +146,7 @@ function mountedReader() {
   const root = panel as unknown as HTMLElement;
   mountReceiver(root, {
     identity,
+    folders: vi.fn(),
     current: () => true,
     recheck,
     download: download as unknown as HTMLButtonElement,

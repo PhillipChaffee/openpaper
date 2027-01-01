@@ -78,9 +78,8 @@ function reader() {
   vi.stubGlobal("location", { origin });
   const button = { textContent: "", onclick: () => {}, setAttribute: vi.fn() };
   const status = { textContent: "" };
-  const dataset: Record<string, string> = {};
   const panel = Object.assign(new EventTarget(), {
-    dataset,
+    dataset: {},
     isConnected: true,
     hidden: true,
     querySelector: (tag: string) => (tag === "button" ? button : status),
@@ -93,6 +92,7 @@ function reader() {
   const mount = () => {
     mountReceiver(root, {
       identity,
+      folders: vi.fn(),
       current,
       recheck,
       download: download as unknown as HTMLButtonElement,
@@ -206,7 +206,7 @@ it("checks the origin and invitation again inside the destination frame", async 
     vi.stubGlobal("location", { origin });
     vi.stubGlobal("document", { getElementById: () => ui.panel });
     executeScript.mockImplementationOnce(async (call) => {
-      const result = await call.func();
+      const result = await call.func(...(call.args ?? []));
       replace();
       return [{ result }];
     });
