@@ -2,16 +2,20 @@ import {
   restore_resources,
   valid_replica,
 } from "../../../target/browser-store/openpaper_browser";
-import { resourceCheckpoint } from "./resources";
+import { resourceCheckpoint, type ArticleOrganization } from "./resources";
 import { confirmedScope, type Binding } from "./confirmed";
 import type { SessionIdentity } from "./session";
+import { readTagNames } from "./tag-names";
+import { tagEntries } from "./tag-entries";
 import { readFolderNames } from "./folder-names";
 import { folderEntries } from "./folder-filter";
 import { readRow } from "./storage";
 import {
-  checkedFolderPage,
+  checkedChoicePage,
+  choiceProtocols,
+  type ChoiceKind,
   folderPageSize,
-  foldersUnavailable,
+  validChoiceOffset,
 } from "./linked-folder-protocol";
 
 const maxBinding = 4096;
@@ -20,20 +24,48 @@ const maxBinding = 4096;
  * @param db - Local reader database.
  * @param local - Independently selected replica ID.
  * @param scope - Pinned confirmed namespace, excluding the mutable device sequence.
+ * @returns Whether the durable replica still owns the namespace.
  */
-async function checkStoredBinding(
+async function matchesStoredBinding(
   db: IDBDatabase,
   local: string,
   scope: string,
 ) {
   const raw = await readRow(db, ["library", local], "binding");
-  if (
-    typeof raw !== "string" ||
-    raw.length > maxBinding ||
-    !valid_replica(local, raw) ||
-    JSON.stringify(confirmedScope(JSON.parse(raw) as Binding)) !== scope
-  )
-    throw Error(foldersUnavailable);
+  return (
+    typeof raw === "string" &&
+    raw.length <= maxBinding &&
+    valid_replica(local, raw) &&
+    JSON.stringify(confirmedScope(JSON.parse(raw) as Binding)) === scope
+  );
+}
+
+/** Slice the requested entity identities from the verified resource checkpoint.
+ * @param checkpoint - Locally downloaded image for this replica.
+ * @param kind - Select folders or confirmed tags from the organization projection.
+ * @param offset - First requested creation-order position.
+ * @returns Bounded IDs and whether a later page exists.
+ */
+function choiceIds(
+  checkpoint: Awaited<ReturnType<typeof resourceCheckpoint>>,
+  kind: ChoiceKind,
+  offset: number,
+) {
+  const { saved, state, cursor } = checkpoint;
+  if (cursor === null) return { ids: [], more: false };
+  const view = restore_resources(saved, cursor, state);
+  try {
+    const all =
+      kind === "Folder"
+        ? view.folders
+        : (JSON.parse(view.organization) as ArticleOrganization).tags;
+    return {
+      ids: all.slice(offset, offset + folderPageSize),
+      more: offset + folderPageSize < all.length,
+    };
+  } finally {
+    view.free();
+  }
 }
 
 /** Bind an opt-in reader to its verified replica without reading any options at mount.
@@ -41,12 +73,15 @@ async function checkStoredBinding(
  * @param reader - View-owned replica and independent signed-in device identity.
  * @param reader.binding - Binding selected by the active account picker.
  * @param reader.identity - Verified device for this mounted reader.
- * @returns A guarded local read of one page, including empty folders in creation order.
+ * @param kind - Confirmed entity exposed by this read.
+ * @returns A guarded local read of one page, including empty folders or tags in creation order.
  */
-export function readerFolderSource(
+export function readerChoiceSource(
   db: IDBDatabase,
   reader: { binding: Binding; identity: SessionIdentity },
+  kind: ChoiceKind,
 ) {
+  const { unavailable } = choiceProtocols[kind];
   const binding = structuredClone(reader.binding);
   const scope = JSON.stringify(confirmedScope(binding));
   return async (offset: number, current: () => void) => {
@@ -61,34 +96,28 @@ export function readerFolderSource(
         identity.device !== binding.device ||
         identity.epoch !== binding.epoch
       )
-        throw Error(foldersUnavailable);
+        throw Error(unavailable);
     };
+    const checkReplica = async () => {
+      check();
+      if (!(await matchesStoredBinding(db, binding.local, scope)))
+        throw Error(unavailable);
+    };
+    if (!validChoiceOffset(offset)) throw Error(unavailable);
+    await checkReplica();
     check();
-    await checkStoredBinding(db, binding.local, scope);
+    const checkpoint = await resourceCheckpoint(db, binding);
     check();
-    const { saved, cursor, state } = await resourceCheckpoint(db, binding);
+    const { ids, more } = choiceIds(checkpoint, kind, offset);
+    const readNames = kind === "Folder" ? readFolderNames : readTagNames;
+    const entries = kind === "Folder" ? folderEntries : tagEntries;
+    const names = ids.length ? await readNames(db, binding, ids) : undefined;
+    await checkReplica();
     check();
-    let ids: string[] = [];
-    let more = false;
-    if (cursor !== null) {
-      const view = restore_resources(saved, cursor, state);
-      try {
-        const folders = view.folders;
-        ids = folders.slice(offset, offset + folderPageSize);
-        more = offset + ids.length < folders.length;
-      } finally {
-        view.free();
-      }
-    }
-    const names = ids.length
-      ? await readFolderNames(db, binding, ids)
-      : undefined;
-    check();
-    await checkStoredBinding(db, binding.local, scope);
-    check();
-    return checkedFolderPage(
-      { choices: folderEntries(ids, names, offset), more },
+    return checkedChoicePage(
+      { choices: entries(ids, names, offset), more },
       offset,
+      kind,
     );
   };
 }

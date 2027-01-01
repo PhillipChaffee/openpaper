@@ -1,13 +1,12 @@
 import { api } from "./client";
-import { folderPageInFrame } from "./extension-folder-frame";
+import { choicePageInFrame } from "./extension-folder-frame";
 import {
-  checkedFolderPage,
+  checkedChoicePage,
+  choiceProtocols,
+  type ChoiceKind,
   folderReplyLimit,
-  folderReplyPrefix,
-  folderRequestEvent,
-  foldersUnavailable,
   folderTimeout,
-  validFolderOffset,
+  validChoiceOffset,
 } from "./linked-folder-protocol";
 import { LinkedReplyTimeout } from "./connected-delivery";
 import { requireCaptureConsent, requireNormalTab } from "./capture-consent";
@@ -256,7 +255,7 @@ export async function deliverToReader(link: ReaderLink, body: string) {
  * @param pinned - Detached canonical selection captured at lookup start.
  * @returns Whether every field still identifies the original reader.
  */
-function sameFolderLink(link: ReaderLink, pinned: ReaderLink) {
+function sameReaderLink(link: ReaderLink, pinned: ReaderLink) {
   return (
     link.tabId === pinned.tabId &&
     link.documentId === pinned.documentId &&
@@ -271,36 +270,40 @@ function sameFolderLink(link: ReaderLink, pinned: ReaderLink) {
 /** Resolve a single verified page within the caller's deadline.
  * @param link - Live caller selection.
  * @param offset - Validated page boundary.
- * @param deadline - Shared expiry for both sides of the injected exchange.
+ * @param request - Expected choice kind and shared expiry for the exchange.
+ * @param request.kind - Binds reply validation to this request.
+ * @param request.deadline - Shared expiry for both sides.
  * @returns Literal choices from the same registered reader.
  */
-async function lookupFolderPage(
+async function lookupChoicePage(
   link: ReaderLink,
   offset: number,
-  deadline: number,
+  request: { kind: ChoiceKind; deadline: number },
 ) {
+  const { kind, deadline } = request;
+  const { unavailable, requestEvent, replyPrefix } = choiceProtocols[kind];
   const pinned = verify(link);
   const check = () => {
-    if (Date.now() >= deadline || !sameFolderLink(link, pinned))
-      throw Error(foldersUnavailable);
+    if (Date.now() >= deadline || !sameReaderLink(link, pinned))
+      throw Error(unavailable);
   };
   check();
   const { tabId, origin, marker, nonce } = pinned;
   const preflight = await invitedFrame(pinned);
-  if (!preflight) throw Error(foldersUnavailable);
+  if (!preflight) throw Error(unavailable);
   check();
   const documentId = preflight.documentId;
   const [frame] = await api.scripting.executeScript({
     target: { tabId, ...(documentId ? { documentIds: [documentId] } : {}) },
-    func: folderPageInFrame,
+    func: choicePageInFrame,
     args: [
       {
         origin,
         marker,
         nonce,
         offset,
-        requestEvent: folderRequestEvent,
-        replyPrefix: folderReplyPrefix,
+        requestEvent,
+        replyPrefix,
         limit: folderReplyLimit,
         deadline,
       },
@@ -313,7 +316,7 @@ async function lookupFolderPage(
     !frame.result ||
     frame.result.length > folderReplyLimit
   )
-    throw Error(foldersUnavailable);
+    throw Error(unavailable);
   const finalDocument = frame.documentId ?? documentId;
   if (
     !(await readerInvitationMatches({
@@ -321,9 +324,40 @@ async function lookupFolderPage(
       ...(finalDocument ? { documentId: finalDocument } : {}),
     }))
   )
-    throw Error(foldersUnavailable);
+    throw Error(unavailable);
   check();
-  return checkedFolderPage(JSON.parse(frame.result) as unknown, offset);
+  return checkedChoicePage(JSON.parse(frame.result) as unknown, offset, kind);
+}
+
+/** Bound one explicitly requested lookup, including preflight and postflight.
+ * @param link - Explicitly linked reader tab and invitation.
+ * @param offset - Creation-order page boundary, starting at zero and increasing by sixteen.
+ * @param kind - Entity whose choices the caller requested.
+ * @returns At most sixteen IDs and literal titles, plus whether another page exists.
+ */
+async function readerChoicePage(
+  link: ReaderLink,
+  offset: number,
+  kind: ChoiceKind,
+) {
+  const { unavailable } = choiceProtocols[kind];
+  if (!validChoiceOffset(offset)) throw Error(unavailable);
+  const deadline = Date.now() + folderTimeout;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      lookupChoicePage(link, offset, { kind, deadline }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(Error(unavailable));
+        }, folderTimeout);
+      }),
+    ]);
+  } catch {
+    throw Error(unavailable);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** Request local folder choices only when the user opens or pages the chooser.
@@ -331,22 +365,15 @@ async function lookupFolderPage(
  * @param offset - Creation-order page boundary, starting at zero and increasing by sixteen.
  * @returns At most sixteen folder IDs and literal titles, plus whether another page exists.
  */
-export async function readerFolderPage(link: ReaderLink, offset: number) {
-  if (!validFolderOffset(offset)) throw Error(foldersUnavailable);
-  const deadline = Date.now() + folderTimeout;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      lookupFolderPage(link, offset, deadline),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => {
-          reject(Error(foldersUnavailable));
-        }, folderTimeout);
-      }),
-    ]);
-  } catch {
-    throw Error(foldersUnavailable);
-  } finally {
-    clearTimeout(timer);
-  }
+export function readerFolderPage(link: ReaderLink, offset: number) {
+  return readerChoicePage(link, offset, "Folder");
+}
+
+/** Request local tag choices only when the user opens or pages the chooser.
+ * @param link - Explicitly linked reader tab and invitation.
+ * @param offset - Creation-order page boundary, starting at zero and increasing by sixteen.
+ * @returns At most sixteen tag IDs and literal titles, plus whether another page exists.
+ */
+export function readerTagPage(link: ReaderLink, offset: number) {
+  return readerChoicePage(link, offset, "Tag");
 }

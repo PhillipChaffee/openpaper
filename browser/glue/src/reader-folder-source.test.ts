@@ -4,7 +4,7 @@ import { browserStoreBinary } from "../../../tests/platform/web-offline/wasm.mjs
 import { binding, change, publish } from "./resource-page-fixture";
 import { initializeStore } from "./web";
 import { commitRows, openStore } from "./storage";
-import { readerFolderSource } from "./reader-folder-source";
+import { readerChoiceSource } from "./reader-folder-source";
 import { foldersUnavailable } from "./linked-folder-protocol";
 import * as local from "./folder-names";
 
@@ -42,7 +42,7 @@ it("pages confirmed empty folders in creation order and reads only the selected 
       [folderId(16), "Later"],
     ]),
   );
-  const read = readerFolderSource(db, { identity, binding });
+  const read = readerChoiceSource(db, { identity, binding }, "Folder");
   expect(await read(0, check)).toEqual({ choices: [], more: false });
   expect(names).not.toHaveBeenCalled();
   await publish(
@@ -74,7 +74,7 @@ it("pages confirmed empty folders in creation order and reads only the selected 
 
 it("fences mismatched accounts, replaced bindings and revocation during the local read", async () => {
   const selected = structuredClone({ binding, identity });
-  const read = readerFolderSource(db, selected);
+  const read = readerChoiceSource(db, selected, "Folder");
   selected.identity.account = "account:" + crypto.randomUUID();
   await expect(read(0, check)).rejects.toThrow(foldersUnavailable);
   selected.identity = identity;
@@ -97,7 +97,7 @@ it("fences mismatched accounts, replaced bindings and revocation during the loca
 });
 
 it("rejects names read while another tab changes the durable library binding", async () => {
-  const read = readerFolderSource(db, { binding, identity });
+  const read = readerChoiceSource(db, { binding, identity }, "Folder");
   await publish(db, "one", [
     await change(1, { command: "CreateFolder", folder: folderId(0) }, 1),
   ]);

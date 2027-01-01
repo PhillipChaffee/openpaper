@@ -6,7 +6,7 @@ import type { FavoriteControls } from "./favorite-controls";
 import { mountAutomaticDownloads } from "./automatic-downloads";
 import { mountCaptureForm } from "./capture-form";
 import { mountReceiver } from "./reader-receiver";
-import { readerFolderSource } from "./reader-folder-source";
+import { readerChoiceSource } from "./reader-folder-source";
 
 type DownloadControls = {
   download: HTMLButtonElement;
@@ -172,7 +172,8 @@ export function enableDownload(
   if (controls.receiver)
     mountReceiver(controls.receiver, {
       ...view,
-      folders: readerFolderSource(db, selection),
+      folders: readerChoiceSource(db, selection, "Folder"),
+      tags: readerChoiceSource(db, selection, "Tag"),
     });
   download.disabled = false;
   const run = downloadAction(db, controls, { ...selection, active });

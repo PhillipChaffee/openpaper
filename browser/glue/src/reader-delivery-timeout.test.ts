@@ -147,6 +147,7 @@ function mountedReader() {
   mountReceiver(root, {
     identity,
     folders: vi.fn(),
+    tags: vi.fn(),
     current: () => true,
     recheck,
     download: download as unknown as HTMLButtonElement,

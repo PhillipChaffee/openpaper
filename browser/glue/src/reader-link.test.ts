@@ -89,15 +89,15 @@ function reader() {
   const recheck = vi.fn(async () => {});
   const download = { disabled: false, click: vi.fn() };
   const root = panel as unknown as HTMLElement;
-  const mount = () => {
+  const mount = () =>
     mountReceiver(root, {
       identity,
       folders: vi.fn(),
+      tags: vi.fn(),
       current,
       recheck,
       download: download as unknown as HTMLButtonElement,
     });
-  };
   mount();
   return { root, panel, button, status, current, recheck, download, mount };
 }
