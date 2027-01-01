@@ -151,7 +151,9 @@ export class PositionTracking {
       (this.top <= 0 || this.top >= extent - 1) &&
       Math.abs(scrollTop - clamped) <= 1;
     if (scrollTop === this.top || scrollTop === clamped || roundedClamp) {
-      this.restore();
+      // Measure initial progress once. A resized viewport can show more of the
+      // same passage without the reader advancing the library bookmark.
+      this.restore(this.height === 0);
       return;
     }
     this.movementDuringLayout = true;
@@ -199,13 +201,13 @@ export class PositionTracking {
     this.contentHeight = body.scrollHeight;
   }
 
-  private updateDisplay(start: number) {
+  private updateDisplay(start: number, recordProgress = true) {
     const { body, display } = this;
     // Print expands the viewport to the full text, which would imply completion.
     if (body.clientHeight > 0 && !display.print.matches) {
       const percent = showProgress(body, display.indicator);
       if (display.meter) display.meter.value = percent;
-      if (!this.inspecting) display.onProgress?.(percent);
+      if (recordProgress && !this.inspecting) display.onProgress?.(percent);
     }
     const time = readingTime(display.words, start);
     if (display.estimate.textContent !== time)
@@ -232,7 +234,7 @@ export class PositionTracking {
     else this.writer.schedule();
   }
 
-  restore = () => {
+  restore = (recordProgress = true) => {
     const { body, display } = this;
     if (!body.isConnected || display.phase() === "retired" || this.inPrint())
       return;
@@ -240,7 +242,7 @@ export class PositionTracking {
       body.scrollTop += this.geometry.rect(this.anchor).top - this.edge();
     else body.scrollTop = 0;
     this.captureLayout();
-    this.updateDisplay(this.visible());
+    this.updateDisplay(this.visible(), recordProgress);
   };
 
   private screen() {
