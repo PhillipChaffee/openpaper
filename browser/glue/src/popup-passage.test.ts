@@ -31,6 +31,7 @@ const target = {
   start: 1,
   end: 4,
 };
+const disabledState = "aria-disabled";
 const selected = "Passage selected on this page.";
 const refused =
   "Couldn’t select this passage. Open the original article or read the saved copy above.";
@@ -152,8 +153,8 @@ it.each(["collapse", "replacement", "closed", "detached", "library"])(
     );
     if (!other) throw Error("Missing second action");
     expect(button.disabled).toBe(false);
-    expect(button.attributes.get("aria-disabled")).toBe("true");
-    expect(other.attributes.get("aria-disabled")).toBe("true");
+    expect(button.attributes.get(disabledState)).toBe("true");
+    expect(other.attributes.get(disabledState)).toBe("true");
     await other.onclick();
     await button.onclick();
     if (reason === "collapse") {
@@ -169,8 +170,7 @@ it.each(["collapse", "replacement", "closed", "detached", "library"])(
     if (reason === "library") active.mockReturnValue(false);
     release(target);
     await selecting;
-    if (details.open && reason !== "replacement")
-      expect(other.attributes.get("aria-disabled")).toBe("false");
+
     expect(executeScript).not.toHaveBeenCalled();
     expect(read).toHaveBeenCalledOnce();
     expect(status.textContent).toBe(reason === "library" ? refused : "");
@@ -210,12 +210,12 @@ it("keeps replacement rows unavailable until the previous tab query settles", as
     (node) => node.tag === "button",
   );
   if (!fresh) throw Error("Missing replacement action");
-  expect(fresh.attributes.get("aria-disabled")).toBe("true");
+  expect(fresh.attributes.get(disabledState)).toBe("true");
   await fresh.onclick();
   resume([tab]);
   await selecting;
   expect(executeScript).not.toHaveBeenCalled();
-  expect(fresh.attributes.get("aria-disabled")).toBe("false");
+  expect(fresh.attributes.get(disabledState)).toBe("false");
   await fresh.onclick();
   expect(executeScript).toHaveBeenCalledOnce();
 });

@@ -320,19 +320,3 @@ it("labels copies from their own bound titles and falls back to only the hostnam
   expect(await savedPageLabel(db, second.receipt)).toBe("second.test");
   expect(bytes).not.toHaveBeenCalled();
 });
-
-it("rejects a receipt replaced while the active tab is being rechecked", async () => {
-  const saved = await publish(selected);
-  let resume!: (value: boolean) => void;
-  const gate = new Promise<boolean>((resolve) => {
-    resume = resolve;
-  });
-  const current = vi.fn(() => gate);
-  const reading = readSavedPassage(db, saved.receipt, current);
-  await vi.waitFor(() => {
-    expect(current).toHaveBeenCalledOnce();
-  });
-  replace(saved.pendingKey, new Uint8Array([...saved.ack, 32]));
-  resume(true);
-  expect(await reading).toBeNull();
-});

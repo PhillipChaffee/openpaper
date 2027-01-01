@@ -138,6 +138,18 @@ class ReceiptNode {
   }
 }
 
+const receiptList = () => ({
+  entries: [] as ReceiptNode[],
+  replaceChildren(fragment: ReceiptNode) {
+    this.entries = fragment.entries;
+  },
+});
+
+const selectionControls = (rows: ReceiptNode[]) =>
+  rows.flatMap((row) =>
+    row.entries.filter((control) => control.className === "select-passage"),
+  );
+
 /** Install the static popup DOM and controlled capture services.
  * @param reader - Optional connected reader panel in the same popup.
  * @returns Observable form, connection and output for each test.
@@ -159,12 +171,7 @@ export function fixture(reader?: object) {
   const target = { value: "", oninput: vi.fn() };
   const destination = { textContent: "" };
   const attachment = { textContent: "" };
-  const receipts = {
-    entries: [] as ReceiptNode[],
-    replaceChildren(fragment: ReceiptNode) {
-      this.entries = fragment.entries;
-    },
-  };
+  const receipts = receiptList();
   const controls = {
     output,
     "#page": page,
@@ -195,11 +202,7 @@ export function fixture(reader?: object) {
     querySelector: (selector: keyof typeof controls) => controls[selector],
     querySelectorAll: (selector: string) =>
       selector === ".select-passage"
-        ? receipts.entries.flatMap((row) =>
-            row.entries.filter(
-              (control) => control.className === "select-passage",
-            ),
-          )
+        ? selectionControls(receipts.entries)
         : [page, save],
     createDocumentFragment: () => new ReceiptNode("fragment"),
     createElement: (tag: string) => new ReceiptNode(tag),
