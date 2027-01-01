@@ -2,7 +2,7 @@
 use super::*;
 use openpaper_core::ids::{BlobId, PayloadHash};
 
-pub(super) const fn metadata() -> Request<'static> {
+pub const fn metadata() -> Request<'static> {
     Request {
         method: "POST",
         path: "/v1/captures",

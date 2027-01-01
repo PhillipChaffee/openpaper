@@ -87,12 +87,98 @@ fn both_modes_sync_one_generation_with_the_requested_lifecycle() -> Result<(), B
     Ok(())
 }
 
+#[test]
+fn archive_upgrades_v1_and_syncs_one_event_per_page() -> Result<(), Box<dyn Error>> {
+    let mut db = Connection::open_in_memory()?;
+    let frames = fixture(&db)?;
+    let mutation: MutationEnvelopeV1 =
+        serde_json::from_value(frames[0]["payload"]["Mutation"].clone())?;
+    let binding = replica(&mutation.identity);
+    let saved = send(&mut db, ARCHIVE, &archive(&begin()?.to_string()));
+    assert_eq!(saved.status, 200);
+    let item = saved.body["receipt"]["payload"]["Receipt"]["item"]
+        .as_str()
+        .ok_or("item")?;
+    let mut poll = json!({"epoch":binding.epoch,"limit":1});
+    let upgrade = send(&mut db, "/v1/changes", &poll);
+    assert_eq!(upgrade.status, 426);
+    assert_eq!(upgrade.body["error"], "feed_upgrade_required");
+    assert_eq!(upgrade.body["recover"], "/v2/changes");
+
+    let dir = tempfile::tempdir()?;
+    let store = openpaper_storage::Store::open(dir.path())?;
+    store.bind(&binding)?;
+    for position in 1..=3 {
+        let cursor = store.resource_cursor(binding.clone())?;
+        poll["cursor"] = json!(cursor);
+        let page = send(&mut db, "/v2/changes", &poll);
+        assert_eq!(page.status, 200);
+        assert_eq!(page.body["high_water"], 3);
+        let events = page.body["events"].as_array().ok_or("events")?;
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["position"], position);
+        let page = serde_json::from_value(page.body)?;
+        store.apply_resource_page(binding.clone(), cursor, page)?;
+        let document = store.resource_document(binding.clone(), "items".into(), item.to_owned())?;
+        assert_eq!(document.is_some(), position == 3);
+    }
+    assert_eq!(
+        store.resource_generation(binding.clone(), "items".into(), item.to_owned())?,
+        Some((1, true))
+    );
+    assert_eq!(
+        store.resource_state(binding)?.lifecycle(item.parse()?),
+        Some(Lifecycle::Archived)
+    );
+    Ok(())
+}
+
 fn assert_retry(db: &mut Connection, input: &Value, saved: &Value) -> Result<(), Box<dyn Error>> {
     let before = protocol_rows(db)?;
     let retry = send(db, ARCHIVE, input);
     assert_eq!(retry.status, 200);
     assert_eq!(retry.body, *saved);
     assert_eq!(protocol_rows(db)?, before);
+    Ok(())
+}
+
+fn reseed(db: &mut Connection, epoch: &Value) -> Result<String, Box<dyn Error>> {
+    let page = send(db, "/v2/reseed/page", &json!({"epoch":epoch}));
+    assert_eq!(page.status, 200);
+    let ack = json!({
+        "epoch":epoch,"session":page.body["session"],"cursor":page.body["page"]["cursor"]
+    });
+    let reply = send(db, "/v2/reseed/ack", &ack);
+    assert_eq!(reply.status, 200);
+    let incarnation = reply.body["incarnation"].as_str().ok_or("incarnation")?;
+    Ok(incarnation.to_owned())
+}
+
+#[test]
+fn archive_retry_survives_lease_expiry_and_reseeding() -> Result<(), Box<dyn Error>> {
+    let mut db = Connection::open_in_memory()?;
+    let frames = fixture(&db)?;
+    assert_eq!(send(&mut db, "/v1/mutations", &frames[0]).status, 200);
+    let req = Request {
+        path: ARCHIVE,
+        body: archive(&begin()?.to_string()),
+        ..plaintext::metadata()
+    };
+    let epoch = &req.body["epoch"];
+    let expire = "UPDATE sync_leases SET last_seen=0";
+    assert_eq!(db.execute(expire, [])?, 1);
+    let first = reseed(&mut db, epoch)?;
+    assert_eq!(send(&mut db, ARCHIVE, &req.body).status, 426);
+    let saved = openpaper_server::handle_with_replica(&mut db, &req, false, "", Some(&first));
+    assert_eq!(saved.status, 200);
+
+    assert_eq!(db.execute(expire, [])?, 1);
+    assert_retry(&mut db, &req.body, &saved.body)?;
+    let next = reseed(&mut db, epoch)?;
+    assert_ne!(first, next);
+    assert_retry(&mut db, &req.body, &saved.body)?;
+    db.execute("UPDATE grants SET scope='read'", [])?;
+    assert_eq!(send(&mut db, ARCHIVE, &req.body).status, 403);
     Ok(())
 }
 

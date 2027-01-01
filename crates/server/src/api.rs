@@ -128,9 +128,7 @@ pub(crate) fn route(
         ("POST", "/v2/reading-position/set") => {
             reading_positions::set(db, &p, &req.body, now, incarnation)
         }
-        ("POST", "/v1/captures" | "/v2/captures") => {
-            req.publish_capture(db, &p, now, incarnation)
-        }
+        ("POST", "/v1/captures" | "/v2/captures") => req.publish_capture(db, &p, now, incarnation),
         ("POST", "/v1/changes") => crate::protocol::pull(db, &p, &req.body, now),
         ("GET", "/v1/session") => {
             if !req.cookie {
