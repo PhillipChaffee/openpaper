@@ -197,10 +197,8 @@ fn complete_order_at_the_core_wire_limit_uses_one_command() -> Result {
 fn visible_moves_preserve_hidden_slots_and_are_reversible() -> Result {
     let ids = [item(5)?, item(1)?, item(6)?, item(3)?, item(2)?, item(4)?];
     let complete = DownloadedSelection::group(ids.to_vec())?;
-    for mask in 0_u32..1 << ids.len() {
-        if mask.count_ones() < 2 {
-            continue;
-        }
+    let visible_masks = (0_u32..1 << ids.len()).filter(|mask| mask.count_ones() >= 2);
+    for mask in visible_masks {
         let slots: Vec<_> = (0..ids.len()).filter(|&i| mask & (1 << i) != 0).collect();
         let before: Vec<_> = slots.iter().map(|&i| ids[i]).collect();
         let visible = DownloadedSelection::group(before.clone())?;
