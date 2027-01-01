@@ -620,3 +620,51 @@ fn downloaded_group_preserves_the_projection_order_and_wire_bound() -> Result {
     assert_eq!(before, state.snapshot()?);
     Ok(())
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn strict_projection_rolls_back_a_late_ineffective_order() -> Result {
+    use openpaper_core::{ids::PayloadHash, library::ConfirmedProjection, wire::ChangeBatchV1};
+    use serde_json::json;
+
+    let identity = identity()?;
+    let binding = ReplicaBinding {
+        local: local()?,
+        remote: identity.destination.clone(),
+        epoch: identity.epoch,
+        device: identity.device,
+        incarnation: identity.incarnation,
+        last_sequence: 0,
+    };
+    let first = item(1)?;
+    let mut changes = Vec::new();
+    for (position, command) in [
+        (1, Command::Add { item: first }),
+        (2, Command::Reorder { items: vec![first] }),
+    ] {
+        changes.push(json!({
+            "position": position, "effect": command, "versions": [],
+            "outcome": {
+                "operation": format!("operation:550e8400-e29b-41d4-a716-{position:012}"),
+                "payload_hash": PayloadHash::of(&serde_json::to_vec(&command)?),
+                "result": "Accepted"
+            }
+        }));
+    }
+    let page: ChangeBatchV1 = serde_json::from_value(json!({
+        "version": "v1", "library": binding.remote.library, "epoch": binding.epoch,
+        "cursor": "next", "high_water": 2, "changes": changes
+    }))?;
+    let mut confirmed = ConfirmedProjection::new(binding.local, binding.clone())?;
+    let before = confirmed.snapshot()?;
+    assert_eq!(
+        confirmed.apply_effective_changes(&binding.remote, &page),
+        Err(ContractError::InvalidState)
+    );
+    assert_eq!(confirmed.position(), 0);
+    assert_eq!(confirmed.snapshot()?, before);
+    assert_eq!(confirmed.apply_changes(&binding.remote, &page)?, 1);
+    assert_eq!(confirmed.position(), 2);
+    assert_eq!(confirmed.state().order(), &[first]);
+    Ok(())
+}

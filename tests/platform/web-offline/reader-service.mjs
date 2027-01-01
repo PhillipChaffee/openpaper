@@ -14,6 +14,11 @@
 // Add --positions to synchronize deliberately shared reading positions.
 // Add --highlights to verify local highlights and the Notes shelf across offline visits.
 // Add --annotation-sync to synchronize explicitly shared notes across isolated readers.
+// Add --organization to download tag and manual-order changes from another device.
+import {
+  downloadOrganization,
+  checkOfflineOrganization,
+} from "./organization-delivery.mjs";
 import { checkArchiveRoundTrip, checkTrashRoundTrip } from "./archive-delivery.mjs";
 import { checkGroupDelivery } from "./group-delivery.mjs";
 import { checkFolderDelivery } from "./folder-delivery.mjs";
@@ -70,10 +75,13 @@ const loopback = "127.0.0.1";
 const archive = process.argv.includes("--archive");
 const trash = process.argv.includes("--trash");
 const groups = process.argv.includes("--groups");
+const organization = process.argv.includes("--organization");
 const archiveLoss = archive || trash || groups ? loseFirstReply("/v2/mutations") : null;
 let interceptLifecycle = archive || groups;
 if ([archive, trash, groups].filter(Boolean).length > 1)
   throw new Error("Run --archive, --trash and --groups separately.");
+if (groups && organization)
+  throw new Error("Run --groups and --organization separately.");
 const folderLoss = process.argv.includes("--folders")
   ? loseFirstReply("/v1/mutations")
   : null;
@@ -304,7 +312,7 @@ readerJourney: try {
   };
   if (positions) source.text += positionFixture;
   if (highlights) source.text += highlightFixture;
-  const capture = hosted || process.argv.includes("--capture");
+  const capture = hosted || organization || process.argv.includes("--capture");
   let id;
   if (extension) {
     const { sendFromToolbar } = await import("./linked-delivery.mjs");
@@ -415,6 +423,18 @@ readerJourney: try {
     await expect(refresh).toBeInViewport();
     await page.setViewportSize({ width: 320, height: 640 });
   }
+  const organized = organization
+    ? await downloadOrganization(page, {
+        origin,
+        credentials,
+        reader: { device, owner, library },
+        article,
+        published,
+        checkpoint: pages.at(-1),
+        feeds,
+        download,
+      })
+    : null;
   async function openArticle() {
     await articles
       .getByRole("button", { name: /Loopback article handbook/u })
@@ -499,7 +519,10 @@ readerJourney: try {
   await expect(page.locator("#session-status")).toHaveText(
     "Offline saved account " + owner,
   );
-  await expect(articles).toContainText("1 confirmed article.");
+  await expect(articles).toContainText(
+    organized ? "3 confirmed articles." : "1 confirmed article.",
+  );
+  if (organized) await checkOfflineOrganization(page, organized);
   if (hosted)
     await checkShelfOrder(page, expect, articles.locator(".folio-nav"), true);
   await openArticle();
@@ -535,7 +558,7 @@ readerJourney: try {
     await verifyOptOut({ page, context, refresh, articles, download, feeds });
     await rejected.verify(page, refresh);
   }
-  if (capture)
+  if (capture && !organized)
     console.log("Two device sessions, two sends, one saved article.");
   if (extension)
     console.log(
@@ -545,8 +568,9 @@ readerJourney: try {
     console.log(
       "Reader form recovered a lost reply after reload. One article reached the second device.",
     );
+  const pageCount = organized ? onlineFeedCount : pages.length;
   console.log(
-    `Real service: signed in, downloaded ${pages.length} resource ${pages.length === 1 ? "page" : "pages"} and reopened the exact plaintext after an offline reload.`,
+    `Real service: signed in, downloaded ${pageCount} resource ${pageCount === 1 ? "page" : "pages"} and reopened the exact plaintext after an offline reload.`,
   );
 } finally {
   try {

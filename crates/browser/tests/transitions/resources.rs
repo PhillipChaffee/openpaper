@@ -893,3 +893,6 @@ mod favorites;
 
 #[path = "article_groups.rs"]
 mod article_groups;
+
+#[path = "resources_organization.rs"]
+mod organization;
