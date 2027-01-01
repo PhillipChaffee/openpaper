@@ -2,20 +2,6 @@
 use super::*;
 use openpaper_core::ids::{BlobId, PayloadHash};
 
-pub const fn metadata() -> Request<'static> {
-    Request {
-        method: "POST",
-        path: "/v1/captures",
-        credential: TOKEN,
-        cookie: false,
-        csrf: "",
-        body: Value::Null,
-        peer: "test",
-        version: "1",
-        schema: "1",
-    }
-}
-
 fn receive(db: &mut Connection, frame: &[u8], body: &[u8]) -> Reply {
     openpaper_server::receive_plaintext(db, &metadata(), &format!("incarnation:{ID}"), frame, body)
 }

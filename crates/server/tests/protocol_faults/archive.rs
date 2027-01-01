@@ -162,7 +162,7 @@ fn archive_retry_survives_lease_expiry_and_reseeding() -> Result<(), Box<dyn Err
     let req = Request {
         path: ARCHIVE,
         body: archive(&begin()?.to_string()),
-        ..plaintext::metadata()
+        ..metadata()
     };
     let epoch = &req.body["epoch"];
     let expire = "UPDATE sync_leases SET last_seen=0";
@@ -292,7 +292,7 @@ fn archive_requires_exact_form_headers_and_write_scope() -> Result<(), Box<dyn E
             version,
             schema,
             body: input.clone(),
-            ..plaintext::metadata()
+            ..metadata()
         };
         assert_eq!(handle(&mut db, &req, false, "").status, 426);
     }

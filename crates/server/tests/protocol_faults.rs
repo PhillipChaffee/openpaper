@@ -76,6 +76,20 @@ const ID: &str = "550e8400-e29b-41d4-a716-446655440000";
 const TOKEN: &str = "synthetic-fault-test";
 const BODY: &[u8] = "Clay kiln\n雪 😀".as_bytes();
 
+const fn metadata() -> Request<'static> {
+    Request {
+        method: "POST",
+        path: "/v1/captures",
+        credential: TOKEN,
+        cookie: false,
+        csrf: "",
+        body: Value::Null,
+        peer: "test",
+        version: "1",
+        schema: "1",
+    }
+}
+
 fn begin() -> Result<Value, Box<dyn Error>> {
     let line = include_str!("../../../tests/fixtures/wire/valid.ndjson")
         .lines()
