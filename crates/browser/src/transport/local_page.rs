@@ -1,4 +1,5 @@
 //! Read a committed browser snapshot using its original local receipt.
+mod note;
 mod reader;
 
 use super::{CapturePlan, MAX_READ};
