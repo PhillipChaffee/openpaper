@@ -235,11 +235,14 @@ it("reads local names offline and excludes a superseded live response", async ()
   await vi.waitFor(() => {
     expect(lookup).toHaveBeenCalledOnce();
   });
+  const reads = readNames.mock.calls.length;
+  const labels = options(tag);
   current.mockReturnValue(false);
   readNames.mockResolvedValue(new Map([["tag:b", "Stale"]]));
   remote.resolve(undefined);
-  await remote.promise;
-  expect(options(tag)).not.toContain("Stale · Tag 2");
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  expect(readNames).toHaveBeenCalledTimes(reads);
+  expect(options(tag)).toEqual(labels);
 });
 
 it("submits only tagged, shown IDs in verified manual order after an unchanged poll", async () => {
