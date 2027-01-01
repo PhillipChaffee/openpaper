@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 
-const note = "Compare the second orbit observation <offline>.";
+const sentinel = "Oriole-private-note-72c8";
+const note = sentinel + " Compare the second orbit observation <offline>.";
 
 async function openNote(page, expected) {
   const entry = page.getByRole("button", { name: "Passage note", exact: true });
@@ -32,8 +33,8 @@ export async function savePassageNote(page, source) {
   assert.equal(await draft.isVisible(), false);
   await page.emulateMedia({ media: "screen" });
   await closeNote(page, "Done");
-  assert.ok(!(await page.content()).includes(note));
-  assert.ok(!(await source.content()).includes(note));
+  assert.ok(!(await page.content()).includes(sentinel));
+  assert.ok(!(await source.content()).includes(sentinel));
 }
 
 export async function verifyOfflinePassageNote(page) {

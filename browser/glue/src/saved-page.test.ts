@@ -282,6 +282,8 @@ it("offers the note only while its verified part is displayed", async () => {
   entry?.dispatchEvent(new Event("click"));
   expect(note).toHaveBeenCalledTimes(1);
   ui.previous.click();
+  expect(entry?.hidden).toBe(true);
+  expect(controls.get("saved-note-dialog")?.open).toBe(false);
   await vi.waitFor(() => {
     expect(ui.article.hidden).toBe(true);
   });

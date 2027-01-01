@@ -94,6 +94,10 @@ function controls(doc: Document) {
 
 type Controls = ReturnType<typeof controls>;
 type Destination = "beginning" | "passage";
+type RenderOptions = {
+  destination?: Destination;
+  onRender?: (hasPassage: boolean) => void;
+};
 type Navigate = (index: number, destination: Destination) => Promise<void>;
 const currentView = new WeakMap<Document, symbol>();
 
@@ -153,10 +157,7 @@ function bindNavigation(ui: Controls, page: SavedPage, navigate: Navigate) {
 export function showSavedPage(
   doc: Document,
   page: SavedPage | null,
-  options: {
-    destination?: Destination;
-    onRender?: (hasPassage: boolean) => void;
-  } = {},
+  options: RenderOptions = {},
 ): void {
   const { destination = "passage", onRender } = options;
   const view = Symbol();
@@ -188,13 +189,18 @@ export function showSavedPage(
     else reveal(ui.title, ui.status);
   };
   let latest = 0;
+  let changingPart = false;
   bindNavigation(ui, page, async (index, where) => {
     if (!isCurrent()) return;
     const request = ++latest;
     if (!page.parts || index === page.parts.index) {
+      if (changingPart) onRender?.(mark !== null);
+      changingPart = false;
       focus(where);
       return;
     }
+    changingPart = true;
+    onRender?.(false);
     let result: SavedPage | null;
     try {
       result = await page.parts.open(index);
