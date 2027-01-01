@@ -119,6 +119,17 @@ it("asks for sharing on the Archive gesture before staging and guards both choic
   expect(await readPendingCapture(db, linked)).toBeUndefined();
 });
 
+it("acknowledges a fresh Archive save after its verified receipt", async () => {
+  const ui = readerPopupFixture(collect);
+  await ui.mount();
+  vi.mocked(deliverToReader).mockImplementationOnce(
+    async (_link, body) => (await responses(body)).archive,
+  );
+  await ui.archive.onclick();
+  expect(ui.message.textContent).toBe(saved);
+  expect(await readPendingCapture(db, linked)).toBeUndefined();
+});
+
 it("retains Archive on an ordinary acknowledgement and replays the frozen archive only on explicit retry", async () => {
   const first = readerPopupFixture(collect);
   await first.mount();
@@ -150,7 +161,7 @@ it("retains Archive on an ordinary acknowledgement and replays the frozen archiv
     async (_link, body) => (await responses(body)).archive,
   );
   await next.send.onclick();
-  expect(next.message.textContent).toBe(saved);
+  expect(next.message.textContent).toBe("Original Archive save confirmed.");
   expect(await readPendingCapture(db, linked)).toBeUndefined();
   expect(collect).toHaveBeenCalledOnce();
   const calls = vi.mocked(deliverToReader).mock.calls;
