@@ -140,7 +140,10 @@ it("publishes a validated assignment and keeps its removal intent through paused
   expect(JSON.parse((await api.read()).journal)).toMatchObject({
     tracked: [tracked],
   });
-  await store.change({ op: "remove", id: first, revision: 2 });
+  await store.change({
+    op: "remove",
+    original: { ...row, revision: 2, note: edit.note },
+  });
   const removed = await api.read();
   expect(removed.token).toBeNull();
   expect(JSON.parse(removed.journal)).toMatchObject({

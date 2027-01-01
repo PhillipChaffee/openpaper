@@ -1,11 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import {
-  store,
-  row,
-  add,
-  edit,
-  first,
-} from "./article-highlight-store-fixture";
+import { store, row, add, edit } from "./article-highlight-store-fixture";
 import { setup } from "./article-highlights-fixture";
 import type { Highlight } from "./article-highlight-store";
 
@@ -108,7 +102,7 @@ it("keeps a draft copyable if the highlighted passage was removed in another ope
   await store.change(add);
   const f = setup();
   await draft(f, draftText);
-  await store.change({ op: "remove", id: first, revision: 1 });
+  await store.change({ op: "remove", original: row });
   f.host.get(refreshLabel).click();
   await vi.waitFor(() => {
     expect(

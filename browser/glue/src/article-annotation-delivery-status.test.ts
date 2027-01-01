@@ -3,12 +3,7 @@ import {
   deliveryFixture,
   localNote,
 } from "./article-annotation-delivery-fixture";
-import {
-  article,
-  entry,
-  first,
-  scope,
-} from "./article-annotation-transport-fixture";
+import { article, entry, scope } from "./article-annotation-transport-fixture";
 
 it.each([
   [401, "sign-in"],
@@ -63,7 +58,11 @@ it("a 409 after resolving an edit requires rechecking the competing versions", a
   await f.enable();
   f.model.save(entry);
   await f.run();
-  await f.notes.change({ op: "edit", id: first, revision: 1, note: "mine" });
+  await f.notes.change({
+    op: "edit",
+    original: await f.savedNote(),
+    note: "mine",
+  });
   f.model.save({ ...entry, revision: 2, note: "competitor" });
   const firstReview = await f.run();
   f.model.set.mockImplementationOnce(() => {

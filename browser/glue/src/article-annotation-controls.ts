@@ -35,13 +35,16 @@ const statusLabel = {
   offline:
     "You’re offline. Saved changes stay on this browser until sync can continue.",
   pending: "Saved changes are waiting to sync.",
+  uncertain:
+    "No changes to send. Future syncs will check for a late copy of a removed highlight.",
   synced: "Notes are up to date.",
   unavailable: "Note sync is unavailable right now.",
   retry: "Note sync was interrupted. Try syncing again.",
   "rate-limited":
     "The server is limiting requests. Your changes are saved in this browser. Wait a minute, then select Sync now.",
   full: "The library’s note sync limit has been reached.",
-  "sign-in": "Sign in to this library to continue syncing.",
+  "sign-in":
+    "Unsent changes stay in this saved copy under Settings → Saved account and library. Copy your notes or choose Export notes, then reload. Sign in again to start a separate copy. To sync there, download the article and choose Enable note sync.",
   stale:
     "These versions have changed. Sync again to review the latest changes.",
 };
@@ -185,6 +188,7 @@ function version(source: string, note: string | null) {
  */
 function conflictText(conflict: AnnotationConflict) {
   return [
+    label("p", "Review changes"),
     label("blockquote", conflict.quote, "auto"),
     ...version("This browser", conflict.local),
     ...version("Library server", conflict.remote),
@@ -204,7 +208,6 @@ class AnnotationControls {
   private readonly status = label("p", "");
   private readonly main = document.createElement("div");
   private readonly review = document.createElement("div");
-  private readonly count = label("p", "");
   private readonly versions = document.createElement("div");
   private readonly decisions = document.createElement("div");
   private conflict: AnnotationConflict | undefined;
@@ -223,7 +226,7 @@ class AnnotationControls {
       "article-highlight-actions";
     this.review.hidden = true;
     this.review.className = "article-annotation-review";
-    this.review.append(this.count, this.versions, this.decisions);
+    this.review.append(this.versions, this.decisions);
     this.panel.append(
       this.summary,
       label("p", consent),
@@ -261,9 +264,6 @@ class AnnotationControls {
   private renderConflict(state: AnnotationView) {
     const conflict = state.mode === "on" ? state.conflicts[0] : undefined;
     this.review.hidden = !conflict;
-    this.count.textContent = conflict
-      ? `Review changes (1 of ${String(state.conflicts.length)})`
-      : "";
     if (!sameConflict(this.conflict, conflict))
       this.versions.replaceChildren(
         ...(conflict ? conflictText(conflict) : []),

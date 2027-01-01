@@ -29,10 +29,46 @@ export {
 export type NoteFormat = "text" | "markdown" | "html" | "json";
 export type HighlightAction =
   | { op: "add"; id: string; start: number; end: number; note: string }
-  | { op: "edit"; id: string; revision: number; note: string }
-  | { op: "remove"; id: string; revision: number };
+  | { op: "edit"; original: Highlight; note: string }
+  | { op: "remove"; original: Highlight };
 
 const attempts = 4;
+
+/** A removed note can return from the server with the same ID and local revision.
+ * @param original - Saved row reviewed before editing or confirming removal.
+ * @param current - Checked row in the latest local image, if still present.
+ * @returns Whether the entire saved passage and note still match.
+ */
+export function sameHighlight(
+  original: Highlight,
+  current: Highlight | undefined,
+) {
+  return (
+    current?.id === original.id &&
+    current.revision === original.revision &&
+    current.start === original.start &&
+    current.end === original.end &&
+    current.quote === original.quote &&
+    current.note === original.note
+  );
+}
+
+/** Separate the local precondition from the unchanged Wasm action before awaiting storage.
+ * @param action - Reader mutation, including the reviewed row for edits and removals.
+ * @returns Pinned comparison and reducer inputs for every transaction attempt.
+ */
+function pinMutation(action: HighlightAction) {
+  const encoded = encode(action);
+  const pinned = JSON.parse(encoded) as { op: unknown; original?: Highlight };
+  const { op } = pinned;
+  if (op === "show" || op === "enable" || op === "pause") throw Error(invalid);
+  if (op !== "edit" && op !== "remove") return { encoded };
+  const { original, ...mutation } = pinned;
+  if (!original || "id" in mutation || "revision" in mutation)
+    throw Error(invalid);
+  const { id, revision } = original;
+  return { original, encoded: JSON.stringify({ ...mutation, id, revision }) };
+}
 
 /** Scan one image using the same storage namespace and decoding checks as edits.
  * @param args - Database, replica, article reference, text, and compiled Wasm query.
@@ -83,13 +119,17 @@ export function articleHighlightStore(...args: ArticleInputs) {
       );
     },
     change: async (action: HighlightAction) => {
-      const encoded = encode(action);
-      const { op } = JSON.parse(encoded) as { op: unknown };
-      if (encoded === show || op === "enable" || op === "pause")
-        throw Error(invalid);
+      const { encoded, original } = pinMutation(action);
       for (let attempt = 0; attempt < attempts; attempt++) {
         const saved = await load(scope, true);
         guard();
+        if (
+          original &&
+          !transition(saved, show).highlights.some((row) =>
+            sameHighlight(original, row),
+          )
+        )
+          throw Error(collision);
         const result = transition(saved, encoded);
         const revision = await commitArticle(scope, saved, result);
         guard();

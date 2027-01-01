@@ -183,6 +183,13 @@ class DeliveryPass {
     return { status, conflicts, checkpoint: { ...this.checkpoint } };
   }
 
+  private complete({ conflicts, waiting }: Projection) {
+    if (conflicts.length) return this.outcome("pending", conflicts);
+    // A removed create may never have reached the server. Keep its suppression
+    // for late arrivals without advertising a write that cannot be sent.
+    return this.outcome(waiting ? "uncertain" : "synced");
+  }
+
   private async exchange(transport: Transport) {
     let writes = 0;
     let refreshed = false;
@@ -195,11 +202,7 @@ class DeliveryPass {
           return this.outcome("pending");
         await this.publish(next);
         this.session.check();
-        if (!next.assignment)
-          return this.outcome(
-            next.waiting || next.conflicts.length ? "pending" : "synced",
-            next.conflicts,
-          );
+        if (!next.assignment) return this.complete(next);
         writes++;
         await transport.set(next.assignment);
         await this.check();
