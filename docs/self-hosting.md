@@ -484,9 +484,15 @@ once you have resolved any pending send.
 
 Sign in, open **Settings** and choose the matching account under **Saved
 account and library**. Select **Download articles** while online. The reader
-saves each verified page to browser storage. If it pauses after 64 pages,
-select **Download articles** again to continue. Once downloaded, articles can be searched,
-read, printed or saved individually as JSON or EPUB.
+saves each verified page to browser storage. After you update both the reader
+and server, each page can contain up to 64 changes within 1 MiB. Older
+servers return up to two changes at a time. The reader may request fewer
+changes when approaching local limits or retry a page with fewer changes
+when it exceeds the local article or storage limits. Each request, including
+a retry, counts toward the 64-request limit per download. If the reader
+pauses at that limit, select **Download articles** again to continue. Once
+downloaded, articles can be searched, read, printed or saved individually as
+JSON or EPUB.
 
 In **Settings**, turn on **Download new articles automatically while this tab is visible**
 to receive new articles without pressing the button each time. This preference
@@ -518,11 +524,12 @@ checkpoint can hold up to 256 articles and 4,096 article events within
 must fit in 256 KiB. A download can reach the byte limit before the
 article count.
 
-The download stops if the change stream has been replaced, the checkpoint
-is full or the reader encounters an unsupported change such as a permanent deletion
-or a text replacement. The last verified page stays saved. Retrying cannot
-skip an unsupported change. Keep the browser data intact and export any
-local articles you need to preserve.
+The download stops if the change stream has been replaced, a local limit
+prevents further progress or the reader encounters an unsupported change
+such as a permanent deletion or a text replacement. The last verified page
+stays saved. Retrying preserves that checkpoint without skipping changes.
+Keep the browser data intact and export any local articles you need to
+preserve.
 
 ## Browse and search your reading list
 

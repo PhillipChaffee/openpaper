@@ -57,6 +57,63 @@ type ResourceRequest = {
   frame: Uint8Array;
 };
 
+const pageHalves = 2;
+
+/** A decoded resource page exceeded the local article slots or checkpoint bytes. */
+export class ResourceCapacityError extends Error {
+  readonly eventCount: number;
+
+  constructor(message: string, eventCount: number) {
+    super(message);
+    this.eventCount = eventCount;
+  }
+
+  /** Narrow the same poll to a smaller prefix of the actual response.
+   * @param body - Encoded request for the rejected page.
+   * @returns A bounded retry with the original epoch, cursor and legacy limit.
+   */
+  smallerPoll(body: Uint8Array) {
+    const request = JSON.parse(new TextDecoder().decode(body)) as {
+      bounded_limit: number;
+    };
+    const count = Math.floor(
+      Math.min(this.eventCount, request.bounded_limit) / pageHalves,
+    );
+    if (count < 1) throw this;
+    request.bounded_limit = count;
+    return new TextEncoder().encode(JSON.stringify(request));
+  }
+}
+
+/** Prepare the page and identify capacity failures from the verifier.
+ * @param prior - Stored binding, checkpoint and cursor checked for this request.
+ * @param frame - Original bounded response bytes.
+ * @returns The prepared checkpoint to commit.
+ */
+function prepareResourcePage(
+  prior: Awaited<ReturnType<typeof checkpoint>>,
+  frame: Uint8Array,
+) {
+  try {
+    return prepare_resources(
+      prior.saved,
+      prior.cursor ?? "",
+      prior.state,
+      frame,
+    );
+  } catch (error) {
+    if (
+      error !== "Resource checkpoint full" &&
+      error !== "Resource article slots full"
+    )
+      throw error;
+    const page = JSON.parse(new TextDecoder().decode(frame)) as {
+      events: unknown[];
+    };
+    throw new ResourceCapacityError(error, page.events.length);
+  }
+}
+
 /**
  * Verify a V2 page and atomically publish its new image and cursor.
  * @param db - Authoritative browser store.
@@ -71,13 +128,11 @@ export async function applyResourcePage(
 ) {
   const { binding, expectedGeneration, expectedCursor, frame } =
     structuredClone(request);
-  const { scope, saved, generation, state, cursor } = await checkpoint(
-    db,
-    binding,
-  );
+  const prior = await checkpoint(db, binding);
+  const { scope, generation, cursor } = prior;
   if (generation !== expectedGeneration || cursor !== expectedCursor)
     throw new Error("V2 checkpoint changed");
-  const next = prepare_resources(saved, cursor ?? "", state, frame);
+  const next = prepareResourcePage(prior, frame);
   try {
     return await commitRows(db, scope, {
       expected: generation,

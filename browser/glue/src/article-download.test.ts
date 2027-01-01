@@ -133,11 +133,13 @@ it("sends the exact prepared cursor and confirms a split article across two page
       epoch: identity.epoch,
       cursor: null,
       limit: 2,
+      bounded_limit: 64,
     });
     expect(JSON.parse(poll(2))).toEqual({
       epoch: identity.epoch,
       cursor: "pending",
       limit: 2,
+      bounded_limit: 64,
     });
     expect(await readResources(db, binding, item)).toMatchObject({
       text,

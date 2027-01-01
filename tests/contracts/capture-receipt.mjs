@@ -95,6 +95,11 @@ assert.equal(new Set(items).size, 5);
 const oversized = encoder.encode(unbounded);
 assert.ok(oversized.byteLength > max);
 
+const expectedEvents = JSON.parse(unbounded).events;
+assert.deepEqual(
+  pages.map((sequence) => sequence.length),
+  [5, 6, 2],
+);
 for (const [index, sequence] of pages.entries()) {
   const open = () => openStore("interop-" + index, () => {});
   let db = await open();
@@ -106,19 +111,33 @@ for (const [index, sequence] of pages.entries()) {
     );
     assert.equal((await readResources(db, binding)).generation, 0);
     let position = 0;
+    let cursor = null;
     for (const [step, { poll, body }] of sequence.entries()) {
       const selected = await prepareResourcePoll(db, binding);
       const request = JSON.parse(new TextDecoder().decode(selected.body));
-      assert.equal(request.limit, 2);
-      if (index === 1 && step === 0) request.limit = 1;
-      assert.deepEqual(request, poll);
+      assert.deepEqual(request, { epoch, cursor, limit: 2, bounded_limit: 64 });
+      if (index === 2) {
+        assert.deepEqual(request, poll);
+      } else {
+        // Older servers consume only these fields. The split fixture caps its first poll at one.
+        const limit = index === 1 && step === 0 ? 1 : request.limit;
+        assert.deepEqual(
+          { epoch: request.epoch, cursor: request.cursor, limit },
+          poll,
+        );
+      }
       assert.equal(selected.expectedGeneration, step);
       const frame = encoder.encode(body);
       assert.ok(frame.byteLength <= max);
       await applyResourcePage(db, { ...selected, frame });
       db.close();
       db = await open();
-      position += JSON.parse(body).events.length;
+      const page = JSON.parse(body);
+      cursor = page.cursor;
+      if (index === 2) assert.equal(page.events.length, step === 0 ? 8 : 2);
+      const end = position + page.events.length;
+      assert.deepEqual(page.events, expectedEvents.slice(position, end));
+      position = end;
       const confirmed = Math.floor(position / 2);
       const view = await readResources(db, binding, items[confirmed]);
       assert.equal(view.position, position);
