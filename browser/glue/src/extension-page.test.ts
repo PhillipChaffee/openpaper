@@ -14,6 +14,8 @@ class FixtureElement {
     readonly excluded: boolean,
     readonly visible: boolean,
   ) {}
+  childNodes = { item: () => null };
+  matches = () => false;
   closest = () => (this.excluded ? {} : null);
   checkVisibility = () => this.visible;
 }
@@ -48,6 +50,10 @@ const source = (passage = "again ") => {
   const members = new Set<unknown>([root, paragraph, excluded, ...nodes]);
   Object.assign(root, { contains: (node: unknown) => members.has(node) });
   vi.stubGlobal("Element", FixtureElement);
+  vi.stubGlobal("getComputedStyle", () => ({
+    userSelect: "auto",
+    display: "block",
+  }));
   vi.stubGlobal("NodeFilter", { SHOW_TEXT: 4 });
   vi.stubGlobal("location", new URL("https://example.org/"));
   vi.stubGlobal("document", {

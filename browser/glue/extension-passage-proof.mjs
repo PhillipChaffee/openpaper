@@ -157,15 +157,22 @@ test("serialized adapters on a synthetic HTTPS document in Chromium's isolated w
       assert.equal((await capture()).selections[0].quote, "again 😀");
     },
   );
+  const captureInline = async () => {
+    await run(`{const first = document.querySelector("span").firstChild, last = document.querySelector("em").firstChild;
+      getSelection().setBaseAndExtent(first, 0, last, last.length);}`);
+    const saved = await capture();
+    assert.equal(saved.passageJoins, "t");
+    await run(`{const prior = document.querySelector("i").firstChild;
+      getSelection().setBaseAndExtent(prior, 0, prior, prior.length);}`);
+    return {
+      ...target(projection.indexOf("safe"), projection.indexOf("inline") + 6),
+      joins: saved.passageJoins,
+    };
+  };
   await t.test(
     "selects a safe inline boundary with the capture's synthetic separator",
     async () => {
-      assert.equal(
-        await restore(
-          target(projection.indexOf("safe"), projection.indexOf("inline") + 6),
-        ),
-        true,
-      );
+      assert.equal(await restore(await captureInline()), true);
       assert.equal(await selected(), "safe inline");
       assert.equal((await capture()).selections[0].quote, "safe \ninline");
     },
@@ -179,22 +186,190 @@ test("serialized adapters on a synthetic HTTPS document in Chromium's isolated w
       getSelection().setBaseAndExtent(first, 0, last, 3);`);
       const saved = await capture();
       assert.equal(saved.text, "😀 one\ntwo");
+      assert.equal(saved.passageJoins, "s");
       assert.deepEqual(saved.selections, [
         { quote: saved.text, range: ["0", "9"] },
       ]);
       await run("getSelection().removeAllRanges()");
       assert.equal(
-        await restore(target(0, saved.text.length, saved.text)),
+        await restore({
+          ...target(0, saved.text.length, saved.text),
+          joins: saved.passageJoins,
+        }),
         true,
       );
       assert.equal(await selected(), "😀 one two");
       assert.deepEqual((await capture()).selections, saved.selections);
     },
   );
+  const captureBetween = async (markup) => {
+    await run(`document.body.innerHTML = '<aside>prior</aside><article style="margin-top:120vh"></article>';
+      document.querySelector("article").innerHTML = ${JSON.stringify(markup)};
+      { const first = document.getElementById("first").firstChild, last = document.getElementById("last").lastChild;
+        getSelection().setBaseAndExtent(first, 0, last, last.length); }`);
+    const saved = await capture();
+    await run(`{ const prior = document.querySelector("aside").firstChild;
+      getSelection().setBaseAndExtent(prior, 0, prior, prior.length); scrollTo(0, 0); }`);
+    return saved;
+  };
+  const spaced = (gap) =>
+    `<span id="first">pay 😀</span>${gap}<em id="last">pay 😀</em>`;
+  for (const [gap, joins, change] of [
+    ["", "t", "document.getElementById('last').before(' ')"],
+    [" ", "s", "document.getElementById('first').nextSibling.remove()"],
+  ]) {
+    await t.test(
+      "rechecks " +
+        joins +
+        " before and after hashing identical projected words",
+      async () => {
+        for (const delayed of [false, true]) {
+          const saved = await captureBetween(spaced(gap));
+          assert.equal(saved.passageJoins, joins);
+          assert.deepEqual(saved.selections, [
+            { quote: "pay 😀\npay 😀", range: ["0", "11"] },
+          ]);
+          const passage = {
+            ...target(0, saved.text.length, saved.text),
+            joins: saved.passageJoins,
+          };
+          await run("globalThis.joinHashes = 0");
+          await run(`crypto.subtle.digest = async (...args) => {
+          const hash = await realDigest(...args); joinHashes++;
+          ${delayed ? change : ""}; return hash;
+        }; ${delayed ? "" : change}`);
+          assert.equal(await restore(passage), false);
+          assert.equal(await selected(), "prior");
+          assert.equal(await run("scrollY"), 0);
+          assert.equal(await run("joinHashes"), Number(delayed));
+        }
+      },
+    );
+  }
+  await t.test(
+    "requires exact local evidence for multiple nodes and literal line feeds",
+    async () => {
+      const multi = await captureBetween(spaced(""));
+      const passage = target(0, multi.text.length, multi.text);
+      for (const joins of [undefined, "", "p", "s", "T", "tt", 1, null]) {
+        assert.equal(await restore({ ...passage, joins }), false);
+        assert.equal(await selected(), "prior");
+      }
+      assert.equal(
+        await restore({ ...passage, joins: multi.passageJoins }),
+        true,
+      );
+      assert.equal(await selected(), "pay 😀pay 😀");
+      await run(`document.querySelector("article").innerHTML = '<p id="literal" style="white-space:pre-line">pay 😀\\npay 😀</p>';
+      { const node = document.getElementById("literal").firstChild;
+        getSelection().setBaseAndExtent(node, 0, node, node.length); }`);
+      const literal = await capture();
+      assert.equal(literal.text, multi.text);
+      assert.equal(literal.passageJoins, "");
+      assert.equal(await restore(passage), false);
+      assert.equal(
+        await restore({ ...passage, joins: multi.passageJoins }),
+        false,
+      );
+      assert.equal(
+        await restore({ ...passage, joins: literal.passageJoins }),
+        true,
+      );
+    },
+  );
+  await t.test(
+    "restores a passage across ordinary paragraphs and verifies each gap",
+    async () => {
+      const paragraphs =
+        '<p><em id="first">pay</em> <span>again</span></p>\n  <p><strong id="last">now 😀</strong></p>';
+      const saved = await captureBetween(paragraphs);
+      assert.deepEqual(saved.selections, [
+        { quote: "pay\nagain\nnow 😀", range: ["0", "15"] },
+      ]);
+      assert.equal(saved.passageJoins, "sp");
+      const passage = {
+        ...target(0, saved.text.length, saved.text),
+        joins: saved.passageJoins,
+      };
+      assert.equal(await restore(passage), true);
+      assert.equal(await selected(), "pay again\n\nnow 😀");
+      for (const markup of [
+        paragraphs.replace("</p>\n  <p>", "</p><button>private</button><p>"),
+        paragraphs.replace("</p>\n  <p>", "</p><span hidden></span><p>"),
+        paragraphs.replace("</p>\n  <p>", "</p><br><p>"),
+        paragraphs.replace("<p>", "<p style='display:inline'>"),
+        paragraphs.replace("<p>", "<p style='float:left'>"),
+        "<div style='white-space:pre'>" + paragraphs + "</div>",
+        paragraphs.replace("</p>\n  <p>", "</p><div><p>") + "</div>",
+      ]) {
+        const changed = await captureBetween(markup);
+        assert.equal(changed.text, saved.text);
+        assert.equal(changed.passageJoins, undefined);
+        assert.equal(await restore(passage), false);
+        assert.equal(await selected(), "prior");
+        assert.equal(await run("scrollY"), 0);
+      }
+    },
+  );
+  await t.test(
+    "withholds ambiguous mixed line feeds and verifies element endpoints",
+    async () => {
+      const mixed = await captureBetween(
+        '<span id="first">a\nb</span><em id="last">c</em>',
+      );
+      assert.equal(mixed.text, "a\nb\nc");
+      assert.equal(mixed.passageJoins, undefined);
+      for (const joins of [undefined, "", "t", "tt"])
+        assert.equal(
+          await restore({ ...target(0, mixed.text.length, mixed.text), joins }),
+          false,
+        );
+      assert.equal(await selected(), "prior");
+      const saved = await captureBetween(
+        '<p id="first">one</p><p id="last">two</p>',
+      );
+      const selectArticle = () =>
+        run(`{ const range = document.createRange();
+      range.selectNodeContents(document.querySelector("article"));
+      getSelection().removeAllRanges(); getSelection().addRange(range); }`);
+      await selectArticle();
+      assert.equal((await capture()).passageJoins, "p");
+      await run(
+        `document.querySelector("article").insertAdjacentHTML("afterbegin", "<button>private</button>")`,
+      );
+      await selectArticle();
+      const privateEdge = await capture();
+      assert.equal(privateEdge.text, saved.text);
+      assert.deepEqual(privateEdge.selections, saved.selections);
+      assert.equal(privateEdge.passageJoins, undefined);
+      await run(
+        `document.querySelector("article").innerHTML = "<button>private</button><span>one</span>"`,
+      );
+      await selectArticle();
+      const ordinary = await capture();
+      assert.equal(ordinary.text, "one");
+      assert.equal(ordinary.passageJoins, undefined);
+      assert.equal(await restore(target(0, 3, ordinary.text)), true);
+      assert.equal(await selected(), "one");
+      assert.equal(
+        await run(
+          "getSelection().anchorNode === document.querySelector('span').firstChild",
+        ),
+        true,
+      );
+    },
+  );
   await t.test(
     "refuses omitted space that is invisible, excluded, unselectable or longer than one ASCII space",
     async () => {
       const text = "one\ntwo";
+      const original = await captureBetween(
+        '<span id="first">one</span> <em id="last">two</em>',
+      );
+      const passage = {
+        ...target(0, text.length, text),
+        joins: original.passageJoins,
+      };
       for (const [gap, style] of [
         ["  ", ""],
         ["\t", ""],
@@ -207,9 +382,15 @@ test("serialized adapters on a synthetic HTTPS document in Chromium's isolated w
       ]) {
         const markup = `<div style="${style}"><span style="font-size:16px;user-select:text">one</span>${gap}<em style="font-size:16px;user-select:text">two</em></div>`;
         await run(`document.querySelector("article").innerHTML = ${JSON.stringify(markup)};
-        { const one = document.querySelector("span").firstChild; getSelection().setBaseAndExtent(one,0,one,3); }`);
-        assert.equal((await capture()).text, text);
-        assert.equal(await restore(target(0, text.length, text)), false);
+        { const first = document.querySelector("span").firstChild;
+          const last = document.querySelector("em").firstChild;
+          getSelection().setBaseAndExtent(first, 0, last, last.length); }`);
+        const unsafe = await capture();
+        assert.equal(unsafe.text, text);
+        assert.equal(unsafe.passageJoins, undefined);
+        await run(`{ const first = document.querySelector("span").firstChild;
+          getSelection().setBaseAndExtent(first, 0, first, 3); }`);
+        assert.equal(await restore(passage), false);
         assert.equal(await selected(), "one");
       }
     },
@@ -253,10 +434,7 @@ test("serialized adapters on a synthetic HTTPS document in Chromium's isolated w
   await t.test(
     "refuses hidden and nonselectable content while preserving the native range",
     async () => {
-      const inline = target(
-        projection.indexOf("safe"),
-        projection.indexOf("inline") + 6,
-      );
+      const inline = await captureInline();
       for (const markup of [
         "<span hidden></span>",
         "<span style='opacity:0'></span>",

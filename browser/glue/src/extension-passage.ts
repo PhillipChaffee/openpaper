@@ -6,6 +6,8 @@ type Passage = {
   length: number;
   start: number;
   end: number;
+  /** Ordered native gaps. Older captures supply no evidence for line feeds. */
+  joins?: string;
 };
 
 /** Recheck the page address and the document's privacy boundaries on each traversal.
@@ -31,41 +33,96 @@ function articleRoot(url: string) {
   return document.querySelector("article, main") ?? document.body;
 }
 
-/** Classify a capture node as visible text, a traversable inline wrapper or a barrier.
- * @param node - Element or text in article order.
- * @returns Included text, an empty string for a traversable omission, or null for a barrier.
+/** Return visible nonempty capture text without reading content inside private elements.
+ * @param node - Candidate text in article order.
+ * @returns The unmodified text used in the frozen projection or null for an omission.
  */
 function passagePart(node: Node) {
   const excluded =
     "form,input,textarea,select,button,[contenteditable],script,style,noscript,template,[hidden],[inert],[aria-hidden=true],svg,canvas";
-  const visibility = { visibilityProperty: true, opacityProperty: true };
-  const inline = "span,em,strong,b,i,u,s,small,mark,sub,sup,a,code";
-  if (node instanceof Element) {
-    return node.matches(inline) &&
-      !node.closest(excluded) &&
-      node.checkVisibility(visibility)
-      ? ""
-      : null;
-  }
   const parent = node.parentElement;
   if (!parent || parent.closest(excluded)) return null;
   const box = document.createRange();
   box.selectNodeContents(node);
-  const rects = box.getClientRects();
-  if (!rects.length || !parent.checkVisibility(visibility)) return null;
-  const value = node.textContent;
-  if (value?.trim()) return value;
-  // Capture omits even a rendered separator between adjacent inline elements.
   if (
-    value === " " &&
-    [node.previousSibling, node.nextSibling].every(
-      (sibling) => sibling instanceof Element && sibling.matches(inline),
-    ) &&
-    Array.from(rects).some((rect) => rect.width > 0 && rect.height > 0) &&
-    getComputedStyle(parent).userSelect !== "none"
+    !box.getClientRects().length ||
+    !parent.checkVisibility({ visibilityProperty: true, opacityProperty: true })
   )
-    return "";
-  return null;
+    return null;
+  const value = node.textContent;
+  return value?.trim() ? value : null;
+}
+/** Follow the outside edge of selectable inline wrappers or a single paragraph.
+ * @param text - Visible endpoint of the gap.
+ * @param side - Sibling direction toward the opposite endpoint.
+ * @returns The branch bordering the gap, or null for an unsupported crossing.
+ */
+function edge(text: Node, side: "nextSibling" | "previousSibling") {
+  let node = text;
+  while (!node[side] && node.parentElement) {
+    const parent = node.parentElement;
+    const style = getComputedStyle(parent);
+    const paragraph = parent.matches("p");
+    if (
+      !parent.matches("p,span,em,strong,b,i,u,s,small,mark,sub,sup,a,code") ||
+      style.display !== (paragraph ? "block" : "inline") ||
+      style.float !== "none" ||
+      style.position !== "static" ||
+      style.userSelect === "none" ||
+      !parent.checkVisibility({
+        visibilityProperty: true,
+        opacityProperty: true,
+      })
+    )
+      return null;
+    if (paragraph) return parent;
+    node = parent;
+  }
+  return node;
+}
+
+/** Recognize only adjacent branches, with at most one allowed whitespace node.
+ * @param left - Prior projected text node in this selection.
+ * @param right - Next projected text node in this selection.
+ * @returns A tight, space or paragraph marker, or null for an unsafe gap.
+ */
+function passageJoin(left: Node, right: Node) {
+  const a = edge(left, "nextSibling");
+  const b = edge(right, "previousSibling");
+  if (!a || !b || !a.parentElement || a.parentElement !== b.parentElement)
+    return null;
+  const parent = a.parentElement;
+  const style = getComputedStyle(parent);
+  if (
+    !["block", "inline", "flow-root"].includes(style.display) ||
+    style.userSelect === "none" ||
+    !parent.checkVisibility({ visibilityProperty: true, opacityProperty: true })
+  )
+    return null;
+  const paragraph = (node: Node) =>
+    node instanceof Element && node.matches("p");
+  if (paragraph(a) !== paragraph(b)) return null;
+  const gap = a.nextSibling;
+  if (gap === b) return paragraph(a) ? "p" : "t";
+  if (!gap || gap.nodeType !== Node.TEXT_NODE || gap.nextSibling !== b)
+    return null;
+  const box = document.createRange();
+  box.selectNodeContents(gap);
+  const rendered = Array.from(box.getClientRects()).some(
+    (rect) => rect.width > 0 && rect.height > 0,
+  );
+  if (paragraph(a))
+    return style.whiteSpaceCollapse === "collapse" &&
+      !rendered &&
+      /^[\t\n\r ]+$/u.test(gap.nodeValue ?? "")
+      ? "p"
+      : null;
+  return a instanceof Element &&
+    b instanceof Element &&
+    gap.nodeValue === " " &&
+    rendered
+    ? "s"
+    : null;
 }
 
 /** Map only complete native endpoints while projecting the same text nodes as capture.
@@ -74,23 +131,28 @@ function passagePart(node: Node) {
  * @returns Fresh text and a range, or null for private or unmappable boundaries.
  */
 function projectPassage(root: Element, target: Passage) {
-  const walker = document.createTreeWalker(
-    root,
-    NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT,
-  );
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const parts: string[] = [];
   const range = document.createRange();
   let base = 0;
+  let previous: Node | undefined;
+  let joins = "";
   const mapped = { start: false, end: false };
   const append = (node: Node, value: string) => {
     const limit = base + value.length;
-    if (
-      target.start < limit &&
-      target.end > base &&
-      node.parentElement &&
-      getComputedStyle(node.parentElement).userSelect === "none"
-    )
-      return false;
+    if (target.start < limit && target.end > base) {
+      if (
+        !node.parentElement ||
+        getComputedStyle(node.parentElement).userSelect === "none"
+      )
+        return false;
+      if (previous) {
+        const join = passageJoin(previous, node);
+        if (!join) return false;
+        joins += join;
+      }
+      previous = node;
+    }
     if (target.start >= base && target.start < limit) {
       range.setStart(node, target.start - base);
       mapped.start = true;
@@ -105,14 +167,16 @@ function projectPassage(root: Element, target: Passage) {
   };
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const value = passagePart(node);
-    if (!value) {
-      if (mapped.start && !mapped.end && value === null) return null;
-      continue;
-    }
+    if (!value) continue;
     if (!append(node, value)) return null;
   }
   if (!mapped.start || !mapped.end) return null;
-  return { text: parts.join("\n"), range };
+  const text = parts.join("\n");
+  const lineFeeds = text.slice(target.start, target.end).split("\n").length - 1;
+  if (joins && joins.length !== lineFeeds) return null;
+  if ((lineFeeds || target.joins !== undefined) && target.joins !== joins)
+    return null;
+  return { text, range };
 }
 
 /** Hash only a byte-length match. Unavailable WebCrypto rejects in the caller.
