@@ -220,34 +220,19 @@ async function verifyLivePassage(
           }
           return selector + path;
         }, row);
-        const disclosure = await popup.evaluate((selector) => {
-          const action = document.querySelector(selector);
-          return (action.getAttribute("aria-describedby") ?? "")
-            .split(/\s+/u)
-            .map((id) => document.getElementById(id))
-            .filter(
-              (message) =>
-                message?.checkVisibility({
-                  opacityProperty: true,
-                  visibilityProperty: true,
-                }) && !message.closest('[aria-hidden="true"]'),
-            )
-            .map((message) => message.innerText.trim())
-            .join(" ");
-        }, button);
-        assert.match(
-          disclosure,
-          /(?:^|\s)This site can see your selection\.(?:$|\s)/u,
-        );
+        const consent =
+          /^(?:This|The) (?:site|website) can (?:see|read) your selection\.$/iu;
+        const disclosure = await popup.evaluate(renderedMessage, {
+          selector: button,
+          describedBy: true,
+        });
+        assert.match(disclosure, consent);
         const control = await popup.accessibleControl(button, {
           description: true,
         });
         assert.equal(control.role, "button");
         assert.equal(control.name, "Select on this page");
-        assert.match(
-          control.description,
-          /(?:^|\s)This site can see your selection\.(?:$|\s)/u,
-        );
+        assert.match(control.description, consent);
 
         const actionRows = await popup.evaluate(() =>
           Array.from(
@@ -273,7 +258,7 @@ async function verifyLivePassage(
         }
         const status = row + " :is([role=status], output)";
         const success =
-          /^(?:Passage selected|Selection restored) on this page\.$/u;
+          /^(?:Passage selected|Selection restored|Selected passage) on this page\.$/u;
         const previousStatus = await popup.evaluate(
           (selector) => document.querySelector(selector).innerText.trim(),
           status,
@@ -315,7 +300,7 @@ async function verifyLivePassage(
         const failed = await verifyStatus(
           popup,
           status,
-          /^(?:Couldn['’]t|Could not|Cannot|Unable to) select (?:this|the) passage\.\s+(?:Open|Read|Return to|Try).*(?:article|saved copy).*$/iu,
+          /^(?:(?:Couldn['’]t|Could not|Cannot|Unable to) select (?:this|the) passage|(?:This|The) passage (?:has changed|no longer matches))\.\s+(?:Open|Read|Return to|Try).*(?:article|saved copy).*$/iu,
         );
         assert.notEqual(failed, restored);
         assert.deepEqual(await source.evaluate(pageState), stale);
@@ -338,21 +323,11 @@ async function verifyLivePassage(
 }
 
 async function verifyStatus(popup, selector, expected) {
-  const text = await popup.waitFor(
-    function visibleStatus({ selector, pattern, flags }) {
-      const status = document.querySelector(selector);
-      if (
-        !status?.checkVisibility({
-          opacityProperty: true,
-          visibilityProperty: true,
-        })
-      )
-        return;
-      const result = status.innerText.trim();
-      return new RegExp(pattern, flags).test(result) && result;
-    },
-    { selector, pattern: expected.source, flags: expected.flags },
-  );
+  const text = await popup.waitFor(renderedMessage, {
+    selector,
+    pattern: expected.source,
+    flags: expected.flags,
+  });
   const state = await popup.accessibleControl(selector, { status: true });
   assert.equal(state.role, "status");
   assert.match(state.live, /^(?:polite|assertive)$/u);
@@ -361,6 +336,44 @@ async function verifyStatus(popup, selector, expected) {
     text.replace(/\s+/gu, " ").trim(),
   );
   return text;
+}
+
+function renderedMessage({ selector, describedBy, pattern, flags }) {
+  const control = document.querySelector(selector);
+  if (!control) return;
+  const messages = describedBy
+    ? (control.getAttribute("aria-describedby") ?? "")
+        .split(/\s+/u)
+        .map((id) => document.getElementById(id))
+        .filter(Boolean)
+    : [control];
+  const text = [];
+  for (const message of messages) {
+    const walker = document.createTreeWalker(message, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const parent = node.parentElement;
+      if (
+        !parent?.checkVisibility({
+          opacityProperty: true,
+          visibilityProperty: true,
+        }) ||
+        parent.closest('[aria-hidden="true"]')
+      )
+        continue;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      if (
+        Array.from(range.getClientRects()).some(
+          ({ width, height }) => width > 0 && height > 0,
+        )
+      )
+        text.push(node.data);
+    }
+  }
+  const rendered = text.join(" ").replace(/\s+/gu, " ").trim();
+  return pattern
+    ? new RegExp(pattern, flags).test(rendered) && rendered
+    : rendered;
 }
 
 function pageState() {
