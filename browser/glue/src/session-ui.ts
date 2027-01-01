@@ -13,7 +13,6 @@ import {
   sameGrant,
   sessionReplica,
   signIn,
-  signOut,
   type SessionIdentity,
 } from "./session";
 
@@ -232,7 +231,7 @@ async function reconcileSession(
   db: IDBDatabase,
   controls: ReturnType<typeof sessionControls>,
   session: {
-    resolve: ReturnType<typeof readerSession>;
+    resolve: ReturnType<typeof readerSession>["resolve"];
     invalidate: boolean;
     current: () => boolean;
     setActive: (identity: SessionIdentity | null) => void;
@@ -291,7 +290,7 @@ export async function mountSession(db: IDBDatabase) {
   const registration = mountRegistration(controls);
   let active: SessionIdentity | null = null;
   let revision = 0;
-  const resolve = readerSession();
+  const { resolve, signOut } = readerSession();
   const refresh = async (invalidate = false): Promise<void> => {
     const now = ++revision;
     active = null;

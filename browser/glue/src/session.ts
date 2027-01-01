@@ -222,10 +222,18 @@ export function sameGrant(grant: string | null) {
  * @returns The device's anti-CSRF token when locally available.
  */
 export function csrfFor(identity: SessionIdentity) {
-  const raw = localStorage.getItem(sessionKey) ?? "null";
+  return grantToken(identity, localStorage.getItem(sessionKey));
+}
+
+/** Select the token from a single snapshot of the browser grant.
+ * @param identity - Verified cookie session.
+ * @param raw - Grant pinned to the request.
+ * @returns The token for this device, when available.
+ */
+function grantToken(identity: SessionIdentity, raw: string | null) {
   let grant: Grant | null;
   try {
-    grant = JSON.parse(raw) as Grant | null;
+    grant = JSON.parse(raw ?? "null") as Grant | null;
   } catch {
     throw Error("Invalid browser session grant.");
   }
@@ -235,9 +243,10 @@ export function csrfFor(identity: SessionIdentity) {
 /**
  * Revoke the verified login device with its server-issued anti-CSRF token.
  * @param identity - Currently verified session identity.
+ * @param grant - Browser grant pinned before the request.
  */
-export async function signOut(identity: SessionIdentity) {
-  const csrf = csrfFor(identity);
+async function revoke(identity: SessionIdentity, grant: string | null) {
+  const csrf = grantToken(identity, grant);
   if (!csrf) throw Error("Sign in again to end this session.");
   const response = await call("logout", {
     method: "POST",
@@ -245,8 +254,6 @@ export async function signOut(identity: SessionIdentity) {
   });
   if (!response.ok && response.status !== unauthorized)
     throw Error("Sign-out failed.");
-  localStorage.setItem(cacheKey, "null");
-  localStorage.setItem(sessionKey, "null");
 }
 
 /**
@@ -309,44 +316,72 @@ async function readReaderIdentity(trusted: boolean) {
   }
 }
 
+/** Store the verified identity while protecting a newer grant on cleanup.
+ * @param identity - Verified reader or signed-out state.
+ * @param grant - Browser grant pinned before verification.
+ */
+function persistIdentity(
+  identity: SessionIdentity | null,
+  grant: string | null,
+) {
+  sessionStorageAccess(() => {
+    const value = JSON.stringify(identity);
+    const previous = localStorage.getItem(cacheKey);
+    if (previous === value) return;
+    try {
+      localStorage.setItem(cacheKey, value);
+    } catch (error) {
+      // Remove only this grant's stale cache if a peer has not replaced it.
+      if (
+        grant !== null &&
+        localStorage.getItem(sessionKey) === grant &&
+        localStorage.getItem(cacheKey) === previous
+      )
+        localStorage.removeItem(cacheKey);
+      throw error;
+    }
+  });
+}
+
 /** Resolve each reader mount against the current cookie, grant and durable identity.
- * @returns A resolver that rejects offline reuse after a failed cache transition.
+ * @returns A resolver and logout action sharing offline trust for this mount.
  */
 export function readerSession() {
   let trusted = true;
-  const confirm = (identity: SessionIdentity | null, grant: string | null) => {
-    sessionStorageAccess(() => {
-      const value = JSON.stringify(identity);
-      const previous = localStorage.getItem(cacheKey);
-      if (previous === value) return;
-      try {
-        localStorage.setItem(cacheKey, value);
-      } catch (error) {
-        // Remove only this grant's stale cache if a peer has not replaced it.
-        if (
-          grant !== null &&
-          localStorage.getItem(sessionKey) === grant &&
-          localStorage.getItem(cacheKey) === previous
-        )
-          localStorage.removeItem(cacheKey);
-        throw error;
-      }
-    });
-    trusted = true;
-  };
   const grantValue = () =>
     sessionStorageAccess(() => localStorage.getItem(sessionKey));
-  return async (current: () => boolean, invalidate: boolean) => {
+  const signOut = async (identity: SessionIdentity) => {
+    const grant = grantValue();
+    await revoke(identity, grant);
+    trusted = false;
+    if (grantValue() !== grant) return;
+    try {
+      persistIdentity(null, grant);
+    } finally {
+      if (grantValue() === grant)
+        sessionStorageAccess(() => {
+          localStorage.setItem(sessionKey, "null");
+        });
+    }
+    trusted = true;
+  };
+  const resolve = async (current: () => boolean, invalidate: boolean) => {
     if (invalidate) trusted = false;
     const grant = grantValue();
-    if (invalidate) confirm(null, grant);
+    if (invalidate) {
+      persistIdentity(null, grant);
+      trusted = true;
+    }
     const { identity, offline } = await readReaderIdentity(trusted);
     if (!current()) return undefined;
     const definitive = !offline && identity !== undefined;
     if (definitive) trusted = false;
     if (grant !== grantValue())
       throw Error("Your session changed. Reload to verify it.");
-    if (definitive) confirm(identity, grant);
+    if (definitive) {
+      persistIdentity(identity, grant);
+      trusted = true;
+    }
     if (!trusted) throw Error(sessionStorageUnavailable);
     return {
       grant,
@@ -359,4 +394,5 @@ export function readerSession() {
         !sessionStorageAccess(knownService),
     };
   };
+  return { resolve, signOut };
 }
