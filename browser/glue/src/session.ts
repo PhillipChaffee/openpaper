@@ -1,3 +1,4 @@
+import { serviceError } from "./service-error";
 import { commitRows, readCheckpoint } from "./storage";
 import { valid_replica } from "./account-actions";
 
@@ -51,7 +52,8 @@ export async function currentSession(signal?: AbortSignal) {
   if (!response.ok) void response.body?.cancel().catch(() => {});
   if (response.status === unauthorized) return null;
   if (response.status === unconfigured) return undefined;
-  if (!response.ok) throw Error("Could not verify the server session.");
+  if (!response.ok)
+    throw serviceError(response.status, "Could not verify the server session.");
   const value: unknown = await response.json().catch((error: unknown) => {
     signal?.throwIfAborted();
     if (error instanceof SyntaxError)

@@ -117,6 +117,7 @@ export async function deliveryFixture(selectedArticle = article) {
   const run = async (decision?: AnnotationDelivery["decision"]) =>
     deliverAnnotations({ ...options(await store.read()), decision });
   return {
+    db,
     service,
     store,
     notes,

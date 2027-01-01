@@ -1,3 +1,4 @@
+import { serviceError } from "./service-error";
 import { type Binding } from "./confirmed";
 import { networkStep } from "./network-step";
 import {
@@ -221,7 +222,10 @@ async function loadFrame(
     )
       throw new AnnotationStatusError(response.status);
     if (response.status !== success && !rejection)
-      throw Error(`Article service unavailable (${String(response.status)}).`);
+      throw serviceError(
+        response.status,
+        `Article service unavailable (${String(response.status)}).`,
+      );
   } catch (error) {
     if (position || annotation || step.path.startsWith("/v2/favorites/"))
       void response.body?.cancel().catch(() => {});
@@ -265,7 +269,10 @@ async function loadCapabilities(
       return undefined;
     }
     if (response.status !== success)
-      throw Error(`Capabilities unavailable (${String(response.status)}).`);
+      throw serviceError(
+        response.status,
+        `Capabilities unavailable (${String(response.status)}).`,
+      );
   } catch (error) {
     void response.body?.cancel().catch(() => {});
     throw error;
