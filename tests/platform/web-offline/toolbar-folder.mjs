@@ -76,6 +76,7 @@ async function chooseFolder(popup, folder) {
       !document.querySelector("#reader-folder-save").disabled
     );
   }, folder.title);
+  assertToolbarLayout(await popup.evaluate(measureToolbarLayout));
 }
 
 async function checkReceipt(reply, url, folder) {
@@ -139,6 +140,12 @@ export async function checkToolbarFolder(
       .filter({ hasText: folder.title }),
   ).toHaveCount(1);
   await page.goto(url + "?private=omitted#fragment");
+  const passage = "Morning observation";
+  const paragraph = page.locator("article p").first();
+  await paragraph.evaluate((node, length) => {
+    const text = node.firstChild;
+    document.getSelection().setBaseAndExtent(text, 0, text, length);
+  }, passage.length);
   await usePopup(sender, page, extension, async (popup) => {
     const before = await popup.evaluate(extensionRevisions);
     await chooseFolder(popup, folder);
@@ -152,6 +159,10 @@ export async function checkToolbarFolder(
     await chooseFolder(popup, folder);
     assert.deepEqual(posts, []);
     assert.deepEqual(await popup.evaluate(extensionRevisions), before);
+    assert.equal(
+      await paragraph.evaluate(() => document.getSelection().toString()),
+      passage,
+    );
     const [reply] = await Promise.all([
       reader.waitForResponse(v2),
       popup.click("#reader-folder-save"),
