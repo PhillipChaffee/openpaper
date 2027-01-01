@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { readActivePage } from "./extension-page";
 
 afterEach(() => vi.unstubAllGlobals());
+const emittedText = "😀again\nand \nagain ";
 type Point = {
   node: ReturnType<typeof element> | ReturnType<typeof text>;
   offset: number;
@@ -107,7 +108,7 @@ it("preserves the selected occurrence, Unicode offsets and emitted node separato
   expect(select({ node: last, offset: 5 }, { node: last, offset: 0 })).toEqual({
     title: "A reading guide",
     url: location.href,
-    text: "😀again\nand \nagain ",
+    text: emittedText,
     selections: [{ quote: "again", range: ["12", "17"] }],
   });
   expect(
@@ -131,7 +132,7 @@ it("omits ambiguous, private, empty or split-scalar extents while saving the pag
   const { first, last, outside, secret, excluded } = source();
   const start = { node: first, offset: 0 };
   const end = { node: last, offset: 5 };
-  const unselected = { text: "😀again\nand \nagain ", selections: [] };
+  const unselected = { text: emittedText, selections: [] };
   for (const point of [
     { node: first, offset: 1 },
     { node: outside, offset: 0 },
@@ -168,6 +169,23 @@ it("maps either endpoint on a visible omitted space to the nearest selected text
       select({ node: omitted, offset: 1 }, { node: middle, offset: 3 }),
     ).toMatchObject({ selections: [] });
   }
+});
+
+it("saves the visible passage when a named form shadows the document title", () => {
+  const { last } = source();
+  const form = Object.assign(element([]), {
+    textContent: "private form",
+    trim: vi.fn(() => "private form"),
+  });
+  Object.defineProperty(document, "title", { value: form });
+  expect(
+    select({ node: last, offset: 0 }, { node: last, offset: 5 }),
+  ).toMatchObject({
+    title: "",
+    text: emittedText,
+    selections: [{ quote: "again", range: ["12", "17"] }],
+  });
+  expect(form.trim).not.toHaveBeenCalled();
 });
 
 it("bounds the quote by Unicode scalars", () => {

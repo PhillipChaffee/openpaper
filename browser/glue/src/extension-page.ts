@@ -23,8 +23,7 @@ export function readActivePage() {
     return box.getClientRects().length && parent.checkVisibility(visibility);
   };
   const selection = window.getSelection();
-  const range =
-    selection?.rangeCount === 1 ? selection.getRangeAt(0) : undefined;
+  const range = selection?.rangeCount === 1 ? selection.getRangeAt(0) : null;
   const boundary = (container: Node, offset: number) => {
     const project =
       root.contains(container) &&
@@ -63,7 +62,9 @@ export function readActivePage() {
     const limit = begin + Array.from(quote).length;
     selections.push({ quote, range: [String(begin), String(limit)] });
   }
-  return { url, text, selections, title: document.title.trim() };
+  const rawTitle: unknown = document.title;
+  const title = typeof rawTitle === "string" ? rawTitle.trim() : "";
+  return { url, text, selections, title };
 }
 
 export type PageSnapshot = Exclude<ReturnType<typeof readActivePage>, "reader">;
