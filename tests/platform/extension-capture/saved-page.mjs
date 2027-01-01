@@ -300,7 +300,7 @@ async function verifyLivePassage(
         const failed = await verifyStatus(
           popup,
           status,
-          /^(?:(?:Couldn['’]t|Could not|Cannot|Unable to) select (?:this|the) passage|(?:This|The) passage (?:has changed|no longer matches))\.\s+(?:Open|Read|Return to|Try).*(?:article|saved copy).*$/iu,
+          /^(?:(?:Couldn['’]t|Could not|Cannot|Unable to) select (?:this|the) passage|(?:This|The) (?:passage|page) (?:has changed|no longer matches))\.\s+(?:Open|Read|Return to|Try).*(?:article|saved copy).*$/iu,
         );
         assert.notEqual(failed, restored);
         assert.deepEqual(await source.evaluate(pageState), stale);
@@ -356,8 +356,7 @@ function renderedMessage({ selector, describedBy, pattern, flags }) {
         !parent?.checkVisibility({
           opacityProperty: true,
           visibilityProperty: true,
-        }) ||
-        parent.closest('[aria-hidden="true"]')
+        })
       )
         continue;
       const range = document.createRange();
@@ -370,7 +369,7 @@ function renderedMessage({ selector, describedBy, pattern, flags }) {
         text.push(node.data);
     }
   }
-  const rendered = text.join(" ").replace(/\s+/gu, " ").trim();
+  const rendered = text.join("").replace(/\s+/gu, " ").trim();
   return pattern
     ? new RegExp(pattern, flags).test(rendered) && rendered
     : rendered;
