@@ -33,6 +33,10 @@ export function replay(
   );
 }
 
+type TabEvent<Args extends unknown[]> = {
+  addListener(listener: (...args: Args) => void): void;
+  removeListener(listener: (...args: Args) => void): void;
+};
 type ExtensionApi = {
   permissions: {
     contains(permission: CapturePermission): Promise<boolean>;
@@ -43,10 +47,15 @@ type ExtensionApi = {
     };
   };
   tabs: {
+    onActivated: TabEvent<[{ windowId: number; tabId: number }]>;
+    onUpdated: TabEvent<[number, { url?: string; status?: string }]>;
+    onRemoved: TabEvent<[number]>;
     query(query: {
       active: true;
       currentWindow: true;
-    }): Promise<{ id?: number; incognito?: boolean; url?: string }[]>;
+    }): Promise<
+      { id?: number; windowId?: number; incognito?: boolean; url?: string }[]
+    >;
   };
   scripting: {
     executeScript<T, Args extends unknown[] = []>(injection: {

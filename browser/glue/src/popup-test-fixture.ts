@@ -6,6 +6,29 @@ import type { readActivePage, PageSnapshot } from "./extension-page";
 import type { readRow as read } from "./storage";
 import type { CapturePermission } from "./capture-consent";
 
+/** Model synchronous browser listener registration and delivery.
+ * @returns An observable listener set and its event dispatcher.
+ */
+function tabEvent<Args extends unknown[]>() {
+  const listeners = new Set<(...args: Args) => void>();
+  return {
+    listeners,
+    addListener: (fn: (...args: Args) => void) => {
+      listeners.add(fn);
+    },
+    removeListener: (fn: (...args: Args) => void) => {
+      listeners.delete(fn);
+    },
+    emit: (...args: Args) => {
+      for (const fn of listeners) fn(...args);
+    },
+  };
+}
+export const tabEvents = {
+  onActivated: tabEvent<[{ tabId: number; windowId: number }]>(),
+  onUpdated: tabEvent<[number, { url?: string; status?: string }]>(),
+  onRemoved: tabEvent<[number]>(),
+};
 type Snapshot = ReturnType<typeof readActivePage>;
 const {
   openLibrary,
@@ -36,7 +59,7 @@ const {
 }));
 vi.mock("./client", () => ({
   api: {
-    tabs: { query },
+    tabs: { query, ...tabEvents },
     scripting: { executeScript },
     permissions: { contains, request, getAll, onRemoved: { addListener } },
   },

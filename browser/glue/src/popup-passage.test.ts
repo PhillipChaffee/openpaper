@@ -1,5 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import {
+  tabEvents,
   executeScript,
   fixture,
   query,
@@ -23,7 +24,12 @@ vi.mock("./saved-page-store", () => ({
   readSavedPassage: read,
 }));
 const source = "https://example.org/article";
-const tab = { id: 42, incognito: false, url: source + "?current#here" };
+const tab = {
+  windowId: 1,
+  id: 42,
+  incognito: false,
+  url: source + "?current#here",
+};
 const target = {
   url: source,
   blob: "a".repeat(64),
@@ -33,6 +39,7 @@ const target = {
 };
 const disabledState = "aria-disabled";
 const selected = "Passage selected on this page.";
+const permissionError = "permission error";
 const refused =
   "Couldn’t select this passage. Open the original article or read the saved copy above.";
 
@@ -217,5 +224,73 @@ it("keeps replacement rows unavailable until the previous tab query settles", as
   expect(executeScript).not.toHaveBeenCalled();
   expect(fresh.attributes.get(disabledState)).toBe("false");
   await fresh.onclick();
+  expect(executeScript).toHaveBeenCalledOnce();
+});
+
+it.each([
+  "switch back",
+  "address back",
+  "removed",
+  "reload",
+  "unrelated",
+  permissionError,
+])("tracks %s during the final publication snapshot", async (reason) => {
+  const { button, status } = await history();
+  let resume!: () => void;
+  const snapshot = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  const started = vi.fn();
+  read.mockImplementationOnce(async (_db, _receipt, current) => {
+    if (!current || !(await current())) return null;
+    started();
+    await snapshot;
+    return target;
+  });
+  const selecting = button.onclick();
+  await vi.waitFor(() => {
+    expect(started).toHaveBeenCalledOnce();
+  });
+  expect(tabEvents.onActivated.listeners.size).toBe(1);
+  if (reason === "switch back") {
+    tabEvents.onActivated.emit({ windowId: 1, tabId: 43 });
+    tabEvents.onActivated.emit({ windowId: 1, tabId: 42 });
+  }
+  if (reason === "address back") {
+    tabEvents.onUpdated.emit(tab.id, { url: source + "?changed" });
+    tabEvents.onUpdated.emit(tab.id, { url: tab.url });
+  }
+  if (reason === "reload")
+    tabEvents.onUpdated.emit(tab.id, { status: "loading" });
+  if (reason === "removed") tabEvents.onRemoved.emit(tab.id);
+  if (reason === permissionError)
+    executeScript.mockRejectedValueOnce(Error("Denied"));
+  tabEvents.onActivated.emit({ windowId: 2, tabId: 7 });
+  tabEvents.onUpdated.emit(7, { status: "loading" });
+  tabEvents.onRemoved.emit(7);
+  resume();
+  await selecting;
+  expect(executeScript).toHaveBeenCalledTimes(
+    Number(["unrelated", permissionError].includes(reason)),
+  );
+  expect(status.textContent).toBe(reason === "unrelated" ? selected : refused);
+  for (const event of Object.values(tabEvents))
+    expect(event.listeners.size).toBe(0);
+});
+
+it("observes changes before the first tab lookup returns and releases listeners after query denial", async () => {
+  const { button, status } = await history();
+  query.mockImplementationOnce(() => {
+    tabEvents.onUpdated.emit(tab.id, { status: "loading" });
+    return Promise.resolve([tab]);
+  });
+  await button.onclick();
+  expect(read).not.toHaveBeenCalled();
+  query.mockRejectedValueOnce(Error("Access denied"));
+  await button.onclick();
+  expect(status.textContent).toBe(refused);
+  for (const event of Object.values(tabEvents))
+    expect(event.listeners.size).toBe(0);
+  await button.onclick();
   expect(executeScript).toHaveBeenCalledOnce();
 });

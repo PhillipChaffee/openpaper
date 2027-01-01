@@ -1,5 +1,5 @@
 import { api } from "./client";
-import { requireNormalTab } from "./capture-consent";
+import { withSourceTab, stillCurrent } from "./popup-passage-tab";
 import { selectSavedPassage } from "./extension-passage";
 import { withSavedLibrary } from "./saved-page-library";
 import { readSavedPassage } from "./saved-page-store";
@@ -18,71 +18,32 @@ function setPending(busy: boolean) {
     control.setAttribute("aria-disabled", String(busy));
 }
 
-/** Pin the full browser-reported address for drift checks, and its public source for receipt matching.
- * @returns An eligible active tab, or null if the browser cannot identify one.
- */
-async function sourceTab() {
-  const [tab] = await api.tabs.query({ active: true, currentWindow: true });
-  if (
-    !tab ||
-    tab.id === undefined ||
-    !Number.isSafeInteger(tab.id) ||
-    tab.id < 0 ||
-    !tab.url
-  )
-    return null;
-  requireNormalTab(tab);
-  if (tab.incognito !== false) return null;
-  const address = new URL(tab.url);
-  if (
-    !["https:", "http:"].includes(address.protocol) ||
-    address.username ||
-    address.password
-  )
-    return null;
-  return {
-    id: tab.id,
-    url: tab.url,
-    source: address.origin + address.pathname,
-  };
-}
-
-/** Match the original browser tab across asynchronous storage and page work.
- * @param original - Active tab pinned at the gesture.
- * @returns Whether the browser still reports the same normal tab and full address.
- */
-async function stillCurrent(
-  original: NonNullable<Awaited<ReturnType<typeof sourceTab>>>,
-) {
-  const tab = await sourceTab();
-  return tab?.id === original.id && tab.url === original.url;
-}
-
 /** Verify the complete original receipt before invoking the isolated main-frame adapter.
  * @param receipt - Receipt represented by the clicked row.
  * @param current - Whether the original row and popup remain available.
  * @returns True only for a verified selection on the pinned tab.
  */
 async function select(receipt: Receipt, current: () => boolean) {
-  const tab = await sourceTab();
-  if (!tab || !current()) return false;
-  return withSavedLibrary(async (db, active) => {
-    const live = () => current() && active();
-    if (!live()) return false;
-    const target = await readSavedPassage(
-      db,
-      receipt,
-      async () => live() && (await stillCurrent(tab)) && live(),
-    );
-    if (!live() || target?.url !== tab.source) return false;
-    const { url, blob, length, start, end } = target;
-    const [result] = await api.scripting.executeScript({
-      target: { tabId: tab.id },
-      func: selectSavedPassage,
-      args: [{ url, blob, length, start, end }],
+  return withSourceTab(async (tab, unchanged) => {
+    if (!current() || !unchanged()) return false;
+    return withSavedLibrary(async (db, active) => {
+      const live = () => current() && active() && unchanged();
+      if (!live()) return false;
+      const target = await readSavedPassage(
+        db,
+        receipt,
+        async () => live() && (await stillCurrent(tab)) && live(),
+      );
+      if (!live() || target?.url !== tab.source) return false;
+      const { url, blob, length, start, end } = target;
+      const [result] = await api.scripting.executeScript({
+        target: { tabId: tab.id },
+        func: selectSavedPassage,
+        args: [{ url, blob, length, start, end }],
+      });
+      if (!live() || result?.result !== true) return false;
+      return (await stillCurrent(tab)) && live();
     });
-    if (!live() || result?.result !== true) return false;
-    return (await stillCurrent(tab)) && live();
   });
 }
 
@@ -112,7 +73,7 @@ export function appendPassageAction(
     status.textContent = "";
     let selected = false;
     try {
-      selected = (await select(receipt, current)) === true;
+      selected = await select(receipt, current);
     } catch {
       // Browser access can be revoked or the tab closed during verification.
     } finally {
