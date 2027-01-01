@@ -84,6 +84,7 @@ function mount(signedIn = true) {
     recheck: vi.fn(() => Promise.resolve()),
   };
   const repaint = vi.fn();
+  const beforeFilterChange = vi.fn();
   const panel = folderPanel(
     {} as IDBDatabase,
     { binding, archive: signedIn ? archive : undefined },
@@ -95,6 +96,7 @@ function mount(signedIn = true) {
         updateFolders: filter.update,
       },
       repaint,
+      beforeFilterChange,
     },
   );
   const choose = (value: string) => {
@@ -104,7 +106,16 @@ function mount(signedIn = true) {
   };
   const submit = () => root.at("form").onsubmit({ preventDefault: vi.fn() });
   panel.update(ids);
-  return { root, choose, submit, panel, archive, repaint, filter };
+  return {
+    root,
+    choose,
+    submit,
+    panel,
+    archive,
+    repaint,
+    filter,
+    beforeFilterChange,
+  };
 }
 
 it("reads cached literal names offline and never offers a form or a network request", async () => {
@@ -261,4 +272,16 @@ it("rechecks only an active session when lookup rejects its grant", async () => 
   pending.resolve(undefined);
   await request;
   expect(archive.recheck).toHaveBeenCalledOnce();
+});
+
+it("retires controls before a user filter change and preserves them through name lookups", async () => {
+  const { panel, choose, repaint, beforeFilterChange } = mount();
+  await panel.refresh();
+  expect(beforeFilterChange).not.toHaveBeenCalled();
+  repaint.mockClear();
+  choose(first);
+  expect(beforeFilterChange).toHaveBeenCalledBefore(repaint);
+  local.mockResolvedValue(named);
+  await panel.refresh();
+  expect(beforeFilterChange).toHaveBeenCalledOnce();
 });

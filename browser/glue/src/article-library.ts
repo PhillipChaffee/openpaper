@@ -298,6 +298,9 @@ export function articleLibraryRows(
   };
   return {
     displayed,
+    rows,
+    order: order.select,
+    orderAnchor: order.caption,
     unavailable,
     elements: [
       status,
