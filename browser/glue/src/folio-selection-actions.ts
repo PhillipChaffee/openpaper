@@ -236,5 +236,11 @@ export function groupRecovery(
     );
     arm(retry, true, () => send({ items, target, retry: operation }));
   };
-  return { notice, paint };
+  const renew = () => {
+    if (!previous?.items) return;
+    const pending = previous;
+    previous = undefined;
+    paint(pending);
+  };
+  return { notice, paint, renew };
 }

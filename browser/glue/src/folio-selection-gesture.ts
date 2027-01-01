@@ -61,3 +61,43 @@ export function storyGesture(
     return open?.call(button, event) as unknown;
   };
 }
+
+/** Retire the active presentation on navigation and restore focus on cancellation.
+ * @param source - Retained view and ordering control.
+ * @param source.list - List hidden during a reading session.
+ * @param source.panel - Persistent owner of the selected replica.
+ * @param source.library - Native order picker.
+ * @param source.library.order - Stable select element.
+ * @param cancel - End selection and optionally return to its original focus.
+ * @param leave - Invalidate pending controls on a view change.
+ */
+export function selectionNavigation(
+  source: {
+    list: HTMLElement;
+    panel: HTMLElement;
+    library: { order: HTMLSelectElement };
+  },
+  cancel: (focus: boolean) => void,
+  leave: () => void,
+) {
+  const { list, panel } = source;
+  list.onkeydown = (event) => {
+    if (event.key === "Escape" && !event.defaultPrevented) cancel(true);
+  };
+  const { order } = source.library;
+  const reorder = order.onchange;
+  order.onchange = (event) => {
+    leave();
+    reorder?.call(order, event);
+  };
+  let attached = true;
+  window.addEventListener("hashchange", leave);
+  const observer = new MutationObserver(() => {
+    if (attached && !list.isConnected) leave();
+    attached = list.isConnected;
+    if (panel.isConnected) return;
+    observer.disconnect();
+    window.removeEventListener("hashchange", leave);
+  });
+  observer.observe(document.body, { subtree: true, childList: true });
+}

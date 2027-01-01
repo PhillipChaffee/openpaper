@@ -1,12 +1,13 @@
 import type { ArchiveState, articleArchive } from "./article-archive";
 import type { ArchiveAction } from "./archive-delivery";
+import { confirmedScope, type Binding } from "./confirmed";
 import type { articleLibraryRows, LibraryRow } from "./article-library";
 import {
   command,
   groupRecovery,
   selectionActions,
 } from "./folio-selection-actions";
-import { storyGesture } from "./folio-selection-gesture";
+import { storyGesture, selectionNavigation } from "./folio-selection-gesture";
 import { displayTitle } from "./resources";
 import { label } from "./reading-controls";
 
@@ -104,29 +105,6 @@ function toolbar(
   return { start, bar, status, all, clear, cancel, actions };
 }
 
-/** Retire the active presentation on navigation and restore focus on cancellation.
- * @param source - Retained library route and its owning panel.
- * @param cancel - End selection and optionally return to its original focus.
- */
-function navigation(source: Source, cancel: (focus: boolean) => void) {
-  const { list, panel } = source;
-  list.onkeydown = (event) => {
-    if (event.key === "Escape" && !event.defaultPrevented) cancel(true);
-  };
-  const leave = () => {
-    cancel(false);
-  };
-  window.addEventListener("hashchange", leave);
-  const observer = new MutationObserver(() => {
-    if (list.isConnected) return;
-    leave();
-    if (panel.isConnected) return;
-    observer.disconnect();
-    window.removeEventListener("hashchange", leave);
-  });
-  observer.observe(document.body, { subtree: true, childList: true });
-}
-
 type Surface = {
   library: Library;
   panel: HTMLElement;
@@ -139,12 +117,26 @@ type Surface = {
 /** Coordinate reversible row choices separately from confirmed library membership.
  * @param surface - Current reader and its retained story controls.
  * @param active - Current account and verified library guard.
+ * @param selection - Mounted reader and its signed-in editing session.
+ * @param selection.binding - Confirmed source used for the story list.
+ * @param selection.archive - Editing session sharing that same confirmed source.
  * @returns Hooks for asynchronous reads and changes to the current shelf.
  */
-export function folioSelection(surface: Surface, active: () => boolean) {
+export function folioSelection(
+  surface: Surface,
+  active: () => boolean,
+  selection: { binding: Binding; archive?: { binding: Binding } | undefined },
+) {
   const { archive, folio, notes, list } = surface;
   if (!archive || !folio || !notes) return undefined;
-  const current = () => list.isConnected && notes.element.hidden && active();
+  const scope = JSON.stringify(confirmedScope(selection.binding));
+  const current = () =>
+    list.isConnected &&
+    notes.element.hidden &&
+    active() &&
+    !!selection.archive &&
+    scope === JSON.stringify(confirmedScope(selection.binding)) &&
+    scope === JSON.stringify(confirmedScope(selection.archive.binding));
   const source = { ...surface, archive, current, fallback: folio.group };
   const state = selectionState(source);
   const { controls, read, cancel, stories } = state;
@@ -167,18 +159,11 @@ export function folioSelection(surface: Surface, active: () => boolean) {
   });
   const leave = () => {
     state.revision++;
+    controls.status.textContent = "";
+    state.recovery.renew();
     cancel(false);
   };
-  navigation(source, (focus) => {
-    if (focus) cancel(true);
-    else leave();
-  });
-  const { order } = source.library;
-  const reorder = order.onchange;
-  order.onchange = (event) => {
-    leave();
-    reorder?.call(order, event);
-  };
+  selectionNavigation(source, cancel, leave);
   return {
     onChange: (render: () => void) => () => {
       leave();
@@ -215,7 +200,8 @@ function selectionState(source: Source) {
     status.textContent = "Saving changes…";
     status.focus();
     const message = await archive.perform(action, valid);
-    if (!current() || message === undefined) return;
+    if (!current() || version !== state.revision || message === undefined)
+      return;
     status.textContent = message || "Changes saved.";
   };
   const controls = toolbar(library.orderAnchor, send);

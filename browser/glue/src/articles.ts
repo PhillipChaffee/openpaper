@@ -271,6 +271,7 @@ function librarySurface(
   const choices = folioSelection(
     surface,
     () => active() && (selection.current?.() ?? true),
+    selection,
   );
   return { ...surface, choices, passages, active };
 }

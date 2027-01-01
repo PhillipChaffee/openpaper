@@ -130,3 +130,42 @@ it("blocks edits during a single pending operation, failed verification or a rev
   await control(archiveName).onclick();
   expect(deliver).not.toHaveBeenCalled();
 });
+
+it("replaces the Retry button on navigation even when the pending operation is unchanged", async () => {
+  pending.mockResolvedValue(group);
+  const { button } = await editable();
+  const old = button(retry);
+  const stale = old.onclick;
+  await button(archiveName).onclick();
+  expect(old.isConnected).toBe(false);
+  await stale();
+  expect(deliver).not.toHaveBeenCalled();
+  await button(retry).onclick();
+  expect(deliver.mock.calls[0]?.[2]).toEqual({
+    items: group.items,
+    target: group.target,
+    retry: group.operation,
+  });
+});
+
+it("retires the sending announcement and live delivery check when the user leaves a shelf", async () => {
+  const { button, control, doc } = await editable();
+  await button(all).onclick();
+  const saving = control(archiveName).onclick();
+  const status = doc.activeElement;
+  expect(status?.textContent).toContain("Saving");
+  const guard = deliver.mock.calls[0]?.[1].check;
+  expect(guard).not.toThrow();
+  await button("Unread").onclick();
+  expect(guard).toThrow("Library selection changed.");
+  await saving;
+  expect(status?.textContent).toBe("");
+});
+
+it("does not dispatch against a changed replica even when the retained list is still attached", async () => {
+  const { view, control, button } = await editable();
+  await button(all).onclick();
+  view.binding.remote.library = "other";
+  await control(archiveName).onclick();
+  expect(deliver).not.toHaveBeenCalled();
+});
