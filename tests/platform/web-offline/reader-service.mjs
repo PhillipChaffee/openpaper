@@ -12,6 +12,11 @@
 // Add --favorites to synchronize voluntary stars across isolated readers.
 // Add --positions to synchronize deliberately shared reading positions.
 // Add --highlights to verify local highlights and the Notes shelf across offline visits.
+// Add --organization to download tag and manual-order changes from another device.
+import {
+  downloadOrganization,
+  checkOfflineOrganization,
+} from "./organization-delivery.mjs";
 import { checkArchiveRoundTrip, checkTrashRoundTrip } from "./archive-delivery.mjs";
 import { checkFolderDelivery } from "./folder-delivery.mjs";
 import { checkFavoritesDelivery, holdFavoriteReply } from "./favorites-delivery.mjs";
@@ -74,6 +79,7 @@ const automatic = process.argv.includes("--automatic");
 const favorites = process.argv.includes("--favorites");
 const positions = process.argv.includes("--positions");
 const highlights = process.argv.includes("--highlights");
+const organization = process.argv.includes("--organization");
 const favoriteReply = favorites ? holdFavoriteReply() : null;
 const rejected = automatic ? rejectAndStall() : null;
 const extension = automatic || process.argv.includes("--extension");
@@ -291,7 +297,7 @@ try {
   };
   if (positions) source.text += positionFixture;
   if (highlights) source.text += highlightFixture;
-  const capture = hosted || process.argv.includes("--capture");
+  const capture = hosted || organization || process.argv.includes("--capture");
   let id;
   if (extension) {
     const { sendFromToolbar } = await import("./linked-delivery.mjs");
@@ -397,6 +403,18 @@ try {
     await expect(refresh).toBeInViewport();
     await page.setViewportSize({ width: 320, height: 640 });
   }
+  const organized = organization
+    ? await downloadOrganization(page, {
+        origin,
+        credentials,
+        reader: { device, owner, library },
+        article,
+        published,
+        checkpoint: pages.at(-1),
+        feeds,
+        download,
+      })
+    : null;
   async function openArticle() {
     await articles
       .getByRole("button", { name: /Loopback article handbook/u })
@@ -481,7 +499,10 @@ try {
   await expect(page.locator("#session-status")).toHaveText(
     "Offline saved account " + owner,
   );
-  await expect(articles).toContainText("1 confirmed article.");
+  await expect(articles).toContainText(
+    organized ? "3 confirmed articles." : "1 confirmed article.",
+  );
+  if (organized) await checkOfflineOrganization(page, organized);
   if (hosted)
     await checkShelfOrder(page, expect, articles.locator(".folio-nav"), true);
   await openArticle();
@@ -504,7 +525,7 @@ try {
     await verifyOptOut({ page, context, refresh, articles, download, feeds });
     await rejected.verify(page, refresh);
   }
-  if (capture)
+  if (capture && !organized)
     console.log("Two device sessions, two sends, one saved article.");
   if (extension)
     console.log(
@@ -514,8 +535,9 @@ try {
     console.log(
       "Reader form recovered a lost reply after reload. One article reached the second device.",
     );
+  const pageCount = organized ? onlineFeedCount : pages.length;
   console.log(
-    `Real service: signed in, downloaded ${pages.length} resource ${pages.length === 1 ? "page" : "pages"} and reopened the exact plaintext after an offline reload.`,
+    `Real service: signed in, downloaded ${pageCount} resource ${pageCount === 1 ? "page" : "pages"} and reopened the exact plaintext after an offline reload.`,
   );
 } finally {
   try {
