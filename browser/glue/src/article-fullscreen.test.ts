@@ -280,6 +280,7 @@ it("keeps the exit action available after refusal and leaves focus alone when a 
   expect(ui.panel.open).toBe(true);
   expect(ui.button().textContent).toBe(exit);
   ui.switchTo({});
+  expect(ui.fields.children.at(-1)?.textContent).toBe("");
   ui.switchTo(null);
   expect(ui.summary.focus).not.toHaveBeenCalled();
   ui.stop();
