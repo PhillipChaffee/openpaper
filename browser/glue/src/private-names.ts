@@ -1,5 +1,9 @@
 import { articleTransport, type ArticleSession } from "./article-transport";
 import { confirmedScope, type Binding } from "./confirmed";
+import { selection } from "./archive-outbox-store";
+import { orderKey } from "./order-intent";
+import { PendingLibraryEdit, withOrderNameLock } from "./order-name-lock";
+import { readCheckpoint } from "./storage";
 import { cachedNames, cacheNames } from "./private-names-cache";
 import { nameProtocols, type NameSelection } from "./private-name-protocol";
 
@@ -88,6 +92,30 @@ async function fetchNames(
   transport.guard();
 }
 
+/** Hold tag naming eligibility through the POST and its local cache commit.
+ * @param db - Authoritative store for this selection.
+ * @param view - Confirmed scope and live transport guard.
+ * @param send - Final caller eligibility check, exact name POST and cache commit.
+ * @returns Completion of the protected assignment.
+ */
+function sendTagName(
+  db: IDBDatabase,
+  view: ReturnType<typeof selection>,
+  send: () => Promise<void>,
+) {
+  return withOrderNameLock(db, view, async () => {
+    const { values } = await readCheckpoint(
+      db,
+      view.scope,
+      [orderKey],
+      undefined,
+      true,
+    );
+    if (values[0] !== undefined) throw new PendingLibraryEdit();
+    await send();
+  });
+}
+
 /** Select one protocol for offline reads, missing-name lookups and explicit first assignments.
  * @param kind - Type of confirmed ID accepted by each operation.
  * @returns Operations bound to that type and its private cache namespace.
@@ -136,12 +164,16 @@ export function privateNames(kind: NameSelection["kind"]) {
         title + " assignment timed out.",
       );
       // Another tab may change assignment eligibility while the cookie is checked.
-      if (beforeSend) await beforeSend();
-      await fetchNames(db, transport, {
-        selection: { kind, binding: selected.binding },
-        ids: [id],
-        assignment: name,
-      });
+      const send = async () => {
+        if (beforeSend) await beforeSend();
+        await fetchNames(db, transport, {
+          selection: { kind, binding: selected.binding },
+          ids: [id],
+          assignment: name,
+        });
+      };
+      if (kind !== "tag") return send();
+      await sendTagName(db, selection(selected.binding, transport.guard), send);
     },
   };
 }

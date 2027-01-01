@@ -8,6 +8,7 @@ import {
   validate_article_group_outcome,
 } from "../../../target/browser-store/openpaper_browser";
 import { orderedHead } from "./folder-outbox";
+import { PendingLibraryEdit, withOrderNameLock } from "./order-name-lock";
 import {
   orderJson,
   expectedJson,
@@ -33,12 +34,7 @@ import {
 } from "./archive-outbox-store";
 
 export type { ArchiveTarget, PendingArchive } from "./archive-outbox-store";
-/** A previously queued library change must be delivered first. */
-export class PendingLibraryEdit extends Error {
-  constructor() {
-    super("Resolve the existing library edit before changing an article.");
-  }
-}
+export { PendingLibraryEdit } from "./order-name-lock";
 type StageAction = ArchiveSelection & { guard: () => void };
 export type ConfirmAction = {
   operation: string;
@@ -197,6 +193,23 @@ export async function reserveEdit(
   action: Reservation,
 ): Promise<PendingArchive | PendingTag | PendingOrder> {
   const view = selection(binding, action.guard);
+  const reserve = () => reserveAtSelection(db, view, action);
+  return "expected" in action.choice
+    ? withOrderNameLock(db, view, reserve)
+    : reserve();
+}
+
+/** Commit the prepared change against the original guarded library generation.
+ * @param db - Authoritative browser store.
+ * @param view - Selected library and device, pinned before acquiring any lock.
+ * @param action - Detached command and display witnesses.
+ * @returns The verified reservation read back from the committed queue.
+ */
+async function reserveAtSelection(
+  db: IDBDatabase,
+  view: ReturnType<typeof selection>,
+  action: Reservation,
+) {
   const operation = "operation:" + crypto.randomUUID();
   const library = await archiveLibrary(db, view, operation);
   if (library.collision !== undefined || (await hasPendingEdit(db, library)))
@@ -249,7 +262,7 @@ export async function confirmArchive(
   binding: Binding,
   action: ConfirmAction,
 ): Promise<ArchiveOutcome> {
-  return confirmEdit(db, binding, { ...action, key: archiveKey });
+  return confirmEdit(db, binding, { action, key: archiveKey });
 }
 
 type Pending = PendingArchive | PendingTag | PendingOrder;
@@ -292,22 +305,34 @@ function terminalResult(binding: Binding, pending: Pending, reply: Uint8Array) {
 /** Verify the frozen request again before consuming the selected marker.
  * @param db - Authoritative browser store.
  * @param binding - Selected replica with independent identity.
- * @param action - Expected marker, operation, response body and guard.
+ * @param confirmation - Expected marker and caller-supplied action.
+ * @param confirmation.key - Marker selected by the operation-specific entry point.
+ * @param confirmation.action - Original operation, response body and guard.
  * @returns Terminal outcome for the original reservation.
  */
 export async function confirmEdit(
   db: IDBDatabase,
   binding: Binding,
-  action: ConfirmAction & { key: ReturnType<typeof markerKey> },
+  confirmation: { action: ConfirmAction; key: ReturnType<typeof markerKey> },
 ): Promise<ArchiveOutcome> {
-  const { operation, guard, key } = action;
-  const limit = 4096;
+  const { key, action } = confirmation;
   if (
-    !(action.replyBytes instanceof Uint8Array) ||
-    action.replyBytes.length > limit
+    !["operation", "replyBytes", "guard"].every((field) =>
+      Object.hasOwn(action, field),
+    )
   )
+    throw Error(changed);
+  const { operation, guard, replyBytes } = action;
+  const limit = 4096;
+  const typedArray: object = Object.getPrototypeOf(
+    Uint8Array.prototype,
+  ) as object;
+  if (Reflect.get(typedArray, Symbol.toStringTag, replyBytes) !== "Uint8Array")
     throw Error("Oversized mutation outcome.");
-  const reply = new Uint8Array(action.replyBytes);
+  const length = Reflect.get(typedArray, "length", replyBytes) as number;
+  if (length > limit) throw Error("Oversized mutation outcome.");
+  const reply = new Uint8Array(length);
+  reply.set(replyBytes);
   const view = selection(binding, guard);
   const library = await archiveLibrary(db, view);
   const { edit: pending } = await orderedHead(db, library);

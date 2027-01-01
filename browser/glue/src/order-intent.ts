@@ -15,6 +15,23 @@ const overhead = 4096;
 const maxId = 64;
 const maxSequence = 0xffffffff;
 const fields = ["items", "expected", "sequence", "operation"];
+const enumerable = (object: object, key: PropertyKey) =>
+  Object.prototype.propertyIsEnumerable.call(object, key);
+
+/** Check the enumerable string fields preserved by IndexedDB structured clone.
+ * Stop on the first excess key without collecting property names. The engine may
+ * enumerate keys internally and a Proxy can run its own trap. Non-enumerable
+ * and symbol properties do not survive storage or enter the detached copy.
+ * @param object - Candidate dense ID array or persisted marker.
+ * @param expected - Maximum and required number of own enumerable fields.
+ */
+function checkFieldCount(object: object, expected: number) {
+  let seen = 0;
+  for (const key in object) {
+    if (Object.hasOwn(object, key) && ++seen > expected) throw Error(invalid);
+  }
+  if (seen !== expected) throw Error(invalid);
+}
 
 /** Bound each string argument before wasm-bindgen copies its UTF-8 representation.
  * @param value - Detached tuple or original order containing bounded fields.
@@ -41,20 +58,16 @@ export function orderChoice(raw: unknown, retryOperation?: string): string[] {
     !Number.isInteger(count) ||
     count < minItems ||
     count > maxItems ||
-    Reflect.ownKeys(raw).length !== count + 1 ||
     (retryOperation !== undefined &&
       (typeof retryOperation !== "string" || retryOperation.length > maxId))
   )
     throw Error(invalid);
+  checkFieldCount(raw, count);
   const items: string[] = [];
   for (let index = 0; index < count; index++) {
+    if (!enumerable(raw, index)) throw Error(invalid);
     const id: unknown = raw[index];
-    if (
-      !Object.hasOwn(raw, index) ||
-      typeof id !== "string" ||
-      id.length > maxId
-    )
-      throw Error(invalid);
+    if (typeof id !== "string" || id.length > maxId) throw Error(invalid);
     items.push(id);
   }
   validate_order_choice(boundedJson([items, retryOperation ?? null], count));
@@ -89,16 +102,20 @@ export function orderIntent(raw: unknown): OrderIntent {
   const data = raw as Partial<OrderIntent> | null;
   if (
     !data ||
-    typeof data.operation !== "string" ||
-    typeof data.sequence !== "number" ||
-    Reflect.ownKeys(data).length !== fields.length ||
-    !fields.every((key) => Object.hasOwn(data, key))
+    typeof data !== "object" ||
+    Array.isArray(data) ||
+    ArrayBuffer.isView(data) ||
+    !fields.every((key) => enumerable(data, key))
   )
     throw Error(invalid);
+  checkFieldCount(data, fields.length);
+  const { items, expected, operation, sequence } = data;
+  if (typeof operation !== "string" || typeof sequence !== "number")
+    throw Error(invalid);
   return {
-    items: orderChoice(data.items, data.operation),
-    expected: orderChoice(data.expected),
-    operation: data.operation,
-    sequence: data.sequence,
+    items: orderChoice(items, operation),
+    expected: orderChoice(expected),
+    operation,
+    sequence,
   };
 }

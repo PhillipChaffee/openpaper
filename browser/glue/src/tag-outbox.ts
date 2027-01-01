@@ -110,5 +110,5 @@ export async function confirmTag(
   binding: Binding,
   action: ConfirmAction,
 ): Promise<TagOutcome> {
-  return confirmEdit(db, binding, { ...action, key: tagKey });
+  return confirmEdit(db, binding, { action, key: tagKey });
 }

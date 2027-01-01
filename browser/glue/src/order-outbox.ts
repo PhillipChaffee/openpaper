@@ -56,11 +56,17 @@ export async function stageOrder(
   binding: Binding,
   action: OrderAction & { guard: () => void },
 ): Promise<PendingOrder> {
-  const { retryOperation, guard } = action;
-  const items = orderChoice(action.items, retryOperation);
+  if (
+    !Object.hasOwn(action, "items") ||
+    !Object.hasOwn(action, "guard") ||
+    ("retryOperation" in action && !Object.hasOwn(action, "retryOperation")) ||
+    ("expected" in action && !Object.hasOwn(action, "expected"))
+  )
+    throw Error(changed);
+  const { retryOperation, guard, items: proposed, expected: original } = action;
+  const items = orderChoice(proposed, retryOperation);
   if (retryOperation !== undefined) {
-    const expected =
-      action.expected === undefined ? undefined : orderChoice(action.expected);
+    const expected = original === undefined ? undefined : orderChoice(original);
     const saved = await readPendingOrder(db, binding, guard);
     if (
       saved?.operation !== retryOperation ||
@@ -70,7 +76,7 @@ export async function stageOrder(
       throw Error(changed);
     return saved;
   }
-  const expected = orderChoice(action.expected);
+  const expected = orderChoice(original);
   const saved = await reserveEdit(db, binding, {
     choice: { items, expected },
     displayed: undefined,
@@ -91,5 +97,5 @@ export function confirmOrder(
   binding: Binding,
   action: ConfirmAction,
 ): Promise<OrderOutcome> {
-  return confirmEdit(db, binding, { ...action, key: orderKey });
+  return confirmEdit(db, binding, { action, key: orderKey });
 }
