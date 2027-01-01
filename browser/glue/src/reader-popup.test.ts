@@ -116,6 +116,7 @@ it("requires confirmation of the displayed destination and allows cancellation a
   const ui = fixture();
   await ui.mount();
   expect(ui.send.hidden).toBe(true);
+  expect(ui.archive.hidden).toBe(true);
   await ui.connect.onclick();
   expect(ui.target.textContent).toContain(link.origin);
   expect(ui.connect.textContent).toBe("Confirm link");
@@ -223,6 +224,7 @@ it("keeps a pending article in its original library until an explicit removal", 
   await ui.connect.onclick();
   await ui.connect.onclick();
   expect(setReaderLink).toHaveBeenCalledOnce();
+  ui.stop.open = true;
   await ui.remove.onclick();
   expect(discardConnectedCapture).toHaveBeenCalledExactlyOnceWith(
     db,
