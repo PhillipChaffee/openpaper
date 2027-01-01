@@ -1,5 +1,5 @@
 //! Local selections bound to the verified article and replica.
-use crate::CAPTURE_BODY_LIMIT;
+use crate::{CAPTURE_BODY_LIMIT, CapturePlan};
 use openpaper_core::highlight::{MAX_FIELD_BYTES, MAX_RECORDS, MAX_TOTAL_BYTES, SelectionIndex};
 use wasm_bindgen::prelude::*;
 
@@ -64,6 +64,55 @@ pub fn article_highlights(
     let (scope, text, mut state) = restore(binding_json, reference_json, text, image_json)?;
     state.apply(Action::parse(&text, action_json)?)?;
     Ok(state.project(&scope.saved).to_string())
+}
+
+#[wasm_bindgen]
+impl CapturePlan {
+    /// Apply a local highlight action to the complete, verified UTF-8 source
+    /// (at most 262,144 bytes). The original saved passage and its note remain
+    /// independent of these additional half-open scalar ranges.
+    ///
+    /// An empty `image` starts a collection. Persist the returned `image` for
+    /// this exact Begin and item. The accompanying `highlights` array includes
+    /// quotes in source order. Actions, fields, revisions and limits follow
+    /// [`crate::article_highlights`].
+    ///
+    /// # Errors
+    /// Rejects invalid receipts, pages, source bytes and original passages. A body
+    /// over 262,144 bytes returns `Page exceeds the highlight byte limit`.
+    /// Adding the exact original selection returns `Already highlighted on save`.
+    /// Other invalid transitions or stored images return `Invalid article highlights`.
+    /// Valid additions or edits exceeding shared limits return `Highlight count limit`
+    /// or `Highlight byte limit`.
+    pub fn local_page_highlights(
+        &self,
+        receipt: &[u8],
+        item: &str,
+        source: &[u8],
+        image: &str,
+        action: &str,
+    ) -> Result<String, String> {
+        let (body, passage) = self.local_highlight_source(receipt, item, source)?;
+        let scope = serde_json::json!(["local-page-highlights-v1", self.hash(), item]);
+        let text = SelectionIndex::new(body);
+        let mut state = State::restore(&scope, &text, image)?;
+        let action = Action::parse(&text, action)?;
+        if let Some(range) = passage {
+            let [start, end] = range.into();
+            let covered = |record: &record::Record<'_>| {
+                let (left, right) = record.span();
+                (u64::from(left), u64::from(right)) == (start.get(), end.get())
+            };
+            if state.records().iter().any(covered) {
+                return Err(INVALID.into());
+            }
+            if matches!(&action, Action::Add(record) if covered(record)) {
+                return Err("Already highlighted on save".into());
+            }
+        }
+        state.apply(action)?;
+        Ok(state.project(&scope).to_string())
+    }
 }
 
 /// Export annotations from the exact verified plaintext without altering the image.

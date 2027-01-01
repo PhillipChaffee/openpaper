@@ -12,9 +12,9 @@ use serde::Serialize;
 use wasm_bindgen::prelude::*;
 
 #[derive(Serialize)]
-struct PageDetails<'a> {
-    title: Option<&'a str>,
-    url: &'a str,
+struct PageDetails {
+    title: Option<String>,
+    url: String,
     selection: Option<PageRange>,
 }
 
@@ -45,6 +45,45 @@ impl CapturePlan {
             .map(AsRef::as_ref)
             .filter(|url: &&str| !url.is_empty())
             .ok_or_else(|| "Missing observed page URL".into())
+    }
+
+    fn verified_local_page<'a>(
+        &self,
+        receipt: &[u8],
+        item: &str,
+        source: &'a [u8],
+    ) -> Result<(&'a str, PageDetails), String> {
+        let url = self.local_page_url(receipt, item)?;
+        if source.len() != self.manifest.payload.length as usize {
+            return Err("Page source does not match the manifest".into());
+        }
+        let mut reader = LocalPageReader::new(&self.manifest, url);
+        let body = std::str::from_utf8(source).map_err(|_| "Invalid page text")?;
+        let mut text = body;
+        while !text.is_empty() {
+            let (block, rest) = text.split_at(text.floor_char_boundary(MAX_READ as usize));
+            reader.update(block.as_bytes())?;
+            text = rest;
+        }
+        Ok((body, reader.into_details()?))
+    }
+
+    /// Verify the bounded body and identify its original nonblank scalar range.
+    pub(crate) fn local_highlight_source<'a>(
+        &self,
+        receipt: &[u8],
+        item: &str,
+        source: &'a [u8],
+    ) -> Result<(&'a str, Option<openpaper_core::ScalarRange>), String> {
+        if source.len() > crate::CAPTURE_BODY_LIMIT {
+            return Err("Page exceeds the highlight byte limit".into());
+        }
+        let (body, details) = self.verified_local_page(receipt, item, source)?;
+        let passage = details
+            .selection
+            .and_then(|_| self.manifest.selections.as_ref().first())
+            .map(|selection| selection.range);
+        Ok((body, passage))
     }
 }
 
@@ -81,17 +120,7 @@ impl CapturePlan {
         item: &str,
         source: &[u8],
     ) -> Result<String, String> {
-        let url = self.local_page_url(receipt, item)?;
-        if source.len() != self.manifest.payload.length as usize {
-            return Err("Page source does not match the manifest".into());
-        }
-        let mut reader = LocalPageReader::new(&self.manifest, url);
-        let mut text = std::str::from_utf8(source).map_err(|_| "Invalid page text")?;
-        while !text.is_empty() {
-            let (block, rest) = text.split_at(text.floor_char_boundary(MAX_READ as usize));
-            reader.update(block.as_bytes())?;
-            text = rest;
-        }
-        reader.finish()
+        let (_, details) = self.verified_local_page(receipt, item, source)?;
+        serde_json::to_string(&details).map_err(crate::error_text)
     }
 }

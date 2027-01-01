@@ -89,6 +89,27 @@ impl LocalPageReader {
             selected: page.selections.as_ref().first().map(SelectedQuote::new),
         }
     }
+
+    pub(super) fn into_details(self) -> Result<PageDetails, String> {
+        if self.remaining != Some(0)
+            || BlobId::from_digest(self.hash.finalize().into()) != self.blob
+        {
+            return Err("Page source does not match the manifest".into());
+        }
+        if !self.has_text {
+            return Err("Empty page text".into());
+        }
+        let selection = self
+            .selected
+            .map(|s| s.finish(self.scalars))
+            .transpose()?
+            .flatten();
+        Ok(PageDetails {
+            title: self.title,
+            url: self.url,
+            selection,
+        })
+    }
 }
 
 #[wasm_bindgen]
@@ -128,24 +149,6 @@ impl LocalPageReader {
     /// Rejects incomplete, invalid, substituted or whitespace-only bodies, and
     /// selections whose exact scalar range does not contain the recorded quote.
     pub fn finish(self) -> Result<String, String> {
-        if self.remaining != Some(0)
-            || BlobId::from_digest(self.hash.finalize().into()) != self.blob
-        {
-            return Err("Page source does not match the manifest".into());
-        }
-        if !self.has_text {
-            return Err("Empty page text".into());
-        }
-        let selection = self
-            .selected
-            .map(|s| s.finish(self.scalars))
-            .transpose()?
-            .flatten();
-        serde_json::to_string(&PageDetails {
-            title: self.title.as_deref(),
-            url: &self.url,
-            selection,
-        })
-        .map_err(crate::error_text)
+        serde_json::to_string(&self.into_details()?).map_err(crate::error_text)
     }
 }
