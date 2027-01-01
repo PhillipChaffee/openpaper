@@ -16,6 +16,13 @@ Choose **Jump to passage** if available, or **Read from start**. Very long
 articles have **Previous part** and **Next part** where available. The browser
 prints only the displayed part, with its part number visible.
 
+After reloading the original article, open the extension from the toolbar and
+expand **Saved receipts**. If the entry has a saved passage, it shows the
+notice “This site can see your selection.” Only when you click **Select on this page**
+does Openpaper select the passage and scroll it into view if needed. If you’re
+on a different page, the article text has changed, or the page is unsupported,
+Openpaper may be unable to select it. Click the saved title to read it offline.
+
 If a saved copy is unavailable because it could not be verified, open another
 entry under **Saved receipts** or save the original article again.
 

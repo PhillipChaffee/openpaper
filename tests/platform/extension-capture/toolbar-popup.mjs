@@ -154,23 +154,40 @@ function popupInteraction(browser, sessionId) {
   return {
     evaluate,
     click,
-    async accessibleControl(selector) {
+    async accessibleControl(
+      selector,
+      { description = false, status = false } = {},
+    ) {
       const { root } = await send("DOM.getDocument", { depth: 0 });
       const { nodeId } = await send("DOM.querySelector", {
         nodeId: root.nodeId,
         selector,
       });
       assert.ok(nodeId, `Missing toolbar control at ${selector}`);
-      const { nodes } = await send("Accessibility.getPartialAXTree", {
-        nodeId,
-        fetchRelatives: false,
-      });
+      const { nodes } = status
+        ? await send("Accessibility.queryAXTree", { nodeId })
+        : await send("Accessibility.getPartialAXTree", {
+            nodeId,
+            fetchRelatives: false,
+          });
       const [control] = nodes;
       assert.ok(
         control && !control.ignored,
         `Inaccessible control at ${selector}`,
       );
-      return { role: control.role.value, name: control.name?.value ?? "" };
+      return {
+        role: control.role.value,
+        name: control.name?.value ?? "",
+        ...(description && { description: control.description?.value ?? "" }),
+        ...(status && {
+          live: control.properties?.find(({ name }) => name === "live")?.value
+            .value,
+          text: nodes
+            .filter((node) => !node.ignored && node.role.value === "StaticText")
+            .map((node) => node.name?.value ?? "")
+            .join(" "),
+        }),
+      };
     },
     waitFor: (fn, arg) => waitFor(() => evaluate(fn, arg), fn.toString()),
     async fill(selector, text) {

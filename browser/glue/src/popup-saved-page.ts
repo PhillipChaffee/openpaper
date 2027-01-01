@@ -2,7 +2,8 @@
 import { decode_frame_json } from "../../../target/browser-store/openpaper_browser";
 import type { Wire } from "./generated/wire";
 import { withSavedLibrary } from "./saved-page-library";
-import { savedPageLabel } from "./saved-page-store";
+import { appendPassageAction } from "./popup-passage";
+import { savedPageSummary, savedPageLabel } from "./saved-page-store";
 
 type LocalReceipt = Parameters<typeof savedPageLabel>[1];
 type Row = { receipt: LocalReceipt; entry: HTMLLIElement; id: HTMLSpanElement };
@@ -47,33 +48,44 @@ export function beginCapture() {
   };
 }
 
-/** Serialize title reads across list replacements and rapid disclosure changes. */
-async function refreshTitles() {
+/** Serialize receipt summary reads across list replacements and rapid disclosure changes. */
+async function refreshSummaries() {
   const current = ++revision;
   if (reading || !details.open || !rows.length) return;
   reading = true;
   await withSavedLibrary(async (db, active) => {
-    const stale = () => !active() || !details.open || current !== revision;
+    const visible = () =>
+      !globalThis.closed &&
+      document.visibilityState !== "hidden" &&
+      details.open &&
+      current === revision;
+    const stale = () => !active() || !visible();
     for (const { receipt, entry, id } of rows) {
       if (stale()) return;
-      const title = await savedPageLabel(db, receipt);
+      const summary = await savedPageSummary(db, receipt);
       if (stale()) return;
-      if (!title) continue;
+      if (!summary) continue;
       const anchor = document.createElement("a");
       anchor.dir = "auto";
-      anchor.textContent = title;
+      anchor.textContent = summary.label;
       link(anchor, receipt);
       entry.replaceChildren(anchor, id);
+      if (summary.hasPassage)
+        appendPassageAction(
+          entry,
+          receipt,
+          () => entry.isConnected && visible(),
+        );
     }
   });
   reading = false;
-  if (current !== revision) void refreshTitles();
+  if (current !== revision) void refreshSummaries();
 }
 
 details.ontoggle = () => {
   if (!details.open)
     for (const { entry, id } of rows) entry.replaceChildren(id);
-  void refreshTitles();
+  void refreshSummaries();
 };
 
 /** Decode one stored acknowledgement without letting damaged UTF-8 or JSON block history.
@@ -117,6 +129,6 @@ export function renderReceipts(frames: Uint8Array[]) {
     history.append(warning);
   }
   list.replaceChildren(history);
-  void refreshTitles();
+  void refreshSummaries();
   return receipts;
 }
