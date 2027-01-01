@@ -218,9 +218,11 @@ fn folder_receipt_binds_the_selected_folder_and_snapshot() -> Result {
 }
 
 fn tag_ids(count: usize) -> Value {
-    json!((1..=count)
-        .map(|n| format!("tag:00000000-0000-4000-8000-{n:012x}"))
-        .collect::<Vec<_>>())
+    json!(
+        (1..=count)
+            .map(|n| format!("tag:00000000-0000-4000-8000-{n:012x}"))
+            .collect::<Vec<_>>()
+    )
 }
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
