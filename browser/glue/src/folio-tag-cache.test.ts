@@ -7,12 +7,16 @@ import { first, list, search } from "./articles-fixture";
 import { downloadArticles } from "./article-download";
 import { enableDownload } from "./download-action";
 import { showArticles } from "./articles";
-import { installed, type Element } from "./folio-fixture";
+import { installed } from "./folio-fixture";
 import { binding, identity, remote } from "./favorites-transport-fixture";
 import { csrfFor, currentSession } from "./session";
 import * as tagNames from "./tag-names";
 
 vi.mock("./article-download", () => ({ downloadArticles: vi.fn() }));
+vi.mock("./folder-names", async (original) => ({
+  ...(await original<typeof import("./folder-names")>()),
+  refreshFolderNames: async () => {},
+}));
 vi.mock("./session", () => ({
   csrfFor: vi.fn(),
   currentSession: vi.fn(),
@@ -21,6 +25,7 @@ vi.mock("./session", () => ({
 await initializeStore({ module_or_path: browserStoreBinary() });
 
 const firstTag = "tag:550e8400-e29b-41d4-a716-000000000001";
+const folder = "folder:550e8400-e29b-41d4-a716-000000000002";
 const tags = [
   firstTag,
   ...Array.from(
@@ -40,11 +45,12 @@ const saved = tags.slice(0, 64).map((tag, i) => ({
  * @returns Visible tag options and the story list.
  */
 async function mount(database: string, signedIn: boolean, online = signedIn) {
-  const { root, visibility, events } = installed();
+  const ui = installed();
+  const { root } = ui;
   vi.stubGlobal("navigator", { onLine: online });
   list.mockResolvedValue({
     summaries: [first],
-    folders: [],
+    folders: [folder],
     organization: {
       tags,
       memberships: [
@@ -70,18 +76,20 @@ async function mount(database: string, signedIn: boolean, online = signedIn) {
     binding,
     archive: signedIn ? archive : undefined,
   });
-  const picker = root
-    .find("select")
-    .find((node) => (node as Element).id === "article-tag-filter");
-  if (!picker) throw Error("Missing tag menu");
+  const picker = ui.filter("tag");
   return {
+    ...ui,
     db,
-    root,
     refresh,
     active,
-    events,
-    visibility,
     picker,
+    choose(filter: string, reset = false) {
+      if (filter !== "folder" && filter !== "tag")
+        return ui.button(filter).onclick();
+      const select = ui.filter(filter);
+      select.value = reset ? "all" : filter === "tag" ? firstTag : folder;
+      select.onchange();
+    },
     recheck: archive.recheck,
     labels: () => picker.children.slice(2).map((option) => option.textContent),
   };
@@ -252,7 +260,30 @@ it("gets missing names after an explicit LAN download and reopens the cache sign
   }
 });
 
-it.each(["offline transition", "retired selection", "new search"])(
+it.each(["tag", "folder", "Archive", "Unread", "Notes"])(
+  "uses cached labels when %s is selected before the LAN download",
+  async (filter) => {
+    const post = interruptedLookup(503);
+    const reader = await mount("filtered-" + crypto.randomUUID(), true, false);
+    try {
+      await reader.choose(filter);
+      vi.mocked(downloadArticles).mockResolvedValue(true);
+      await attachDownload(reader).click();
+      expect(currentSession).not.toHaveBeenCalled();
+      expect(post).not.toHaveBeenCalled();
+    } finally {
+      reader.db.close();
+    }
+  },
+);
+
+it.each([
+  "offline transition",
+  "retired selection",
+  "new search",
+  "tag",
+  "folder",
+])(
   "retires a LAN name lookup during session verification on %s",
   async (reason) => {
     const post = interruptedLookup(503);
@@ -274,10 +305,13 @@ it.each(["offline transition", "retired selection", "new search"])(
         reader.events.dispatchEvent(new Event("offline"));
       else if (reason === "retired selection")
         reader.active.mockReturnValue(false);
-      else {
+      else if (reason === "new search") {
         reader.root.at("input").value = "filtered";
         search.mockResolvedValueOnce(undefined);
         await reader.root.at("form").onsubmit({ preventDefault() {} });
+      } else {
+        await reader.choose(reason);
+        await reader.choose(reason, true);
       }
       release();
       await clicking;

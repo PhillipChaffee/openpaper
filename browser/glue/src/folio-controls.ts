@@ -12,6 +12,7 @@ const shelves = {
   folders: "Folders",
 };
 const filters = { all: "All saves", unread: "Unread", progress: "In progress" };
+const libraryShelves = new Set(["inbox", "all"]);
 const lifecycleShelves = new Map<string, keyof typeof shelves>([
   ["inbox", "inbox"],
   ["archive", "archive"],
@@ -323,6 +324,7 @@ export function folioControls(panel: HTMLElement, actions: Element | null) {
     get scope() {
       return resultScope(shelf, filter);
     },
+    unfiltered: () => filter === "all" && libraryShelves.has(shelf ?? mode),
     setLifecycle(value: string) {
       if (picker.tags) picker.tags.select.value = "all";
       mode = value;

@@ -59,7 +59,13 @@ export function librarySurface(
     () => active() && (selection.current?.() ?? true),
     selection,
   );
-  return { ...surface, choices };
+  const unfilteredRevision = () =>
+    base.folio?.unfiltered() &&
+    library.folder.value === "all" &&
+    library.tags?.select.value === "all"
+      ? choices?.currentRevision()
+      : undefined;
+  return { ...surface, choices, unfilteredRevision };
 }
 
 /** Retain the selected library and its view controls while opening articles.

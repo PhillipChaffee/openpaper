@@ -118,6 +118,7 @@ export function folioSelection(
   );
   return {
     leave,
+    currentRevision: () => (current() ? state.revision : undefined),
     onChange: (render: () => void) => () => {
       leave();
       render();

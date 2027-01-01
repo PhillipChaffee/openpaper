@@ -52,6 +52,7 @@ function searchNotice(
 }
 
 type SearchView = {
+  unfilteredRevision: () => number | undefined;
   tags?: { verify: () => void } | undefined;
   archive?: { refresh: () => Promise<void> } | undefined;
   panel: HTMLElement;
@@ -93,12 +94,18 @@ async function readUnfiltered(
     manual?: AbortSignal | undefined;
   },
 ) {
+  const revision =
+    options.manual && !navigator.onLine ? view.unfilteredRevision() : undefined;
+  const names =
+    options.manual && revision !== undefined
+      ? {
+          signal: options.manual,
+          current: () => current() && revision === view.unfilteredRevision(),
+        }
+      : options.names;
   try {
     const snapshot = await view.readList();
     if (!current()) return;
-    const names = options.manual
-      ? { signal: options.manual, current }
-      : options.names;
     const updating = view.reconcile(snapshot, false, names);
     options.render();
     view.selection?.verify("ready");
