@@ -178,3 +178,39 @@ it("never confirms the requested desktop capture from a receipt naming another l
   );
   expect(view.retry.hidden).toBe(true);
 });
+
+it("offers the healthy matching receipt even after a damaged duplicate", async () => {
+  const view = fixture();
+  await import("./popup");
+  const wrongItem = { ...receipt, item: "item:" + crypto.randomUUID() };
+  const wrongHash = { ...receipt, payload_hash: "f".repeat(64) };
+  const unrelated = { ...receipt, capture: "capture:" + crypto.randomUUID() };
+  label
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce(title);
+  replay.mockResolvedValueOnce([
+    encode(wrongItem),
+    encode(unrelated),
+    encode(wrongHash),
+    encode(),
+    encode(wrongItem),
+  ]);
+  await view.page.onclick();
+  expect(view[primary]).toMatchObject({ ...expectedLink, hidden: false });
+  expect(label.mock.calls).toEqual([
+    [view.db, wrongItem],
+    [view.db, wrongHash],
+    [view.db, receipt],
+  ]);
+
+  label.mockClear();
+  label.mockResolvedValue(null);
+  replay.mockResolvedValueOnce([encode(wrongHash), encode(wrongItem)]);
+  await view.page.onclick();
+  expect(view[primary]).toMatchObject(closed);
+  expect(label.mock.calls).toEqual([
+    [view.db, wrongHash],
+    [view.db, wrongItem],
+  ]);
+});

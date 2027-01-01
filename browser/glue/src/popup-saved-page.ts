@@ -27,18 +27,22 @@ function link(anchor: HTMLAnchorElement, receipt: LocalReceipt) {
 }
 
 /** Clear navigation before permission or collection, even for connected sends.
- * @returns A local result handler valid only until another capture starts.
+ * @returns A local result handler that tries matching candidates until one verifies or another capture starts.
  */
 export function beginCapture() {
   const current = ++captureRevision;
   action.hidden = true;
   action.removeAttribute("href");
-  return async (db: IDBDatabase, receipt: LocalReceipt) => {
-    if (current !== captureRevision) return;
-    const title = await savedPageLabel(db, receipt);
-    if (title && current === captureRevision) {
-      link(action, receipt);
-      action.hidden = false;
+  return async (db: IDBDatabase, candidates: LocalReceipt[]) => {
+    for (const receipt of candidates) {
+      if (current !== captureRevision) return;
+      const title = await savedPageLabel(db, receipt);
+      if (current !== captureRevision) return;
+      if (title) {
+        link(action, receipt);
+        action.hidden = false;
+        return;
+      }
     }
   };
 }

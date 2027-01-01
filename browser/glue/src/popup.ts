@@ -121,11 +121,12 @@ async function show(db: IDBDatabase, library: string, offer: Offer) {
       if (quotaBlocked(error)) failures.full = true;
     }),
   );
-  const receipt = receipts.find(
+  const matching = receipts.filter(
     (value) =>
       value.capture === requested &&
       value.destination.Local === (desktopDestination || library),
   );
+  const receipt = matching[0];
   (document.querySelector("#library-id") as HTMLElement).textContent =
     "Browser library ID: " + library;
   output.textContent = receipt
@@ -156,7 +157,7 @@ async function show(db: IDBDatabase, library: string, offer: Offer) {
         " has no confirmed receipt. " +
         failures.pending.join(", "),
     );
-  if (requested && receipt && !desktopDestination) await offer(db, receipt);
+  if (requested && receipt && !desktopDestination) await offer(db, matching);
 }
 
 /** Reconcile durable receipts and reopen capture controls when the queue permits it.
