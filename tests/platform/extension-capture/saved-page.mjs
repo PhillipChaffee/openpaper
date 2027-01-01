@@ -144,29 +144,34 @@ export async function verifySavedPage(
 }
 
 async function verifyLink(popup, selector, viewerUrl, label, exact) {
+  // Opening Saved receipts can publish the row before its verified link label.
+  await popup.waitFor(
+    function visibleSavedLink({ selector, label }) {
+      const anchor = document.querySelector(selector);
+      return (
+        anchor?.checkVisibility({
+          opacityProperty: true,
+          visibilityProperty: true,
+        }) && anchor.innerText.includes(label)
+      );
+    },
+    { selector, label },
+  );
   const link = await popup.evaluate((selector) => {
     const anchor = document.querySelector(selector);
-    if (!anchor?.checkVisibility() || anchor.closest('[aria-hidden="true"]'))
-      return null;
-    const referenced = anchor.ariaLabelledByElements;
-    const name = referenced?.length
-      ? referenced.map((node) => node.textContent).join(" ")
-      : anchor.ariaLabel || anchor.innerText;
     return {
-      role: anchor.role || "link",
       href: anchor.href,
       target: anchor.target,
       rel: Array.from(anchor.relList).sort(),
-      name: name.trim(),
     };
   }, selector);
-  assert.ok(link, `Missing visible saved-page link at ${selector}`);
-  assert.equal(link.role, "link");
   assert.equal(link.href, viewerUrl);
   assert.equal(link.target, "_blank");
   assert.deepEqual(link.rel, ["noopener", "noreferrer"]);
-  if (exact) assert.equal(link.name, label);
-  else assert.ok(link.name.includes(label), `Receipt link name: ${link.name}`);
+  const { role, name } = await popup.accessibleControl(selector);
+  assert.equal(role, "link");
+  if (exact) assert.equal(name, label);
+  else assert.ok(name.includes(label), `Receipt link name: ${name}`);
 }
 
 async function openFromToolbar(context, source, extensionId, chooseLink) {

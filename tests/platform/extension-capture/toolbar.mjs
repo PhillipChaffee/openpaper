@@ -64,6 +64,10 @@ try {
       0,
     );
     await verifyVisible(popup, "#page");
+    assert.deepEqual(await popup.accessibleControl("#page"), {
+      role: "button",
+      name: "Save visible page text",
+    });
     await popup.click("#page");
     await popup.waitFor(() =>
       document

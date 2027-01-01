@@ -154,6 +154,24 @@ function popupInteraction(browser, sessionId) {
   return {
     evaluate,
     click,
+    async accessibleControl(selector) {
+      const { root } = await send("DOM.getDocument", { depth: 0 });
+      const { nodeId } = await send("DOM.querySelector", {
+        nodeId: root.nodeId,
+        selector,
+      });
+      assert.ok(nodeId, `Missing toolbar control at ${selector}`);
+      const { nodes } = await send("Accessibility.getPartialAXTree", {
+        nodeId,
+        fetchRelatives: false,
+      });
+      const [control] = nodes;
+      assert.ok(
+        control && !control.ignored,
+        `Inaccessible control at ${selector}`,
+      );
+      return { role: control.role.value, name: control.name?.value ?? "" };
+    },
     waitFor: (fn, arg) => waitFor(() => evaluate(fn, arg), fn.toString()),
     async fill(selector, text) {
       await click(selector);
