@@ -11,6 +11,20 @@ pub(super) struct Service<'a> {
     pub(super) revision: u32,
 }
 
+impl Service<'_> {
+    fn matches_history(&self, row: &Tracked) -> bool {
+        let observed = fingerprint(&self.record.note);
+        // With a write in flight, a newer revision can represent another
+        // replica restoring the base after our write succeeded.
+        row.base.as_ref().is_some_and(|base| {
+            base.hash == observed && (row.sent.is_none() || base.revision == self.revision)
+        }) || row
+            .sent
+            .as_ref()
+            .is_some_and(|sent| sent.hash == Some(observed))
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Versions<'a> {
     pub(super) local: Option<Record<'a>>,
@@ -62,25 +76,7 @@ pub(super) fn index<'a>(
         }
         let versions = spans.entry(span).or_default();
         let observation = by_id.get(&row.id).copied();
-        if row.removed {
-            versions.observe(row.id, span, observation)?;
-        }
-        if let Some(base) = &row.base {
-            let (revision, _) = observation.ok_or(INVALID)?;
-            if revision < base.revision
-                || revisions
-                    .get(&base.revision)
-                    .is_some_and(|other| *other != row.id)
-                || (revision == base.revision
-                    && !versions.remote.as_ref().is_some_and(|service| {
-                        service.record.id == row.id
-                            && fingerprint(&service.record.note) == base.hash
-                    }))
-            {
-                return Err(INVALID);
-            }
-        }
-        versions.history.push(row);
+        versions.track(row, observation, &revisions)?;
     }
     for versions in spans.values_mut() {
         versions.apply_replacement_deletion();
@@ -89,6 +85,34 @@ pub(super) fn index<'a>(
 }
 
 impl Versions<'_> {
+    fn track(
+        &mut self,
+        row: Tracked,
+        observation: Option<(u32, Option<Span>)>,
+        revisions: &HashMap<u32, AnnotationId>,
+    ) -> Checked<()> {
+        if row.removed {
+            self.observe(row.id, (row.start, row.end), observation)?;
+        }
+        if let Some(base) = &row.base {
+            let (revision, _) = observation.ok_or(INVALID)?;
+            if revision < base.revision
+                || revisions
+                    .get(&base.revision)
+                    .is_some_and(|other| *other != row.id)
+                || (revision == base.revision
+                    && !self.remote.as_ref().is_some_and(|service| {
+                        service.record.id == row.id
+                            && fingerprint(&service.record.note) == base.hash
+                    }))
+            {
+                return Err(INVALID);
+            }
+        }
+        self.history.push(row);
+        Ok(())
+    }
+
     fn observe(
         &mut self,
         id: AnnotationId,
@@ -172,25 +196,12 @@ impl Versions<'_> {
             return Decision::Adopt;
         }
         if let Some(row) = history {
-            let observed = fingerprint(&remote.note);
-            // With a write in flight, a newer revision can represent another
-            // replica restoring the base after our write succeeded.
-            if row.base.as_ref().is_some_and(|base| {
-                base.hash == observed && (row.sent.is_none() || base.revision == service.revision)
-            }) || row
-                .sent
-                .as_ref()
-                .is_some_and(|sent| sent.hash == Some(observed))
-            {
-                if row.removed
-                    && let Some(local) = &self.local
-                {
-                    if self.deleted(local.id) {
-                        return Decision::Conflict;
-                    }
-                    return Decision::Retire;
-                }
-                return Decision::Write;
+            if service.matches_history(row) {
+                return match &self.local {
+                    Some(local) if row.removed && self.deleted(local.id) => Decision::Conflict,
+                    Some(_) if row.removed => Decision::Retire,
+                    _ => Decision::Write,
+                };
             }
             if row.removed {
                 return Decision::Conflict;

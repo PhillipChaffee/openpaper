@@ -1,5 +1,7 @@
 //! Build a new image and checkpoint at most one assignment for the caller.
-use super::{Checked, Decision, INVALID, Record, Span, Tracked, Versions, fingerprint};
+use super::{
+    Checked, Decision, INVALID, Record, Span, Tracked, Versions, fingerprint, spans::Service,
+};
 use crate::highlights::journal::{Base, Sent};
 use openpaper_core::{
     highlight::{MAX_RECORDS, MAX_TOTAL_BYTES},
@@ -147,68 +149,81 @@ impl<'a> Merge<'a> {
         }
 
         let service_id = versions.remote.as_ref().map(|service| service.record.id);
-        let mut local = versions.local.take();
         if let Some(service) = versions.remote.take() {
-            let remote = service.record;
-            let removed = matches!(decision, Decision::Retire)
-                || (matches!(decision, Decision::Write) && local.is_none());
-            let prior = versions
-                .history
-                .iter()
-                .find(|row| row.id == remote.id)
-                .and_then(|row| row.sent.as_ref());
-            let sent = prior
-                .filter(|sent| sent.expected_revision == service.revision)
-                .map(|sent| Sent {
-                    expected_revision: sent.expected_revision,
-                    hash: sent.hash,
-                });
-            self.tracked.push(Tracked {
-                id: remote.id,
-                start: span.0,
-                end: span.1,
-                removed,
-                sent,
-                base: Some(Base {
-                    revision: service.revision,
-                    hash: fingerprint(&remote.note),
-                }),
-            });
-            if removed {
-                self.offer(remote.id, span, service.revision, None, remote.bytes());
-            } else if let Some(record) = &mut local {
-                record.id = remote.id;
-                if matches!(decision, Decision::Write) {
-                    self.offer(
-                        remote.id,
-                        span,
-                        service.revision,
-                        Some(record),
-                        remote.bytes(),
-                    );
-                } else {
-                    record.edit(remote.note)?;
-                }
-            } else {
-                local = Some(remote);
-            }
+            self.apply_service(span, service, &mut versions, decision)?;
         } else if matches!(decision, Decision::Write) {
-            let record = local.as_ref().ok_or(INVALID)?;
+            let record = versions.local.as_ref().ok_or(INVALID)?;
             self.offer(record.id, span, 0, Some(record), 0);
         } else {
-            local = None;
+            versions.local = None;
         }
 
         // A request under a displaced ID can still arrive after coalescing.
         // Retain explicit suppression until a pull shows the actual outcome.
         for mut row in std::mem::take(&mut versions.history) {
             if Some(row.id) != service_id && !versions.deleted(row.id) {
-                row.removed = local.as_ref().is_none_or(|record| record.id != row.id);
+                row.removed = versions
+                    .local
+                    .as_ref()
+                    .is_none_or(|record| record.id != row.id);
                 self.waiting |= row.removed;
                 self.tracked.push(row);
             }
         }
-        self.records.extend(local);
+        self.records.extend(versions.local);
+        Ok(())
+    }
+
+    fn apply_service(
+        &mut self,
+        span: Span,
+        service: Service<'a>,
+        versions: &mut Versions<'a>,
+        decision: Decision,
+    ) -> Checked<()> {
+        let remote = service.record;
+        let removed = matches!(decision, Decision::Retire)
+            || (matches!(decision, Decision::Write) && versions.local.is_none());
+        let prior = versions
+            .history
+            .iter()
+            .find(|row| row.id == remote.id)
+            .and_then(|row| row.sent.as_ref());
+        let sent = prior
+            .filter(|sent| sent.expected_revision == service.revision)
+            .map(|sent| Sent {
+                expected_revision: sent.expected_revision,
+                hash: sent.hash,
+            });
+        self.tracked.push(Tracked {
+            id: remote.id,
+            start: span.0,
+            end: span.1,
+            removed,
+            sent,
+            base: Some(Base {
+                revision: service.revision,
+                hash: fingerprint(&remote.note),
+            }),
+        });
+        if removed {
+            self.offer(remote.id, span, service.revision, None, remote.bytes());
+        } else if let Some(record) = &mut versions.local {
+            record.id = remote.id;
+            if matches!(decision, Decision::Write) {
+                self.offer(
+                    remote.id,
+                    span,
+                    service.revision,
+                    Some(record),
+                    remote.bytes(),
+                );
+            } else {
+                record.edit(remote.note)?;
+            }
+        } else {
+            versions.local = Some(remote);
+        }
         Ok(())
     }
 }
