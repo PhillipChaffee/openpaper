@@ -22,7 +22,7 @@ export type AnnotationAssignment = Selection & {
 /** Authoritative live selection or permanent tombstone with a positive revision. */
 export type AnnotationEntry = Selection & { id: string; revision: number };
 /** A verified page scoped to one article and its independently selected replica. */
-export type AnnotationPage = HighlightRef & {
+type AnnotationPage = HighlightRef & {
   destination: Binding["remote"];
   epoch: string;
   after: number;

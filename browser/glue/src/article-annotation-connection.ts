@@ -50,7 +50,7 @@ class Connection {
   constructor(opening: AnnotationOpening) {
     this.opening = opening;
     this.eligible = opening.verified;
-    const observe = this.observe.bind(this);
+    const observe = this.observe.bind(this, true);
     this.scope = annotationLifetime(
       opening,
       {
@@ -174,8 +174,10 @@ class Connection {
     this.observe();
   }
 
-  private observe() {
+  private observe(siblingChanged = false) {
     if (!this.active() || this.changing) return;
+    // Until the first checkpoint settles, there is no prior image to compare.
+    if (siblingChanged && !this.saved) this.opening.refresh();
     const revision = ++this.revision;
     const token = this.saved?.token;
     if (token && this.scope.revocations.marked(token) !== false) this.cancel();

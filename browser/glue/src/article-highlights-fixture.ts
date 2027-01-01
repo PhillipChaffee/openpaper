@@ -1,5 +1,6 @@
 import { vi } from "vitest";
 import { articleHighlights } from "./article-highlights";
+import type { connectHighlights } from "./article-annotation-reader";
 import type { ReadingNavigation } from "./reading-position";
 import { articleHighlightStore } from "./article-highlight-store";
 import { db, binding, ref, text } from "./article-highlight-store-fixture";
@@ -12,6 +13,7 @@ class Control extends EventTarget {
   hidden = false;
   disabled = false;
   readOnly = false;
+  open = false;
   selectionStart = 0;
   selectionEnd = 0;
   selectionDirection: "forward" | "backward" | "none" = "none";
@@ -69,6 +71,20 @@ class Control extends EventTarget {
       0,
       node,
     );
+  }
+  remove() {
+    if (!this.parent) return;
+    this.parent.children.splice(this.parent.children.indexOf(this), 1);
+    delete this.parent;
+  }
+  closest(selector: string): Control | null {
+    if (
+      selector === "details:not([open])" &&
+      this.tag === "details" &&
+      !this.open
+    )
+      return this;
+    return this.parent?.closest(selector) ?? null;
   }
   replaceChildren(...nodes: Control[]) {
     for (const node of this.children) delete node.parent;
@@ -166,6 +182,7 @@ function mutationEnvironment() {
 /** Mount real offline highlight storage beside the original text and its navigation.
  * @param decorate - Optional store wrapper to delay or deny operations.
  * @param source - Exact immutable article and corresponding store reference.
+ * @param annotations - Optional selected sync session for the same article.
  * @returns A live reader, native selection probe and cleanup.
  */
 export function setup(
@@ -173,6 +190,7 @@ export function setup(
     store: ReturnType<typeof articleHighlightStore>,
   ) => ReturnType<typeof articleHighlightStore> = (value) => value,
   source = { text, ref },
+  annotations?: Parameters<typeof connectHighlights>[0],
 ) {
   const host = new Control("root");
   const body = new Control("body");
@@ -193,6 +211,7 @@ export function setup(
   const stop = articleHighlights(body as unknown as HTMLElement, navigation, {
     host: host as unknown as HTMLElement,
     title: "Saved study title 😀",
+    annotations,
     current,
     open: (guard) => {
       guard();

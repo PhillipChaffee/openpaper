@@ -61,6 +61,10 @@ it.each([false, true])(
   "retires pending notes exports before a peer storage event (cached %s)",
   async (offline) => {
     const { selected, replace, fetch } = await session(offline);
+    expect(vi.mocked(showArticles).mock.lastCall?.[2].annotations).toEqual({
+      identity,
+      verified: !offline,
+    });
     await store.change(add);
     let finish!: (value: string) => void;
     const f = setup((actual) => ({
@@ -127,6 +131,9 @@ it("guards independent saved copies by their selected generation and the origina
   expect(first()).toBe(false);
   expect(second()).toBe(true);
   expect(vi.mocked(showArticles).mock.lastCall?.[2].binding.local).toBe(local);
+  expect(
+    vi.mocked(showArticles).mock.lastCall?.[2].annotations,
+  ).toBeUndefined();
   replace();
   expect(second()).toBe(false);
 });
@@ -166,6 +173,9 @@ it("retains an independent local-only reader without requiring a browser grant",
   await ui.picker.onchange();
   const current = vi.mocked(showArticles).mock.lastCall?.[2].current;
   expect(current?.()).toBe(true);
+  expect(
+    vi.mocked(showArticles).mock.lastCall?.[2].annotations,
+  ).toBeUndefined();
   ui.grant("unrelated");
   expect(current?.()).toBe(true);
   ui.picker.value = "";

@@ -25,7 +25,6 @@ export {
 export {
   articleAnnotationStore,
   AnnotationCheckpointChanged,
-  type AnnotationCheckpoint,
 } from "./article-annotation-store";
 export type NoteFormat = "text" | "markdown" | "html" | "json";
 export type HighlightAction =
