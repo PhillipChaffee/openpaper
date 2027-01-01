@@ -166,6 +166,7 @@ function matchesProgress(
  * @param layout.nav - Navigation retained while reading an article.
  * @param layout.actions - Library toolbar outside the selected reader.
  * @param buttons - The existing shelf buttons, with no replacement controls.
+ * @returns Register the optional selection trigger beside the sort and tag menus.
  */
 function responsiveShelves(
   panel: HTMLElement,
@@ -179,6 +180,7 @@ function responsiveShelves(
   nav.append(...Object.values(buttons));
   if (settings) nav.append(settings);
   const media = window.matchMedia("screen and (max-width: 760px)");
+  let arrangeSelection = () => {};
   const arrange = () => {
     const focused = document.activeElement;
     if (media.matches && focused === trash)
@@ -186,6 +188,7 @@ function responsiveShelves(
     trash.hidden = media.matches;
     nav.insertBefore(folders, media.matches ? favorites : settings);
     if (focused === folders) folders.focus({ preventScroll: true });
+    arrangeSelection();
   };
   arrange();
   const change = () => {
@@ -199,6 +202,15 @@ function responsiveShelves(
     if (settings) actions?.append(settings);
   });
   observer.observe(document.body, { childList: true, subtree: true });
+  return (start: HTMLButtonElement, menus: HTMLElement) => {
+    arrangeSelection = () => {
+      const focused = document.activeElement === start;
+      if (media.matches) menus.after(start);
+      else menus.before(start);
+      if (focused) start.focus({ preventScroll: true });
+    };
+    arrangeSelection();
+  };
 }
 
 /** Build the shelves and progress filters for one confirmed installed reader.
@@ -234,10 +246,12 @@ export function folioControls(panel: HTMLElement, actions: Element | null) {
     if (shelf === "notes") void notes?.show();
     else notes?.hide();
   };
-  responsiveShelves(panel, { nav: elements.nav, actions }, buttons);
+  const layout = { nav: elements.nav, actions };
+  const placeSelection = responsiveShelves(panel, layout, buttons);
   repaint();
   return {
     ...elements,
+    placeSelection,
     get mode() {
       return mode;
     },

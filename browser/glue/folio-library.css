@@ -482,7 +482,6 @@
     white-space: nowrap;
   }
   #offline-articles .folio-toolbar .folio-order-tools {
-    order: 1;
     margin-inline-start: auto;
     min-height: 54px;
   }

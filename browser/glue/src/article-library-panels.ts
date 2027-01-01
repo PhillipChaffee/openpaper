@@ -58,17 +58,22 @@ function folioTagNames(
       view.publish(local);
       const missing = ids.filter((id) => !local.has(id));
       if (!archive || !missing.length || !navigator.onLine) return;
-      await refreshTagNames(
-        db,
-        { binding, identity: archive.identity, check },
-        missing,
-      );
+      try {
+        await refreshTagNames(
+          db,
+          { binding, identity: archive.identity, check },
+          missing,
+        );
+      } catch (error) {
+        if (error instanceof SessionRejected && current())
+          await archive.recheck();
+      }
+      // Each verified batch commits independently, even if a later request fails.
       if (!current()) return;
       const saved = await readTagNames(db, binding, ids);
       if (current()) view.publish(saved);
-    } catch (error) {
-      if (error instanceof SessionRejected && current())
-        await archive?.recheck();
+    } catch {
+      // Leave the last displayed labels intact if storage or the recheck fails.
     } finally {
       if (revision === version) pending = false;
     }

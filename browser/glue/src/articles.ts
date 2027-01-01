@@ -263,11 +263,12 @@ function librarySurface(
       folio.nav,
       folio.trash,
       folioSearch(panel, controls, notes.element),
-      folio.toolbar,
     );
   } else list.append(label("h2", "Offline articles"));
   if (archive) list.append(archive.notice);
-  list.append(controls.form, controls.notice, ...elements);
+  list.append(controls.form, controls.notice);
+  if (folio) list.append(folio.toolbar);
+  list.append(...elements);
   if (notes) list.append(notes.element);
   panel.append(list);
   host.replaceChildren(panel);
