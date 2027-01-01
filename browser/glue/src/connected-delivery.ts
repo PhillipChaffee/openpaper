@@ -60,10 +60,11 @@ async function liveCsrf(identity: SessionIdentity, signal?: AbortSignal) {
 /**
  * Bind one same-origin delivery operation to the live cookie and selected view.
  * @param view - Independently selected reader state.
+ * @param signal - Optional deadline covering session lookup and the response.
  * @returns A live V1 transport for ordinary reader form submissions.
  */
-export function liveDelivery(view: ConnectedCaptureView) {
-  return delivery(view);
+export function liveDelivery(view: ConnectedCaptureView, signal?: AbortSignal) {
+  return delivery(view, signal);
 }
 
 /**

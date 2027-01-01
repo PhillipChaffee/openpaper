@@ -109,3 +109,47 @@ it("rejects recovery of a competing archive for different bytes with the same ID
   ).rejects.toThrow("changed");
   expect(await readPendingCapture(db, linked)).toEqual(draft);
 });
+
+it("rejects a matching saved archive when the same ID is still pending as an ordinary draft", async () => {
+  const draft = await stageConnectedCapture(db, linked, source, filing);
+  const deliver = async (body: string) => {
+    const { frame } = JSON.parse(body) as Envelope;
+    const { archive } = await responses(body);
+    const { generation } = await readCheckpoint(db, scope, []);
+    const begin = encode.encode(frame);
+    await commitRows(db, scope, {
+      expected: generation,
+      rows: [
+        ["pending", { begin, bytes: encode.encode(source.text) }],
+        ["saved", { filing, snapshot: { begin, receipt: archive } }],
+      ],
+    });
+    return archive;
+  };
+  const send = () => sendLinkedCapture(db, linked, { ...draft, deliver });
+  await expect(send()).rejects.toThrow("changed");
+  await expect(send()).rejects.toThrow("changed");
+  expect(await readPendingCapture(db, linked)).not.toHaveProperty("filing");
+});
+
+it("rejects a saved archive from a plaintext acquisition even when the ID and destination match", async () => {
+  const draft = await stageConnectedCapture(db, linked, source, filing);
+  const deliver = async (body: string) => {
+    const other = body.replace("BrowserSnapshot", "PlainText");
+    const { frame } = JSON.parse(other) as Envelope;
+    const { archive } = await responses(other);
+    const { generation } = await readCheckpoint(db, scope, []);
+    const snapshot = { begin: encode.encode(frame), receipt: archive };
+    await commitRows(db, scope, {
+      expected: generation,
+      rows: [
+        ["pending", null],
+        ["saved", { filing, snapshot }],
+      ],
+    });
+    throw Error("lost reply");
+  };
+  const send = () => sendLinkedCapture(db, linked, { ...draft, deliver });
+  await expect(send()).rejects.toThrow("lost reply");
+  await expect(send()).rejects.toThrow("changed");
+});

@@ -7,6 +7,7 @@ export {
   type ConnectedCaptureView,
 } from "./connected-delivery";
 import {
+  captureManifest,
   destination,
   requestBody,
   inspect,
@@ -25,11 +26,6 @@ type Selection<View, T> = [
   filing?: View extends LinkedCaptureView ? "archive" : never,
 ];
 type ExpectedCapture = { id: string; filing?: "archive"; hash?: string };
-type SavedReceipt = {
-  begin: Uint8Array;
-  receipt: Uint8Array;
-  filing?: "archive";
-};
 const pendingChanged = "The selected pending save has changed.";
 type CaptureAction = {
   id: string;
@@ -146,11 +142,10 @@ export async function stageConnectedCapture<View extends ConnectedCaptureView>(
   view: View,
   ...selection: Selection<View, ConnectedArticle>
 ) {
-  const [article, filing] = selection;
-  const requested: unknown = filing;
-  if (requested !== undefined && (!isLinked(view) || requested !== "archive"))
-    throw Error("Invalid linked capture filing.");
+  const [article, filing]: [ConnectedArticle, unknown?] = selection;
   const { generation, pending, key, guard } = await checkpoint(db, view);
+  if (filing !== undefined && (!isLinked(view) || filing !== "archive"))
+    throw Error("Invalid linked capture filing.");
   if (pending) throw Error("Retry or discard the existing pending save first.");
   const frozen = freeze(view.identity, article, kind(view));
   if (filing) frozen.filing = filing;
@@ -175,15 +170,16 @@ export async function stageConnectedCapture<View extends ConnectedCaptureView>(
 
 /** Recover a committed acknowledgement for a concurrent delivery of the selected ID.
  * @param view - Independently selected queue and destination.
- * @param saved - Last acknowledged frozen Begin and exact receipt.
+ * @param queue - Consistent pending and saved records from this destination.
  * @param selection - Chosen ID and filing, plus the exact Begin digest during a race.
  * @returns Verified item ID if this receipt is for the selected capture.
  */
 function savedItem(
   view: ConnectedCaptureView,
-  saved: SavedReceipt | undefined,
+  queue: Awaited<ReturnType<typeof checkpoint>>,
   selection: ExpectedCapture,
 ) {
+  const { pending, saved } = queue;
   if (!saved) return undefined;
   const plan = new CapturePlan(
     saved.begin,
@@ -193,7 +189,9 @@ function savedItem(
     if (plan.capture() !== selection.id) return undefined;
     if (
       saved.filing !== selection.filing ||
-      (selection.hash !== undefined && selection.hash !== plan.hash())
+      captureManifest(saved.begin).kind !== kind(view) ||
+      (selection.hash !== undefined && selection.hash !== plan.hash()) ||
+      (pending && captureManifest(pending.begin).capture === selection.id)
     )
       throw Error(pendingChanged);
     return receiptItem(plan, saved.receipt, saved.filing);
@@ -252,15 +250,10 @@ async function sendPending(
   view: ConnectedCaptureView,
   action: CaptureAction & { guard: () => void },
 ) {
-  const {
-    generation,
-    pending,
-    saved,
-    key,
-    guard: selected,
-  } = await checkpoint(db, view);
+  const queue = await checkpoint(db, view);
+  const { generation, pending, key, guard: selected } = queue;
   const { id } = action;
-  const prior = savedItem(view, saved, action);
+  const prior = savedItem(view, queue, action);
   const guard = () => {
     selected();
     action.guard();
@@ -291,9 +284,7 @@ async function sendPending(
     } catch (error) {
       const latest = await checkpoint(db, view);
       guard();
-      if (
-        savedItem(view, latest.saved, { ...action, hash: plan.hash() }) !== item
-      )
+      if (savedItem(view, latest, { ...action, hash: plan.hash() }) !== item)
         throw error;
     }
     guard();

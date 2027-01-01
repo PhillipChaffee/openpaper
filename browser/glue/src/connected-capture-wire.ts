@@ -158,6 +158,17 @@ export function parseLinkedRequest(
   return frozen;
 }
 
+/** Read the acquisition kind and capture identity from the original Begin bytes.
+ * @param begin - Stored frame to check against the independent queue selection.
+ * @returns Manifest whose destination and digest are verified separately by Wasm.
+ */
+export function captureManifest(begin: Uint8Array) {
+  const frame = JSON.parse(decoder.decode(begin)) as {
+    payload: { Capture: { Begin: Wire["CaptureEnvelopeV1"] } };
+  };
+  return frame.payload.Capture.Begin;
+}
+
 /** Recheck the original stored blob and manifest before presenting or delivering it.
  * @param plan - Wasm verifier for the independently selected destination.
  * @param frozen - Persisted capture bytes from one checkpoint.
@@ -170,10 +181,7 @@ export function inspect(
   kind: CaptureKind = "PlainText",
 ): ConnectedPendingCapture {
   const text = decoder.decode(frozen.bytes);
-  const frame = JSON.parse(decoder.decode(frozen.begin)) as {
-    payload: { Capture: { Begin: Wire["CaptureEnvelopeV1"] } };
-  };
-  const manifest = frame.payload.Capture.Begin;
+  const manifest = captureManifest(frozen.begin);
   if (
     manifest.kind !== kind ||
     manifest.payload.mime !== "text/plain" ||
