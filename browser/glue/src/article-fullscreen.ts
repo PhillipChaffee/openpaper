@@ -45,6 +45,7 @@ class ArticleFullscreen {
   private retired = false;
   private unwinding = false;
   private owned = false;
+  private focusOnEntry = false;
   private pending: "enter" | "exit" | undefined;
 
   constructor(
@@ -87,7 +88,8 @@ class ArticleFullscreen {
     if (owns === this.owned) return;
     this.owned = owns;
     this.checkpoint();
-    if (owns) {
+    if (owns && this.focusOnEntry) {
+      this.focusOnEntry = false;
       this.surface.panel.open = false;
       this.surface.body.focus();
     } else if (!current) {
@@ -103,10 +105,12 @@ class ArticleFullscreen {
     this.status.textContent = "";
     this.checkpoint();
     this.pending = current ? "exit" : "enter";
+    this.focusOnEntry = !current;
     try {
       if (current) await document.exitFullscreen();
       else await this.article.target.requestFullscreen();
     } catch {
+      this.focusOnEntry = false;
       if (this.live())
         this.status.textContent = current
           ? "Couldn’t exit full screen. Try again or press Escape."

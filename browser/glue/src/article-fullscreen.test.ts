@@ -92,7 +92,6 @@ function setup(supported = "enabled") {
     body,
     peer,
     active,
-    style,
     panel,
     fields,
     summary,
@@ -242,16 +241,6 @@ it.each(["article", "other"])(
   },
 );
 
-it("exits an active article on Back without restoring focus into it", async () => {
-  const ui = setup();
-  await ui.button().onclick?.(gesture);
-  ui.switchTo(ui.target);
-  ui.stop();
-  ui.switchTo(null);
-  expect(ui.doc.exitFullscreen).toHaveBeenCalledOnce();
-  expect(ui.summary.focus).not.toHaveBeenCalled();
-});
-
 it("ignores scripted clicks and a removed button even when its article is still mounted", async () => {
   const ui = setup();
   const button = ui.button();
@@ -262,18 +251,23 @@ it("ignores scripted clicks and a removed button even when its article is still 
   ui.stop();
 });
 
-it("retires once if Back runs between native entry and request completion", async () => {
-  const ui = setup();
-  const request = pendingRequest();
-  ui.target.requestFullscreen.mockReturnValueOnce(request.promise);
-  const pending = ui.button().onclick?.(gesture);
-  ui.switchTo(ui.target);
-  ui.stop();
-  request.resolve();
-  await pending;
-  expect(ui.doc.exitFullscreen).toHaveBeenCalledOnce();
-  expect(ui.summary.focus).not.toHaveBeenCalled();
-});
+it.each([false, true])(
+  "exits once on Back with the request settled=%s",
+  async (settled) => {
+    const ui = setup();
+    const request = pendingRequest();
+    ui.target.requestFullscreen.mockReturnValueOnce(request.promise);
+    const pending = ui.button().onclick?.(gesture);
+    ui.switchTo(ui.target);
+    request.resolve();
+    if (settled) await pending;
+    ui.stop();
+    await pending;
+    ui.switchTo(null);
+    expect(ui.doc.exitFullscreen).toHaveBeenCalledOnce();
+    expect(ui.summary.focus).not.toHaveBeenCalled();
+  },
+);
 
 it("keeps the exit action available after refusal and leaves focus alone when a different owner takes over", async () => {
   const ui = setup();
@@ -308,4 +302,22 @@ it("cleans up document listeners when the library replaces an empty article", ()
   view.body.isConnected = false;
   view.callbacks.at(-1)?.();
   expect(remove).toHaveBeenCalledWith(change, expect.any(Function));
+});
+
+it("waits for native entry and leaves an open disclosure and its focus alone when a stacked owner exits", async () => {
+  const ui = setup();
+  ui.target.requestFullscreen.mockImplementation(() => {
+    ui.switchTo(ui.target);
+    return Promise.resolve();
+  });
+  await ui.button().onclick?.(gesture);
+  ui.panel.open = true;
+  ui.switchTo({});
+  ui.switchTo(ui.target);
+  expect(ui.panel.open).toBe(true);
+  expect(ui.body.focus).toHaveBeenCalledOnce();
+  expect(ui.summary.focus).not.toHaveBeenCalled();
+  expect(ui.button().textContent).toBe(exit);
+  expect(ui.button().disabled).toBe(false);
+  ui.stop();
 });
