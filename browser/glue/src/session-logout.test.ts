@@ -10,6 +10,7 @@ await initializeStore({ module_or_path: browserStoreBinary() });
 const { mount } = vi.hoisted(() => ({ mount: vi.fn() }));
 vi.mock("./account-picker", () => ({ mountAccountPicker: mount }));
 const u = "11111111-1111-4111-8111-111111111111";
+const unavailable = "storage is unavailable";
 const identity = {
   server: "server:" + u,
   account: "account:" + u,
@@ -57,7 +58,7 @@ it.each([204, 401])(
       vi.restoreAllMocks();
       ui.change(sessionKey);
       await vi.waitFor(() => {
-        expect(ui.status.value).toContain("storage is unavailable");
+        expect(ui.status.value).toContain(unavailable);
       });
       expect(mount).toHaveBeenCalledOnce();
       network.mockResolvedValueOnce(new Response(null, { status: 401 }));
@@ -104,6 +105,7 @@ it("preserves a newer login while the logout request is in flight", async () => 
     await ui.logout.onclick();
     expect(ui.memory.get(sessionKey)).toContain(peer.device);
     expect(ui.memory.get(cacheKey)).toBe(JSON.stringify(peer));
+    expect(mount).toHaveBeenCalledOnce();
   } finally {
     db.close();
   }
@@ -139,7 +141,7 @@ it("retires the account before the first read after accepted logout", async () =
     });
     await ui.logout.onclick();
     expect(ui.logout.hidden).toBe(true);
-    expect(ui.status.value).toContain("storage is unavailable");
+    expect(ui.status.value).toContain(unavailable);
     expect(mount).toHaveBeenCalledOnce();
   } finally {
     vi.restoreAllMocks();
@@ -161,6 +163,54 @@ it("keeps a replacement grant and cache during failed logout cleanup", async () 
     expect(ui.memory.get(cacheKey)).toBe("replacement cache");
   } finally {
     vi.restoreAllMocks();
+    db.close();
+  }
+});
+
+it("keeps a verified peer available offline when the earlier logout completes", async () => {
+  const { ui, db, network } = await reader();
+  try {
+    const peer = {
+      ...identity,
+      account: identity.account.replace("1111", "2222"),
+      library: identity.library.replace("1111", "2222"),
+      device: identity.device.replace("1111", "2222"),
+    };
+    let accept = () => {};
+    const pending = new Promise<Response>((resolve) => {
+      accept = () => {
+        resolve(new Response(null, { status: 204 }));
+      };
+    });
+    network
+      .mockReturnValueOnce(pending)
+      .mockResolvedValueOnce(Response.json(peer));
+    const signingOut = ui.logout.onclick();
+    ui.grant(peer.device);
+    ui.change(sessionKey);
+    await vi.waitFor(() => {
+      expect(mount).toHaveBeenLastCalledWith(
+        db,
+        expect.anything(),
+        expect.objectContaining({ identity: peer }),
+      );
+    });
+    accept();
+    await signingOut;
+    expect(mount).toHaveBeenLastCalledWith(
+      db,
+      expect.anything(),
+      expect.objectContaining({ cachedIdentity: peer }),
+    );
+    expect(ui.status.value).toContain("Offline saved account " + peer.account);
+    ui.grant(identity.device);
+    ui.memory.set(cacheKey, JSON.stringify(identity));
+    ui.change(sessionKey);
+    await vi.waitFor(() => {
+      expect(ui.status.value).toContain(unavailable);
+    });
+    expect(mount).toHaveBeenCalledTimes(3);
+  } finally {
     db.close();
   }
 });

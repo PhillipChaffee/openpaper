@@ -320,10 +320,7 @@ async function readReaderIdentity(trusted: boolean) {
  * @param identity - Verified reader or signed-out state.
  * @param grant - Browser grant pinned before verification.
  */
-function persistIdentity(
-  identity: SessionIdentity | null,
-  grant: string | null,
-) {
+function saveCache(identity: SessionIdentity | null, grant: string | null) {
   sessionStorageAccess(() => {
     const value = JSON.stringify(identity);
     const previous = localStorage.getItem(cacheKey);
@@ -347,42 +344,53 @@ function persistIdentity(
  * @returns A resolver and logout action sharing offline trust for this mount.
  */
 export function readerSession() {
-  let trusted = true;
+  const initial = { verified: null, pinned: false };
+  let trust: { verified: string | null; pinned: boolean } | undefined = initial;
+  const trusted = (grant: string | null) =>
+    !!trust && (!trust.pinned || trust.verified === grant);
   const grantValue = () =>
     sessionStorageAccess(() => localStorage.getItem(sessionKey));
   const signOut = async (identity: SessionIdentity) => {
     const grant = grantValue();
+    const before = trust;
     await revoke(identity, grant);
-    trusted = false;
-    if (grantValue() !== grant) return;
+    const peer = trust;
+    trust = undefined;
+    const current = grantValue();
+    if (current !== grant) {
+      // Only the replacement verified while this request was pending may reopen.
+      if (peer !== before && current && peer?.verified === current)
+        trust = { verified: current, pinned: true };
+      return;
+    }
     try {
-      persistIdentity(null, grant);
+      saveCache(null, grant);
     } finally {
       if (grantValue() === grant)
         sessionStorageAccess(() => {
           localStorage.setItem(sessionKey, "null");
         });
     }
-    trusted = true;
+    trust = initial;
   };
   const resolve = async (current: () => boolean, invalidate: boolean) => {
-    if (invalidate) trusted = false;
+    if (invalidate) trust = undefined;
     const grant = grantValue();
     if (invalidate) {
-      persistIdentity(null, grant);
-      trusted = true;
+      saveCache(null, grant);
+      trust = initial;
     }
-    const { identity, offline } = await readReaderIdentity(trusted);
+    const { identity, offline } = await readReaderIdentity(trusted(grant));
     if (!current()) return undefined;
     const definitive = !offline && identity !== undefined;
-    if (definitive) trusted = false;
+    if (definitive) trust = undefined;
     if (grant !== grantValue())
       throw Error("Your session changed. Reload to verify it.");
     if (definitive) {
-      persistIdentity(identity, grant);
-      trusted = true;
+      saveCache(identity, grant);
+      trust = { verified: identity ? grant : null, pinned: false };
     }
-    if (!trusted) throw Error(sessionStorageUnavailable);
+    if (!trusted(grant)) throw Error(sessionStorageUnavailable);
     return {
       grant,
       identity,
