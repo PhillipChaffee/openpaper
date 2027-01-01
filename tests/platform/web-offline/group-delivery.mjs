@@ -140,8 +140,9 @@ export async function checkGroupDelivery(page, proof) {
   await expect(select).toBeVisible();
   await select.click();
   await button(page, "Select all shown").click();
-  const status = page.getByRole("status", { name: "Selection status" });
-  await expect(status).toContainText(/\b3\b/u);
+  const group = page.getByRole("group", { name: "Selected articles" });
+  const count = group.getByText(/^\d+ selected$/u);
+  await expect(count).toHaveText("3 selected");
   await button(page, "Clear selection").click();
   for (const article of [first, proof.article, last])
     await expect(story(page, article)).toHaveAttribute("aria-pressed", "false");
@@ -150,7 +151,7 @@ export async function checkGroupDelivery(page, proof) {
     await story(page, article).click();
     await expect(story(page, article)).toHaveAttribute("aria-pressed", "true");
   }
-  await expect(status).toContainText(/\b2\b/u);
+  await expect(count).toHaveText("2 selected");
   assert.equal(
     requests.length,
     beforeSelection,
@@ -166,7 +167,7 @@ export async function checkGroupDelivery(page, proof) {
     ]);
     return reply;
   };
-  const archive = button(page.getByRole("toolbar"), "Archive");
+  const archive = button(group, "Archive");
   const lost = await send(archive);
   assert.equal(lost.status(), 502);
   assert.equal(writes.length, 1);
@@ -208,9 +209,9 @@ export async function checkGroupDelivery(page, proof) {
   const review = page.getByText("Review articles", { exact: true });
   await review.click();
   const details = page.locator("details").filter({ has: review });
-  for (const article of selected)
-    await expect(details).toContainText(article.title);
-  await expect(details).not.toContainText(proof.article.title);
+  await expect(details.getByRole("listitem")).toHaveText(
+    selected.map((article) => article.title),
+  );
   assert.equal(
     writes.length,
     1,
@@ -224,6 +225,9 @@ export async function checkGroupDelivery(page, proof) {
   );
   assert.deepEqual(await replay.json(), receipt);
   await expect(retry).toBeHidden();
+  await expect(
+    page.getByRole("status", { name: "Selection status" }),
+  ).toHaveText("Changes saved.");
   await verifyOtherDevice(page, proof, selected);
   assert.equal(writes.length, 2);
   console.log(
