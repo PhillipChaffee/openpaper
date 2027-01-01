@@ -328,12 +328,12 @@ test("serialized adapters on a synthetic HTTPS document in Chromium's isolated w
     ["simulated tab hiding immediately before selection", "", "", hideDocument],
   ]) {
     await t.test("preserves the native selection on " + label, async () => {
-      await run(`globalThis.originalScroll = Element.prototype.scrollIntoView;
+      await run(`globalThis.originalScroll = Element.prototype.scrollBy;
         globalThis.digestCalls = 0;
         crypto.subtle.digest = async (...args) => {
           digestCalls++; const result = await realDigest(...args); ${duringDigest}; return result;
         };
-        Element.prototype.scrollIntoView = function(...args) { originalScroll.apply(this,args); ${duringScroll} };
+        Element.prototype.scrollBy = function(...args) { originalScroll.apply(this,args); ${duringScroll} };
         ${atEntry}`);
       try {
         const result = await restore(target(0, 2));
@@ -348,7 +348,7 @@ test("serialized adapters on a synthetic HTTPS document in Chromium's isolated w
         assert.equal(await run("digestCalls"), atEntry ? 0 : 1);
       } finally {
         await run(
-          "delete document.visibilityState; Element.prototype.scrollIntoView = originalScroll; crypto.subtle.digest = realDigest",
+          "delete document.visibilityState; Element.prototype.scrollBy = originalScroll; crypto.subtle.digest = realDigest",
         );
       }
     });
@@ -408,6 +408,110 @@ test("serialized adapters on a synthetic HTTPS document in Chromium's isolated w
         assert.equal(await selected(), await run("selectionAfterChange"));
         await run(`crypto.subtle.digest = realDigest; ${undo}`);
       }
+    },
+  );
+  const story = Array.from(
+    { length: 100 },
+    (_, i) => "Story line " + (i + 1),
+  ).join("\n");
+  const passage = "Story line 61";
+  const offset = story.indexOf(passage);
+  const storyTarget = target(offset, offset + passage.length, story);
+  const openStory = async (nested) => {
+    const paragraph =
+      '<p style="margin:0;white-space:pre-line;line-height:24px"></p>';
+    const content = nested
+      ? '<div id="scroller" style="margin:1100px 0;height:200px;overflow:auto">' +
+        paragraph +
+        "</div>"
+      : paragraph;
+    await run(`document.querySelector("article").innerHTML = ${JSON.stringify(content)};
+      document.querySelector("p").textContent = ${JSON.stringify(story)};
+      window.scrollTo(0,0);`);
+  };
+  const centers = () =>
+    run(`(() => {
+    const rect = getSelection().getRangeAt(0).getClientRects()[0];
+    const line = rect.top + rect.height / 2;
+    const scroller = document.getElementById("scroller");
+    return { line, viewport:innerHeight / 2, nested:scroller && scroller.getBoundingClientRect().top + scroller.clientHeight / 2 };
+  })()`);
+  await t.test(
+    "centers a distant passage within the reading viewport of a long story",
+    async () => {
+      await openStory(false);
+      await run(
+        `{ const n = document.querySelector("p").firstChild; getSelection().setBaseAndExtent(n,0,n,"Story line 1".length); }`,
+      );
+      assert.equal(
+        await restore({ ...storyTarget, blob: "0".repeat(64) }),
+        false,
+      );
+      assert.equal(await selected(), "Story line 1");
+      assert.equal(await run("scrollY"), 0);
+      assert.equal(await restore(storyTarget), true);
+      assert.equal(await selected(), passage);
+      const { line, viewport } = await centers();
+      t.diagnostic(`Line center ${line}px in a ${viewport * 2}px viewport`);
+      assert.ok(
+        Math.abs(line - viewport) <= 2,
+        `selected line center ${line}px; viewport center ${viewport}px`,
+      );
+      assert.equal(await run("scrollX"), 0);
+    },
+  );
+  await t.test(
+    "leaves a comfortably visible passage at the same reading position",
+    async () => {
+      await openStory(false);
+      await run(`{ const r = document.createRange(), n = document.querySelector("p").firstChild;
+      r.setStart(n,${offset}); r.setEnd(n,${offset + passage.length});
+      scrollBy(0, r.getBoundingClientRect().top - innerHeight * 0.4); }`);
+      const before = await run("scrollY");
+      assert.ok(before > 0);
+      assert.equal(await restore(storyTarget), true);
+      assert.equal(await run("scrollY"), before);
+      assert.equal(await selected(), passage);
+    },
+  );
+  await t.test(
+    "centers the passage in a nested scroller and the outer viewport",
+    async () => {
+      await openStory(true);
+      assert.equal(await restore(storyTarget), true);
+      assert.equal(await selected(), passage);
+      const { line, viewport, nested } = await centers();
+      t.diagnostic(
+        `Nested line center ${line}px, scroller center ${nested}px, viewport center ${viewport}px`,
+      );
+      assert.ok(
+        Math.abs(line - nested) <= 2,
+        `selected line center ${line}px; scroller center ${nested}px`,
+      );
+      assert.ok(
+        Math.abs(line - viewport) <= 2,
+        `selected line center ${line}px; viewport center ${viewport}px`,
+      );
+    },
+  );
+  await t.test(
+    "shows a passage at the story end within the available scroll range",
+    async () => {
+      await openStory(false);
+      const lastLine = "Story line 100";
+      assert.equal(
+        await restore(target(story.lastIndexOf(lastLine), story.length, story)),
+        true,
+      );
+      assert.equal(await selected(), lastLine);
+      assert.equal(
+        await run(
+          "document.scrollingElement.scrollHeight - innerHeight - scrollY",
+        ),
+        0,
+      );
+      const { line, viewport } = await centers();
+      assert.ok(line > viewport && line < viewport * 2);
     },
   );
   await t.test(

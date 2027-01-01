@@ -139,16 +139,13 @@ async function verifiedText(text: string, target: Passage) {
   return hex.join("") === target.blob;
 }
 
-/** Scroll the range's first visible box into nested scrolling containers.
+/** Center the first line when it falls outside the middle half of a scrolling container.
  * @param range - A freshly mapped native range.
  */
 function revealRange(range: Range) {
   const start = range.startContainer.parentElement;
-  start?.scrollIntoView({
-    block: "nearest",
-    inline: "nearest",
-    behavior: "instant",
-  });
+  const middle = 0.5;
+  const comfortRadius = 0.25;
   for (let container = start; container; container = container.parentElement) {
     const box = range.getClientRects()[0];
     if (!box) return;
@@ -156,9 +153,9 @@ function revealRange(range: Range) {
     const bounds = container.getBoundingClientRect();
     const top = viewport ? 0 : bounds.top + container.clientTop;
     const left = viewport ? 0 : bounds.left + container.clientLeft;
-    const dy =
-      Math.min(0, box.top - top) +
-      Math.max(0, box.bottom - top - container.clientHeight);
+    const height = container.clientHeight;
+    const distance = box.top + box.height * middle - (top + height * middle);
+    const dy = Math.abs(distance) > height * comfortRadius ? distance : 0;
     const dx =
       Math.min(0, box.left - left) +
       Math.max(0, box.right - left - container.clientWidth);
