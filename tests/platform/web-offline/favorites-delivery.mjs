@@ -334,6 +334,7 @@ async function changeDensity(page, view, favoriteReply, condensed, favorite) {
   const requests = await idleCount(page, favoriteReply);
   const writes = favoriteReply.nonReadRequests();
   await view.condensed.setChecked(condensed);
+  await page.clock.fastForward(90_000);
   await view.listDensity(condensed);
   await view.counts(favorite);
   await expect(view.sync).not.toBeChecked();
@@ -383,6 +384,8 @@ export async function checkFavoritesDelivery(page, proof) {
     await remote.view.back.click();
     await remote.view.listDensity(false);
     await remote.view.counts(true);
+    await remote.view.shelf.click();
+    await remote.view.open();
   } finally {
     await remote.other.close();
   }
