@@ -312,6 +312,84 @@ test("serialized adapters on a synthetic HTTPS document in Chromium's isolated w
     },
   );
   await t.test(
+    "accepts only collapsed unrendered indentation inside paragraph edges",
+    async () => {
+      const indented =
+        '<p><em id="first">pay</em> </p><p>\n  <strong id="last">now</strong></p>';
+      const saved = await captureBetween(indented);
+      assert.equal(saved.text, "pay\nnow");
+      assert.equal(saved.passageJoins, "p");
+      const passage = {
+        ...target(0, saved.text.length, saved.text),
+        joins: saved.passageJoins,
+      };
+      assert.equal(await restore(passage), true);
+      assert.equal(await selected(), "pay\n\nnow");
+      for (const markup of [
+        indented.replace("<p>", "<p style='white-space:pre'>"),
+        indented.replace("</p><p>", "</p><p style='white-space:pre'>"),
+        indented.replace(" </p>", "<button> </button></p>"),
+      ]) {
+        const changed = await captureBetween(markup);
+        assert.equal(changed.text, saved.text);
+        assert.equal(changed.passageJoins, undefined);
+        assert.equal(await restore(passage), false);
+        assert.equal(await selected(), "prior");
+        assert.equal(await run("scrollY"), 0);
+      }
+    },
+  );
+  await t.test(
+    "declines detectable shadow distribution before and after the digest",
+    async () => {
+      const content = '<span id="first">pay</span><em id="last">now</em>';
+      const markup = '<div id="host">' + content + "</div>";
+      const saved = await captureBetween(markup);
+      assert.equal(saved.passageJoins, "t");
+      const passage = {
+        ...target(0, saved.text.length, saved.text),
+        joins: saved.passageJoins,
+      };
+      const reassign = `{const host = document.getElementById("host");
+        host.attachShadow({mode:"open"}).innerHTML = '<p><slot></slot></p><button><slot name="control"></slot></button>';
+        document.getElementById("last").slot = "control";}`;
+      await run(`crypto.subtle.digest = async (...args) => {
+        const result = await realDigest(...args); ${reassign} return result;
+      }`);
+      assert.equal(await restore(passage), false);
+      assert.equal(
+        await run("document.getElementById('last').slot"),
+        "control",
+      );
+      assert.equal(await selected(), "prior");
+      assert.deepEqual(
+        await run(`(() => {
+        const selection = getSelection(), prior = document.querySelector("aside").firstChild;
+        return [selection.anchorNode === prior, selection.anchorOffset, selection.focusNode === prior, selection.focusOffset];
+      })()`),
+        [true, 0, true, 5],
+      );
+      assert.equal(await run("scrollY"), 0);
+      await run("crypto.subtle.digest = realDigest");
+      for (const [host, mode, name] of [
+        ["div", "open", ""],
+        ["div", "closed", "named"],
+        ["article-widget", "closed", ""],
+      ]) {
+        await captureBetween(`<${host} id="host">${content}</${host}>`);
+        await run(`{const host = document.getElementById("host");
+          host.attachShadow({mode:${JSON.stringify(mode)}}).innerHTML = '<button><slot name="${name}"></slot></button>';
+          const first = document.getElementById("first"), last = document.getElementById("last");
+          if (${Boolean(name)}) first.slot = last.slot = ${JSON.stringify(name)};
+          getSelection().setBaseAndExtent(first.firstChild, 0, last.firstChild, 3);}`);
+        const distributed = await capture();
+        assert.equal(distributed.text, saved.text);
+        assert.equal(distributed.passageJoins, undefined);
+        assert.equal(await restore(passage), false);
+      }
+    },
+  );
+  await t.test(
     "withholds ambiguous mixed line feeds and verifies element endpoints",
     async () => {
       const mixed = await captureBetween(

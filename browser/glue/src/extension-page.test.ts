@@ -15,6 +15,7 @@ class FixtureElement {
     readonly visible: boolean,
   ) {}
   childNodes = { item: () => null };
+  readonly localName = "div";
   matches = () => false;
   closest = () => (this.excluded ? {} : null);
   checkVisibility = () => this.visible;

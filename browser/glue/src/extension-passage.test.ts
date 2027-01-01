@@ -44,9 +44,9 @@ class FixtureElement {
   constructor(
     readonly excluded = false,
     readonly visible = true,
-    readonly tag = "span",
+    readonly localName = "span",
   ) {}
-  matches = (selector: string) => selector.split(",").includes(this.tag);
+  matches = (selector: string) => selector.split(",").includes(this.localName);
   closest = () => (this.excluded ? this : null);
   checkVisibility = () => this.visible;
 }
@@ -113,7 +113,7 @@ const articleFixture = () => {
     userSelect: "auto",
     float: "none",
     position: "static",
-    display: ["article", "p"].includes(element.tag) ? "block" : "inline",
+    display: ["article", "p"].includes(element.localName) ? "block" : "inline",
   }));
   vi.stubGlobal("NodeFilter", { SHOW_ELEMENT: 1, SHOW_TEXT: 4 });
   vi.stubGlobal("location", new URL(target.url + "?view=3#part"));
