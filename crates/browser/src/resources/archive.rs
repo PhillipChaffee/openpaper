@@ -1,5 +1,7 @@
 //! Prepare frozen requests from confirmed plaintext without allocating a device sequence.
+mod choice;
 mod reserve;
+pub use choice::validate_article_choice;
 pub use reserve::{reserve_article_edit, verify_article_retry};
 
 use super::{ARTICLE_LIMIT, decode, project};
@@ -7,7 +9,7 @@ use crate::error_text;
 use openpaper_core::{
     ids::{ItemId, OperationId, PayloadHash},
     library::{DownloadedSelection, DownloadedTarget},
-    policy::{BoundedList, SchemaVersion},
+    policy::SchemaVersion,
     resource_feed::ResourceChange,
     wire::{
         MutationEnvelopeV1, MutationIdentity, MutationOutcomeV1, Rejection, ReplicaBinding,
@@ -25,6 +27,9 @@ fn read_binding(value: &str) -> Result<ReplicaBinding, String> {
     serde_json::from_str(value).map_err(error_text)
 }
 
+// Allow room for 256 canonical item IDs plus their JSON delimiters and intent metadata.
+const MAX_SELECTION_BYTES: usize = 4096 + ARTICLE_LIMIT * 48;
+
 type Generations = BTreeMap<String, u32>;
 
 struct Intent {
@@ -35,23 +40,15 @@ struct Intent {
 }
 
 fn selection(metadata: &str) -> Result<(ReplicaBinding, Intent), String> {
-    // Allow room for 256 canonical item IDs plus their JSON delimiters.
-    if metadata.len() > 4096 + ARTICLE_LIMIT * 48 {
+    if metadata.len() > MAX_SELECTION_BYTES {
         return Err("Oversized article selection".into());
     }
     let (binding, ids, target, operation, sequence): (ReplicaBinding, Value, &str, &str, u32) =
         serde_json::from_str(metadata).map_err(error_text)?;
-    let selection = match ids {
-        Value::String(_) if metadata.len() > 4096 => {
-            return Err("Oversized article selection".into());
-        }
-        Value::String(item) => DownloadedSelection::single(item.parse().map_err(error_text)?),
-        ids => {
-            let items: BoundedList<ItemId, ARTICLE_LIMIT> =
-                serde_json::from_value(ids).map_err(error_text)?;
-            DownloadedSelection::group(items.into()).map_err(error_text)?
-        }
-    };
+    if ids.is_string() && metadata.len() > 4096 {
+        return Err("Oversized article selection".into());
+    }
+    let selection = choice::articles(ids)?;
     Ok((
         binding,
         Intent::new(selection, target, operation, sequence)?,
@@ -67,13 +64,7 @@ impl Intent {
     ) -> Result<Self, String> {
         Ok(Self {
             selection,
-            target: match target {
-                "Inbox" => DownloadedTarget::Inbox,
-                "Archived" => DownloadedTarget::Archived,
-                "Trashed" => DownloadedTarget::Trashed,
-                "Root" => DownloadedTarget::Folder(None),
-                _ => DownloadedTarget::Folder(Some(target.parse().map_err(error_text)?)),
-            },
+            target: choice::target(target)?,
             operation: operation.parse().map_err(error_text)?,
             sequence,
         })

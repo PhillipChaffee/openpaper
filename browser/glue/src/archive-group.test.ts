@@ -133,9 +133,9 @@ it("retains one ordered request through a lost reply, changed selection and a fr
     await expect(
       deliver({ ...action, retry: pending.operation }),
     ).rejects.toThrow(changed);
-  await expect(deliver({ ...group, retry: "another" })).rejects.toThrow(
-    changed,
-  );
+  await expect(
+    deliver({ ...group, retry: "operation:" + another }),
+  ).rejects.toThrow(changed);
   expect(fetcher).toHaveBeenCalledOnce();
   fetcher.mockResolvedValueOnce(new Response(outcome(pending, "Accepted")));
   await expect(deliver({ ...group, retry: pending.operation })).resolves.toBe(
@@ -242,11 +242,21 @@ it("refuses malformed choices, missing members, unknown folders, and other repli
     { items: [first, null] },
     { items, target: "illegal" },
     { items, retry: "" },
+    { items: [first, "bad"] },
+    { items, target: "folder:" },
+    { items, retry: "bad" },
+    { item: "bad" },
   ])
     await expect(
       deliver({ target: "Inbox", ...choice } as ArchiveAction),
     ).rejects.toThrow();
   expect(currentSession).not.toHaveBeenCalled();
+  const reads = vi.spyOn(storage, "readCheckpoint");
+  await expect(
+    stage({ ...group, items: [first, "bad"] }),
+  ).rejects.toBeDefined();
+  await expect(stage({ ...single, target: "folder:" })).rejects.toBeDefined();
+  expect(reads).not.toHaveBeenCalled();
   await expect(
     stage({ items: [first, first.replace(/0$/u, "9")], target: "Inbox" }),
   ).rejects.toBeDefined();

@@ -6,7 +6,7 @@ use super::{
 };
 use openpaper_browser::{
     PreparedResources, prepare_edit, prepare_resources, reserve_article_edit,
-    validate_article_group_outcome, verify_article_retry,
+    validate_article_choice, validate_article_group_outcome, verify_article_retry,
 };
 use openpaper_core::{
     ids::PayloadHash,
@@ -358,5 +358,35 @@ fn recovered_group_rejects_changed_witnesses_intent_and_outcome() -> Result {
         changed[field] = value;
         assert!(outcome(&intent, request, &changed).is_err());
     }
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn preflight_checks_single_group_folder_and_retry_ids_without_a_checkpoint() -> Result {
+    let first = "item:550e8400-e29b-41d4-a716-446655440001";
+    let second = "item:550e8400-e29b-41d4-a716-446655440002";
+    let operation = format!("operation:{OTHER}");
+    for choice in [
+        json!([first, "Inbox", null]),
+        json!([[second, first], FOLDER, operation]),
+    ] {
+        validate_article_choice(&choice.to_string())?;
+    }
+    for invalid in [
+        json!(["bad", "Trashed", null]),
+        json!([[first, "bad"], "Inbox", null]),
+        json!([[first, first], "Root", null]),
+        json!([[first], "Archived", null]),
+        json!([[second, first], "folder:", null]),
+        json!([[second, first], "Root", "bad"]),
+        json!([first, "Root", 1]),
+    ] {
+        assert!(
+            validate_article_choice(&invalid.to_string()).is_err(),
+            "{invalid}"
+        );
+    }
+    assert!(validate_article_choice(&" ".repeat(20_000)).is_err());
     Ok(())
 }

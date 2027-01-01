@@ -41,10 +41,10 @@ export async function deliverArchive(
   session: ArticleSession,
   action: ArchiveAction,
 ) {
-  const choice = archiveChoice(action);
   const { retry } = action;
   if (retry !== undefined && (typeof retry !== "string" || !retry))
     throw Error("Invalid retry operation.");
+  const choice = archiveChoice(action, retry);
   const { binding } = session;
   const { check } = selection(binding, session.check);
   const { guard, send } = await articleTransport(

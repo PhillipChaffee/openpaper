@@ -1,6 +1,7 @@
 import {
   SourceDigest,
   valid_replica,
+  validate_article_choice,
   verify_article_retry,
 } from "../../../target/browser-store/openpaper_browser";
 import { confirmedScope, type Binding } from "./confirmed";
@@ -154,7 +155,7 @@ type RawChoice = { item?: unknown; items?: unknown; target?: unknown };
  * @param raw - A caller action or an untrusted IndexedDB marker.
  * @returns A single item or a dense, ordered copy for the Wasm verifier.
  */
-export function archiveChoice(raw: RawChoice): ArchiveChoice {
+function copyChoice(raw: RawChoice): ArchiveChoice {
   const { item, items, target } = raw;
   if (
     target !== "Inbox" &&
@@ -179,8 +180,27 @@ export function archiveChoice(raw: RawChoice): ArchiveChoice {
       throw Error(invalid);
     copy.push(id);
   }
-  if (new Set(copy).size !== count) throw Error(invalid);
   return { items: copy, target };
+}
+
+/** Bind a checked copy of the displayed choice to its optional retry operation.
+ * @param raw - Selected identities and destination before any asynchronous work.
+ * @param operation - Original operation for a retry or a recovered marker.
+ * @returns The independent selection that passed the Rust domain parsers.
+ */
+export function archiveChoice(
+  raw: RawChoice,
+  operation?: string,
+): ArchiveChoice {
+  const choice = copyChoice(raw);
+  validate_article_choice(
+    JSON.stringify([
+      choice.items ?? choice.item,
+      choice.target,
+      operation ?? null,
+    ]),
+  );
+  return choice;
 }
 
 /** Read validated pending identity fields.
@@ -197,7 +217,7 @@ function intentOf(raw: unknown): ArchiveIntent {
   )
     throw Error(invalid);
   return {
-    ...archiveChoice(data),
+    ...archiveChoice(data, data.operation),
     operation: data.operation,
     sequence: data.sequence,
   };
