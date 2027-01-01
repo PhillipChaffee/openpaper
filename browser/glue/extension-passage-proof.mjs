@@ -5,11 +5,8 @@ import { env } from "node:process";
 import { test } from "node:test";
 import { chromium } from "playwright";
 import { stripTypeScriptTypes } from "node:module";
-import { packageModules } from "./package-modules.mjs";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { pathToFileURL, URL } from "node:url";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 
 const url = "https://example.test/story";
 const fixture = `<article><p>😀 again</p><span>safe </span><em>inline</em><button>private control</button><i>again 😀</i><input value="private field"></article>`;
@@ -24,11 +21,34 @@ function target(start, end, text = projection) {
   };
 }
 
+test("packaging rejects a computed dynamic import inside the isolated function", async (t) => {
+  const directory = await mkdtemp(
+    new URL("./.passage-module-fixture-", import.meta.url),
+  );
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const location = pathToFileURL(directory + "/");
+  const packager = new URL("package-modules.mjs", location);
+  await cp(new URL("./package-modules.mjs", import.meta.url), packager);
+  await mkdir(new URL("src/", location));
+  await writeFile(
+    new URL("src/extension-passage.ts", location),
+    "export async function selectSavedPassage(specifier: string) { return import(specifier); }",
+  );
+  const fixturePackager = await import(packager);
+  await assert.rejects(
+    fixturePackager.packageModules(location, ["extension-passage"]),
+    /[Ii]mport/,
+  );
+});
+
 test("serialized adapters on a synthetic HTTPS document in Chromium's isolated world", async (t) => {
-  const fixtureDir = await mkdtemp(join(tmpdir(), "openpaper-passage-"));
-  t.after(() => rm(fixtureDir, { recursive: true, force: true }));
-  const output = pathToFileURL(fixtureDir + "/");
-  await packageModules(output, ["extension-page", "extension-passage"]);
+  await import("./build-extension.mjs");
+  const output = new URL("../../target/extension/chrome/", import.meta.url);
+  const passageUrl = new URL("extension-passage.js", output);
+  assert.deepEqual(
+    await readFile(passageUrl),
+    await readFile(new URL("../firefox/extension-passage.js", output)),
+  );
   const captureUrl = new URL("extension-page.js", output);
   const originalCapture = await readFile(
     new URL("./src/extension-page.ts", import.meta.url),
@@ -39,9 +59,7 @@ test("serialized adapters on a synthetic HTTPS document in Chromium's isolated w
     stripTypeScriptTypes(originalCapture),
   );
   const { readActivePage } = await import(captureUrl);
-  const { selectSavedPassage } = await import(
-    new URL("extension-passage.js", output)
-  );
+  const { selectSavedPassage } = await import(passageUrl);
   const browser = await chromium.launch({
     executablePath: env.OPENPAPER_CHROMIUM,
     args: [
@@ -127,6 +145,50 @@ test("serialized adapters on a synthetic HTTPS document in Chromium's isolated w
       );
       assert.equal(await selected(), "safe inline");
       assert.equal((await capture()).selections[0].quote, "safe \ninline");
+    },
+  );
+  await t.test(
+    "round trips an emoji passage across exactly one rendered ASCII space",
+    async () => {
+      const markup = "<span>😀 one</span> <em>two</em>";
+      await run(`document.querySelector("article").innerHTML = ${JSON.stringify(markup)};
+      const first = document.querySelector("span").firstChild, last = document.querySelector("em").firstChild;
+      getSelection().setBaseAndExtent(first, 0, last, 3);`);
+      const saved = await capture();
+      assert.equal(saved.text, "😀 one\ntwo");
+      assert.deepEqual(saved.selections, [
+        { quote: saved.text, range: ["0", "9"] },
+      ]);
+      await run("getSelection().removeAllRanges()");
+      assert.equal(
+        await restore(target(0, saved.text.length, saved.text)),
+        true,
+      );
+      assert.equal(await selected(), "😀 one two");
+      assert.deepEqual((await capture()).selections, saved.selections);
+    },
+  );
+  await t.test(
+    "refuses omitted space that is invisible, excluded, unselectable or longer than one ASCII space",
+    async () => {
+      const text = "one\ntwo";
+      for (const [gap, style] of [
+        ["  ", ""],
+        ["\t", ""],
+        ["&nbsp;", ""],
+        ["<span hidden> </span>", ""],
+        ["<button> </button>", ""],
+        ["<span style='user-select:none'> </span>", ""],
+        [" ", "font-size:0"],
+        [" ", "user-select:none"],
+      ]) {
+        const markup = `<div style="${style}"><span style="font-size:16px;user-select:text">one</span>${gap}<em style="font-size:16px;user-select:text">two</em></div>`;
+        await run(`document.querySelector("article").innerHTML = ${JSON.stringify(markup)};
+        { const one = document.querySelector("span").firstChild; getSelection().setBaseAndExtent(one,0,one,3); }`);
+        assert.equal((await capture()).text, text);
+        assert.equal(await restore(target(0, text.length, text)), false);
+        assert.equal(await selected(), "one");
+      }
     },
   );
   await t.test(

@@ -33,14 +33,14 @@ function articleRoot(url: string) {
 
 /** Classify a capture node as visible text, a traversable inline wrapper or a barrier.
  * @param node - Element or text in article order.
- * @returns Literal included text, an empty string for a wrapper, or null for a barrier.
+ * @returns Included text, an empty string for a traversable omission, or null for a barrier.
  */
 function passagePart(node: Node) {
   const excluded =
     "form,input,textarea,select,button,[contenteditable],script,style,noscript,template,[hidden],[inert],[aria-hidden=true],svg,canvas";
   const visibility = { visibilityProperty: true, opacityProperty: true };
+  const inline = "span,em,strong,b,i,u,s,small,mark,sub,sup,a,code";
   if (node instanceof Element) {
-    const inline = "span,em,strong,b,i,u,s,small,mark,sub,sup,a,code";
     return node.matches(inline) &&
       !node.closest(excluded) &&
       node.checkVisibility(visibility)
@@ -51,10 +51,21 @@ function passagePart(node: Node) {
   if (!parent || parent.closest(excluded)) return null;
   const box = document.createRange();
   box.selectNodeContents(node);
-  if (!box.getClientRects().length || !parent.checkVisibility(visibility))
-    return null;
+  const rects = box.getClientRects();
+  if (!rects.length || !parent.checkVisibility(visibility)) return null;
   const value = node.textContent;
-  return value?.trim() ? value : null;
+  if (value?.trim()) return value;
+  // Capture omits even a rendered separator between adjacent inline elements.
+  if (
+    value === " " &&
+    [node.previousSibling, node.nextSibling].every(
+      (sibling) => sibling instanceof Element && sibling.matches(inline),
+    ) &&
+    Array.from(rects).some((rect) => rect.width > 0 && rect.height > 0) &&
+    getComputedStyle(parent).userSelect !== "none"
+  )
+    return "";
+  return null;
 }
 
 /** Map only complete native endpoints while projecting the same text nodes as capture.

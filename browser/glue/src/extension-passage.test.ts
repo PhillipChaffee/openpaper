@@ -77,7 +77,9 @@ const articleFixture = () => {
     querySelector: () => null,
     createRange: () => ({
       selectNodeContents: vi.fn(),
-      getClientRects: () => [{ top: 150, bottom: 160, left: 0, right: 10 }],
+      getClientRects: () => [
+        { top: 150, bottom: 160, left: 0, right: 10, width: 10, height: 10 },
+      ],
       setStart(node: unknown, offset: number) {
         Object.assign(this, { startContainer: node, startOffset: offset });
       },
@@ -122,6 +124,24 @@ it("maps the second occurrence to the captured node and scrolls it into view", a
     left: 0,
     behavior: "instant",
   });
+});
+
+it("traverses a rendered single space while capturing only the projected separator", async () => {
+  const { root, inline, first, second, selection, nodes } = articleFixture();
+  const preceding = new FixtureElement();
+  first.parentElement = preceding;
+  const space = {
+    ...part(" ", root),
+    previousSibling: preceding,
+    nextSibling: inline,
+  };
+  nodes.splice(0, 1, preceding, first, space);
+  const verified = await savedRange(0, 14);
+  await expect(selectSavedPassage(verified)).resolves.toBe(true);
+  expect(selection.setBaseAndExtent).toHaveBeenCalledWith(first, 0, second, 5);
+  space.textContent = "\t";
+  await expect(selectSavedPassage(verified)).resolves.toBe(false);
+  expect(selection.setBaseAndExtent).toHaveBeenCalledTimes(1);
 });
 
 it("compares both source identifiers and refuses invalid endpoints without modifying the selection", async () => {

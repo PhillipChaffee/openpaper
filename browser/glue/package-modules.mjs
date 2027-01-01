@@ -3,6 +3,13 @@ import { stripTypeScriptTypes } from "node:module";
 import { URL } from "node:url";
 import ts from "typescript";
 
+function containsImportExpression(node) {
+  return (
+    node.kind === ts.SyntaxKind.ImportKeyword ||
+    ts.forEachChild(node, containsImportExpression)
+  );
+}
+
 // Only the exported function crosses the browser's serialization boundary.
 function serializePassageModule(js) {
   if (ts.preProcessFile(js).importedFiles.length)
@@ -16,6 +23,10 @@ function serializePassageModule(js) {
   );
   if (source.parseDiagnostics.length)
     throw new Error("Invalid JavaScript in isolated passage module");
+  if (containsImportExpression(source))
+    throw new Error(
+      "Dynamic imports cannot cross the isolated passage boundary",
+    );
   const helpers = [];
   let adapter;
   for (const item of source.statements) {
