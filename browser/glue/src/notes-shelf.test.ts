@@ -205,7 +205,7 @@ it("fences obsolete opens and rereads the exact hit before returning focus after
     expect(hits()[1]).not.toBe(before);
   });
   expect(hits()[1]?.focus).toHaveBeenCalled();
-  expect(hits()[1]?.scrollIntoView).toHaveBeenCalled();
+  expect(hits()[1]?.scrollIntoView).not.toHaveBeenCalled();
   expect(search.mock.lastCall?.[0].offset).toBe(0);
 });
 

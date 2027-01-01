@@ -114,8 +114,9 @@ it("keeps the focused note across a download refresh and honors a subsequent foc
   selected?.focus();
   const firstReload = deferred();
   const firstRefresh = shelf.refresh();
-  expect(selected?.isConnected).toBe(true);
-  expect(doc.activeElement).toBe(selected);
+  expect(selected?.isConnected).toBe(false);
+  expect(selected?.onclick).toBeNull();
+  expect(hits()).toHaveLength(0);
   firstReload.resolve(page([second, first]));
   await firstRefresh;
   expect(doc.activeElement).toBe(hits()[0]);
@@ -170,4 +171,123 @@ it("preserves a newer Retry focus until it ceases to be available", async () => 
     expect(button("Retry").hidden).toBe(true);
   });
   expect(doc.activeElement).toBe(find("input"));
+});
+
+it("retires the quote, note and accessible name before a stalled Back scan and restores the click viewport", async () => {
+  const { shelf, viewport, element, openPassage, hits, status } = setup();
+  search.mockResolvedValueOnce(page([first]));
+  await shelf.show();
+  viewport.scrollX = 12;
+  viewport.scrollY = 830;
+  openPassage.mockResolvedValueOnce(true);
+  const prior = hits()[0];
+  const staleJump = prior?.onclick;
+  await prior?.onclick();
+  viewport.scrollY = 20;
+  const reply = deferred();
+  openPassage.mock.lastCall?.[0].restoreFocus();
+  expect(element.find("blockquote")).toHaveLength(0);
+  expect(element.find("p").map((node) => node.textContent)).not.toContain(
+    first.highlight.note,
+  );
+  expect(hits()).toHaveLength(0);
+  expect(prior?.onclick).toBeNull();
+  await staleJump?.();
+  expect(openPassage).toHaveBeenCalledOnce();
+  reply.resolve(page([first]));
+  await vi.waitFor(() => {
+    expect(status()).toBe("Passage 1.");
+  });
+  expect(doc.activeElement).toBe(hits()[0]);
+  expect(viewport.scrollTo).toHaveBeenCalledWith(12, 830);
+  expect(hits()[0]?.scrollIntoView).not.toHaveBeenCalled();
+});
+
+it.each(["focus", "scroll", "depart"])(
+  "honors a newer %s choice during a slow Back",
+  async (choice) => {
+    const {
+      shelf,
+      viewport,
+      hits,
+      openPassage,
+      find,
+      button,
+      current,
+      status,
+    } = setup();
+    search.mockResolvedValueOnce(page([first]));
+    await shelf.show();
+    openPassage.mockResolvedValueOnce(true);
+    await hits()[0]?.onclick();
+    const reply = deferred();
+    openPassage.mock.lastCall?.[0].restoreFocus();
+    const waiting = doc.activeElement;
+    if (choice === "focus") {
+      find("input").focus();
+      find("input").value = "unsent draft";
+      waiting?.focus();
+    } else if (choice === "scroll") viewport.scrollY = 300;
+    else {
+      current.mockReturnValue(false);
+      button("Clear").focus();
+    }
+    reply.resolve(page([first]));
+    await vi.waitFor(() => {
+      expect(status()).toBe(
+        choice === "depart" ? "Searching local notes…" : "Passage 1.",
+      );
+    });
+    expect(viewport.scrollTo).not.toHaveBeenCalled();
+    expect(hits()[0]?.focus.mock.calls.length ?? 0).toBe(0);
+    expect(find("input").value).toBe(choice === "focus" ? "unsent draft" : "");
+  },
+);
+
+it("distinguishes the height clamp after retirement from user scrolling and reveals an obscured result", async () => {
+  const { shelf, hits, viewport, element } = setup();
+  search.mockResolvedValueOnce(page([second]));
+  await shelf.show();
+  hits()[0]?.focus();
+  viewport.scrollY = 860;
+  const results = element
+    .find("div")
+    .find((node) => node.className === "folio-notes-results");
+  if (!results) throw Error("Missing result container");
+  const replace = results.replaceChildren.bind(results);
+  vi.spyOn(results, "replaceChildren").mockImplementation((...nodes) => {
+    replace(...nodes);
+    if (!nodes.length) viewport.scrollY = 65;
+  });
+  doc.elementFromPoint.mockReturnValueOnce(null);
+  const pending = deferred();
+  const refresh = shelf.refresh();
+  expect(viewport.scrollY).toBe(65);
+  pending.resolve(page([second]));
+  await refresh;
+  expect(doc.activeElement).toBe(hits()[0]);
+  expect(viewport.scrollTo).toHaveBeenCalledWith(0, 860);
+  expect(hits()[0]?.scrollIntoView).toHaveBeenCalledWith({
+    block: "nearest",
+    inline: "nearest",
+  });
+});
+
+it("carries the exact identity through a superseding download", async () => {
+  const { shelf, hits, button, openPassage, status } = setup();
+  search.mockResolvedValueOnce(page([first], true));
+  await shelf.show();
+  search.mockResolvedValueOnce(page([second]));
+  await button("Next").onclick();
+  openPassage.mockResolvedValueOnce(true);
+  await hits()[0]?.onclick();
+  const old = deferred();
+  openPassage.mock.lastCall?.[0].restoreFocus();
+  search.mockResolvedValueOnce(
+    page([{ ...second, ref: { ...second.ref, digest: "other" } }, second]),
+  );
+  await shelf.refresh();
+  old.resolve(page([]));
+  expect(status()).toBe("Passages 1–2.");
+  expect(doc.activeElement).toBe(hits()[1]);
 });

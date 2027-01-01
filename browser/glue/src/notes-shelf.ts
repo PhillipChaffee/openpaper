@@ -1,4 +1,9 @@
-import type { HighlightRef } from "./article-highlight-store";
+import {
+  passagePlace,
+  passageReturn,
+  restorePassage,
+  type PassagePlace,
+} from "./notes-shelf-place";
 import type { Binding } from "./confirmed";
 import { searchNotesInWorker, type NotePage } from "./notes-library-client";
 import {
@@ -13,11 +18,10 @@ import {
   scopeCurrent,
   validPage,
   type NotesControls,
+  type PassageKey,
 } from "./notes-shelf-elements";
 
-export type NotesPassageRequest = {
-  ref: HighlightRef;
-  id: string;
+export type NotesPassageRequest = PassageKey & {
   current: () => boolean;
   restoreFocus: () => void;
 };
@@ -41,6 +45,7 @@ const ariaDisabled = "aria-disabled";
 
 class NotesSession {
   private controls: NotesControls;
+  private readonly returnFocus: ReturnType<typeof passageReturn>;
   private query = "";
   private offset = 0;
   private revision = 0;
@@ -58,6 +63,7 @@ class NotesSession {
     this.element = element;
     this.options = options;
     this.controls = notesControls(element);
+    this.returnFocus = passageReturn(this.controls.status);
     this.bind();
   }
 
@@ -101,6 +107,7 @@ class NotesSession {
   }
 
   private submit(query: string) {
+    this.returnFocus.cancel();
     this.query = query;
     return this.load(0);
   }
@@ -110,26 +117,27 @@ class NotesSession {
       document.activeElement === button
         ? { button, revision: this.focusRevision }
         : undefined;
-    return this.load(offset, false, origin);
+    this.returnFocus.cancel();
+    return this.load(offset, origin);
   }
 
   refresh() {
     if (!this.owns()) return;
-    return this.load(
-      0,
-      this.hits.some(({ button }) => button === document.activeElement),
+    const focused = this.hits.find(
+      ({ button }) => button === document.activeElement,
     );
+    return this.load(0, undefined, focused && passagePlace(focused));
   }
 
   dispose() {
     this.active = false;
+    this.returnFocus.cancel();
+    this.controls.status.onblur = null;
     ++this.revision;
     ++this.opening;
     this.pending?.abort();
     this.pending = undefined;
-    this.loading = false;
     this.query = "";
-    this.offset = 0;
     const { form, input, clear, status, retry, previous, next } = this.controls;
     input.value = "";
     status.textContent = "";
@@ -160,7 +168,7 @@ class NotesSession {
     pagination.hidden = previous.disabled && next.disabled;
   }
 
-  private beginLoad(offset: number, keepHits: boolean) {
+  private beginLoad(offset: number, place?: PassagePlace) {
     const revision = ++this.revision;
     ++this.opening;
     this.pending?.abort();
@@ -169,14 +177,13 @@ class NotesSession {
     const query = this.query;
     this.offset = offset;
     const { status, retry, previous, next, results } = this.controls;
-    if (!keepHits) this.clearHits();
-    for (const { button } of this.hits)
-      button.setAttribute(ariaDisabled, "true");
+    this.clearHits();
     results.setAttribute("aria-busy", "true");
     status.textContent = "Searching local notes…";
     this.loading = true;
     for (const button of [previous, next, retry])
       button.setAttribute(ariaDisabled, "true");
+    if (place) this.returnFocus.wait(place);
     const current = () =>
       this.owns() &&
       revision === this.revision &&
@@ -186,18 +193,15 @@ class NotesSession {
   }
 
   private paint(page: NotePage, revision: number, origin?: FocusOrigin) {
-    const focused = this.hits.find(
-      ({ button }) => button === document.activeElement,
-    );
+    const place = this.returnFocus.take();
     const { nodes, hits } = groupNotes(page.rows, (hit) =>
-      this.open(hit, revision),
+      this.open(passagePlace(hit), revision),
     );
     const control = focusedPagingControl(this.controls);
     const initiating =
       origin &&
       control === origin.button &&
       this.focusRevision === origin.revision;
-    this.clearHits();
     this.hits = hits;
     const { results, input, status, retry } = this.controls;
     results.replaceChildren(...nodes);
@@ -205,35 +209,30 @@ class NotesSession {
     this.setPaging(page.more);
     status.textContent = pageNotice(page, this.offset, this.query);
     retry.hidden = !page.partial;
-    if (focused) focusPassage(matchingHit(hits, focused) ?? input);
+    if (place) restorePassage(hits, input, place);
     else if (initiating) focusPassage(hits[0]?.button ?? input);
     else preserveControlFocus(this.controls, control);
   }
 
   private failure(notice: string, retryable: boolean) {
     const { results, status, retry, input } = this.controls;
-    const focused = this.hits.some(
-      ({ button }) => button === document.activeElement,
-    );
+    const place = this.returnFocus.take();
     const control = focusedPagingControl(this.controls);
     this.clearHits();
     results.setAttribute("aria-busy", "false");
     status.textContent = notice;
     retry.hidden = !retryable;
     this.setPaging();
-    if (focused) input.focus();
+    if (place) focusPassage(input);
     else preserveControlFocus(this.controls, control);
   }
 
   private async load(
     offset: number,
-    keepHits = false,
     origin?: FocusOrigin,
+    place?: PassagePlace,
   ): Promise<void> {
-    const { revision, query, signal, current } = this.beginLoad(
-      offset,
-      keepHits,
-    );
+    const { revision, query, signal, current } = this.beginLoad(offset, place);
     const { database, binding } = this.options;
     try {
       const page = await searchNotesInWorker(
@@ -249,7 +248,7 @@ class NotesSession {
       }
       if (!validPage(page)) throw Error(searchUnavailable);
       if (!page.rows.length && offset > 0) {
-        await this.load(offset - pageSize, keepHits, origin);
+        await this.load(offset - pageSize, origin);
         return;
       }
       this.paint(page, revision, origin);
@@ -258,15 +257,19 @@ class NotesSession {
     }
   }
 
-  private async open(hit: Hit, revision: number) {
-    const liveRow = () =>
-      this.owns() &&
-      revision === this.revision &&
-      hit.button.isConnected &&
-      this.hits.includes(hit);
-    if (!liveRow()) return;
+  private async open(place: PassagePlace, revision: number) {
+    if (
+      !this.owns() ||
+      revision !== this.revision ||
+      !matchingHit(this.hits, place)?.isConnected
+    )
+      return;
     const opening = ++this.opening;
-    const current = () => liveRow() && opening === this.opening;
+    const ownsOpening = () => this.owns() && opening === this.opening;
+    let mounted = false;
+    const current = () =>
+      ownsOpening() &&
+      (mounted || !!matchingHit(this.hits, place)?.isConnected);
     const failed = () => {
       if (!current()) return;
       ++this.opening;
@@ -275,16 +278,17 @@ class NotesSession {
     this.controls.status.textContent = "Opening passage…";
     try {
       const opened = await this.options.openPassage({
-        ref: hit.row.ref,
-        id: hit.row.highlight.id,
+        ref: place.ref,
+        id: place.id,
         current,
         restoreFocus: () => {
           if (!current()) return;
-          focusPassage(hit.button);
-          void this.load(this.offset, true);
+          void this.load(this.offset, undefined, place);
         },
       });
+      mounted = opened;
       if (!opened) failed();
+      else if (opening === this.opening) this.clearHits();
     } catch {
       failed();
     }
