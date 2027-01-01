@@ -10,7 +10,7 @@ use wasm_bindgen::prelude::*;
 #[wasm_bindgen(getter_with_clone)]
 #[derive(Debug)]
 pub struct PreparedEdit {
-    /// Optimistic projection after applying the command.
+    /// Authoring image after the edit. Download reservations advance only its revision and sequence.
     pub state: Vec<u8>,
     /// Receipt image for the scoped operation lookup.
     pub receipt: Vec<u8>,

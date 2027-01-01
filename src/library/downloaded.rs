@@ -159,3 +159,86 @@ impl LibraryState {
         )
     }
 }
+
+impl LibraryCommand {
+    /// Check the shape of a downloaded tag action before reading the confirmed feed.
+    ///
+    /// # Errors
+    /// Rejects unrelated commands and removals without a nonempty, strictly
+    /// ascending list of observed membership IDs.
+    pub fn validate_tag_choice(&self) -> Result<(), ContractError> {
+        match self {
+            Self::CreateTag { .. } | Self::AddTag { .. } => Ok(()),
+            Self::RemoveTag { observed, .. }
+                if !observed.as_ref().is_empty()
+                    && observed.as_ref().is_sorted_by(|a, b| a < b) =>
+            {
+                Ok(())
+            }
+            _ => Err(ContractError::InvalidState),
+        }
+    }
+}
+
+impl LibraryState {
+    /// Reserve one explicit tag action without changing the local tag projection.
+    ///
+    /// Verify the generation and operation against the same downloaded checkpoint
+    /// and commit the binding, authoring image, receipt and V2 request together.
+    /// Replay the stored bytes on retry, even if new additions have since arrived.
+    ///
+    /// # Errors
+    /// Rejects invalid or foreign actions, existing tags on creation, missing or
+    /// trashed targets, spent additions, already live pairs, inexact observations
+    /// and invalid sequence or revision allocations.
+    pub fn reserve_downloaded_tag(
+        &mut self,
+        command: &LibraryCommand,
+        identity: MutationIdentity,
+        confirmed: &super::ConfirmedProjection,
+    ) -> Result<CommandReceipt, ContractError> {
+        command.validate_tag_choice()?;
+        let state = confirmed.state();
+        if state.library != self.library {
+            return Err(ContractError::ForeignLibrary);
+        }
+        state
+            .binding()
+            .ok_or(ContractError::InvalidState)?
+            .check(&identity)?;
+        match command {
+            LibraryCommand::CreateTag { tag } if !state.tags.contains(tag) => {}
+            LibraryCommand::AddTag {
+                item,
+                tag,
+                membership,
+            } if !state.spent_memberships.contains(membership)
+                && !state
+                    .downloaded_item(*item, *tag)?
+                    .memberships
+                    .contains_key(tag) => {}
+            LibraryCommand::RemoveTag {
+                item,
+                tag,
+                observed,
+            } if state
+                .downloaded_item(*item, *tag)?
+                .memberships
+                .get(tag)
+                .is_some_and(|ids| ids.iter().eq(observed.as_ref())) => {}
+            _ => return Err(ContractError::InvalidState),
+        }
+        self.author(command, Some(identity), None, |_| Ok(()))
+    }
+
+    fn downloaded_item(
+        &self,
+        item: ItemId,
+        tag: super::TagId,
+    ) -> Result<&super::Item, ContractError> {
+        self.items
+            .get(&item)
+            .filter(|entry| self.tags.contains(&tag) && entry.lifecycle != Lifecycle::Trashed)
+            .ok_or(ContractError::UnknownEntity)
+    }
+}
