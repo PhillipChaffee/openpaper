@@ -16,6 +16,8 @@ import {
   snapshot,
   stage as stageTag,
   confirm as confirmTag,
+  reply as tagReply,
+  read as readTag,
 } from "./tag-outbox-fixture";
 import { pendingEditStatus, type ArchiveState } from "./folio-edit-head";
 import { actions } from "./folio-edit-actions";
@@ -27,6 +29,7 @@ vi.mock("./articles", () => ({ showArticles: vi.fn() }));
 afterEach(() => vi.unstubAllGlobals());
 
 const orderLabel = "order change";
+const emptyQueue = "No pending edits";
 const current = () => true;
 const mount = () => {
   const service = tagService();
@@ -156,6 +159,56 @@ it("keeps authenticated Create folder behind a pending order and updates the ret
   expect(fetcher).not.toHaveBeenCalled();
 });
 
+const retainedPicker = async () => {
+  const { live, fetcher, post } = tagService();
+  const download = vi.fn(() => Promise.resolve(true));
+  const queueChanged = vi.fn<() => Promise<void>>();
+  vi.stubGlobal("Option", vi.fn());
+  const controls = pickerControls();
+  const { status, create } = controls;
+  let queue: ReturnType<typeof actions> | undefined;
+  let latest: ArchiveState | undefined;
+  vi.mocked(showArticles).mockImplementationOnce((_host, _db, selection) => {
+    if (!selection.archive) throw Error("Missing signed-in reader");
+    if (!selection.queueChanged) throw Error("Missing Settings refresh");
+    queueChanged.mockImplementation(selection.queueChanged);
+    queue = actions(
+      db,
+      { ...selection.archive, download },
+      {
+        queueChanged,
+        owner: () => undefined,
+        latest: () => latest,
+        paint: (state) => {
+          latest = state;
+        },
+        folio: true,
+      },
+    );
+    const { refresh } = queue;
+    selection.bindQueue?.(() => refresh("", "settings"));
+    return Promise.resolve(queue.refresh);
+  });
+  await mountAccountPicker(db, controls as unknown as Controls, {
+    local: binding.local,
+    destination: binding.remote,
+    identity: live,
+    recheck: async () => {},
+  });
+  if (!queue) throw Error("Missing queue");
+  await queue.refresh();
+  return {
+    queue,
+    status,
+    create,
+    fetcher,
+    post,
+    download,
+    queueChanged,
+    state: () => latest,
+  };
+};
+
 it.each(["order", "tag"])(
   "refreshes retained Settings and the authoring generation after passive %s resolution",
   async (kind) => {
@@ -163,49 +216,73 @@ it.each(["order", "tag"])(
       kind === "order"
         ? await stage().then((saved) => () => confirm(saved))
         : await stageTag().then((saved) => () => confirmTag(saved));
-    const { live, fetcher } = tagService();
-    vi.stubGlobal("Option", vi.fn());
-    const controls = pickerControls();
-    const { status, create } = controls;
-    let queue: ReturnType<typeof actions> | undefined;
-    let latest: ArchiveState | undefined;
-    vi.mocked(showArticles).mockImplementationOnce((_host, _db, selection) => {
-      if (!selection.archive) throw Error("Missing signed-in reader");
-      queue = actions(db, selection.archive, {
-        queueChanged: selection.queueChanged,
-        owner: () => undefined,
-        latest: () => latest,
-        paint: (state) => {
-          latest = state;
-        },
-        folio: true,
-      });
-      const { refresh } = queue;
-      selection.bindQueue?.(() => refresh("", "settings"));
-      return Promise.resolve(queue.refresh);
-    });
-    await mountAccountPicker(db, controls as unknown as Controls, {
-      local: binding.local,
-      destination: binding.remote,
-      identity: live,
-      recheck: async () => {},
-    });
-    if (!queue) throw Error("Missing queue");
-    await queue.refresh();
+    const { queue, status, create, fetcher, state } = await retainedPicker();
     expect(status.value).toContain(kind + " change");
     await resolve();
     await queue.refresh();
-    expect(latest?.order).toBeUndefined();
-    expect(latest?.tag).toBeUndefined();
+    expect(state()?.order).toBeUndefined();
+    expect(state()?.tag).toBeUndefined();
     await vi.waitFor(() => {
-      expect(status.value).toContain("No pending edits");
+      expect(status.value).toContain(emptyQueue);
     });
     expect(status.value).not.toContain(binding.remote.account);
     await create.onclick();
     await vi.waitFor(() => {
-      expect(latest?.folder).toBe(true);
+      expect(state()?.folder).toBe(true);
     });
     expect(status.value).toContain("Create folder");
     expect(fetcher).not.toHaveBeenCalled();
   },
 );
+
+it.each(["order", "tag"] as const)(
+  "shows the replacement %s staged while the confirmed order is downloading",
+  async (kind) => {
+    const original = await stage();
+    const { queue, status, post, download, queueChanged, state } =
+      await retainedPicker();
+    post.mockResolvedValueOnce(new Response(reply(original)));
+    download.mockImplementationOnce(async () => {
+      expect(state()?.busy).toBe(true);
+      expect(status.value).toContain(emptyQueue);
+      if (kind === "order") await stage();
+      else await stageTag();
+      return true;
+    });
+    const action = { items, expected, retryOperation: original.operation };
+    await expect(
+      queue.performOrder({ action, current }),
+    ).resolves.toMatchObject({ downloaded: true });
+    const replacement = kind === "order" ? await read() : await readTag();
+    expect(replacement).toBeDefined();
+    expect(state()?.[kind]).toEqual(replacement);
+    expect(status.value).toContain(kind + " change");
+    expect(status.value).not.toContain(binding.remote.account);
+    await queue.refresh();
+    expect(queueChanged).toHaveBeenCalledOnce();
+    expect(post).toHaveBeenCalledOnce();
+    expect(post.mock.calls[0]?.[1]?.body).toEqual(original.bytes);
+  },
+);
+
+it("shows the order staged during a confirmed tag reload", async () => {
+  const pending = await stageTag();
+  const { queue, status, post, queueChanged, state } = await retainedPicker();
+  post.mockResolvedValueOnce(new Response(tagReply(pending)));
+  const result = await queue.performTag(
+    { current, choice: { kind: "retry", pending } },
+    async () => {
+      expect(state()?.busy).toBe(true);
+      expect(status.value).toContain(emptyQueue);
+      await stage();
+      return true;
+    },
+  );
+  expect(result?.confirmed).toBe(true);
+  expect(state()?.order).toEqual(await read());
+  expect(status.value).toContain(orderLabel);
+  await queue.refresh();
+  expect(queueChanged).toHaveBeenCalledOnce();
+  expect(post).toHaveBeenCalledOnce();
+  expect(post.mock.calls[0]?.[1]?.body).toEqual(pending.bytes);
+});

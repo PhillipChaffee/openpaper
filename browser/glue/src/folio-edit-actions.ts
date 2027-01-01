@@ -103,7 +103,6 @@ function queueReader(
         ui.folio &&
         origin === "reader" &&
         previous &&
-        !previous.busy &&
         ownerKey(previous) !== ownerKey(next)
       )
         await ui.queueChanged?.().catch(() => {});
