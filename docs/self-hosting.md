@@ -587,9 +587,45 @@ article open. **Print article** and **Save article JSON** leave out notes.
 
 Your saved highlights and notes work offline and belong to the selected
 library, this browser or installation and this exact article version.
-They stay on this device. Clearing browser or site storage removes
-local notes. Each notes download creates a separate, portable file
+They stay in this browser by default. Clearing browser or site storage
+removes local notes and highlights. Copies already synced to the server
+remain there. Each notes download creates a separate, portable file
 that you can keep or share yourself.
+
+## Sync highlights and notes
+
+In both browsers, sign in to the same library and download the same exact
+article version. In **Highlights and notes**, open **Note sync** and
+choose **Enable note sync** in each browser separately. This shares
+existing and future saved highlights, their selected passages, notes and
+removals for this article with the library’s server. Unsaved drafts and
+search queries stay local. Favorites and reading position sync have their
+own settings.
+
+Sync checks for changes while the article is open and when you reopen it.
+Choose **Sync now** to check manually. You can keep editing and removing
+highlights offline. Saved changes stay in this browser until sync continues.
+Sign in again if prompted. Older services without note sync support still
+allow local highlights and notes.
+
+Choose **Pause note sync** to stop syncing this article in this browser.
+Choose **Resume note sync** to share changes made during the pause,
+including removals. Pausing or clearing browser storage leaves any copies
+already saved on the server in place. Pending requests may already have
+reached the server.
+
+If **Note sync** shows **Review changes**, compare the two versions of the
+highlight, including any removal. Copy any note text you want to preserve
+before making a choice.
+
+- **Keep this browser’s version** shares your saved version with the server.
+- **Keep the server’s version** replaces your saved version here.
+
+Either choice replaces the other version, and keeping a removal removes
+the highlight and its note. If the displayed versions have changed, choose
+**Sync now** and review the latest versions before choosing again. If sync
+is interrupted or unavailable, keep your local work and try syncing again
+when the connection or service recovers.
 
 ## Find saved passages in Notes
 
@@ -605,7 +641,8 @@ that you can keep or share yourself.
 Notes searches saved highlights from the selected library and this browser or
 installation, for the exact verified article versions available here. Articles
 in Trash and unsaved note drafts are excluded. Search works offline when you
-have verified downloads. Queries and notes stay on this device.
+have verified downloads. Search queries stay in this browser. Synced notes
+appear here once they have been saved locally.
 
 ## Read at a steady pace
 
