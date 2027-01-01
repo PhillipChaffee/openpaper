@@ -2,22 +2,15 @@ import { deliverArchive, type ArchiveAction } from "./archive-delivery";
 import { isMoveTarget, StaleArticleSelection } from "./archive-outbox-store";
 import { articleMove } from "./article-move";
 import { armLifecycle, lifecycleChoice } from "./article-lifecycle";
-import {
-  PendingLibraryEdit,
-  readPendingArchive,
-  type PendingArchive,
-} from "./archive-outbox";
+import { PendingLibraryEdit, readPendingArchive } from "./archive-outbox";
 import type { ArticleSummary } from "./resources";
 import { SessionRejected } from "./session";
 import { guardFor, type LibraryView } from "./article-transport";
-export type ArchiveState = {
-  pending?: PendingArchive | undefined;
-  busy: boolean;
-  unavailable: boolean;
-  message: string;
-};
+import { folioEditHead, checked, type ArchiveState } from "./folio-edit-head";
+import { submitArticleTag, type TagSubmission } from "./article-tag-action";
 type Article = { summary: ArticleSummary };
 type Names = {
+  folio?: boolean;
   title: (id: string) => string;
   folders: () => readonly { id: string; title: string }[];
 };
@@ -57,7 +50,7 @@ async function submit(
     if (error instanceof SessionRejected && active()) await view.recheck();
     if (error instanceof StaleArticleSelection) return error.message;
     if (error instanceof PendingLibraryEdit)
-      return "Another library edit is pending. Check Library settings for a folder waiting to sync.";
+      return "Another library edit is pending. Check the list and Library settings.";
     return unconfirmed;
   } finally {
     if (active()) await view.refresh();
@@ -168,8 +161,10 @@ function editButtons(
   return (state: ArchiveState) => {
     const focused = controls.find((node) => node === document.activeElement);
     const previous = focused ?? displaced;
-    archive.paint(state);
-    move.paint(state);
+    const filing =
+      state.tag || state.folder ? { ...state, unavailable: true } : state;
+    archive.paint(filing);
+    move.paint(filing);
     displaced = state.busy ? previous : undefined;
     if (state.busy || !previous?.isConnected) return;
     restoreFocus(previous, archive, move);
@@ -228,12 +223,12 @@ function archiveStatus(names: Names) {
   notice.setAttribute("role", "status");
   notice.hidden = true;
 
-  let list: ((state: ArchiveState) => void) | undefined;
+  const listeners = new Set<(state: ArchiveState) => void>();
   const watch = (paint: (state: ArchiveState) => void) => {
-    list = paint;
+    listeners.add(paint);
   };
   const paint = (state: ArchiveState) => {
-    list?.(state);
+    for (const listener of listeners) listener(state);
     if (!state.busy) {
       notice.hidden = !state.unavailable && !state.pending?.item;
       notice.textContent = state.unavailable
@@ -259,41 +254,18 @@ export function articleArchive(
 ) {
   let render: ReturnType<typeof editButtons> | undefined;
   const { watch, paint: show, notice } = archiveStatus(names);
+  let last: ArchiveState | undefined;
   const paint = (state: ArchiveState) => {
+    last = state;
     show(state);
     render?.(state);
   };
-  let version = 0;
-  let busy = false;
-  const refresh = async (message = "") => {
-    const revision = ++version;
-    if (busy || !view.active()) return;
-    try {
-      const pending = await readPendingArchive(
-        db,
-        view.binding,
-        guardFor(view),
-      );
-      if (revision !== version || !view.active()) return;
-      paint({ pending, message, busy, unavailable: false });
-    } catch {
-      if (revision !== version || !view.active()) return;
-      paint({ message: unavailable, busy, unavailable: true });
-    }
-  };
-  const perform = async (action: ArchiveAction, current: () => boolean) => {
-    if (busy || !view.active() || !current()) return;
-    busy = true;
-    ++version;
-    const owner = render;
-    paint({ message: inProgress, busy, unavailable: false });
-    const message = await submit(db, view, { action, current }).catch(
-      () => unconfirmed,
-    );
-    busy = false;
-    await refresh(render === owner ? message : "");
-    return message;
-  };
+  const { refresh, performTag, perform } = actions(db, view, {
+    paint,
+    owner: () => render,
+    latest: () => last,
+    folio: !!names.folio,
+  });
   const open = (article: Article, before: HTMLElement, tools?: HTMLElement) => {
     render = editButtons(article, before, {
       folders: names.folders,
@@ -302,12 +274,72 @@ export function articleArchive(
       },
       afterTools: tools,
     });
-    if (busy) render({ message: inProgress, busy, unavailable: false });
+    if (last?.busy) render(last);
     return refresh();
   };
   const close = () => {
     render = undefined;
     void refresh();
   };
-  return { notice, refresh, open, close, watch, perform };
+  return { notice, refresh, open, close, watch, perform, performTag };
+}
+
+type Coordinator = {
+  paint: (state: ArchiveState) => void;
+  owner: () => ReturnType<typeof editButtons> | undefined;
+  latest: () => ArchiveState | undefined;
+  folio: boolean;
+};
+/** Serialize all explicit reader and list actions through one busy state.
+ * @param db - Local store owning the ordered queue.
+ * @param view - Live selection and delivery callbacks.
+ * @param ui - Current presentation with its article lifetime.
+ * @returns Passive queue check and explicit dispatchers.
+ */
+function actions(db: IDBDatabase, view: LibraryView, ui: Coordinator) {
+  const { paint } = ui;
+  let version = 0;
+  let busy = false;
+  const refresh = async (message = "") => {
+    const revision = ++version;
+    if (busy || !view.active()) return;
+    try {
+      const read = ui.folio ? folioEditHead : readPendingArchive;
+      const head = await read(db, view.binding, guardFor(view));
+      if (revision !== version || !view.active()) return;
+      paint(checked(head, message));
+    } catch {
+      if (revision !== version || !view.active()) return;
+      paint({ message: unavailable, busy, unavailable: true });
+    }
+  };
+  const performTag = async (request: TagSubmission) => {
+    if (busy || !view.active() || !request.current()) return;
+    busy = true;
+    ++version;
+    const message = "Saving the tag change…";
+    paint({ ...ui.latest(), busy, unavailable: false, message });
+    try {
+      return await submitArticleTag(db, view, request);
+    } finally {
+      busy = false;
+      await refresh();
+    }
+  };
+  const perform = async (action: ArchiveAction, current: () => boolean) => {
+    const last = ui.latest();
+    if (busy || last?.tag || last?.folder || !view.active() || !current())
+      return;
+    busy = true;
+    ++version;
+    const owner = ui.owner();
+    paint({ message: inProgress, busy, unavailable: false });
+    const message = await submit(db, view, { action, current }).catch(
+      () => unconfirmed,
+    );
+    busy = false;
+    await refresh(ui.owner() === owner ? message : "");
+    return message;
+  };
+  return { refresh, performTag, perform };
 }

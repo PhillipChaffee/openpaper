@@ -185,6 +185,11 @@
     flex-basis: 100%;
     border: none;
   }
+  #offline-articles .folio-tag-recovery > * {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
   #offline-articles .folio-recovery summary {
     min-height: 44px;
     cursor: pointer;
