@@ -191,7 +191,7 @@ fn read_events(
     // Each extra event adds just its JSON bytes and, after the first, a comma.
     let (mut size, maximum) = if bounded {
         (
-            serde_json::to_vec(&page).map_err(|_| Failure(500))?.len(),
+            serde_json::to_vec(page).map_err(|_| Failure(500))?.len(),
             WireMessage::MAX_BYTES,
         )
     } else {
@@ -202,13 +202,11 @@ fn read_events(
         let event = decode_event(row)?;
         size += serde_json::to_vec(&event).map_err(|_| Failure(500))?.len();
         size += usize::from(bounded && !page.events.is_empty());
-        if size > maximum {
-            if !page.events.is_empty() {
-                break;
-            }
-            if bounded {
-                return Err(Failure(413));
-            }
+        if size > maximum && !page.events.is_empty() {
+            break;
+        }
+        if bounded && size > maximum {
+            return Err(Failure(413));
         }
         if bounded && next.checked_add(1) != Some(event.position) {
             return Err(Failure(500));
@@ -287,7 +285,13 @@ pub(crate) fn pull(db: &Connection, p: &Principal, req: &Value, now: i64) -> Res
         events: Vec::new(),
     };
     let next = read_events(&mut rows, &mut page, bounded.is_some())?;
-    page.cursor=db.query_row("INSERT INTO resource_cursors VALUES (?1,?2,?3,?4,?5,?6) ON CONFLICT(owner,epoch,stream,position,high_water) DO UPDATE SET position=excluded.position RETURNING token",params![p.owner,epoch,page.stream,next,boundary,page.cursor],|r|r.get(0))?;
+    page.cursor = db.query_row(
+        "INSERT INTO resource_cursors VALUES (?1,?2,?3,?4,?5,?6)
+         ON CONFLICT(owner,epoch,stream,position,high_water)
+         DO UPDATE SET position=excluded.position RETURNING token",
+        params![p.owner, epoch, page.stream, next, boundary, page.cursor],
+        |r| r.get(0),
+    )?;
     // Check the actual response, including a token reused on a cursor retry.
     let body = json!(page);
     if bounded.is_some() && body.to_string().len() > WireMessage::MAX_BYTES {
