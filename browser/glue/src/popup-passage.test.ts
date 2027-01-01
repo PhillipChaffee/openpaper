@@ -35,7 +35,7 @@ const target = {
   blob: "a".repeat(64),
   length: 10,
   start: 1,
-  end: 4,
+  end: 9,
 };
 const documentId = "current-document";
 const identity = { timeOrigin: 119, entryId: "current-entry" };
@@ -82,36 +82,40 @@ async function history() {
   return { details, button, note, status, view };
 }
 
-it("discloses the selection before use, keeps its saved link, and sends only the verified target on a click", async () => {
-  const { button, note, status, view } = await history();
-  expect(view.receipts.entries[0]?.entries[0]?.href).toContain(
-    "saved-page.html#",
-  );
-  expect(button.textContent).toBe("Select on this page");
-  expect(note.textContent).toBe("This site can see your selection.");
-  expect(note.id).toBeTruthy();
-  expect(button.attributes.get("aria-describedby")).toBe(note.id);
-  expect(view.receipts.entries[1]?.entries[2]?.id).not.toBe(note.id);
-  expect(status.tag).toBe("output");
-  expect(query).not.toHaveBeenCalled();
-  expect(read).not.toHaveBeenCalled();
-  expect(executeScript).not.toHaveBeenCalled();
-  const verified = { ...target, title: "Private saved title" };
-  read.mockResolvedValueOnce(verified);
-  await button.onclick();
-  expect(query).toHaveBeenCalledWith({ active: true, currentWindow: true });
-  expect(executeScript).toHaveBeenCalledTimes(2);
-  expect(executeScript).toHaveBeenNthCalledWith(1, {
-    target: { tabId: tab.id },
-    func: executeScript.mock.calls[0]?.[0].func,
-  });
-  expect(executeScript).toHaveBeenNthCalledWith(2, {
-    target: { tabId: tab.id, documentIds: [documentId] },
-    func: (await import("./extension-passage")).selectSavedPassage,
-    args: [target, proof],
-  });
-  expect(status.textContent).toBe(selected);
-});
+it.each([undefined, "", "tsp"])(
+  "discloses the selection before use, keeps its saved link, and sends only the verified target on a click (%j)",
+  async (joins) => {
+    const passage = joins === undefined ? target : { ...target, joins };
+    const { button, note, status, view } = await history();
+    expect(view.receipts.entries[0]?.entries[0]?.href).toContain(
+      "saved-page.html#",
+    );
+    expect(button.textContent).toBe("Select on this page");
+    expect(note.textContent).toBe("This site can see your selection.");
+    expect(note.id).toBeTruthy();
+    expect(button.attributes.get("aria-describedby")).toBe(note.id);
+    expect(view.receipts.entries[1]?.entries[2]?.id).not.toBe(note.id);
+    expect(status.tag).toBe("output");
+    expect(query).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
+    expect(executeScript).not.toHaveBeenCalled();
+    const verified = { ...passage, title: "Private saved title" };
+    read.mockResolvedValueOnce(verified);
+    await button.onclick();
+    expect(query).toHaveBeenCalledWith({ active: true, currentWindow: true });
+    expect(executeScript).toHaveBeenCalledTimes(2);
+    expect(executeScript).toHaveBeenNthCalledWith(1, {
+      target: { tabId: tab.id },
+      func: executeScript.mock.calls[0]?.[0].func,
+    });
+    expect(executeScript.mock.calls[1]?.[0]).toStrictEqual({
+      target: { tabId: tab.id, documentIds: [documentId] },
+      func: (await import("./extension-passage")).selectSavedPassage,
+      args: [passage, proof],
+    });
+    expect(status.textContent).toBe(selected);
+  },
+);
 
 it.each(
   [

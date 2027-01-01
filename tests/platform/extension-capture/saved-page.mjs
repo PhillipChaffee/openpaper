@@ -260,6 +260,8 @@ async function verifyLivePassage(
         const status = row + " :is([role=status], output)";
         const success =
           /^(?:Passage selected|Selection restored|Selected passage) on this page\.$/u;
+        const refusal =
+          /^(?:(?:Couldn['’]t|Could not|Cannot|Unable to) select (?:this|the) passage|(?:This|The) (?:passage|page) (?:has changed|no longer matches))\.\s+(?:Open|Read|Return to|Try).*(?:article|saved copy).*$/iu;
         const previousStatus = await popup.evaluate(
           (selector) => document.querySelector(selector).innerText.trim(),
           status,
@@ -290,6 +292,29 @@ async function verifyLivePassage(
         await source.waitForFunction(() => getSelection().rangeCount === 1);
         assert.deepEqual(await source.evaluate(pageState), expected);
 
+        await verifyStatus(popup, status, success);
+
+        // The projected words remain identical when a whitespace-only node appears.
+        const spacedText = await source.evaluate(() => {
+          const later = document.querySelector("#later");
+          later.querySelector("em").before(" ");
+          const prior = document.querySelector("article p").firstChild;
+          getSelection().setBaseAndExtent(prior, 0, prior, 4);
+          return later.innerText;
+        });
+        assert.equal(spacedText, "Later: orbit 😀 <b>ember</b> after.");
+        const spaced = await source.evaluate(pageState);
+        assert.equal(spaced.selection.text, "Lead");
+        await popup.click(button);
+        await verifyStatus(popup, status, refusal);
+        assert.deepEqual(await source.evaluate(pageState), spaced);
+        await source.evaluate(() => {
+          document.querySelector("#later em").previousSibling.remove();
+        });
+        await popup.click(button);
+        await verifyStatus(popup, status, success);
+        assert.deepEqual(await source.evaluate(pageState), expected);
+
         // Change the second occurrence while leaving the first intact.
         await source.evaluate(() => {
           document.querySelector("#later em").firstChild.data = "revised text.";
@@ -298,11 +323,7 @@ async function verifyLivePassage(
         });
         const stale = await source.evaluate(pageState);
         await popup.click(button);
-        const failed = await verifyStatus(
-          popup,
-          status,
-          /^(?:(?:Couldn['’]t|Could not|Cannot|Unable to) select (?:this|the) passage|(?:This|The) (?:passage|page) (?:has changed|no longer matches))\.\s+(?:Open|Read|Return to|Try).*(?:article|saved copy).*$/iu,
-        );
+        const failed = await verifyStatus(popup, status, refusal);
         assert.notEqual(failed, restored);
         assert.deepEqual(await source.evaluate(pageState), stale);
         assert.deepEqual(await popup.evaluate(readStoredCaptures), savedState);

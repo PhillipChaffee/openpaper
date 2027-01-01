@@ -41,11 +41,19 @@ async function select(receipt: Receipt, current: () => boolean) {
       if (!live() || target?.url !== tab.source) return false;
       const pinned = await pinPassageDocument(tab, live);
       if (!pinned || !live()) return false;
-      const { url, blob, length, start, end } = target;
+      const { url, blob, length, start, end, joins } = target;
+      const passage = {
+        url,
+        blob,
+        length,
+        start,
+        end,
+        ...(joins === undefined ? {} : { joins }),
+      };
       const [result] = await api.scripting.executeScript({
         target: pinned.target,
         func: selectSavedPassage,
-        args: [{ url, blob, length, start, end }, pinned.proof],
+        args: [passage, pinned.proof],
       });
       if (!live() || result?.result !== true) return false;
       return (await stillCurrent(tab)) && live();
