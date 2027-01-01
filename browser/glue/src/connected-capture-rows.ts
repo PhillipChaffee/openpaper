@@ -1,58 +1,118 @@
-import type { FrozenCapture } from "./connected-capture-wire";
+import { SourceDigest } from "../../../target/browser-store/openpaper_browser";
+import {
+  isCaptureFolderId,
+  isCaptureFolderTitle,
+} from "./connected-capture-filing";
+import {
+  frameBytes,
+  chunkSize,
+  type CaptureTarget,
+  type FrozenCapture,
+} from "./connected-capture-wire";
 
 type StoredBytes<K extends "bytes" | "receipt"> = {
   begin: Uint8Array;
-  filing?: "archive";
 } & Record<K, Uint8Array>;
-
 const pairSize = 2;
+const pendingFolderSize = 4;
 const invalid = "Invalid stored capture record.";
+const encoder = new TextEncoder();
 
-/** Keep V1 rows byte-compatible and prevent older clients from sending an archive as V1.
- * @param frozen - Validated capture and explicit linked filing, if any.
- * @param receipt - Verified acknowledgement replacing the pending source on commit.
- * @returns Untagged V1 pair or a tagged archive containing the pair.
+/** Detect accidental changes to a pending folder or its display title independently of the source digest.
+ * @param begin - Original frozen Begin frame.
+ * @param folder - Selected canonical folder ID.
+ * @param title - Exact original label, retained only while pending.
+ * @returns Local checksum binding the selected folder and label to this snapshot.
  */
-export function captureRow(frozen: FrozenCapture, receipt?: Uint8Array) {
-  const { begin, bytes, filing } = frozen;
-  const snapshot = receipt ? { begin, receipt } : { begin, bytes };
-  return filing === "archive" ? { filing, snapshot } : snapshot;
+function binding(begin: Uint8Array, folder: string, title: string) {
+  if (begin.length > frameBytes) throw Error(invalid);
+  const digest = new SourceDigest();
+  digest.update(encoder.encode(JSON.stringify([folder, title])));
+  for (let start = 0; start < begin.length; start += chunkSize)
+    digest.update(begin.subarray(start, start + chunkSize));
+  return digest.finish();
 }
 
-/** Accept only the two fields of a frozen pair or its tagged container.
- * @param value - Untrusted IndexedDB value.
- * @returns Whether both own fields can be inspected.
+/** Keep V1 and Archive byte pairs unchanged. A folder uses its own container.
+ * @param frozen - Validated capture and explicit linked filing, if any.
+ * @param receipt - Verified acknowledgement replacing the pending source on commit.
+ * @returns Stored record without any display label after confirmation.
  */
-function pair(value: unknown): value is Record<string, unknown> {
+export function captureRow(frozen: FrozenCapture, receipt?: Uint8Array) {
+  const { begin, bytes, filing, folderTitle } = frozen;
+  const snapshot = receipt ? { begin, receipt } : { begin, bytes };
+  if (filing === undefined) return snapshot;
+  if (filing === "archive") return { filing, snapshot };
+  if (receipt) return { filing, capture: snapshot };
+  if (!isCaptureFolderTitle(folderTitle)) throw Error(invalid);
+  return {
+    filing,
+    capture: snapshot,
+    folderTitle,
+    binding: binding(begin, filing, folderTitle),
+  };
+}
+
+/** Accept only records of the expected width to prevent mixed storage formats.
+ * @param value - Untrusted IndexedDB value.
+ * @param size - Expected number of fields.
+ * @returns Whether the record can be inspected.
+ */
+function record(
+  value: unknown,
+  size = pairSize,
+): value is Record<string, unknown> {
   return (
     typeof value === "object" &&
     value !== null &&
-    Object.keys(value).length === pairSize
+    !Array.isArray(value) &&
+    Object.keys(value).length === size
   );
+}
+
+/** Check both components before using any stored byte sequence.
+ * @param value - Untrusted pair at the location selected by the filing.
+ * @param field - Source or receipt expected alongside the original Begin.
+ * @returns Exact frozen pair.
+ */
+function pair<K extends "bytes" | "receipt">(value: unknown, field: K) {
+  if (
+    !record(value) ||
+    !(value["begin"] instanceof Uint8Array) ||
+    !(value[field] instanceof Uint8Array)
+  )
+    throw Error(invalid);
+  return value as StoredBytes<K>;
 }
 
 /** Reject mixed formats and damaged markers before selecting a delivery route.
  * @param row - Untrusted pending or saved row in the selected scope.
  * @param field - Companion bytes expected alongside the original Begin.
- * @param linked - Whether the owning queue allows explicit archive filing.
+ * @param linked - Whether the owning queue allows explicit filing.
  * @returns Validated byte pair with its selected filing, or absence.
  */
 export function readCaptureRow<K extends "bytes" | "receipt">(
   row: unknown,
   field: K,
   linked: boolean,
-): StoredBytes<K> | undefined {
+): (StoredBytes<K> & CaptureTarget) | undefined {
   if (row === undefined) return undefined;
-  if (!pair(row)) throw Error(invalid);
-  const archive = Object.hasOwn(row, "filing");
-  if (archive && (!linked || row["filing"] !== "archive")) throw Error(invalid);
-  const snapshot = archive ? row["snapshot"] : row;
+  if (record(row)) {
+    if (!Object.hasOwn(row, "filing")) return pair(row, field);
+    if (linked && row["filing"] === "archive")
+      return { ...pair(row["snapshot"], field), filing: "archive" };
+  }
+  const size = field === "bytes" ? pendingFolderSize : pairSize;
+  if (!linked || !record(row, size) || !isCaptureFolderId(row["filing"]))
+    throw Error(invalid);
+  const filing = row["filing"];
+  const frozen = pair(row["capture"], field);
+  if (field === "receipt") return { ...frozen, filing };
+  const folderTitle = row["folderTitle"];
   if (
-    !pair(snapshot) ||
-    !(snapshot["begin"] instanceof Uint8Array) ||
-    !(snapshot[field] instanceof Uint8Array)
+    !isCaptureFolderTitle(folderTitle) ||
+    row["binding"] !== binding(frozen.begin, filing, folderTitle)
   )
     throw Error(invalid);
-  const frozen = snapshot as StoredBytes<K>;
-  return archive ? { ...frozen, filing: "archive" } : frozen;
+  return { ...frozen, filing, folderTitle };
 }

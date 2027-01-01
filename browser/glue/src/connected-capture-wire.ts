@@ -1,3 +1,4 @@
+import { isCaptureFolderId } from "./connected-capture-filing";
 import type { Wire } from "./generated/wire";
 import type { SessionIdentity } from "./session";
 import {
@@ -6,24 +7,23 @@ import {
 } from "../../../target/browser-store/openpaper_browser";
 
 export type ConnectedArticle = { text: string; title: string; url?: string };
-export type ConnectedPendingCapture = ConnectedArticle & {
-  id: string;
-  filing?: "archive";
-};
-export type FrozenCapture = {
+export type CaptureFiling = "archive" | `folder:${string}`;
+export type CaptureTarget = { filing?: CaptureFiling; folderTitle?: string };
+export type ConnectedPendingCapture = ConnectedArticle &
+  CaptureTarget & { id: string };
+export type FrozenCapture = CaptureTarget & {
   begin: Uint8Array;
   bytes: Uint8Array;
-  filing?: "archive";
 };
 type CaptureKind = "PlainText" | "BrowserSnapshot";
 
 const metadataBytes = 262_144;
-const frameBytes = 1_048_576;
+export const frameBytes = 1_048_576;
 const requestBytes = 4_194_304;
 const encodedSourceBytes = 349_528;
 const titleScalars = 1024;
 const urlScalars = 8192;
-const chunkSize = 65536;
+export const chunkSize = 65536;
 const base64Chunk = 8192;
 const articleTooLarge =
   "The article exceeds the server's 256 KiB stored item limit.";
@@ -99,11 +99,13 @@ export function requestBody(identity: SessionIdentity, pending: FrozenCapture) {
       ...pending.bytes.subarray(start, start + base64Chunk),
     );
   }
+  const folder = pending.filing === "archive" ? undefined : pending.filing;
   const body = JSON.stringify({
     epoch: identity.epoch,
     frame: decoder.decode(pending.begin),
     data: btoa(binary),
-    filing: pending.filing,
+    filing: folder ? "folder" : pending.filing,
+    folder,
   });
   if (encoder.encode(body).length > requestBytes)
     throw Error("The capture exceeds the server request limit.");
@@ -131,13 +133,13 @@ export function parseLinkedRequest(
     frame?: unknown;
     data?: unknown;
     filing?: unknown;
+    folder?: unknown;
   } | null;
   if (
     !envelope ||
     envelope.epoch !== identity.epoch ||
     typeof envelope.frame !== "string" ||
-    typeof envelope.data !== "string" ||
-    (envelope.filing !== undefined && envelope.filing !== "archive")
+    typeof envelope.data !== "string"
   )
     throw Error("Invalid linked capture request.");
   if (
@@ -153,6 +155,8 @@ export function parseLinkedRequest(
   );
   const frozen: FrozenCapture = { begin, bytes };
   if (envelope.filing === "archive") frozen.filing = envelope.filing;
+  if (envelope.filing === "folder" && isCaptureFolderId(envelope.folder))
+    frozen.filing = envelope.folder;
   if (requestBody(identity, frozen) !== body)
     throw Error("The linked capture request must be canonical.");
   return frozen;
@@ -221,7 +225,11 @@ export function inspect(
     if (canonical !== decoder.decode(frozen.begin))
       throw Error("The linked capture frame must be canonical.");
   }
-  return frozen.filing ? { ...article, filing: frozen.filing } : article;
+  return {
+    ...article,
+    ...(frozen.filing ? { filing: frozen.filing } : {}),
+    ...(frozen.folderTitle ? { folderTitle: frozen.folderTitle } : {}),
+  };
 }
 
 /**
@@ -347,16 +355,17 @@ export function boundedReceipt(receipt: Uint8Array) {
 /** Extract an identifier only after the original receipt passes Wasm validation.
  * @param plan - Verifier bound to the frozen capture and destination.
  * @param receipt - Entire unmodified acknowledgement from the server.
- * @param filing - Explicit archive requires the wrapped acknowledgement. V1 uses the bare receipt.
+ * @param filing - Exact linked filing for a wrapped acknowledgement. V1 uses a bare receipt.
  * @returns Item identifier for the saved article.
  */
 export function receiptItem(
   plan: CapturePlan,
   receipt: Uint8Array,
-  filing?: "archive",
+  filing?: CaptureFiling,
 ) {
   boundedReceipt(receipt);
   if (filing === "archive") return plan.verify_archive_receipt(receipt);
+  if (filing !== undefined) return plan.verify_folder_receipt(filing, receipt);
   plan.verify_receipt(receipt);
   const frame = JSON.parse(decoder.decode(receipt)) as {
     payload: { Receipt: Wire["CaptureReceiptV1"] };

@@ -11,6 +11,7 @@ import {
   parseLinkedRequest,
   readReceipt,
   receiptItem,
+  type CaptureFiling,
 } from "./connected-capture-wire";
 
 /** The isolated extension script waited its full deadline without any reply event. */
@@ -74,13 +75,13 @@ export function liveDelivery(view: ConnectedCaptureView, signal?: AbortSignal) {
  * Select the same-origin endpoint after validating any linked envelope.
  * @param view - Independently selected reader state.
  * @param signal - Cancellation covering the session lookup and complete response.
- * @param filing - Validated archive opt-in from a linked request only.
+ * @param filing - Validated V2 filing from a linked request only.
  * @returns A guarded transport using only the authenticated same-origin route.
  */
 async function delivery(
   view: ConnectedCaptureView,
   signal?: AbortSignal,
-  filing?: "archive",
+  filing?: CaptureFiling,
 ) {
   view.check();
   if ("linkedOrigin" in view)
@@ -98,7 +99,7 @@ async function delivery(
     guard,
     deliver: async (body: string) => {
       guard();
-      const route = filing === "archive" ? "/v2/captures" : "/v1/captures";
+      const route = filing !== undefined ? "/v2/captures" : "/v1/captures";
       const response = await fetch(route, {
         method: "POST",
         credentials: "same-origin",
@@ -107,7 +108,7 @@ async function delivery(
         headers: {
           "Content-Type": "application/json",
           "X-CSRF-Token": csrf,
-          ...(filing === "archive"
+          ...(filing !== undefined
             ? { "Openpaper-Version": "1", "Openpaper-Schema": "1" }
             : {}),
         },

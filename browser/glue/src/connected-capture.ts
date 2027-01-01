@@ -1,4 +1,8 @@
 import { commitRows, readCheckpoint } from "./storage";
+import {
+  isCaptureFolderId,
+  isCaptureFolderTitle,
+} from "./connected-capture-filing";
 import { captureRow, readCaptureRow } from "./connected-capture-rows";
 import { CapturePlan } from "../../../target/browser-store/openpaper_browser";
 import {
@@ -18,6 +22,8 @@ import {
   inspect,
   freeze,
   receiptItem,
+  type CaptureFiling,
+  type CaptureTarget,
   type ConnectedArticle,
 } from "./connected-capture-wire";
 export type {
@@ -26,15 +32,23 @@ export type {
 } from "./connected-capture-wire";
 
 export type LinkedCaptureView = ConnectedCaptureView & { linkedOrigin: string };
-type Selection<View, T> = [
-  value: T,
-  filing?: View extends LinkedCaptureView ? "archive" : never,
+type StageSelection<View> = View extends LinkedCaptureView
+  ? | [article: ConnectedArticle, filing?: "archive"]
+    | [
+        article: ConnectedArticle,
+        filing: `folder:${string}`,
+        folderTitle: string,
+      ]
+  : [article: ConnectedArticle, filing?: never];
+type DiscardSelection<View> = [
+  id: string,
+  filing?: View extends LinkedCaptureView ? CaptureFiling : never,
 ];
-type ExpectedCapture = { id: string; filing?: "archive"; hash?: string };
+type ExpectedCapture = { id: string; filing?: CaptureFiling; hash?: string };
 const pendingChanged = "The selected pending save has changed.";
 type CaptureAction = {
   id: string;
-  filing?: "archive";
+  filing?: CaptureFiling;
   deliver: (body: string) => Promise<Uint8Array>;
 };
 
@@ -142,24 +156,41 @@ export async function readPendingCapture(
   }
 }
 
+/** Validate filing separately from the article to keep the local form unfiled.
+ * @param linked - Whether this queue accepts explicit filing.
+ * @param filing - Archive, canonical folder ID, or absent for ordinary submission.
+ * @param folderTitle - Literal display name required exclusively for folder drafts.
+ * @returns Only the fields appropriate for the chosen destination.
+ */
+function selectedTarget(
+  linked: boolean,
+  filing: unknown,
+  folderTitle: unknown,
+): CaptureTarget {
+  if (filing === undefined && folderTitle === undefined) return {};
+  if (linked && filing === "archive" && folderTitle === undefined)
+    return { filing };
+  if (linked && isCaptureFolderId(filing) && isCaptureFolderTitle(folderTitle))
+    return { filing, folderTitle };
+  throw Error("Invalid linked capture filing.");
+}
+
 /** Persist exactly one validated snapshot before it can be sent to the service.
  * @param db - Authoritative reader store.
  * @param view - Current view and its independently selected identity.
- * @param selection - Article data. Only linked snapshots may opt into archive with a fourth argument.
+ * @param selection - Article and optional linked filing. A folder ID requires its original display title.
  * @returns The durable pending article and capture ID.
  */
 export async function stageConnectedCapture<View extends ConnectedCaptureView>(
   db: IDBDatabase,
   view: View,
-  ...selection: Selection<View, ConnectedArticle>
+  ...selection: StageSelection<View>
 ) {
-  const [article, filing]: [ConnectedArticle, unknown?] = selection;
+  const [article, filing, folderTitle] = selection;
   const { generation, pending, key, guard } = await checkpoint(db, view);
-  if (filing !== undefined && (!isLinked(view) || filing !== "archive"))
-    throw Error("Invalid linked capture filing.");
+  const target = selectedTarget(isLinked(view), filing, folderTitle);
   if (pending) throw Error("Retry or discard the existing pending save first.");
-  const frozen = freeze(view.identity, article, kind(view));
-  if (filing) frozen.filing = filing;
+  const frozen = { ...freeze(view.identity, article, kind(view)), ...target };
   const plan = selectedPlan(view, frozen.begin);
   try {
     const selected = inspect(plan, frozen, kind(view));
@@ -226,7 +257,7 @@ export async function sendConnectedCapture(
  * @param view - Selected linked reader and independently named account epoch.
  * @param action - Exact pending capture and document-bound delivery callback.
  * @param action.id - Selected pending capture identifier.
- * @param action.filing - Must match the durable archive opt-in, absent for ordinary saves.
+ * @param action.filing - Must match the durable Archive or folder selection, absent for ordinary saves.
  * @param action.deliver - Sends immutable request bytes to that linked reader.
  * @returns Verified item identifier after durable acknowledgement.
  */
@@ -314,11 +345,11 @@ async function sendPending(
 /** Abandon retry of exactly the selected capture using its read generation.
  * @param db - Authoritative reader store.
  * @param view - Current view and its independently selected identity.
- * @param selection - Pending ID and matching archive choice for linked snapshots.
+ * @param selection - Pending ID and matching filing for linked snapshots.
  */
 export async function discardConnectedCapture<
   View extends ConnectedCaptureView,
->(db: IDBDatabase, view: View, ...selection: Selection<View, string>) {
+>(db: IDBDatabase, view: View, ...selection: DiscardSelection<View>) {
   const [id, filing] = selection;
   const { generation, pending, key, guard } = await checkpoint(db, view);
   if (!pending || pending.filing !== filing) throw Error(pendingChanged);
