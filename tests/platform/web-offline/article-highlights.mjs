@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { expect } from "../../../browser/glue/node_modules/playwright/test.mjs";
 import { checkNoteDownloads } from "./highlight-download.mjs";
+import { checkSummaryOffline } from "./article-summary-journey.mjs";
 import {
   checkLibraryNotesOffline,
   checkLibraryNotesOnline,
@@ -326,6 +327,10 @@ export async function checkHighlightsOffline(page, article, openArticle) {
     "Offline saved account",
   );
   await openArticle();
+  await checkSummaryOffline(page, article, openArticle, {
+    quote: passage,
+    note: revised,
+  });
   await checkLocalActions(page, async () => {
     await painted(view, [last]);
     await disclosure(view);
