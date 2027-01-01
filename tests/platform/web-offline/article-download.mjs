@@ -113,7 +113,22 @@ async function readingPosition(page, body, sizeControl, expect, tabKey) {
   return { key, anchor };
 }
 
-async function textSize(page, body, control, anchor, expect) {
+const textSizes = [
+  ["small", "Small", "small", "false"],
+  ["standard", "Standard", "false", "false"],
+  ["larger", "Slightly larger", "larger", "false"],
+  ["large", "Large", "true", "true"],
+  ["extra-large", "Extra large", "extra-large", "true"],
+];
+
+async function checkSizeChoice(page, control, choice, expect) {
+  const [value, , stored, pressed] = textSizes.find(([value]) => value === choice);
+  await expect(page.locator("#article-style-size")).toHaveValue(value);
+  await expect(control).toHaveAttribute("aria-pressed", pressed);
+  assert.equal(await page.evaluate((key) => localStorage.getItem(key), sizePreference), stored);
+}
+
+async function textSize(page, body, control, anchor, text, expect) {
   const dimensions = () =>
     body.evaluate((node) => ({
       width: node.clientWidth,
@@ -145,6 +160,43 @@ async function textSize(page, body, control, anchor, expect) {
     await page.evaluate((key) => localStorage.getItem(key), sizePreference),
     "true",
   );
+
+  const summary = page.getByText("Reading style", { exact: true });
+  await summary.click();
+  const select = page.locator("#article-style-size");
+  await expect(select.locator("option")).toHaveText(textSizes.map(([, label]) => label));
+  await checkSizeChoice(page, control, "large", expect);
+  for (const width of [320, 1280]) {
+    await page.setViewportSize({ width, height: 740 });
+    await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
+    const fonts = [];
+    for (const [choice, label] of textSizes) {
+      await select.selectOption({ label });
+      await checkSizeChoice(page, control, choice, expect);
+      await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
+      fonts.push((await dimensions()).font);
+    }
+    assert.ok(fonts.every((font, index) => index === 0 || font > fonts[index - 1]),
+      `Strictly increasing text sizes at ${width}px: ${fonts.join(", ")}`);
+    assert.equal(await body.textContent(), text);
+    if (width === 320) {
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      assert.ok(await body.evaluate((node) => node.scrollWidth <= node.clientWidth));
+    }
+  }
+  await control.click();
+  await checkSizeChoice(page, control, "standard", expect);
+  await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
+  await select.selectOption({ label: "Slightly larger" });
+  await checkSizeChoice(page, control, "larger", expect);
+  await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
+  await control.click();
+  await checkSizeChoice(page, control, "large", expect);
+  await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
+  await page.setViewportSize(size);
+  await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
+  await summary.click();
+  assert.equal(await body.textContent(), text);
 }
 
 async function currentProgress(body, indicator, expect) {
@@ -760,8 +812,13 @@ export async function checkArticleDownload({
     expect,
     tabKey,
   );
-  await textSize(page, body, sizeControl, anchor, expect);
+  await textSize(page, body, sizeControl, anchor, text, expect);
   await checkTypography(page, body, anchor, expect);
+  await page.getByText("Reading style", { exact: true }).click();
+  await page.locator("#article-style-size").selectOption({ label: "Extra large" });
+  await checkSizeChoice(page, sizeControl, "extra-large", expect);
+  await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
+  await page.getByText("Reading style", { exact: true }).click();
   await currentProgress(body, indicator, expect);
   await currentTime(body, estimate, expect);
   await download.click();
@@ -772,11 +829,20 @@ export async function checkArticleDownload({
   await secondRow.click();
   await expect(body).toHaveText(secondText);
   await expect(sizeControl).toHaveAttribute("aria-pressed", "true");
+  await checkSizeChoice(page, sizeControl, "extra-large", expect);
+  const originalViewport = page.viewportSize();
+  await page.setViewportSize({ width: 320, height: 640 });
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  assert.ok(await body.evaluate((node) => node.scrollWidth <= node.clientWidth),
+    "The long unbroken word fits the narrow reader at Extra large");
+  assert.equal(await body.textContent(), secondText);
+  await page.setViewportSize(originalViewport);
   await expect.poll(() => body.evaluate((node) => node.scrollTop)).toBe(0);
   await articles.getByRole("button", { name: /Back to articles/u }).click();
   await row.click();
   await expect(body).toHaveText(text);
   await expect(sizeControl).toHaveAttribute("aria-pressed", "true");
+  await checkSizeChoice(page, sizeControl, "extra-large", expect);
   await checkSavedTypography(page, body, expect);
   await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
   await currentProgress(body, indicator, expect);
@@ -792,6 +858,11 @@ export async function checkArticleDownload({
   await page.keyboard.press("Enter");
   await expect(body).toHaveText(secondText);
   await checkSavedTypography(page, body, expect);
+  await checkSizeChoice(page, sizeControl, "extra-large", expect);
+  await page.getByText("Reading style", { exact: true }).click();
+  await page.locator("#article-style-size").selectOption({ label: "Large" });
+  await page.getByText("Reading style", { exact: true }).click();
+  await checkSizeChoice(page, sizeControl, "large", expect);
   await checkArticlePalette(page, expect, "dark", "dark");
   await openExport(articles);
   const save = articles.getByRole("button", { name: "Save article JSON" });
@@ -843,6 +914,9 @@ export async function checkArticleDownload({
   }, { prefix: preferencePrefix, item: secondItem });
   assert.ok(resetAnchor > 100);
   await page.locator(".article-typography summary").click();
+  await page.locator("#article-style-size").selectOption({ label: "Extra large" });
+  await checkSizeChoice(page, sizeControl, "extra-large", expect);
+  await expect.poll(() => visibleAnchor(body, resetAnchor)).toBe(true);
   const reset = page.getByRole("button", { name: "Reset reading style" });
   await reset.focus();
   await page.keyboard.press("Space");
@@ -852,7 +926,12 @@ export async function checkArticleDownload({
   await expect(body).toHaveAttribute("data-reading-width", "standard");
   await expect(body).toHaveAttribute("data-reading-alignment", "start");
   await expect(sizeControl).toHaveAttribute("aria-pressed", "true");
+  await checkSizeChoice(page, sizeControl, "extra-large", expect);
   await expect.poll(() => visibleAnchor(body, resetAnchor)).toBe(true);
+  await page.locator("#article-style-size").selectOption({ label: "Large" });
+  await checkSizeChoice(page, sizeControl, "large", expect);
+  await expect.poll(() => visibleAnchor(body, resetAnchor)).toBe(true);
+  assert.equal(await body.textContent(), secondText);
   await checkFind(page, body, secondText, expect);
   await checkPaced({ page, body, text: secondText, expect, item: secondItem, articles, reopen: secondRow, context, chromium });
   await articles.getByRole("button", { name: /Back to articles/u }).click();
