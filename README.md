@@ -60,6 +60,7 @@ The builds replace the contents of these generated directories.
   copy, EPUB or JSON.
 - [Highlight passages, add notes and download them](docs/self-hosting.md#highlights-and-notes)
   in the local reader.
+- [Find saved passages from the Notes shelf](docs/self-hosting.md#find-saved-passages-in-notes).
 - [Install the web reader](docs/self-hosting.md#install-the-web-reader)
   on a supported phone or computer. Open it once online and download the
   articles you want to read offline.

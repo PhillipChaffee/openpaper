@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { expect } from "../../../browser/glue/node_modules/playwright/test.mjs";
 import { checkNoteDownloads } from "./highlight-download.mjs";
+import {
+  checkLibraryNotesOffline,
+  checkLibraryNotesOnline,
+  visiblePassage,
+} from "./library-notes.mjs";
 
 const passage = "stars 🌠 above cafe\u0301 dunes";
 const paragraph = "A gentle wind crosses the meadow by the sea.\n\n";
@@ -11,6 +16,7 @@ export const highlightFixture =
   paragraph.repeat(18);
 const note = "At dusk <strong>still</strong> & شاطئ\n" + "a".repeat(120);
 const revised = "Listen for the tide.\nA second line here.";
+const draft = "unsavedsecret";
 const mark = "openpaper-notes";
 
 function reader(page) {
@@ -224,7 +230,7 @@ async function checkLocalActions(page, run) {
   }
 }
 
-export async function checkHighlightsOnline(page, article) {
+export async function checkHighlightsOnline(page, article, openArticle) {
   const view = reader(page);
   const first = article.text.indexOf(passage);
   const last = article.text.lastIndexOf(passage);
@@ -258,21 +264,21 @@ export async function checkHighlightsOnline(page, article) {
       await touchTarget(button(view.rows.first(), name));
     await touchTarget(button(view.rows.last(), "Edit note"));
     await plaintext(view, article);
+    await button(view.rows.first(), "Jump to passage").click();
+    await expect
+      .poll(() => view.body.evaluate((node) => node.scrollTop))
+      .toBeGreaterThan(0);
+    await button(view.rows.first(), "Add note").click();
+    await view.panel
+      .getByRole("textbox", { name: "Note", exact: true })
+      .fill(draft);
   });
-}
-
-async function visiblePassage(view, offset) {
-  return view.body.evaluate((node, offset) => {
-    const range = document.createRange();
-    range.setStart(node.firstChild, offset);
-    range.setEnd(node.firstChild, offset + 1);
-    const frame = node.getBoundingClientRect();
-    const rect = range.getBoundingClientRect();
-    return (
-      rect.bottom > Math.max(0, frame.top) &&
-      rect.top < Math.min(innerHeight, frame.bottom)
-    );
-  }, offset);
+  await checkLibraryNotesOnline(
+    page,
+    article,
+    { passage, note, draft },
+    openArticle,
+  );
 }
 
 export async function checkHighlightsOffline(page, article, openArticle) {
@@ -290,8 +296,8 @@ export async function checkHighlightsOffline(page, article, openArticle) {
     await edit(view, view.rows.last(), "Edit note", revised);
     await button(view.rows.last(), "Jump to passage").click();
     await expect(view.body).toBeFocused();
-    await expect.poll(() => visiblePassage(view, last)).toBe(true);
-    await expect.poll(() => visiblePassage(view, first)).toBe(false);
+    await expect.poll(() => visiblePassage(view.body, last)).toBe(true);
+    await expect.poll(() => visiblePassage(view.body, first)).toBe(false);
     const before = await readingPosition(view);
     await button(view.rows.first(), "Remove highlight").click();
     await expect(button(view.panel, "Confirm removal")).toBeFocused();
@@ -339,6 +345,7 @@ export async function checkHighlightsOffline(page, article, openArticle) {
       .poll(() => page.evaluate((name) => CSS.highlights.has(name), mark))
       .toBe(false);
   });
+  await checkLibraryNotesOffline(page, article, { passage, revised });
   console.log(
     "Local highlights: verified native Unicode selections, narrow touch targets, offline notes, navigation, removal and cleanup.",
   );
