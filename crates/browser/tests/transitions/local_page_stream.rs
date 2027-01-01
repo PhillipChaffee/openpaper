@@ -141,7 +141,7 @@ fn invalid_blocks_poison_the_reader() -> Result {
 #[cfg_attr(not(target_arch = "wasm32"), test)]
 fn finish_requires_all_original_nonblank_bytes() -> Result {
     for (original, supplied) in [
-        ("abc", "abd"),
+        ("abc", "ab!"),
         ("abé", "ab"),
         (" \n\u{2003}", " \n\u{2003}"),
     ] {
