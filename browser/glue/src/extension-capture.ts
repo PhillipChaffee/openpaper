@@ -53,6 +53,32 @@ async function describe(blob: Blob): Promise<Wire["AttachmentDescriptor"]> {
   };
 }
 
+/** Keep only well-formed, bounded V1 metadata from the document title.
+ * @param value - Optional unprivileged title from the page.
+ * @returns The trimmed title, or undefined to omit it from the envelope.
+ */
+function snapshotTitle(value: unknown) {
+  if (typeof value !== "string") return undefined;
+  const title = value.trim();
+  const maxScalars = 1024;
+  const maxCodeUnits = 2048;
+  if (
+    title.length > maxCodeUnits ||
+    !/[^\s\p{White_Space}]/u.test(title) ||
+    /[\uD800-\uDFFF]/u.test(title)
+  )
+    return undefined;
+  return Array.from(title).length <= maxScalars ? title : undefined;
+}
+
+type PageInput = {
+  url: string;
+  title?: string;
+  text?: string;
+  file?: Blob;
+  selections?: Wire["CaptureEnvelopeV1"]["selections"];
+};
+
 /**
  * Stage a frozen request in extension storage before attempting local publication.
  * @param db - Extension-owned database.
@@ -60,6 +86,7 @@ async function describe(blob: Blob): Promise<Wire["AttachmentDescriptor"]> {
  * @param page - Unprivileged snapshot or manually supplied URL.
  * @param page.url - Observed HTTP or HTTPS address.
  * @param page.file - Optional attachment from the extension file picker.
+ * @param page.title - Optional document title for a local snapshot without attachments.
  * @param page.text - Visible page text when supplied.
  * @param page.selections - Scalar offsets relative to the frozen visible text.
  * @returns Stable capture ID for retries.
@@ -67,12 +94,7 @@ async function describe(blob: Blob): Promise<Wire["AttachmentDescriptor"]> {
 export async function stagePage(
   db: IDBDatabase,
   library: string | { desktop: string },
-  page: {
-    url: string;
-    text?: string;
-    file?: Blob;
-    selections?: Wire["CaptureEnvelopeV1"]["selections"];
-  },
+  page: PageInput,
 ) {
   const url = new URL(page.url);
   if (
@@ -87,6 +109,10 @@ export async function stagePage(
   const destination = { Local: native ? library.desktop : library };
   const id = "capture:" + crypto.randomUUID();
   const { text, file } = page;
+  const title =
+    !native && !file && text !== undefined
+      ? snapshotTitle(page.title)
+      : undefined;
   const selections = structuredClone(page.selections ?? []);
   const blob = new Blob([text ?? url.href], { type: "text/plain" });
   if (blob.size > maxWireLength || (file && file.size > maxWireLength))
@@ -98,6 +124,7 @@ export async function stagePage(
     capture: id,
     destination,
     observed_url: url.href,
+    title,
     kind: text === undefined ? "UrlRequest" : "BrowserSnapshot",
     payload: primary,
     attachments: attachment ? [attachment] : [],

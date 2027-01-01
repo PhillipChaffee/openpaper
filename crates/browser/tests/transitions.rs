@@ -423,3 +423,6 @@ mod folder_recovery;
 
 #[path = "transitions/archive_receipts.rs"]
 mod archive_receipts;
+
+#[path = "transitions/local_page.rs"]
+mod local_page;

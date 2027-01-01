@@ -13,6 +13,7 @@ import {
   library,
   desktop,
   id,
+  item,
   permission,
   desktopReceipt,
   snapshot,
@@ -119,11 +120,14 @@ it("recovers first-use failures and renders durable receipts and pending quota r
     .mockResolvedValueOnce(undefined)
     .mockResolvedValueOnce(receipt());
   await view.retry.onclick();
-  expect(view.receipts.replaceChildren).toHaveBeenCalledWith(
-    expect.objectContaining({
-      entries: [{ textContent: "item:" + id + " · " + library }],
-    }),
-  );
+  expect(view.receipts.entries).toHaveLength(1);
+  expect(view.receipts.entries[0]?.entries).toMatchObject([
+    {
+      tag: "span",
+      className: "receipt-id",
+      textContent: item + " · " + library,
+    },
+  ]);
   expect(view["#library-id"].textContent).toBe(
     "Browser library ID: " + library,
   );
@@ -289,8 +293,8 @@ it("restores pending desktop destinations on startup and retries until the reque
   contains.mockResolvedValueOnce(false);
   await import("./popup");
   expect(request).not.toHaveBeenCalled();
-  expect(view.output.textContent).toMatch(
-    /capture:current in library:desktop, capture:other in library:other/,
+  expect(view.output.textContent).toContain(
+    id + " in " + desktop + ", capture:other in library:other",
   );
   await view.retry.onclick();
   expect(request).toHaveBeenCalledOnce();
