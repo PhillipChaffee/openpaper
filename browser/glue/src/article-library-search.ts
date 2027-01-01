@@ -61,7 +61,11 @@ type SearchView = {
     | undefined;
   library: ReturnType<typeof articleLibraryRows>;
   controls: SearchControls;
-  reconcile: (snapshot: ArticleSnapshot, hideNew: boolean) => void;
+  reconcile: (
+    snapshot: ArticleSnapshot,
+    hideNew: boolean,
+    refreshNames: boolean,
+  ) => void;
   readList: () => Promise<ArticleSnapshot>;
 };
 type Find = (
@@ -72,18 +76,20 @@ type Find = (
 /** Read and reconcile a fresh unfiltered snapshot under the current view revision.
  * @param view - Selected reader and its authoritative summary reader.
  * @param current - Predicate rejecting superseded async results.
- * @param render - Reapply lifecycle visibility to the reconciled rows.
+ * @param options - Post-read rendering and optional label refresh.
+ * @param options.render - Reapply lifecycle visibility to the reconciled rows.
+ * @param options.refreshNames - Whether a library download requested fresh labels.
  */
 async function readUnfiltered(
   view: SearchView,
   current: () => boolean,
-  render: () => void,
+  options: { render: () => void; refreshNames: boolean },
 ) {
   try {
     const snapshot = await view.readList();
     if (!current()) return;
-    view.reconcile(snapshot, false);
-    render();
+    view.reconcile(snapshot, false, options.refreshNames);
+    options.render();
     view.selection?.verify("ready");
   } catch {
     if (!current()) return;
@@ -133,12 +139,13 @@ export function articleSearch(view: SearchView, find: Find) {
     const now = ++revision;
     pending?.abort();
     const current = () => panel.isConnected && now === revision;
+    const options = { render, refreshNames: refreshSources };
     view.selection?.verify("checking");
     if (!query) {
       matches = undefined;
       phase = "idle";
       render();
-      return readUnfiltered(view, current, render);
+      return readUnfiltered(view, current, options);
     }
     phase = "searching";
     render();
@@ -146,7 +153,7 @@ export function articleSearch(view: SearchView, find: Find) {
     try {
       const result = await find(query, pending.signal);
       if (!current()) return;
-      if (result) reconcile(result, true);
+      if (result) reconcile(result, true, refreshSources);
       matches = new Set(result?.matches);
       phase = result ? "results" : "invalid";
       render();
@@ -159,7 +166,7 @@ export function articleSearch(view: SearchView, find: Find) {
     }
     view.selection?.verify("failed");
     // Notes still needs the newly downloaded source rows after a failed article query.
-    if (refreshSources) return readUnfiltered(view, current, render);
+    if (refreshSources) return readUnfiltered(view, current, options);
   };
   const apply = (next: string) => {
     view.selection?.leave();

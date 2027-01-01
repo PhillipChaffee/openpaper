@@ -260,6 +260,9 @@ fn v1_read_pages_include_empty_collections_and_live_additions() -> Result {
         assert_eq!(projection.folder_page(None, one), [folder]);
         assert_eq!(projection.folder_page(Some(folder), two), [empty_folder]);
         assert!(projection.folder_page(Some(empty_folder), one).is_empty());
+        assert!(projection.contains_tag(tag));
+        assert!(projection.contains_tag(empty_tag));
+        assert!(!projection.contains_tag("tag:550e8400-e29b-41d4-a716-446655440099".parse()?));
         assert_eq!(projection.tag_page(None, two), [tag, second_tag]);
         assert_eq!(projection.tag_page(Some(second_tag), two), [empty_tag]);
         assert!(projection.tag_page(Some(empty_tag), one).is_empty());

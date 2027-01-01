@@ -1,4 +1,5 @@
 import type { ArchiveState, articleArchive } from "./article-archive";
+import type { folioControls } from "./folio-controls";
 import type { ArchiveAction } from "./archive-delivery";
 import { confirmedScope, type Binding } from "./confirmed";
 import type { articleLibraryRows, LibraryRow } from "./article-library";
@@ -12,6 +13,7 @@ import { displayTitle } from "./resources";
 import { label } from "./reading-controls";
 
 type Library = ReturnType<typeof articleLibraryRows>;
+type Folio = ReturnType<typeof folioControls>;
 type Source = {
   library: Library;
   archive: ReturnType<typeof articleArchive>;
@@ -46,6 +48,8 @@ function visible(library: Library, stories: Map<Element, Story>) {
     location.hash,
     library.folder.value,
     library.order.value,
+    library.tags?.select.value,
+    library.tags?.revision,
     library.folders(),
     shown.map((s) => s.entry.summary),
   ]);
@@ -74,14 +78,10 @@ function toggle(draft: Draft, story: Story, range: boolean) {
 }
 
 /** Create the extra row only while selecting. The trigger shares the existing sort row.
- * @param order - Sort control sharing a row with the selection trigger.
  * @param send - Explicit submission callback.
  * @returns Selection controls in tab order.
  */
-function toolbar(
-  order: HTMLElement,
-  send: (action: ArchiveAction) => Promise<void>,
-) {
+function toolbar(send: (action: ArchiveAction) => Promise<void>) {
   const start = command("Select");
   start.className = "folio-select";
   start.setAttribute(ariaLabel, "Select articles");
@@ -101,17 +101,13 @@ function toolbar(
   status.tabIndex = -1;
   status.setAttribute("role", "status");
   status.setAttribute(ariaLabel, "Selection status");
-  order.after(start);
   return { start, bar, status, all, clear, cancel, actions };
 }
 
-type Surface = {
+type Surface = Pick<Source, "library" | "panel" | "list"> & {
   controls: { input: HTMLInputElement };
-  library: Library;
-  panel: HTMLElement;
-  list: HTMLElement;
   archive: Source["archive"] | undefined;
-  folio: { group: HTMLElement } | undefined;
+  folio: Folio | undefined;
   notes: { element: HTMLElement } | undefined;
 };
 
@@ -143,7 +139,7 @@ export function folioSelection(
   const state = selectionState({ ...surface, archive, current, fallback });
   const { controls, read, cancel, stories, source } = state;
   const { start, bar } = controls;
-  const update = selectionEvents(state);
+  const update = selectionEvents(state, folio);
   const refresh = (failed = false) => {
     start.disabled =
       state.blocked ||
@@ -223,7 +219,7 @@ function selectionState(source: Source) {
       return;
     status.textContent = message || "Changes saved.";
   };
-  const controls = toolbar(library.orderAnchor, send);
+  const controls = toolbar(send);
   const { start, status, bar, actions } = controls;
   const recovery = groupRecovery(
     {
@@ -264,9 +260,10 @@ type Context = ReturnType<typeof selectionState>;
 
 /** Bind stable native buttons once, then repaint only reversible selection state.
  * @param state - Current selection and its owning view.
+ * @param folio - Responsive library controls that position the selection trigger.
  * @returns Registration callback for newly reconciled rows.
  */
-function selectionEvents(state: Context) {
+function selectionEvents(state: Context, folio: Folio) {
   const { start, status, bar, actions, all, clear, cancel } = state.controls;
   const paint = (draft: Draft) => {
     const { selected, shown } = draft;
@@ -299,6 +296,7 @@ function selectionEvents(state: Context) {
     else all.focus();
     return true;
   };
+  folio.placeSelection(start, state.source.library.orderAnchor);
   start.onclick = () => begin();
   cancel.onclick = () => {
     state.cancel(true);

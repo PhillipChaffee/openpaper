@@ -1,3 +1,4 @@
+import { checkNameLookupRejection } from "./private-name-transport";
 import { serviceError } from "./service-error";
 import { type Binding } from "./confirmed";
 import { networkStep } from "./network-step";
@@ -54,6 +55,8 @@ const responseLimits = {
   "/v2/changes": maxPageBytes,
   "/v2/folders/name": maxOutcomeBytes,
   "/v2/folders/names": maxFolderLookupBytes,
+  "/v2/tags/name": maxOutcomeBytes,
+  "/v2/tags/names": maxFolderLookupBytes,
   "/v2/favorites/changes": 32_768,
   [favoriteSet]: maxOutcomeBytes,
   "/v2/reading-position/get": maxOutcomeBytes,
@@ -338,14 +341,7 @@ export async function articleTransport(
         timedOut,
       );
     } catch (error) {
-      if (path === "/v2/folders/names" && error instanceof SessionRejected) {
-        // Remounting after an endpoint-only rejection would repeat this lookup.
-        guard();
-        const live = await verify().catch(() => undefined);
-        guard();
-        if (live === csrf)
-          throw Error("Folder names are unavailable.", { cause: error });
-      }
+      await checkNameLookupRejection(path, error, { csrf, verify, guard });
       throw error;
     }
   };

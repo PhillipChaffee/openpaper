@@ -174,7 +174,7 @@ export async function listResourceSummaries(
  * @param db - Authoritative browser store.
  * @param binding - Independently selected replica.
  * @param transaction - Optional shared read of metadata alongside local highlights.
- * @returns Confirmed articles and all folder IDs in their respective creation order.
+ * @returns Confirmed articles and folders in creation order, plus any tags or differing manual order.
  */
 export async function listResourceSnapshot(
   db: IDBDatabase,
@@ -186,7 +186,7 @@ export async function listResourceSnapshot(
 
 /** Project the same verified resource image used for list reads and new reservations.
  * @param resources - One checkpoint whose generation also guards any dependent write.
- * @returns Article and folder metadata from those exact bytes.
+ * @returns Article, folder and organization metadata from those exact bytes.
  */
 export function resourceSnapshot(
   resources: Awaited<ReturnType<typeof checkpoint>>,
@@ -195,10 +195,11 @@ export function resourceSnapshot(
   if (cursor === null) return { summaries: [], folders: [] };
   const view = restore_resources(saved, cursor, state);
   try {
-    return {
-      summaries: takeSummaries(view.summaries()),
-      folders: view.folders,
-    };
+    return articleSnapshot(
+      takeSummaries(view.summaries()),
+      view.folders,
+      view.organization,
+    );
   } finally {
     view.free();
   }
@@ -215,10 +216,38 @@ export type ArticleSummary = {
   excerpt?: string;
 };
 
+export type ArticleOrganization = {
+  order: string[];
+  tags: string[];
+  memberships: { item: string; tag: string; observed: string[] }[];
+};
+
 export type ArticleSnapshot = {
   summaries: ArticleSummary[];
   folders: string[];
+  /** Absent when manual order is feed order and there are no tags. */
+  organization?: ArticleOrganization;
 };
+
+/** Copy the organization serialized by the same verified Wasm view as the rows.
+ * @param summaries - All confirmed article rows in feed order.
+ * @param folders - Confirmed folder IDs in creation order.
+ * @param json - Rust's serialized organization projection for the whole library.
+ * @returns Plain snapshot, omitting organization when the rows already express it.
+ */
+function articleSnapshot(
+  summaries: ArticleSummary[],
+  folders: string[],
+  json: string,
+): ArticleSnapshot {
+  const organization = JSON.parse(json) as ArticleOrganization;
+  if (
+    organization.tags.length ||
+    summaries.some(({ id }, index) => id !== organization.order[index])
+  )
+    return { summaries, folders, organization };
+  return { summaries, folders };
+}
 
 /**
  * Order confirmed rows by normalized title, preserving their feed ordinal on ties.
@@ -284,7 +313,7 @@ export function takeSummaries(rows: ResourceSummary[]): ArticleSummary[] {
  * @param db - Authoritative browser store.
  * @param binding - Independently selected replica.
  * @param query - Literal words and double-quoted phrases.
- * @returns Matching IDs, summaries and all folder IDs from the same checkpoint, or undefined for an invalid query.
+ * @returns Matching IDs and the complete article snapshot, or undefined for an invalid query.
  */
 export async function searchResources(
   db: IDBDatabase,
@@ -297,8 +326,11 @@ export async function searchResources(
   try {
     return {
       matches: result.matches,
-      summaries: takeSummaries(result.summaries),
-      folders: result.folders,
+      ...articleSnapshot(
+        takeSummaries(result.summaries),
+        result.folders,
+        result.organization,
+      ),
     };
   } finally {
     result.free();

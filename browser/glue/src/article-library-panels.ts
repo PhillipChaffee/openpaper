@@ -1,0 +1,134 @@
+import type { articleLibraryRows } from "./article-library";
+import { folderPanel } from "./folder-panel";
+import type { ArticleSnapshot } from "./resources";
+import { confirmedScope, type Binding } from "./confirmed";
+import type { LibraryView } from "./article-transport";
+import { readTagNames, refreshTagNames } from "./tag-names";
+import { SessionRejected } from "./session";
+
+type Selection = {
+  binding: Binding;
+  archive?: LibraryView | undefined;
+  current?: (() => boolean) | undefined;
+};
+
+/** Read labels from the chosen replica before looking up missing names in its live session.
+ * @param db - Authoritative local reader store.
+ * @param selection - Mounted account, replica and optional authenticated transport.
+ * @param view - Retained panel and label painter for this library.
+ * @param view.panel - Root whose removal retires pending publications.
+ * @param view.publish - Paint verified names without changing the selected tag.
+ * @returns Lookup triggered by a new set of IDs or a library refresh.
+ */
+function folioTagNames(
+  db: IDBDatabase,
+  selection: Selection,
+  view: {
+    panel: HTMLElement;
+    publish: (names: ReadonlyMap<string, string>) => void;
+  },
+) {
+  const { archive } = selection;
+  const binding = structuredClone(selection.binding);
+  const scope = JSON.stringify(confirmedScope(binding));
+  let previous: string | undefined;
+  let version = 0;
+  let pending = false;
+  const active = () =>
+    view.panel.isConnected &&
+    (selection.current?.() ?? true) &&
+    scope === JSON.stringify(confirmedScope(selection.binding)) &&
+    (!archive ||
+      (archive.active() &&
+        scope === JSON.stringify(confirmedScope(archive.binding))));
+  return async (ids: readonly string[], refresh: boolean) => {
+    const key = JSON.stringify(ids);
+    if (key === previous && (!refresh || pending)) return;
+    previous = key;
+    const revision = ++version;
+    const current = () => revision === version && active();
+    pending = ids.length > 0 && current();
+    if (!pending) return;
+    const check = () => {
+      if (!current() || !navigator.onLine) throw Error("Tag lookup retired.");
+    };
+    try {
+      const local = await readTagNames(db, binding, ids);
+      if (!current()) return;
+      view.publish(local);
+      const missing = ids.filter((id) => !local.has(id));
+      if (!archive || !missing.length || !navigator.onLine) return;
+      try {
+        await refreshTagNames(
+          db,
+          { binding, identity: archive.identity, check },
+          missing,
+        );
+      } catch (error) {
+        if (error instanceof SessionRejected && current())
+          await archive.recheck();
+      }
+      // Each verified batch commits independently, even if a later request fails.
+      if (!current()) return;
+      const saved = await readTagNames(db, binding, ids);
+      if (current()) view.publish(saved);
+    } catch {
+      // Leave the last displayed labels intact if storage or the recheck fails.
+    } finally {
+      if (revision === version) pending = false;
+    }
+  };
+}
+
+/** Coordinate optional folder and tag labels for the current verified view.
+ * @param db - Local database used by both private label caches.
+ * @param selection - Selected replica and optional live editor.
+ * @param view - Library controls and their repaint callbacks.
+ * @param view.panel - Mounted root for this reader.
+ * @param view.library - Stable controls for the selected checkpoint.
+ * @param view.render - Repaint counts, selection and visible stories.
+ * @param view.beforeFilterChange - Retire any group operation draft.
+ * @param view.archive - Optional editor with a pending operation to refresh.
+ * @returns Snapshot reconciliation and explicit folder refresh callbacks.
+ */
+export function libraryPanels(
+  db: IDBDatabase,
+  selection: Selection,
+  view: {
+    panel: HTMLElement;
+    library: ReturnType<typeof articleLibraryRows>;
+    render: () => void;
+    beforeFilterChange?: (() => void) | undefined;
+    archive?: { refresh: () => Promise<void> } | undefined;
+  },
+) {
+  const { panel, library, render } = view;
+  const folders = folderPanel(db, selection, {
+    ...view,
+    repaint() {
+      render();
+      void view.archive?.refresh();
+    },
+  });
+  const { tags } = library;
+  const lookup =
+    tags &&
+    folioTagNames(db, selection, {
+      panel,
+      publish(names) {
+        if (tags.setNames(names)) render();
+      },
+    });
+  if (tags)
+    tags.select.onchange = () => {
+      view.beforeFilterChange?.();
+      render();
+    };
+  return {
+    refresh: folders.refresh,
+    update(snapshot: ArticleSnapshot, refreshNames: boolean) {
+      folders.update(snapshot.folders);
+      void lookup?.(snapshot.organization?.tags ?? [], refreshNames);
+    },
+  };
+}

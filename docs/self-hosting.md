@@ -737,6 +737,32 @@ If a reply is lost, open the article in the original browser. Select
 **Retry move to Trash** or **Retry move to Inbox** to confirm the original
 request. Download articles on your other devices to see the result.
 
+## Browse by tag and choose article order
+
+In the installed Folio article list, the order menu starts at **Newest
+first**. If your downloaded library has tags, the tag menu beside it
+starts at **All tags**. On a narrow phone, scroll below the stories to
+find these menus.
+
+Choose one tag to see articles with that tag, or **Untagged** to see
+articles with no tags. Each tag has a numbered label such as **Tag 1**.
+When a name is available, you see it exactly as written, followed by the
+number, as in **Recipes · Tag 1**. The number alone identifies an unnamed
+tag or one whose name is unavailable on this device.
+
+Offline searches, folder choices and list filters all narrow the results
+within the selected tag. Choose **All tags** to clear the tag filter. If
+you chose a folder or **No folder**, switch back to **All folders**.
+
+To see the full Inbox again, clear any search with **Clear search** in
+the wide layout or **Cancel search** on a narrow phone. Choose **Reading
+list** (**Library** on a narrow phone). This resets **Unread** or **In
+progress** to **All saves**.
+
+Choose **Manual** from the order menu on this device to view the saved
+article order. Until any device has saved an order, **Manual** shows
+articles in the order they were added, oldest first.
+
 ## Organize articles in folders
 
 After you download a library with folders, use **Folder** to show **All

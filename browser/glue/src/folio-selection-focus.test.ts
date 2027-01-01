@@ -12,7 +12,7 @@ import {
   trash,
   type Interactive,
 } from "./folio-selection-fixture";
-import { librarySnapshot, list } from "./articles-fixture";
+import { librarySnapshot, list, type Control } from "./articles-fixture";
 
 beforeEach(() => vi.resetAllMocks());
 
@@ -145,4 +145,46 @@ it("returns to compact Search when a changed result retires the selected group",
   expect(doc.activeElement).toBe(input);
   expect(input.value).toBe("seabirds");
   expect(deliver).not.toHaveBeenCalled();
+});
+
+it("keeps Search before filters and places Select beside the menus in reading order", async () => {
+  const { root, refresh, button, media, doc } = await editable();
+  await button("Cancel").onclick();
+  list.mockResolvedValue({
+    ...librarySnapshot(stories),
+    organization: {
+      tags: ["tag:a"],
+      memberships: [],
+      order: stories.map(({ id }) => id),
+    },
+  });
+  await refresh();
+  const select = button(start);
+  const filters = ["All saves", "Unread", "In progress"];
+  const order = root.at("select");
+  const tag = root.at("select", 1);
+  expect(tag.children.map((option) => option.textContent)).toContain(
+    "All tags",
+  );
+  const search = root.at("input");
+  const controls = [search, ...filters.map(button), select, order, tag];
+  const sequence = (node: Control): string[] => {
+    if (node === search) return ["Search"];
+    if (node === order) return ["Order"];
+    if (node === tag) return ["Tag"];
+    return controls.includes(node)
+      ? [node.textContent]
+      : node.children.flatMap(sequence);
+  };
+  const desktop = ["Search", ...filters, start, "Order", "Tag"];
+  expect(sequence(root)).toEqual(desktop);
+  select.focus();
+  media.matches = true;
+  media.dispatchEvent(new Event("change"));
+  expect(sequence(root)).toEqual(["Search", ...filters, "Order", "Tag", start]);
+  expect(doc.activeElement).toBe(select);
+  media.matches = false;
+  media.dispatchEvent(new Event("change"));
+  expect(sequence(root)).toEqual(desktop);
+  expect(doc.activeElement).toBe(select);
 });

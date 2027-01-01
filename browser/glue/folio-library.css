@@ -7,8 +7,8 @@
   #offline-articles .folio-list {
     position: relative;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto;
-    grid-template-rows: 56px 54px;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 56px auto;
     font: 400 0.875rem/1.5 var(--font-sans);
   }
   #offline-articles .folio-list > * {
@@ -72,8 +72,7 @@
   .folio-search-cancel {
     display: none;
   }
-  #offline-articles .folio-filters {
-    grid-row: 2;
+  #offline-articles .folio-list .folio-filters {
     display: flex;
     gap: clamp(12px, 2vw, 24px);
     align-items: stretch;
@@ -110,16 +109,26 @@
     max-width: 100%;
     min-width: 0;
   }
-  #offline-articles .folio-list .folio-order {
+  #offline-articles .folio-list .folio-order-tools {
+    display: flex;
+    align-items: center;
+    gap: 6px;
     z-index: 1;
-    grid-area: 2 / 3;
     align-self: center;
     justify-self: end;
+    max-width: 100%;
+  }
+  #offline-articles .folio-list :is(.folio-order, .folio-tag) {
+    position: relative;
+    max-width: 10.5rem;
+    min-width: 0;
     font-size: 0;
     gap: 0;
   }
+  #offline-articles .folio-list .folio-order {
+    flex: none;
+  }
   #offline-articles .folio-list .folio-select {
-    grid-area: 2 / 2;
     z-index: 1;
     align-self: center;
     min-width: 44px;
@@ -212,11 +221,26 @@
     border-color: var(--reader-accent);
     background: var(--reader-accent);
   }
-  #offline-articles .folio-list .folio-order select {
+  #offline-articles .folio-list :is(.folio-order, .folio-tag)::after {
+    content: "";
+    position: absolute;
+    inset-inline-end: 10px;
+    top: 50%;
+    width: 6px;
+    height: 6px;
+    border: solid var(--reader-muted);
+    border-width: 0 1.5px 1.5px 0;
+    transform: translateY(-70%) rotate(45deg);
+    pointer-events: none;
+  }
+  #offline-articles .folio-list :is(.folio-order, .folio-tag) select {
+    appearance: none;
+    padding-inline-end: 26px;
+    text-overflow: ellipsis;
     color: var(--reader-muted);
     font-weight: 500;
     cursor: pointer;
-    max-width: 10.5rem;
+    max-width: 100%;
     border-radius: 6px;
   }
   #offline-articles .folio-list .article-search {
@@ -289,7 +313,9 @@
     color: var(--reader-muted);
     background: var(--reader-rail);
   }
-  #offline-articles .folio-list .article-order:not(.folio-order, [hidden]),
+  #offline-articles
+    .folio-list
+    .article-order:not(.folio-order, .folio-tag, [hidden]),
   #offline-articles .folio-list .folder-name-form:not([hidden]),
   #offline-articles .folio-list .article-archive-notice:not([hidden]),
   #offline-articles .folio-list p:not(:empty) {
@@ -438,6 +464,30 @@
 }
 
 @media screen and (min-width: 761px) {
+  #offline-articles .folio-list .folio-toolbar {
+    grid-row: 2;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 6px;
+    min-height: 54px;
+    border-bottom: 1px solid var(--reader-border);
+  }
+  #offline-articles .folio-toolbar .folio-filters {
+    flex: 1 0 auto;
+    align-self: stretch;
+    border: 0;
+  }
+  #offline-articles .folio-toolbar .folio-select {
+    white-space: nowrap;
+  }
+  #offline-articles .folio-toolbar .folio-order-tools {
+    margin-inline-start: auto;
+    min-height: 54px;
+  }
+  #offline-articles .folio-toolbar .folio-tag {
+    min-width: 6rem;
+  }
   #offline-articles .folio-nav [data-shelf="folders"] {
     margin-top: 1.5rem;
   }
@@ -457,6 +507,9 @@
   #offline-articles .folio-list {
     grid-template-columns: minmax(0, 1fr) 44px 39px;
     grid-template-rows: 62px;
+  }
+  #offline-articles .folio-list .folio-toolbar {
+    display: contents;
   }
   #offline-articles .folio-list .folio-nav {
     inset: auto 0 0;
@@ -559,7 +612,7 @@
   }
   #offline-articles
     .folio-list:has(.folio-empty:not(:empty))
-    :is(.folio-order, .folio-select) {
+    :is(.folio-order-tools:not(:has(.folio-tag:not([hidden]))), .folio-select) {
     display: none;
   }
   #offline-articles .folio-list .folio-select {
@@ -567,7 +620,9 @@
     order: 1;
     margin-block: 1rem;
   }
-  #offline-articles .folio-list:has(.folio-select:not([hidden])) .folio-order {
+  #offline-articles
+    .folio-list:has(.folio-select:not([hidden]))
+    .folio-order-tools {
     grid-column: 1;
   }
   #offline-articles
@@ -585,12 +640,16 @@
     background-size: 4px 4px;
     background-repeat: no-repeat;
   }
-  #offline-articles .folio-list .folio-order {
+  #offline-articles .folio-list .folio-order-tools {
     grid-row: auto;
     grid-column: 1 / -1;
     order: 1;
     margin-block: 1rem;
     justify-self: start;
+  }
+  #offline-articles .folio-list :is(.folio-order, .folio-tag) select {
+    min-height: 44px;
+    width: 100%;
   }
   #offline-articles .folio-list .folio-row,
   #offline-articles .folio-list .folio-row.folio-lead {

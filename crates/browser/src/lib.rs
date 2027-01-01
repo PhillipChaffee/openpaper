@@ -89,8 +89,10 @@ pub use article_find::article_phrase_ranges;
 mod reading_time;
 pub use reading_time::{PacedArticle, article_word_ends};
 
-mod folder_names;
-pub use folder_names::{folder_names_request, verify_folder_names_reply};
+mod private_names;
+pub use private_names::{
+    folder_names_request, tag_names_request, verify_folder_names_reply, verify_tag_names_reply,
+};
 
 mod folder_recovery;
 pub use folder_recovery::{VerifiedFolder, verify_folder_retry};
