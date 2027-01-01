@@ -26,7 +26,9 @@ const receipt = {
   payload_hash: "0".repeat(64),
 };
 const encode = (value = receipt) =>
-  new TextEncoder().encode(JSON.stringify({ payload: { Receipt: value } }));
+  new TextEncoder().encode(
+    JSON.stringify({ version: "v1", payload: { Receipt: value } }),
+  );
 const expectedLink = {
   tag: "a",
   href: "./saved-page.html#" + capture,
@@ -124,7 +126,7 @@ async function historyFixture() {
   const view = fixture();
   replay.mockResolvedValueOnce([
     encode(),
-    encode({ ...receipt, capture: "invalid" }),
+    encode({ ...receipt, capture: "capture:" + crypto.randomUUID() }),
   ]);
   await import("./popup");
   const toggle = (open: boolean) => {

@@ -89,7 +89,7 @@ export function showSavedPage(doc: Document, page: SavedPage | null): void {
     source.replaceChildren();
     text.replaceChildren();
     status.textContent =
-      "Saved copy unavailable. Open a saved copy from the extension.";
+      "Saved copy unavailable. This copy could not be verified. Open another saved page from the extension, or save the original article again.";
     reveal(status);
     return;
   }
