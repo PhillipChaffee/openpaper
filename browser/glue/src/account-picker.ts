@@ -22,6 +22,10 @@ import {
 import { confirmedScope, type Binding } from "./confirmed";
 import { readRow } from "./storage";
 import { retireReceiver } from "./reader-receiver";
+import {
+  addSavedLibraryOptions,
+  mountLibraryDetails,
+} from "./saved-library-picker";
 
 export type Controls = {
   picker: HTMLSelectElement;
@@ -75,7 +79,7 @@ function keys(
  * Read the first pending edit for the selected saved account.
  * @param db - Reader database.
  * @param choice - Account and local replica selected by the user.
- * @returns Local queue status.
+ * @returns Local queue status and whether the binding has all valid identifiers.
  */
 async function selectedView(db: IDBDatabase, choice: Choice) {
   const scope = ["library", choice.local];
@@ -97,21 +101,17 @@ async function selectedView(db: IDBDatabase, choice: Choice) {
   const status = replica.pending
     ? `Pending edit ${operation} for ${replica.binding.remote.account}.`
     : `No pending edits for ${replica.binding.remote.account}.`;
-  return { replica, status };
+  const complete = valid_replica(choice.local, JSON.stringify(replica.binding));
+  return { replica, status, complete };
 }
 
 /**
  * Discover complete replica bindings, independently skipping damaged records.
  * @param db - Reader database.
- * @param picker - Saved account selector.
  * @param allowed - Destination permitted by the verified session.
  * @returns Valid replica choices.
  */
-async function discover(
-  db: IDBDatabase,
-  picker: HTMLSelectElement,
-  allowed?: Choice["destination"],
-) {
+async function discover(db: IDBDatabase, allowed?: Choice["destination"]) {
   const ids = await keys(
     db.transaction("revisions").objectStore("revisions"),
     IDBKeyRange.bound(["library"], ["library", []]),
@@ -134,17 +134,6 @@ async function discover(
     )
       continue;
     choices.set(local, { local, destination });
-    picker.add(
-      new Option(
-        [
-          destination.account,
-          destination.server,
-          destination.library,
-          local,
-        ].join(" / "),
-        local,
-      ),
-    );
   }
   return choices;
 }
@@ -221,8 +210,10 @@ function scopeChanged(reading: Binding | undefined, binding: Binding) {
 /**
  * Clear the previous account before starting any asynchronous lookup.
  * @param controls - Retained picker controls and library region.
+ * @param showDetails - Clear complete identifiers from the previous selection.
  */
-function resetSelection(controls: Controls) {
+function resetSelection(controls: Controls, showDetails: () => void) {
+  showDetails();
   resetActions(controls);
   controls.articles.replaceChildren();
 }
@@ -303,13 +294,14 @@ function selectionRefresher(
   active?: ActiveChoice,
 ) {
   const { status, items, create } = controls;
+  const showDetails = mountLibraryDetails(controls.picker);
   let folders: ReturnType<typeof mountReader>;
   let generation = 0;
   let latestRead = 0;
   const refresh = async (choice: Choice | undefined, reading?: Binding) => {
     const current = reading ? generation : ++generation;
     const revision = ++latestRead;
-    if (!reading) resetSelection(controls);
+    if (!reading) resetSelection(controls, showDetails);
     if (!choice) return;
     try {
       const view = await selectedView(db, choice);
@@ -331,6 +323,7 @@ function selectionRefresher(
       void folders?.();
       items.textContent = confirmedLibraryItems(view.replica).join("\n");
       status.value = view.status;
+      showDetails(view.complete ? choice : undefined);
       if (!selected) return;
       create.disabled = false;
       create.onclick = () =>
@@ -345,7 +338,7 @@ function selectionRefresher(
       if (revision !== latestRead) return;
       if (reading) {
         ++generation;
-        resetSelection(controls);
+        resetSelection(controls, showDetails);
       }
       status.value = String(error);
     }
@@ -365,7 +358,8 @@ export async function mountAccountPicker(
   active?: ActiveChoice,
 ) {
   const { picker } = controls;
-  const choices = await discover(db, picker, active?.destination);
+  const choices = await discover(db, active?.destination);
+  addSavedLibraryOptions(picker, choices.values());
   picker.disabled = !choices.size;
   const refresh = selectionRefresher(db, controls, active);
   const refreshSelection = () => refresh(choices.get(picker.value));
