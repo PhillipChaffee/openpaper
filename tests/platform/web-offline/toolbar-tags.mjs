@@ -45,6 +45,12 @@ async function chooseTags(popup, choices) {
       () => document.querySelector("#reader-tag-save").disabled,
     ),
   );
+  assert.equal(
+    await popup.evaluate(() =>
+      document.querySelector("#reader-tag-save").textContent.trim(),
+    ),
+    "Save with tags",
+  );
   for (const { id, title } of choices) {
     const selector = '#reader-tags input[value="' + id + '"]';
     assert.deepEqual(
@@ -115,7 +121,8 @@ export async function checkToolbarTags(
 ) {
   const choices = await createNamedTags(receiver, origin);
   const ids = choices.map(({ id }) => id).sort();
-  choices.sort((a, b) => ids.indexOf(b.id) - ids.indexOf(a.id));
+  // Pick in reverse wire order so preserving click order would fail the proof.
+  choices.sort((a, b) => (a.id < b.id ? 1 : -1));
   await reader.getByRole("button", { name: "Download articles" }).click();
   for (const { id, title } of choices)
     await expect(
@@ -153,6 +160,10 @@ export async function checkToolbarTags(
     await chooseTags(popup, choices);
     assert.deepEqual(await popup.evaluate(extensionRevisions), before);
     assert.deepEqual(posts, []);
+    assert.equal(
+      await page.evaluate(() => document.getSelection().toString()),
+      "Visible",
+    );
     const [reply] = await Promise.all([
       reader.waitForResponse(v2),
       popup.click("#reader-tag-save"),
@@ -165,9 +176,8 @@ export async function checkToolbarTags(
     );
   });
 
-  await receiver.getByRole("button", { name: "Download articles" }).click();
-  await receiver.getByRole("button", { name: /Back to articles/u }).click();
-  const panel = receiver.locator("#offline-articles");
+  // The linked reader downloads the accepted capture as part of delivery.
+  const panel = reader.locator("#offline-articles");
   await panel
     .locator(".folio-nav")
     .getByRole("button", { name: "Folders", exact: true })
