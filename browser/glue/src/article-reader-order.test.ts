@@ -121,3 +121,22 @@ it("targets only the mounted Folio article and gives each reopened article a fre
   await activate();
   expect(request.mock.lastCall?.[0]).not.toBe(original);
 });
+
+it("uses the fullscreen reader padding for the mobile progress meter bleed", async () => {
+  const { readFileSync } = await vi.importActual<{
+    readFileSync: (path: URL, encoding: "utf8") => string;
+  }>("node:fs");
+  const css = readFileSync(
+    new URL("../folio-reader.css", import.meta.url),
+    "utf8",
+  );
+  expect(css).toMatch(
+    /\.folio-reader:fullscreen\s*\{[^}]*--gutter:\s*var\(--screen-gutter\)/,
+  );
+  expect(css).toMatch(
+    /\.folio-reader:fullscreen\s*\{[^}]*padding:[^;]*var\(--screen-gutter\)/,
+  );
+  expect(css).toMatch(
+    /\.folio-reader > \.folio-progress\s*\{[^}]*margin-inline:\s*calc\(-1 \* var\(--gutter\)\)/,
+  );
+});

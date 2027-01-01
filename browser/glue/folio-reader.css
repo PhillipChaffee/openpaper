@@ -13,7 +13,8 @@
     scroll-margin-top: 0;
   }
   #offline-articles .folio-reader:fullscreen {
-    --screen-gutter: max(1rem, calc((100% - var(--column)) / 2));
+    --screen-gutter: max(1rem, calc((100vw - var(--column)) / 2));
+    --gutter: var(--screen-gutter);
     box-sizing: border-box;
     align-content: flex-start;
     overflow: auto;
