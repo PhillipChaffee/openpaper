@@ -2,9 +2,9 @@
 use super::mutation::{self, Generations};
 use crate::{PreparedEdit, error_text, members};
 use openpaper_core::{
-    ids::OperationId,
+    ids::{OperationId, PayloadHash},
     library::LibraryCommand,
-    wire::{MutationEnvelopeV1, ReplicaBinding},
+    wire::{MutationEnvelopeV1, ReplicaBinding, WireMessage},
 };
 use wasm_bindgen::prelude::*;
 
@@ -66,16 +66,23 @@ pub fn validate_tag_choice(choice_json: &str) -> Result<(), String> {
     check_command(choice_json, &command, 0)
 }
 
-/// Reserve `[binding, command, operation, nextSequence]` against one V2 download.
+// The inner command receipt alone also exists for ordinary connected edits.
+// Tag reservations prefix it with a local version and the 64-byte hex digest
+// of the exact V2 POST. Keep the whole record within the core receipt limit.
+const TAG_RECEIPT: &[u8] = b"OPT1";
+const RECEIPT_LIMIT: usize = 3 << 20;
+
+/// Reserve `[binding, command, operation, nextSequence]` against a complete V2 download.
 ///
 /// Creation needs an absent tag. Membership edits require an existing tag and a
 /// confirmed article outside Trash. Additions require a fresh ID and absent pair.
 /// Removals must name every live addition to the pair. The caller checks for a
 /// missing prior receipt and earlier outbox entries, then atomically commits the
-/// write set against both checkpoints. Only the feed changes confirmed tags.
+/// write set against both checkpoints. Keep the opaque tag receipt with the
+/// original POST for [`verify_tag_retry`]. Only the feed changes confirmed tags.
 ///
 /// # Errors
-/// Rejects invalid choices, stale or foreign checkpoints, observed operation reuse,
+/// Rejects invalid choices, unfinished or foreign checkpoints, observed operation reuse,
 /// unsupported generations, inconsistent authoring state and sequence gaps.
 #[wasm_bindgen]
 pub fn reserve_tag_edit(
@@ -94,6 +101,10 @@ pub fn reserve_tag_edit(
         cursor,
         image,
     )?;
+    // A later page inside this snapshot can still spend an ID or add to the pair.
+    if view.position != view.high_water {
+        return Err("Finish downloading the snapshot before editing tags".into());
+    }
     let mut generations = Generations::new();
     for item in envelope.command.target_items() {
         let generation = view
@@ -111,13 +122,20 @@ pub fn reserve_tag_edit(
     let receipt = state
         .reserve_downloaded_tag(&envelope.command, identity.clone(), &confirmed)
         .map_err(error_text)?;
-    mutation::prepared(&state, &receipt, &generations)
+    let mut edit = mutation::prepared(&state, &receipt, &generations)?;
+    let digest = edit.hash.as_deref().ok_or("Missing tag POST digest")?;
+    if TAG_RECEIPT.len() + digest.len() + edit.receipt.len() > RECEIPT_LIMIT {
+        return Err("Oversized tag receipt".into());
+    }
+    edit.receipt = [TAG_RECEIPT, digest.as_bytes(), &edit.receipt].concat();
+    Ok(edit)
 }
 
 /// Verify a pending tag POST against its original receipt and current authoring state.
 ///
 /// Supply `[currentBinding, originalCommand, operation, reservedSequence]`.
-/// Later reservations and downloads never expand the original observed set.
+/// Supply the opaque receipt from [`reserve_tag_edit`], which binds its original
+/// POST digest to the command receipt. Later downloads never expand the observed set.
 ///
 /// # Errors
 /// Rejects invalid actions, unreserved sequences, inconsistent state or receipts
@@ -132,6 +150,14 @@ pub fn verify_tag_retry(
     request: &[u8],
 ) -> Result<(), String> {
     let (binding, envelope) = intent(intent_json)?;
+    if receipt_image.len() > RECEIPT_LIMIT || request.len() > WireMessage::MAX_BYTES {
+        return Err("Oversized tag receipt or POST".into());
+    }
+    let digest = PayloadHash::of(request).to_string();
+    let receipt_image = receipt_image
+        .strip_prefix(TAG_RECEIPT)
+        .and_then(|bytes| bytes.strip_prefix(digest.as_bytes()))
+        .ok_or("Missing tag reservation or changed POST")?;
     mutation::verify_retry(
         &binding,
         &envelope,

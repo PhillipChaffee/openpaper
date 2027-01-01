@@ -453,3 +453,6 @@ fn terminal_results_depend_on_the_reserved_tag_action() -> Result {
     }
     Ok(())
 }
+
+#[path = "tag_reservation_boundaries.rs"]
+mod boundaries;
