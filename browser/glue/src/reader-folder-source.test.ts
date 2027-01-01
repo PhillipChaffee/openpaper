@@ -3,8 +3,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { browserStoreBinary } from "../../../tests/platform/web-offline/wasm.mjs";
 import { binding, change, publish } from "./resource-page-fixture";
 import { initializeStore } from "./web";
-import { openStore } from "./storage";
+import { commitRows, openStore } from "./storage";
 import { readerFolderSource } from "./reader-folder-source";
+import { foldersUnavailable } from "./linked-folder-protocol";
 import * as local from "./folder-names";
 
 await initializeStore({ module_or_path: browserStoreBinary() });
@@ -20,6 +21,10 @@ let db: IDBDatabase;
 const check = () => {};
 beforeEach(async () => {
   db = await openStore(crypto.randomUUID(), check);
+  await commitRows(db, ["library", binding.local], {
+    expected: 0,
+    rows: [["binding", JSON.stringify(binding)]],
+  });
 });
 afterEach(() => {
   db.close();
@@ -71,10 +76,10 @@ it("fences mismatched accounts, replaced bindings and revocation during the loca
   const selected = structuredClone({ binding, identity });
   const read = readerFolderSource(db, selected);
   selected.identity.account = "account:" + crypto.randomUUID();
-  await expect(read(0, check)).rejects.toThrow("Folder choices");
+  await expect(read(0, check)).rejects.toThrow(foldersUnavailable);
   selected.identity = identity;
   selected.binding.local = "library:" + crypto.randomUUID();
-  await expect(read(0, check)).rejects.toThrow("Folder choices");
+  await expect(read(0, check)).rejects.toThrow(foldersUnavailable);
   selected.binding = binding;
   await publish(db, "one", [
     await change(1, { command: "CreateFolder", folder: ids[0] }, 1),
@@ -89,4 +94,27 @@ it("fences mismatched accounts, replaced bindings and revocation during the loca
       if (!active) throw Error("Revoked");
     }),
   ).rejects.toThrow("Revoked");
+});
+
+it("rejects names read while another tab changes the durable library binding", async () => {
+  const read = readerFolderSource(db, { binding, identity });
+  await publish(db, "one", [
+    await change(1, { command: "CreateFolder", folder: folderId(0) }, 1),
+  ]);
+  const names = vi
+    .spyOn(local, "readFolderNames")
+    .mockImplementationOnce(async () => {
+      const replacement = {
+        ...binding,
+        epoch: "incarnation:" + crypto.randomUUID(),
+      };
+      await commitRows(db, ["library", binding.local], {
+        expected: 1,
+        rows: [["binding", JSON.stringify(replacement)]],
+      });
+      return new Map([[folderId(0), "Previous account"]]);
+    });
+  await expect(read(0, check)).rejects.toThrow(foldersUnavailable);
+  await expect(read(0, check)).rejects.toThrow(foldersUnavailable);
+  expect(names).toHaveBeenCalledOnce();
 });
