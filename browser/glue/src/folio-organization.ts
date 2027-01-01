@@ -109,6 +109,7 @@ export function folioOrganization(sort: {
     select: picker.select,
     scope: picker.scope,
     title: picker.title,
+    named: (id: string) => names.has(id),
     entries: (item: string) => picker.entries(members.get(item), names),
     get ids() {
       return snapshot?.tags ?? [];

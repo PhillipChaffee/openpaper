@@ -137,6 +137,9 @@ it("keeps a pending retry available after failure and restores selection after a
   await refresh();
   expect(control(start).disabled).toBe(false);
   expect(doc.activeElement?.isConnected).toBe(true);
+  expect(doc.activeElement?.textContent).toBe(
+    "The pending tag change cleared.",
+  );
 });
 
 it("does not guess the pending command after a corrupt read or failed article lookup", async () => {
@@ -152,4 +155,19 @@ it("does not guess the pending command after a corrupt read or failed article lo
   await refresh();
   expect(button(retry).isConnected).toBe(true);
   expect(submit).not.toHaveBeenCalled();
+});
+
+it("retires the original retry on Settings navigation and permits a fresh visible click with the fragment intact", async () => {
+  const { button, events, root } = await editable();
+  const stale = button(retry).onclick;
+  location.hash = "#library-settings";
+  events.dispatchEvent(new Event("hashchange"));
+  await stale();
+  expect(submit).not.toHaveBeenCalled();
+  root.at("select").onchange();
+  await button(retry).onclick();
+  expect(submit.mock.calls[0]?.[2].choice).toEqual({
+    kind: "retry",
+    pending: original,
+  });
 });

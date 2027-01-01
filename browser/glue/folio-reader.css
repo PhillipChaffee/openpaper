@@ -568,6 +568,7 @@
     color: var(--reader-accent);
     font: inherit;
   }
+  #offline-articles .folio-reader .article-tags select,
   #offline-articles .folio-reader .highlight-download select {
     appearance: menulist-button;
     height: 44px;

@@ -2,7 +2,6 @@ import type { PendingArchive } from "./archive-outbox";
 import { archiveLibrary, selection } from "./archive-outbox-store";
 import { orderedHead } from "./folder-outbox";
 import type { Binding } from "./confirmed";
-
 import type { PendingTag } from "./tag-outbox";
 export type ArchiveState = {
   tag?: PendingTag | undefined;
@@ -47,4 +46,25 @@ export async function folioEditHead(
   );
   scope.check();
   return folder ? ("folder" as const) : edit;
+}
+
+/** Describe only verified work in the picker without printing any outbox key.
+ * @param db - Current reader store, also readable without a live session.
+ * @param binding - Selected replica. The picker checks its revision before painting.
+ * @returns A safe label even when the queue changed or could not be read.
+ */
+export async function pendingEditStatus(db: IDBDatabase, binding: Binding) {
+  const head = await folioEditHead(db, binding, () => {}).catch(
+    () => undefined,
+  );
+  if (head === "folder")
+    return (
+      "Pending edit operation: Create folder for " +
+      binding.remote.account +
+      "."
+    );
+  if (!head) return "Pending edit. Reopen the library to verify the change.";
+  if ("command" in head)
+    return "Pending edit. A tag change is waiting for confirmation.";
+  return "Pending edit. An article move is waiting for confirmation.";
 }

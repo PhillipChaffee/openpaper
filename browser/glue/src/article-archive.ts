@@ -313,14 +313,20 @@ function actions(db: IDBDatabase, view: LibraryView, ui: Coordinator) {
       paint({ message: unavailable, busy, unavailable: true });
     }
   };
-  const performTag = async (request: TagSubmission) => {
+  const performTag = async (
+    request: TagSubmission,
+    reload?: () => Promise<boolean>,
+  ) => {
     if (busy || !view.active() || !request.current()) return;
     busy = true;
     ++version;
     const message = "Saving the tag change…";
     paint({ ...ui.latest(), busy, unavailable: false, message });
     try {
-      return await submitArticleTag(db, view, request);
+      const result = await submitArticleTag(db, view, request);
+      if (result.confirmed && reload && !(await reload().catch(() => false)))
+        result.message += " Download again to see the saved name.";
+      return result;
     } finally {
       busy = false;
       await refresh();

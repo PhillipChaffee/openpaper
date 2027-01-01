@@ -46,10 +46,7 @@ export function librarySurface(
       archive,
       tags: library.tags,
       title,
-      listCurrent: () =>
-        list.isConnected &&
-        !!notes?.element.hidden &&
-        location.hash !== "#library-settings",
+      listCurrent: () => list.isConnected && !!notes?.element.hidden,
       reload: reloadTags,
     });
   const surface = { ...base, tags };

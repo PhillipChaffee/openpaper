@@ -68,7 +68,7 @@ export function tagRecovery(rows: HTMLElement, source: Source) {
       if (pending) {
         revision++;
         feedback = "";
-      } else if (!feedback)
+      } else
         feedback = state?.unavailable
           ? "Could not verify the pending change."
           : "The pending tag change cleared.";

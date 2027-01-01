@@ -37,6 +37,7 @@ function lifetime(selection: Selection, panel: HTMLElement) {
   return () => {
     if (
       !panel.isConnected ||
+      selection.archive !== archive ||
       selection.current?.() === false ||
       !matches(selection.binding)
     )
@@ -94,6 +95,40 @@ function witness(summary: ArticleSummary) {
   return { id, generation, lifecycle, folder };
 }
 
+/** Keep permission to submit distinct from the lifetime of an already accepted result.
+ * @param article - Row retained during refreshes of this opening.
+ * @param generation - Generation of the displayed body.
+ * @returns Revisions for the mounted witness and uninterrupted delivery.
+ */
+function openingChecks(article: Story, generation: number | undefined) {
+  let revision = 0;
+  let permission = 0;
+  let previous = "";
+  let present = true;
+  return {
+    revision: () => revision,
+    permission: () => permission,
+    retire: () => {
+      revision++;
+    },
+    verify(snapshot?: ArticleSnapshot) {
+      present = !!snapshot?.summaries.some((s) => s.id === article.summary.id);
+    },
+    check() {
+      const { summary } = article;
+      const verified = present && summary.generation === generation;
+      const key = JSON.stringify(witness(summary));
+      if (!verified || !navigator.onLine) permission++;
+      const changed = key !== previous;
+      if (changed) {
+        revision++;
+        previous = key;
+      }
+      return { summary, verified, revision, changed };
+    },
+  };
+}
+
 /** Retain a single disclosure and draft for exactly one opening.
  * @param article - Stable row underlying both normal and passage entry.
  * @param generation - Generation of the verified article body.
@@ -107,17 +142,15 @@ function opening(
 ) {
   const { archive, active, tags } = view;
   const { id } = article.summary;
-  let revision = 0;
-  let previous = "";
+  const checks = openingChecks(article, generation);
   let feedback = "";
   let queue: ArchiveState | undefined;
-  let present = true;
   const mounted = () =>
     editor.panel.isConnected && active() && article.summary.id === id;
   const choose = dispatch(article, {
     ...view,
     mounted,
-    revision: () => revision,
+    ...checks,
     report: (message) => {
       feedback = message;
       paint();
@@ -131,14 +164,8 @@ function opening(
   const paint = (state = queue) => {
     queue = state;
     if (!mounted()) return;
-    const { summary } = article;
-    const verified = present && summary.generation === generation;
-    const key = JSON.stringify([witness(summary), verified, navigator.onLine]);
-    if (key !== previous) {
-      revision++;
-      previous = key;
-      feedback = "";
-    }
+    const { summary, verified, revision, changed } = checks.check();
+    if (changed) feedback = "";
     const reason = restriction(queue, { summary, verified }, !!archive);
     const message = [queue?.busy ? queue.message : feedback, reason]
       .filter(Boolean)
@@ -152,13 +179,10 @@ function opening(
     });
   };
   const verify = (snapshot?: ArticleSnapshot) => {
-    present = !!snapshot?.summaries.some((s) => s.id === id);
+    checks.verify(snapshot);
     paint();
   };
-  const retire = () => {
-    revision++;
-  };
-  return { panel: editor.panel, paint, verify, retire };
+  return { panel: editor.panel, paint, verify, retire: checks.retire };
 }
 
 /** Keep list and article recovery in sync while retaining the verified offline reader.
@@ -225,6 +249,7 @@ export function folioArticleTags(selection: Selection, source: Source) {
 type Dispatch = Source & {
   mounted: () => boolean;
   revision: () => number;
+  permission: () => number;
   report: (message: string) => void;
 };
 /** Pin one mounted witness through every step, including a cache-only name refresh.
@@ -236,19 +261,29 @@ function dispatch(article: Story, view: Dispatch) {
   return async (choice: TagPanelChoice) => {
     const displayed = witness(article.summary);
     const version = view.revision();
-    const current = () =>
+    const permission = view.permission();
+    const sameOpening = () =>
       view.mounted() &&
-      navigator.onLine &&
       version === view.revision() &&
       JSON.stringify(witness(article.summary)) === JSON.stringify(displayed);
+    const current = () =>
+      sameOpening() && navigator.onLine && permission === view.permission();
     if (!view.archive || !current()) return false;
+    const reload =
+      choice.kind === "name"
+        ? async () => {
+            if (!sameOpening()) return false;
+            await view.reload();
+            return view.tags.named(choice.tag);
+          }
+        : undefined;
     view.report("");
     const result = await view.archive
-      .performTag({ current, choice, displayed })
+      .performTag({ current, choice, displayed }, reload)
       .catch(() => undefined);
-    if (!current()) return false;
-    if (result?.confirmed && choice.kind === "name") await view.reload();
-    if (!current()) return false;
+    // A committed creation or label may survive a failed download that barred subsequent writes.
+    const savedName = result?.confirmed && "name" in choice;
+    if (!(savedName ? sameOpening() : current())) return false;
     view.report(
       result?.message ??
         "Tag change unconfirmed. Check the library and try again.",

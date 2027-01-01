@@ -5,6 +5,7 @@ import {
   createReplicaFolder,
   valid_replica,
 } from "./account-actions";
+import { pendingEditStatus } from "./folio-edit-head";
 import { showArticles } from "./articles";
 import {
   folderRecovery,
@@ -100,7 +101,7 @@ async function selectedView(db: IDBDatabase, choice: Choice) {
       : "";
   const replica = await selectReplica(db, choice, operation);
   const status = replica.pending
-    ? `Pending edit ${operation} for ${replica.binding.remote.account}.`
+    ? await pendingEditStatus(db, replica.binding)
     : `No pending edits for ${replica.binding.remote.account}.`;
   const complete = valid_replica(choice.local, JSON.stringify(replica.binding));
   return { replica, status, complete };
