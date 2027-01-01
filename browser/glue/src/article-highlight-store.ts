@@ -92,7 +92,7 @@ export function articleHighlightStore(...args: ArticleInputs) {
         const saved = await load(scope, true);
         guard();
         const result = transition(saved, encoded);
-        const revision = await commitArticle(scope, saved.generation, result);
+        const revision = await commitArticle(scope, saved, result);
         guard();
         if (revision !== null) return result.highlights;
       }

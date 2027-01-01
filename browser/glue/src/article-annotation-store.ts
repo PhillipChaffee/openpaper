@@ -9,6 +9,7 @@ import {
   type ArticleInputs,
   type ArticleScope,
   type Pair,
+  type StoredArticle,
 } from "./article-highlight-checkpoint";
 import { isToken } from "./reading-position-store-records";
 import { readCheckpoint } from "./storage";
@@ -65,15 +66,21 @@ function proposedPair(next: Pair) {
   return { image: fields.image, journal: fields.journal };
 }
 
-/** Validate both stored strings before deriving any authority from the checkpoint.
- * @param scope - Pinned namespace and Wasm transition.
- * @returns Canonical image, exact stored journal, enabled token and their storage generation.
+/** Validate the presented checkpoint while retaining its exact source strings for a write.
+ * @param scope - Pinned article namespace and live-session guard.
+ * @returns Storage input and the checkpoint exposed to callers.
  */
-async function current(scope: ArticleScope): Promise<AnnotationCheckpoint> {
-  const saved = await load(scope, true);
+async function current(scope: ArticleScope) {
+  const input = await load(scope, true);
   scope.guard();
-  const { image, token } = scope.transition(saved, show);
-  return { generation: saved.generation, image, journal: saved.journal, token };
+  const { image, token } = scope.transition(input, show);
+  const saved = {
+    generation: input.generation,
+    image,
+    journal: input.journal,
+    token,
+  };
+  return { input, saved };
 }
 
 /** Fence a displayed generation and, when supplied, require its enabled token.
@@ -95,17 +102,17 @@ function requireCurrent(
 
 /** Publish a single validated transition without replaying it on a different generation.
  * @param scope - Fixed database, article and guard.
- * @param expected - Generation of the verified input pair.
+ * @param input - Exact storage snapshot used to validate the transition.
  * @param result - Local Wasm projection, possibly including derived highlights.
  * @returns Committed checkpoint containing only protocol outputs for sync.
  */
 async function commit(
   scope: ArticleScope,
-  expected: number,
+  input: StoredArticle,
   result: Pair & { token: string | null },
 ) {
   const { image, journal, token } = result;
-  const generation = await commitArticle(scope, expected, result);
+  const generation = await commitArticle(scope, input, result);
   scope.guard();
   if (generation === null) throw new AnnotationCheckpointChanged();
   return { generation, image, journal, token };
@@ -152,7 +159,7 @@ async function checkWitness(scope: ArticleScope, witness: Witness) {
  * confirmation. Pause with the currently enabled token. Both consent and
  * publication compare the displayed generation once. Publication also checks
  * that the proposed image and journal preserve the currently enabled token.
- * Every writer to this v1 namespace advances its generation in the same transaction.
+ * Writes compare both stored strings at that generation before advancing it atomically.
  * Repeated checks compare the revision and exact journal after this store has
  * validated the durable pair. A fresh store validates its own pair first.
  * @param args - Database, replica, article reference, immutable text and live selection fence.
@@ -171,20 +178,22 @@ export function articleAnnotationStore(...args: ArticleInputs) {
     };
     return saved;
   };
-  const read = async () => {
+  const snapshot = async () => {
     witness = undefined;
-    return remember(await current(scope));
+    const { input, saved } = await current(scope);
+    return { input, saved: remember(saved) };
   };
+  const read = async () => (await snapshot()).saved;
   return {
     read,
     consent: async (expected: number, action: Consent) => {
       checkGeneration(expected);
       const encoded = consentAction(action);
-      const saved = await read();
+      const { input, saved } = await snapshot();
       scope.guard();
       requireCurrent(saved, expected);
       const next = changeConsent(scope, saved, encoded);
-      return remember(await commit(scope, expected, next));
+      return remember(await commit(scope, input, next));
     },
     check: async (expected: number, token: string) => {
       checkGeneration(expected);
@@ -203,7 +212,7 @@ export function articleAnnotationStore(...args: ArticleInputs) {
       checkGeneration(expected);
       checkText(token);
       const pair = proposedPair(next);
-      const saved = await read();
+      const { input, saved } = await snapshot();
       scope.guard();
       requireCurrent(saved, expected, token);
       const validated = scope.transition(pair, show);
@@ -213,7 +222,7 @@ export function articleAnnotationStore(...args: ArticleInputs) {
         validated.journal === saved.journal
       )
         return saved;
-      return remember(await commit(scope, expected, validated));
+      return remember(await commit(scope, input, validated));
     },
   };
 }

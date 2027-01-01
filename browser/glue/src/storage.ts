@@ -1,6 +1,8 @@
 /// <reference lib="dom" />
 
 const aborted = "Transaction aborted";
+const invalidCheckpoint = "Invalid stored checkpoint";
+type ExpectedRows = ReadonlyArray<readonly [string, string | undefined]>;
 
 /**
  * Open the authoritative store and yield to later schema upgrades.
@@ -56,6 +58,18 @@ export function readRow(
   });
 }
 
+type Change = {
+  expected: number;
+  conflict?: Error;
+  strict?: boolean;
+  expectedRows?: ExpectedRows;
+  rows: ReadonlyArray<readonly [string, unknown]>;
+  remove?: readonly string[];
+  claim?: string;
+  witness?: { scope: readonly string[]; generation: number };
+  guard?: () => void;
+};
+
 /**
  * Publish a prepared write set only if its input generation is still current.
  * @param db - Open authoritative database.
@@ -64,6 +78,7 @@ export function readRow(
  * @param change.expected - Generation read before proposing this edit.
  * @param change.conflict - Optional caller-owned error identifying this write losing its comparison.
  * @param change.strict - Reject malformed stored revisions inside the write transaction.
+ * @param change.expectedRows - Exact input strings, with undefined for absence. A mismatch at the same generation rejects as an invalid checkpoint.
  * @param change.rows - Verified records to publish together.
  * @param change.remove - Scoped keys to delete in the same commit.
  * @param change.claim - Identity that must be unique across destination namespaces.
@@ -76,16 +91,7 @@ export function readRow(
 export function commitRows(
   db: IDBDatabase,
   scope: readonly string[],
-  change: {
-    expected: number;
-    conflict?: Error;
-    strict?: boolean;
-    rows: ReadonlyArray<readonly [string, unknown]>;
-    remove?: readonly string[];
-    claim?: string;
-    witness?: { scope: readonly string[]; generation: number };
-    guard?: () => void;
-  },
+  change: Change,
 ): Promise<{ revision: number; durability: IDBTransactionDurability }> {
   return new Promise((resolve, reject) => {
     const { expected, rows } = change;
@@ -102,6 +108,9 @@ export function commitRows(
     const witness = change.witness
       ? generationRequest(revisions, [...change.witness.scope], strict)
       : undefined;
+    const matches =
+      change.expectedRows &&
+      compareRows(tx.objectStore("rows"), scope, change.expectedRows);
     const generation = generationRequest(revisions, key, strict);
     generation.request.onsuccess = () => {
       try {
@@ -112,6 +121,7 @@ export function commitRows(
         ) {
           throw change.conflict ?? new Error("Storage generation changed");
         }
+        if (matches && !matches()) throw Error(invalidCheckpoint);
         const store = tx.objectStore("rows");
         if (change.claim) store.add(true, ["claim", change.claim]);
         for (const id of change.remove ?? []) store.delete([...scope, id]);
@@ -132,6 +142,24 @@ export function commitRows(
       });
     };
   });
+}
+
+/** Queue the strict row reads before the generation request that stages the write.
+ * @param store - Rows store in the active write transaction.
+ * @param scope - Namespace of the prepared write.
+ * @param expected - Opaque strings or missing keys from its input snapshot.
+ * @returns Comparison to evaluate after the generation request succeeds.
+ */
+function compareRows(
+  store: IDBObjectStore,
+  scope: readonly string[],
+  expected: ExpectedRows,
+) {
+  const matches = expected.map(([key, value]) => {
+    const read = checkpointValue(store, [...scope, key], true);
+    return () => read() === value;
+  });
+  return () => matches.every((match) => match());
 }
 
 /** Read the exact revision and distinguish a missing key from every damaged stored type.
@@ -174,7 +202,7 @@ function generationRequest(
  * @param store - Store participating in the shared read transaction.
  * @param key - Exact compound key within that store.
  * @param strict - Reject an explicitly stored undefined.
- * @returns Accessor for use after transaction completion.
+ * @returns Accessor for use once the queued read has succeeded.
  */
 function checkpointValue(
   store: IDBObjectStore,
@@ -189,7 +217,7 @@ function checkpointValue(
   return () => {
     const values = request.result as unknown[];
     if (values.length && values[0] === undefined)
-      throw Error("Invalid stored checkpoint");
+      throw Error(invalidCheckpoint);
     return values[0];
   };
 }
@@ -232,11 +260,7 @@ export function readCheckpoint(
           values: reads.map((read) => read()),
         });
       } catch (error) {
-        reject(
-          error instanceof Error
-            ? error
-            : new Error("Invalid stored checkpoint"),
-        );
+        reject(error instanceof Error ? error : new Error(invalidCheckpoint));
       }
     });
   });

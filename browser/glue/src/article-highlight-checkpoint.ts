@@ -19,6 +19,7 @@ export type ArticleInputs = [
   guard: () => void,
 ];
 export type Pair = { image: string; journal: string };
+export type StoredArticle = Pair & { generation: number };
 type Scope = { db: IDBDatabase; keys: string[]; guard: () => void };
 export type ArticleScope = ReturnType<typeof pinArticle>;
 type Projection = Pair & { highlights: Highlight[]; token: string | null };
@@ -134,13 +135,13 @@ export function pinArticle(...args: ArticleInputs) {
  * @param scope - Pinned namespace and liveness fence.
  * @param journalRequired - Include and validate a present journal for any mutation or sync read.
  * @param transaction - Optional shared read of this article and its library checkpoint.
- * @returns Stored pair with empty strings for absent records.
+ * @returns Exact stored strings, using the reserved empty string only for absent records.
  */
 export async function load(
   scope: Scope,
   journalRequired: boolean,
   transaction?: IDBTransaction,
-) {
+): Promise<StoredArticle> {
   scope.guard();
   const {
     generation,
@@ -165,15 +166,15 @@ export async function load(
   return { generation, image, journal: journal ?? "" };
 }
 
-/** Compare one article generation and publish the Wasm pair in one durable transaction.
+/** Compare the generation and both input rows, then publish the Wasm pair in one durable transaction.
  * @param scope - Fixed article and live session.
- * @param generation - Storage generation from the input checkpoint.
+ * @param saved - Original storage generation and opaque strings, before Wasm normalization.
  * @param pair - Validated opaque strings. A never-enrolled article has no journal row.
  * @returns Newly committed generation, or null if this exact write lost its comparison.
  */
 export async function commitArticle(
   scope: Scope,
-  generation: number,
+  saved: StoredArticle,
   pair: Pair,
 ) {
   scope.guard();
@@ -182,7 +183,11 @@ export async function commitArticle(
   const conflict = Error(collision);
   try {
     const { revision } = await commitRows(scope.db, scope.keys, {
-      expected: generation,
+      expected: saved.generation,
+      expectedRows: [
+        [imageKey, saved.image || undefined],
+        [journalKey, saved.journal || undefined],
+      ],
       rows,
       guard: scope.guard,
       conflict,
