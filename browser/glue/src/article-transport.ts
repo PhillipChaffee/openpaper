@@ -33,8 +33,11 @@ export class FavoriteRejection extends Error {
 
 /** A recoverable annotation conflict or limit rejection, without a response body. */
 export class AnnotationStatusError extends Error {
-  constructor(readonly status: typeof conflict | typeof contentTooLarge) {
+  readonly status: typeof conflict | typeof contentTooLarge;
+
+  constructor(status: typeof conflict | typeof contentTooLarge) {
     super(`Article annotation service unavailable (${String(status)}).`);
+    this.status = status;
   }
 }
 
