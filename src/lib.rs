@@ -6,6 +6,7 @@ use wasm_bindgen_test as _;
 
 pub mod annotation;
 pub mod document;
+pub mod highlight;
 pub mod ids;
 pub mod library;
 pub mod policy;
