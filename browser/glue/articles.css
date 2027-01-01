@@ -438,3 +438,9 @@
     break-after: avoid;
   }
 }
+
+@media print {
+  #offline-articles .article-summary {
+    display: none;
+  }
+}
