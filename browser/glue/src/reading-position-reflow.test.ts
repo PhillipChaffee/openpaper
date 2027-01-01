@@ -143,3 +143,31 @@ it("silently restores a bottom anchor across same-client-size font reflow and it
   expect(peer.move).toHaveBeenCalledExactlyOnceWith(58);
   close();
 });
+
+it("preserves partial progress through repeated printing when the enlarged viewport fits the article", () => {
+  const view = viewport("20");
+  view.body.clampScroll = true;
+  const peer = movementSubscriber();
+  view.subscription.connect = peer.connect;
+  const close = view.bind(key);
+  const media = view.window.matchMedia();
+  view.body.clientHeight = view.body.scrollHeight;
+  view.scroll(0);
+  for (const delayedMedia of [false, true]) {
+    view.window.dispatchEvent(new Event("beforeprint"));
+    media.matches = delayedMedia;
+    view.window.dispatchEvent(new Event("afterprint"));
+    media.matches = false;
+    media.dispatchEvent(new Event("change"));
+  }
+  expect(view.onProgress).toHaveBeenCalledExactlyOnceWith(20);
+  expect(view.meter.value).toBe(100);
+  expect(peer.controls().current()).toBe(20);
+  expect(peer.move).not.toHaveBeenCalled();
+  view.body.clientHeight = 20;
+  view.callbacks[0]?.();
+  view.scroll(50);
+  expect(peer.controls().current()).toBe(50);
+  expect(view.onProgress).toHaveBeenLastCalledWith(50);
+  close();
+});
