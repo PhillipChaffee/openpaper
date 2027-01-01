@@ -14,6 +14,7 @@ import {
   readerInvitationMatches,
   inspectReader,
   readerSetting,
+  setReaderLink,
   deliverToReader,
 } from "./extension-reader-link";
 import { openLibrary } from "./client";
@@ -168,6 +169,9 @@ it.each([
   "replacement",
   "detached",
   "wrong option",
+  "detached selector",
+  "changed visible title",
+  "late selection change",
   "competing draft",
   "reader stopped",
 ])("rejects %s during folder confirmation before capture", async (scenario) => {
@@ -186,6 +190,16 @@ it.each([
       more: false,
     };
   });
+  if (scenario === "detached selector") ui.select.isConnected = false;
+  if (scenario === "changed visible title")
+    ui.selection.textContent = "Another folder";
+  if (scenario === "late selection change")
+    vi.mocked(readerInvitationMatches)
+      .mockResolvedValueOnce(true)
+      .mockImplementationOnce(() => {
+        ui.select.value = other;
+        return Promise.resolve(true);
+      });
   if (scenario === "wrong option") ui.select.value = other;
   if (scenario === "reader stopped")
     vi.mocked(readerInvitationMatches).mockResolvedValue(false);
@@ -228,15 +242,26 @@ it("recovers the exact immutable original folder on retry after reopening and re
   expect(next.target.textContent).toContain(source.title);
   expect(next.send.textContent).toBe(retry);
   expect(next.choose.hidden).toBe(true);
+  const relinked = { ...link, tabId: 5, documentId: "new document" };
+  vi.mocked(inspectReader).mockResolvedValue(relinked);
+  vi.mocked(setReaderLink).mockImplementationOnce(() => {
+    vi.mocked(readerSetting).mockResolvedValue({
+      link: relinked,
+      generation: 2,
+    });
+    return Promise.resolve();
+  });
   await next.connect.onclick();
   await next.connect.onclick();
+  expect(setReaderLink).toHaveBeenCalledOnce();
   vi.mocked(readerFolderPage).mockClear();
   await next.send.onclick();
   expect(readerFolderPage).not.toHaveBeenCalled();
   expect(next.message.textContent).toBe("Original folder save confirmed.");
-  expect(vi.mocked(deliverToReader).mock.calls[1]).toEqual(
-    vi.mocked(deliverToReader).mock.calls[0],
-  );
+  expect(vi.mocked(deliverToReader).mock.calls[1]).toEqual([
+    relinked,
+    vi.mocked(deliverToReader).mock.calls[0]?.[1],
+  ]);
   expect(collect).toHaveBeenCalledOnce();
 });
 

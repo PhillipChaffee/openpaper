@@ -101,6 +101,7 @@ function folderControls() {
   const picker = { hidden: true };
   const selection = { textContent: "" };
   const select = {
+    isConnected: true,
     value: "",
     disabled: false,
     onchange: () => {},

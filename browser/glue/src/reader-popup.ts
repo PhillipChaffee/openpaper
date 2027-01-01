@@ -258,6 +258,7 @@ async function saveToFolder(popup: Popup, db: IDBDatabase, link: ReaderLink) {
   const confirmed = await state(popup.panel, db, true);
   requireSameSelection(confirmed, popup.snapshot);
   if (!confirmed.filingAvailable) throw Error(changed);
+  popup.ui.folders.requireDisplayed(folder);
   popup.ui.folders.clear();
   return publish(db, confirmed, {
     panel: popup.panel,

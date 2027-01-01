@@ -44,6 +44,7 @@ export class FolderPicker {
   }
   clear() {
     this.browsing = undefined;
+    this.select.onchange = null;
     this.panel.hidden = true;
     this.label.textContent = "";
     this.select.replaceChildren();
@@ -98,16 +99,25 @@ export class FolderPicker {
     this.renderPage(this.browsing);
   }
 
+  requireDisplayed(selection: FolderChoice) {
+    if (
+      this.panel.hidden ||
+      !this.root.isConnected ||
+      !this.select.isConnected ||
+      this.browsing?.selection !== selection ||
+      this.select.value !== selection.id ||
+      this.label.textContent !== selection.title
+    )
+      throw Error(stale);
+  }
+
   async verify(link: ReaderLink) {
     const current = this.browsing;
     const selection = current?.selection;
-    if (!current || !selection || this.select.value !== selection.id)
-      throw Error(stale);
+    if (!current || !selection) throw Error(stale);
+    this.requireDisplayed(selection);
     const page = await readerFolderPage(link, current.offset);
     if (
-      !this.root.isConnected ||
-      current !== this.browsing ||
-      this.select.value !== selection.id ||
       !page.choices.some(
         ({ id, title }) => id === selection.id && title === selection.title,
       )
