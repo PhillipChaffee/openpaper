@@ -304,6 +304,7 @@ fn paths() -> Value {
     resources(&mut paths);
     protocol_paths(&mut paths);
     paths["/v1/captures"]["post"] = capture_operation();
+    paths["/v2/captures"]["post"] = archive_operation();
     for (path, methods) in paths.as_object_mut().into_iter().flatten() {
         if path.contains("{id}") {
             methods["parameters"] = json!([{"name":"id","in":"path","required":true,"schema":{"type":"string","maxLength":128}}]);
@@ -344,6 +345,27 @@ fn capture_operation() -> Value {
     responses["415"] = json!({"description":"Unsupported media type or capture shape."});
     responses["422"] = json!({"description":"Source length, digest or UTF-8 mismatch."});
     responses["426"] = capture_upgrade();
+    op
+}
+
+fn archive_operation() -> Value {
+    let mut op = capture_operation();
+    op["summary"] = json!("Archive a new plaintext capture or replay its original confirmation");
+    op["description"] = json!(
+        "Requires capture_archive_v1. Maximum envelope size is 4194304 bytes. Retry the same epoch, exact Begin and source bytes on this route only. The receipt confirms the original filing even if the item has since changed or been deleted."
+    );
+    op["parameters"][0] = json!({"name":"Openpaper-Version","in":"header","required":true,"schema":{"type":"string","enum":["1","2"]}});
+    op["parameters"][1] = json!({"name":"Openpaper-Schema","in":"header","required":true,"schema":{"type":"string","const":"1"}});
+    let filing = json!({"type":"string","const":"archive"});
+    let input = &mut op["requestBody"]["content"]["application/json"]["schema"];
+    input["required"] = json!(["epoch", "frame", "data", "filing"]);
+    input["properties"]["filing"] = filing.clone();
+    let output = &mut op["responses"]["200"]["content"]["application/json"]["schema"];
+    let receipt = output.take();
+    *output = json!({
+        "type":"object","additionalProperties":false,"required":["filing","receipt"],
+        "properties":{"filing":filing,"receipt":receipt}
+    });
     op
 }
 

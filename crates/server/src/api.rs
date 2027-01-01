@@ -46,7 +46,8 @@ impl Prepared {
             }
             (
                 "POST",
-                "/v2/reading-position/get"
+                "/v2/captures"
+                | "/v2/reading-position/get"
                 | "/v2/reading-position/set"
                 | "/v2/article-annotations/changes"
                 | "/v2/article-annotations/set",
@@ -127,7 +128,7 @@ pub(crate) fn route(
         ("POST", "/v2/reading-position/set") => {
             reading_positions::set(db, &p, &req.body, now, incarnation)
         }
-        ("POST", "/v1/captures") => req.publish_capture(db, &p, now, incarnation),
+        ("POST", "/v1/captures" | "/v2/captures") => req.publish_capture(db, &p, now, incarnation),
         ("POST", "/v1/changes") => crate::protocol::pull(db, &p, &req.body, now),
         ("GET", "/v1/session") => {
             if !req.cookie {
@@ -318,7 +319,7 @@ fn capabilities(db: &Connection, owner: &str) -> Result<Reply> {
         [owner],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
-    let value = json!({"version":"v1","server":server,"epoch":epoch,"library":library,"protocol":[1,1],"schema":[1,1],"features":["staged_blobs","ordered_mutations","paged_changes","resource_changes_v2","generation_mutations_v2","plaintext_capture_v1","favorites_v1","reading_positions_v1","article_annotations_v1",format!("capture_request_bytes={}",crate::http::CAPTURE_BYTES),format!("resource_mutation_request_bytes={}",4*openpaper_core::wire::WireMessage::MAX_BYTES),format!("mutation_frame_bytes={}",openpaper_core::wire::WireMessage::MAX_BYTES),format!("blob_payload_bytes={}",uploads::MAX_BYTES),format!("blob_request_bytes={}",crate::http::MAX_BODY),format!("metadata_request_bytes={}",crate::http::METADATA_BYTES)],"max_bytes":openpaper_core::wire::WireMessage::MAX_BYTES,"retention_floor":0});
+    let value = json!({"version":"v1","server":server,"epoch":epoch,"library":library,"protocol":[1,1],"schema":[1,1],"features":["staged_blobs","ordered_mutations","paged_changes","resource_changes_v2","generation_mutations_v2","plaintext_capture_v1","capture_archive_v1","favorites_v1","reading_positions_v1","article_annotations_v1",format!("capture_request_bytes={}",crate::http::CAPTURE_BYTES),format!("resource_mutation_request_bytes={}",4*openpaper_core::wire::WireMessage::MAX_BYTES),format!("mutation_frame_bytes={}",openpaper_core::wire::WireMessage::MAX_BYTES),format!("blob_payload_bytes={}",uploads::MAX_BYTES),format!("blob_request_bytes={}",crate::http::MAX_BODY),format!("metadata_request_bytes={}",crate::http::METADATA_BYTES)],"max_bytes":openpaper_core::wire::WireMessage::MAX_BYTES,"retention_floor":0});
     let caps: openpaper_core::wire::CapabilitiesV1 =
         serde_json::from_value(value).map_err(|_| Failure(500))?;
     Ok(ok(json!(caps)))
@@ -415,6 +416,30 @@ mod tests {
     use super::*;
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
     use sha2::{Digest as _, Sha256};
+
+    #[test]
+    fn duplicate_filing_cannot_hide_an_invalid_choice() -> rusqlite::Result<()> {
+        let db = Connection::open_in_memory()?;
+        let raw = br#"{"epoch":"e","frame":"f","data":"d","filing":"inbox","filing":"archive"}"#;
+        let req = Request {
+            method: "POST",
+            path: "/v2/captures",
+            credential: "",
+            cookie: false,
+            csrf: "",
+            peer: "local",
+            version: "1",
+            schema: "1",
+            body: json!({"epoch":"e","frame":"f","data":"d","filing":"archive"}),
+        };
+        assert!(matches!(
+            Prepared::new(&db, &req, 1, Some(raw)),
+            Err(Failure(400))
+        ));
+        let valid = req.body.to_string();
+        assert!(Prepared::new(&db, &req, 1, Some(valid.as_bytes())).is_ok());
+        Ok(())
+    }
 
     #[test]
     fn revocation_after_validated_stage_prevents_commit() -> rusqlite::Result<()> {
