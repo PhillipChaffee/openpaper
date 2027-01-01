@@ -418,8 +418,10 @@ pub fn search_resources(
 /// Encode the JSON request body for POST /v2/changes without sending it.
 ///
 /// Empty cursor and image start at the selected epoch with a null cursor.
-/// Request two events so a plaintext Put (at most 256 KiB of stored JSON)
-/// and its typed Add fit the 1 MiB frame, including when resuming mid-pair.
+/// Subsequent polls use the verified checkpoint cursor, including mid-pair.
+/// Older servers use `limit` (2). Servers that support `bounded_limit` use
+/// that count (64) and cap the serialized frame, including metadata, at 1 MiB.
+/// A single event that cannot fit yields HTTP 413 without skipping its cursor.
 ///
 /// # Errors
 /// Rejects malformed bindings and incomplete, stale, foreign or damaged checkpoints.
@@ -434,7 +436,7 @@ pub fn resource_poll(binding_json: &str, cursor: &str, image: &[u8]) -> Result<V
         Some(project(scope, page)?.cursor)
     };
     serde_json::to_vec(&serde_json::json!({
-        "epoch":epoch, "cursor":continuation, "limit":2
+        "epoch":epoch, "cursor":continuation, "limit":2, "bounded_limit":64
     }))
     .map_err(error_text)
 }

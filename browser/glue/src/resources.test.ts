@@ -258,6 +258,7 @@ it("builds bounded polls from one checkpoint and rejects a delayed response", as
       epoch: binding.epoch,
       cursor: null,
       limit: 2,
+      bounded_limit: 64,
     });
     expect(first).toMatchObject({
       binding,
@@ -275,6 +276,7 @@ it("builds bounded polls from one checkpoint and rejects a delayed response", as
       epoch: binding.epoch,
       cursor: pending.cursor,
       limit: 2,
+      bounded_limit: 64,
     });
     expect(resumed).toMatchObject({
       expectedCursor: pending.cursor,
@@ -287,6 +289,12 @@ it("builds bounded polls from one checkpoint and rejects a delayed response", as
       { id: item, title, url, ...placement, wordCount: 4, excerpt },
     ]);
     const stale = await prepareResourcePoll(db, binding);
+    expect(decode(stale.body)).toEqual({
+      epoch: binding.epoch,
+      cursor: confirmed.cursor,
+      limit: 2,
+      bounded_limit: 64,
+    });
     const frame = resourceFrame(2, "ready", []);
     await applyResourcePage(db, { ...stale, frame });
     await expect(applyResourcePage(db, { ...stale, frame })).rejects.toThrow(

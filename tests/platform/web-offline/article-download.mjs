@@ -859,6 +859,7 @@ export async function checkArticleDownload({
       epoch: identity.epoch,
       cursor,
       limit: 2,
+      bounded_limit: 64,
     })),
   );
   const row = articles.getByRole("button", { name: /example\.invalid\/first/u });
