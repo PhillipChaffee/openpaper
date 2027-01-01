@@ -49,7 +49,7 @@ async function signIn(reader, credentials, { origin, device, owner }) {
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
 }
 
-async function usePopup(sender, page, id, action) {
+export async function usePopup(sender, page, id, action) {
   const popup = await openToolbarPopup(sender, page, id);
   try {
     await verifyToolbarLayout(popup);
@@ -124,6 +124,10 @@ async function retry(popup, source, { reader, post, sent, first }) {
     ),
     "Send page text to reader",
   );
+  await checkToolbarPermissions(popup);
+}
+
+export async function checkToolbarPermissions(popup) {
   const permissions = await popup.evaluate(() => chrome.permissions.getAll());
   assert.deepEqual(permissions.origins ?? [], []);
   assert.deepEqual(permissions.permissions.sort(), ["activeTab", "scripting"]);
@@ -205,20 +209,25 @@ async function checkSecondReader(sender, extension, origin, source) {
   await second.close();
 }
 
-async function exercise(sender, credentials, source, url, options) {
+export async function linkToolbar(sender, credentials, options) {
   const worker = await extensionWorker(sender);
   const extension = await withinBrowserTimeout(
     worker.evaluate(() => chrome.runtime.id),
     "installed extension ID",
   );
   const reader = await withinBrowserTimeout(sender.newPage(), "sending reader");
+  await signIn(reader, credentials, options);
+  await usePopup(sender, reader, extension, (popup) => link(popup, options));
+  return { reader, extension };
+}
+
+async function exercise(sender, credentials, source, url, options) {
   const sent = [];
   const post = options.origin + "/v1/captures";
   sender.on("request", (request) => {
     if (request.url() === post) sent.push(request.postDataBuffer());
   });
-  await signIn(reader, credentials, options);
-  await usePopup(sender, reader, extension, (popup) => link(popup, options));
+  const { reader, extension } = await linkToolbar(sender, credentials, options);
   const page = await withinBrowserTimeout(sender.newPage(), "article");
   await page.goto(url + "?synthetic=omitted#fragment");
   assert.equal(sent.length, 0);
@@ -261,6 +270,19 @@ async function exercise(sender, credentials, source, url, options) {
 }
 
 export async function sendFromToolbar(credentials, source, options) {
+  const profile = join(options.directory, "extension-profile");
+  return withToolbarFixture(
+    profile,
+    options.origin,
+    source,
+    async (sender, url) => {
+      const id = await exercise(sender, credentials, source, url, options);
+      return { id, url };
+    },
+  );
+}
+
+export async function withToolbarFixture(profile, serviceOrigin, source, run) {
   const server = articleServer(source);
   let sender;
   try {
@@ -268,12 +290,8 @@ export async function sendFromToolbar(credentials, source, options) {
     await once(server, "listening");
     const origin = "http://127.0.0.1:" + server.address().port;
     const url = origin + "/article";
-    sender = await launchExtension(
-      join(options.directory, "extension-profile"),
-      [options.origin, origin],
-    );
-    const id = await exercise(sender, credentials, source, url, options);
-    return { id, url };
+    sender = await launchExtension(profile, [serviceOrigin, origin]);
+    return await run(sender, url);
   } finally {
     try {
       await sender?.close();
