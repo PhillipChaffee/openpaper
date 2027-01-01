@@ -26,6 +26,52 @@ async function download(page) {
 async function checkShelves(page, selected, remaining) {
   await shelf(page, "Reading list").click();
   await expect(titles(page)).toHaveText([remaining.title]);
+  const viewport = page.viewportSize();
+  const filter = page.getByLabel("Show articles");
+  await expect(filter).toHaveValue("inbox");
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ ...viewport, width });
+    const toolbar = await page
+      .getByRole("group", { name: "Reading status on this device" })
+      .boundingBox();
+    const row = await page
+      .getByRole("listitem")
+      .filter({ hasText: remaining.title })
+      .boundingBox();
+    const picker = await filter.boundingBox();
+    assert.ok(
+      toolbar && row && picker,
+      `Expected visible Inbox controls at ${width}px`,
+    );
+    assert.ok(
+      toolbar.y + toolbar.height <= row.y,
+      `Story follows the toolbar at ${width}px`,
+    );
+    const list = page.locator(".folio-list");
+    const between = await list
+      .getByRole("button")
+      .or(list.getByRole("combobox"))
+      .evaluateAll(
+        (controls, gap) =>
+          controls
+            .filter((control) => {
+              const box = control.getBoundingClientRect();
+              return box.height && box.top < gap.end && box.bottom > gap.start;
+            })
+            .map((control) => control.textContent),
+        { start: toolbar.y + toolbar.height, end: row.y },
+      );
+    assert.deepEqual(
+      between,
+      [],
+      `No controls separate the toolbar and story at ${width}px`,
+    );
+    assert.ok(
+      picker.y >= row.y + row.height && picker.height >= 44,
+      `Show articles follows the story at ${width}px`,
+    );
+  }
+  await page.setViewportSize(viewport);
   await shelf(page, "Archive").click();
   await expect(titles(page)).toHaveCount(selected.length);
   for (const article of selected) {

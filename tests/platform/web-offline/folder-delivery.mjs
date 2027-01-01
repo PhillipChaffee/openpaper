@@ -204,10 +204,39 @@ export async function checkFolderDelivery(page, proof) {
       creates.map(({ record }) => [record.effect?.folder, record.outcome]),
       folders.map((folder, index) => [folder, receipts[index]]),
     );
-    await page
+    const story = page
       .locator("#offline-articles")
-      .getByRole("button", { name: article.title })
-      .click();
+      .getByRole("button", { name: article.title });
+    const picker = page.locator("#article-folder-filter");
+    await expect(picker).toHaveValue("all");
+    const viewport = page.viewportSize();
+    for (const width of [320, 390, 761]) {
+      await page.setViewportSize({ ...viewport, width });
+      const row = await story.boundingBox();
+      const folder = await picker.boundingBox();
+      assert.ok(row && folder, `Story and folder picker visible at ${width}px`);
+      if (width <= 760) {
+        assert.ok(
+          folder.y >= row.y + row.height && folder.height >= 44,
+          `Neutral folder picker below story at ${width}px`,
+        );
+        await picker.selectOption("root");
+        const active = await picker.boundingBox();
+        const filtered = await story.boundingBox();
+        assert.ok(
+          active && filtered && active.y + active.height <= filtered.y,
+          `Active folder picker above story at ${width}px`,
+        );
+        await picker.selectOption("all");
+      } else {
+        assert.ok(
+          folder.y + folder.height <= row.y && folder.height >= 40,
+          "Desktop folder picker above story",
+        );
+      }
+    }
+    await page.setViewportSize(viewport);
+    await story.click();
     await changeLifecycle(page, proof, "Archived", 3);
     await changeLifecycle(page, proof, "Inbox", 4);
     await checkArticleMoves(page, proof, folders, postOnClick);
