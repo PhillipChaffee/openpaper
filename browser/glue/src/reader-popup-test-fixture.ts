@@ -26,6 +26,13 @@ const draft = { ...page, id: "capture:1" };
 
 export const readerExample = { link, page, draft };
 
+const button = (hidden = true) => ({
+  onclick: async () => {},
+  focus: () => {},
+  disabled: true,
+  hidden,
+  textContent: "",
+});
 /** Set up a new popup as if reopened after an extension lifecycle event.
  * @param collect - Toolbar source reader.
  * @returns Live controls plus a mount function for the current profile.
@@ -33,13 +40,6 @@ export const readerExample = { link, page, draft };
 export function readerPopupFixture(
   collect: (readerTab: number) => Promise<PageSnapshot>,
 ) {
-  const button = (hidden = true) => ({
-    onclick: async () => {},
-    focus: () => {},
-    disabled: true,
-    hidden,
-    textContent: "",
-  });
   const send = button(),
     archive = button(),
     connect = button(false),
@@ -50,31 +50,9 @@ export function readerPopupFixture(
     identifier = { textContent: "" },
     message = { textContent: "", scrollIntoView: () => {} };
   const stop = { open: false, hidden: true };
-  const choose = button(),
-    previous = button(),
-    next = button(),
-    save = button(),
-    cancel = button();
-  const picker = { hidden: true };
-  const selection = { textContent: "" };
-  const select = {
-    value: "",
-    disabled: false,
-    onchange: () => {},
-    focus: () => {},
-    replaceChildren: () => {},
-    add: () => {},
-    ownerDocument: { createElement: () => ({ textContent: "", value: "" }) },
-  };
+  const folders = folderControls();
   const controls = new Map<string, unknown>([
-    ["#reader-folder-picker", picker],
-    ["#reader-choose-folder", choose],
-    ["#reader-folder", select],
-    ["#reader-folder-next", next],
-    ["#reader-folder-previous", previous],
-    ["#reader-folder-save", save],
-    ["#reader-folder-cancel", cancel],
-    ["#reader-folder-selection", selection],
+    ...folders.elements,
     ["#reader-send", send],
     ["#reader-archive", archive],
     ["#reader-library", { hidden: true }],
@@ -95,14 +73,7 @@ export function readerPopupFixture(
   const mount = () =>
     mountReaderPopup(panel as unknown as HTMLElement, collect);
   return {
-    choose,
-    picker,
-    select,
-    next,
-    previous,
-    save,
-    cancel,
-    selection,
+    ...folders,
     mount,
     panel,
     send,
@@ -115,5 +86,48 @@ export function readerPopupFixture(
     target,
     message,
     stop,
+  };
+}
+
+/** Build the selector controls for a fresh popup.
+ * @returns Observable folder controls and their DOM IDs.
+ */
+function folderControls() {
+  const choose = button(),
+    previous = button(),
+    next = button(),
+    save = button(),
+    cancel = button();
+  const picker = { hidden: true };
+  const selection = { textContent: "" };
+  const select = {
+    value: "",
+    disabled: false,
+    onchange: () => {},
+    focus: () => {},
+    replaceChildren: () => {},
+    add: () => {},
+    ownerDocument: { createElement: () => ({ textContent: "", value: "" }) },
+  };
+  const elements: [string, unknown][] = [
+    ["#reader-folder-picker", picker],
+    ["#reader-choose-folder", choose],
+    ["#reader-folder", select],
+    ["#reader-folder-next", next],
+    ["#reader-folder-previous", previous],
+    ["#reader-folder-save", save],
+    ["#reader-folder-cancel", cancel],
+    ["#reader-folder-selection", selection],
+  ];
+  return {
+    choose,
+    previous,
+    next,
+    save,
+    cancel,
+    picker,
+    selection,
+    select,
+    elements,
   };
 }

@@ -17,45 +17,58 @@ const empty = "No folders on this page.";
 const choose = "Choose a folder";
 const stale = "The folder changed. Choose it again before saving.";
 
-/** Bind a popup-local, single-page picker to the reviewed reader generation.
- * @param root - Linked reader controls.
- * @returns Browsing controls and operations for explicit paging and final review.
- */
-export function folderPicker(root: HTMLElement) {
-  const get = (id: string) =>
-    root.querySelector("#reader-folder" + id) as HTMLElement;
-  const select = get("") as HTMLSelectElement;
-  const panel = get("-picker");
-  const label = get("-selection");
-  const button = (id: string) => get(id) as HTMLButtonElement;
-  const buttons = {
-    previous: button("-previous"),
-    next: button("-next"),
-    save: button("-save"),
-    cancel: button("-cancel"),
-  };
-  let browsing: Browsing | undefined;
+/** Local, transient controls for reviewing one page of reader folder choices. */
+export class FolderPicker {
+  readonly select: HTMLSelectElement;
+  readonly buttons;
+  private readonly panel: HTMLElement;
+  private readonly label: HTMLElement;
+  private browsing: Browsing | undefined;
 
-  function clear() {
-    browsing = undefined;
-    panel.hidden = true;
-    label.textContent = "";
-    select.replaceChildren();
+  private readonly root: HTMLElement;
+
+  constructor(root: HTMLElement) {
+    this.root = root;
+    const get = (suffix: string) =>
+      root.querySelector("#reader-folder" + suffix) as HTMLElement;
+    this.select = get("") as HTMLSelectElement;
+    this.panel = get("-picker");
+    this.label = get("-selection");
+    const button = (suffix: string) => get(suffix) as HTMLButtonElement;
+    this.buttons = {
+      previous: button("-previous"),
+      next: button("-next"),
+      save: button("-save"),
+      cancel: button("-cancel"),
+    };
+  }
+  clear() {
+    this.browsing = undefined;
+    this.panel.hidden = true;
+    this.label.textContent = "";
+    this.select.replaceChildren();
   }
 
-  function renderPage(current: Browsing) {
-    select.replaceChildren();
+  private renderPage(current: Browsing) {
+    this.select.replaceChildren();
     for (const item of [{ id: "", title: choose }, ...current.page.choices]) {
-      const option = select.ownerDocument.createElement("option");
+      const option = this.select.ownerDocument.createElement("option");
       option.textContent = item.title;
       option.value = item.id;
-      select.add(option);
+      this.select.add(option);
     }
-    select.value = "";
-    label.textContent = current.page.choices.length ? "" : empty;
-    select.onchange = () => {
-      if (select.disabled || current !== browsing || !root.isConnected) return;
-      const item = current.page.choices.find(({ id }) => id === select.value);
+    this.select.value = "";
+    this.label.textContent = current.page.choices.length ? "" : empty;
+    this.select.onchange = () => {
+      if (
+        this.select.disabled ||
+        current !== this.browsing ||
+        !this.root.isConnected
+      )
+        return;
+      const item = current.page.choices.find(
+        ({ id }) => id === this.select.value,
+      );
       if (
         item &&
         isCaptureFolderId(item.id) &&
@@ -63,12 +76,12 @@ export function folderPicker(root: HTMLElement) {
       ) {
         current.selection = { id: item.id, title: item.title };
       } else delete current.selection;
-      label.textContent = current.selection?.title ?? "";
-      buttons.save.disabled = !current.selection;
+      this.label.textContent = current.selection?.title ?? "";
+      this.buttons.save.disabled = !current.selection;
     };
   }
 
-  async function load(
+  async load(
     link: ReaderLink,
     generation: number,
     action: "choose" | "next" | "previous",
@@ -76,25 +89,25 @@ export function folderPicker(root: HTMLElement) {
     const offset =
       action === "choose"
         ? 0
-        : (browsing?.offset ?? 0) +
+        : (this.browsing?.offset ?? 0) +
           (action === "next" ? folderPageSize : -folderPageSize);
-    clear();
+    this.clear();
     const page = await readerFolderPage(link, offset);
-    if (!root.isConnected) throw Error(stale);
-    browsing = { generation, offset, page };
-    renderPage(browsing);
+    if (!this.root.isConnected) throw Error(stale);
+    this.browsing = { generation, offset, page };
+    this.renderPage(this.browsing);
   }
 
-  async function verify(link: ReaderLink) {
-    const current = browsing;
+  async verify(link: ReaderLink) {
+    const current = this.browsing;
     const selection = current?.selection;
-    if (!current || !selection || select.value !== selection.id)
+    if (!current || !selection || this.select.value !== selection.id)
       throw Error(stale);
     const page = await readerFolderPage(link, current.offset);
     if (
-      !root.isConnected ||
-      current !== browsing ||
-      select.value !== selection.id ||
+      !this.root.isConnected ||
+      current !== this.browsing ||
+      this.select.value !== selection.id ||
       !page.choices.some(
         ({ id, title }) => id === selection.id && title === selection.title,
       )
@@ -103,18 +116,20 @@ export function folderPicker(root: HTMLElement) {
     return selection;
   }
 
-  function show(generation: number | undefined) {
-    if (generation === undefined || browsing?.generation !== generation)
-      clear();
-    panel.hidden = !browsing;
-    buttons.cancel.hidden = !browsing;
-    buttons.save.hidden = !browsing;
-    buttons.previous.hidden = !browsing?.offset;
-    buttons.next.hidden = !browsing?.page.more;
-    select.disabled = !browsing?.page.choices.length;
-    buttons.save.disabled = !browsing?.selection;
-    return !!browsing;
+  focus() {
+    (this.select.disabled ? this.buttons.cancel : this.select).focus();
   }
 
-  return { buttons, select, clear, load, verify, show };
+  show(generation: number | undefined) {
+    if (generation === undefined || this.browsing?.generation !== generation)
+      this.clear();
+    this.panel.hidden = !this.browsing;
+    this.buttons.cancel.hidden = !this.browsing;
+    this.buttons.save.hidden = !this.browsing;
+    this.buttons.previous.hidden = !this.browsing?.offset;
+    this.buttons.next.hidden = !this.browsing?.page.more;
+    this.select.disabled = !this.browsing?.page.choices.length;
+    this.buttons.save.disabled = !this.browsing?.selection;
+    return !!this.browsing;
+  }
 }

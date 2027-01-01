@@ -59,6 +59,8 @@ async function removePending(
 /** Deliver a new capture or retry just the ID shown in the popup.
  * @param db - Extension profile database.
  * @param snapshot - Selection rechecked inside the popup lock.
+ * @param snapshot.link - Revalidated reader invitation.
+ * @param snapshot.pending - Frozen article selected for retry or removal.
  * @param operation - Action context for collecting and delivering page text.
  * @param operation.panel - Controls belonging to this popup instance.
  * @param operation.collect - Toolbar-authorized top-level page reader.
@@ -105,6 +107,30 @@ export async function publish(
         ? await stageConnectedCapture(db, selected, article, "archive")
         : await stageConnectedCapture(db, selected, article);
   }
+  return deliverDraft(db, selected, { link, draft, retry: !!pending });
+}
+
+/** Verify a receipt for the original filing before announcing success.
+ * @param db - Extension database containing the staged article.
+ * @param selected - Live queue address.
+ * @param delivery - Frozen article and its intended recipient.
+ * @param delivery.link - Confirmed invitation used for delivery.
+ * @param delivery.draft - Draft whose filing and digest must be preserved.
+ * @param delivery.retry - Whether the user retried a previous save.
+ * @returns Result to announce after refreshing the outbox.
+ */
+async function deliverDraft(
+  db: IDBDatabase,
+  selected: LinkedCaptureView,
+  delivery: {
+    link: ReaderLink;
+    draft: ConnectedPendingCapture;
+    retry: boolean;
+  },
+) {
+  const { link, draft, retry } = delivery;
+  if (isCaptureFolderId(draft.filing) && !draft.beginHash)
+    throw Error("Missing folder save confirmation data.");
   try {
     await sendLinkedCapture(db, selected, {
       id: draft.id,
@@ -112,10 +138,7 @@ export async function publish(
       ...(draft.filing ? { filing: draft.filing } : {}),
       deliver: (body) => deliverToReader(link, body),
     });
-    if (isCaptureFolderId(draft.filing))
-      return pending ? "Original folder save confirmed." : "Saved to folder.";
-    if (pending?.filing) return "Original Archive save confirmed.";
-    return draft.filing ? "Saved to Archive." : "Saved to your reader.";
+    return confirmedMessage(draft, retry);
   } catch (error) {
     if (error instanceof CaptureConsentError) throw error;
     if (isCaptureFolderId(draft.filing))
@@ -124,4 +147,16 @@ export async function publish(
       return "Archive save pending. Keep the same reader open or link it again, then retry. An older reader may need an update.";
     return "Save not confirmed. Check the reader tab and link it again if needed, then retry.";
   }
+}
+
+/** Describe the verified receipt without inferring current placement.
+ * @param draft - Original capture and filing.
+ * @param retry - Whether the user explicitly retried the original operation.
+ * @returns Text for the popup status region.
+ */
+function confirmedMessage(draft: ConnectedPendingCapture, retry: boolean) {
+  if (isCaptureFolderId(draft.filing))
+    return retry ? "Original folder save confirmed." : "Saved to folder.";
+  if (retry && draft.filing) return "Original Archive save confirmed.";
+  return draft.filing ? "Saved to Archive." : "Saved to your reader.";
 }
