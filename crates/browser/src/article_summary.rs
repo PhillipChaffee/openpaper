@@ -87,7 +87,7 @@ pub fn article_summary_ranges(text: &str) -> Result<Vec<u32>, String> {
         while links.next_if(|link| link[1] <= range[0]).is_some() {}
         if links
             .peek()
-            .is_some_and(|link| link[0] <= range[0] && range[1] <= link[1])
+            .is_some_and(|&link| sentences::only_link(sentence, range, link))
         {
             return;
         }

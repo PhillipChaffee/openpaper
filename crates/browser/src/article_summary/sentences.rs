@@ -1,38 +1,88 @@
 //! Sentence eligibility and original source coordinates.
 use unicode_segmentation::UnicodeSegmentation;
 
-fn bare_url(text: &str) -> bool {
-    if text.contains("://") {
-        return true;
+fn link_start(text: &str) -> Option<usize> {
+    if let Some((prefix, _)) = text.split_once("://") {
+        let start = prefix
+            .trim_end_matches(|ch: char| {
+                ch.is_ascii_alphanumeric() || matches!(ch, '+' | '-' | '.')
+            })
+            .len();
+        if prefix
+            .as_bytes()
+            .get(start)
+            .is_some_and(u8::is_ascii_alphabetic)
+        {
+            return Some(start);
+        }
     }
-    if !text.contains('.') {
-        return false;
-    }
-    let host = text
-        .trim_matches(|ch: char| !ch.is_alphanumeric())
+    let authority = text
         .split(['/', '?', '#'])
-        .next()
-        .unwrap_or_default();
-    let host = host
+        .next()?
+        .trim_end_matches(|ch: char| !ch.is_alphanumeric());
+    let host = authority
         .rsplit_once(':')
         .filter(|(_, port)| !port.is_empty() && port.bytes().all(|ch| ch.is_ascii_digit()))
-        .map_or(host, |(name, _)| name);
-    host.rsplit_once('.').is_some_and(|(name, suffix)| {
-        !name.is_empty() && suffix.len() >= 2 && suffix.bytes().all(|ch| ch.is_ascii_alphabetic())
-    })
+        .map_or(authority, |(name, _)| name);
+    let (labels, suffix) = host.rsplit_once('.')?;
+    if suffix.len() < 2 || !suffix.bytes().all(|ch| ch.is_ascii_alphabetic()) {
+        return None;
+    }
+    let start = labels
+        .trim_end_matches(|ch: char| ch.is_alphanumeric() || matches!(ch, '.' | '-'))
+        .len();
+    (start < labels.len()).then_some(start)
 }
 
-// A query mark can be a Unicode sentence break inside a standalone URL.
-// Classify the whole whitespace-delimited token before considering its pieces.
+const fn link_delimiter(ch: char) -> bool {
+    // A link printed in unspaced prose often meets an ideographic or
+    // full-width separator directly. ASCII query punctuation stays in the URL.
+    ch.is_whitespace()
+        || matches!(
+            ch,
+            '。' | '．'
+                | '｡'
+                | '！'
+                | '？'
+                | '、'
+                | '，'
+                | '；'
+                | '：'
+                | '「'
+                | '」'
+                | '『'
+                | '』'
+                | '（'
+                | '）'
+        )
+}
+
+// A query mark can be a sentence break within a bare URL. Locate the link in
+// the source before filtering candidates, retaining any prose before its scheme.
 pub(super) fn url_ranges(text: &str) -> impl Iterator<Item = [usize; 2]> {
     let mut scalar = 0;
-    text.split_inclusive(char::is_whitespace)
+    text.split_inclusive(link_delimiter)
         .filter_map(move |part| {
-            let start = scalar;
+            let origin = scalar;
             scalar += part.chars().count();
-            let word = part.trim_end();
-            bare_url(word).then(|| [start, scalar - usize::from(word.len() < part.len())])
+            let word = part.trim_end_matches(link_delimiter);
+            if word.is_empty() {
+                return None;
+            }
+            let byte = link_start(word)?;
+            let start = origin + word[..byte].chars().count();
+            Some([start, scalar - usize::from(word.len() < part.len())])
         })
+}
+
+// Quotation marks and sentence punctuation can belong to a passage outside
+// the URL itself. Suppress it only when the URL contains every letter or digit.
+pub(super) fn only_link(sentence: &str, range: [usize; 2], link: [usize; 2]) -> bool {
+    link[0] < range[1]
+        && sentence
+            .chars()
+            .zip(range[0]..)
+            .all(|(ch, offset)| !ch.is_alphanumeric() || (link[0]..link[1]).contains(&offset))
 }
 
 fn whitespace(cluster: &str) -> bool {

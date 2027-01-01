@@ -256,3 +256,24 @@ fn closing_bracket_runs_preserve_original_passage_lengths() -> Result {
     assert_eq!(article_summary_ranges(&text)?, [start, start + 13]);
     Ok(())
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn links_only_exclude_their_own_span_in_unspaced_prose() -> Result {
+    let first = "海鸟迁徙。";
+    let second = "湿地扩大。";
+    assert_eq!(
+        article_summary_ranges(&format!("{first}https://example.org"))?,
+        [0, 5]
+    );
+    assert!(article_summary_ranges("「https://example.org。」")?.is_empty());
+    assert_eq!(article_summary_ranges("Run!https://example.org")?, [0, 4]);
+    for link in ["https://example.org?q=bird。", "www.example.org:443/path？"] {
+        let text = format!("{first}{link}{second}");
+        let start = u32::try_from(first.chars().count() + link.chars().count())?;
+        let mut ranges = article_summary_ranges(&text)?.as_chunks::<2>().0.to_vec();
+        ranges.sort_unstable();
+        assert_eq!(ranges, [[0, 5], [start, start + 5]], "{text}");
+    }
+    Ok(())
+}
