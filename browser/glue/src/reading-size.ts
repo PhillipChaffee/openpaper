@@ -1,3 +1,4 @@
+const extraLarge = "extra-large";
 const preference = "openpaper:browser:large-type:1";
 export const sizePreset = {
   key: "size",
@@ -7,7 +8,7 @@ export const sizePreset = {
     ["standard", "Standard"],
     ["larger", "Slightly larger"],
     ["large", "Large"],
-    ["extra-large", "Extra large"],
+    [extraLarge, "Extra large"],
   ],
 } as const;
 
@@ -17,7 +18,7 @@ const stored: Record<Size, string> = {
   standard: "false",
   larger: "larger",
   large: "true",
-  "extra-large": "extra-large",
+  [extraLarge]: extraLarge,
 };
 
 /** Restore only the five known device-local encodings, including the original booleans.
@@ -37,19 +38,23 @@ function savedSize(): Size {
 
 /** Apply the size before restoring position and route later changes through the anchor.
  * @param body - The original plaintext viewport.
- * @param button - The quick Large type control.
- * @param select - The full size choice when the reader provides a style panel.
+ * @param controls - Display controls for this viewport.
+ * @param controls.button - The quick Large type control.
+ * @param controls.select - The full size choice when the reader provides a style panel.
  * @param reflow - Apply a layout change while preserving the current scalar.
  * @returns Cleanup for both input handlers.
  */
 export function bindReadingSize(
   body: HTMLElement,
-  button: HTMLButtonElement,
-  select: HTMLSelectElement | undefined,
+  controls: {
+    button: HTMLButtonElement;
+    select: HTMLSelectElement | undefined;
+  },
   reflow: (change: () => void) => void,
 ) {
+  const { button, select } = controls;
   let size = savedSize();
-  const active = () => size === "large" || size === "extra-large";
+  const active = () => size === "large" || size === extraLarge;
   const apply = () => {
     body.setAttribute("data-reading-size", size);
     button.setAttribute("aria-pressed", String(active()));

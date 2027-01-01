@@ -7,10 +7,18 @@ import {
 } from "./reading-position-fixture";
 import { readingStyle } from "./reading-style";
 
-const sizes = ["small", "standard", "larger", "large", "extra-large"];
+const extraLarge = "extra-large";
+const pressed = "aria-pressed";
+const sizes = ["small", "standard", "larger", "large", extraLarge];
 const titles = ["Small", "Standard", "Slightly larger", "Large", "Extra large"];
-const stored = ["small", "false", "larger", "true", "extra-large"];
+const stored = ["small", "false", "larger", "true", extraLarge];
 
+/** Bind the production style panel and position tracker to a measured viewport.
+ * @param saved - Stored size encoding.
+ * @param empty - Simulate an article without a text node.
+ * @param blocked - Remove access to storage.
+ * @returns Controls, tracked position and observable preference writes.
+ */
 function setup(saved: string | null, empty = false, blocked = false) {
   const view = viewport("20", saved);
   Object.assign(document, { createElement: (tag: string) => new Control(tag) });
@@ -48,26 +56,32 @@ it.each([
   );
   expect(select.value).toBe(expected);
   expect(view.button.setAttribute).toHaveBeenLastCalledWith(
-    "aria-pressed",
-    String(expected === "large" || expected === "extra-large"),
+    pressed,
+    String(expected === "large" || expected === extraLarge),
   );
   expect(view.write).not.toHaveBeenCalled();
 });
 
-it("changes size through the anchored viewport and keeps both controls in sync", () => {
-  const { view, select, reset, peer, choose, close } = setup(null);
-  const original = view.body.firstChild;
-  for (const [index, size] of sizes.entries()) {
+it.each(sizes)(
+  "selects %s through the anchored viewport and synchronizes the shortcut",
+  (size) => {
+    const active = size === "large" || size === extraLarge;
+    const { view, select, reset, peer, choose, close } = setup(
+      size === "standard" ? "true" : "false",
+    );
+    const original = view.body.firstChild;
     choose(size);
-    expect(view.write).toHaveBeenLastCalledWith(sizeKey, stored[index]);
+    expect(view.write).toHaveBeenCalledExactlyOnceWith(
+      sizeKey,
+      stored[sizes.indexOf(size)],
+    );
     expect(view.body.setAttribute).toHaveBeenCalledWith(
       "data-reading-size",
       size,
     );
     expect(peer.controls().current()).toBe(20);
-    const active = size === "large" || size === "extra-large";
     expect(view.button.setAttribute).toHaveBeenLastCalledWith(
-      "aria-pressed",
+      pressed,
       String(active),
     );
     view.write.mockClear();
@@ -82,32 +96,42 @@ it("changes size through the anchored viewport and keeps both controls in sync",
       sizeKey,
       active ? "false" : "true",
     );
-  }
-  expect(view.body.firstChild).toBe(original);
-  expect(peer.move).not.toHaveBeenCalled();
-  const stale = select.onchange;
-  close();
-  expect(select.onchange).toBeNull();
-  view.write.mockClear();
-  select.value = "small";
-  stale?.();
+    expect(view.body.firstChild).toBe(original);
+    expect(peer.move).not.toHaveBeenCalled();
+    const stale = select.onchange;
+    close();
+    expect(select.onchange).toBeNull();
+    view.write.mockClear();
+    select.value = "small";
+    stale?.();
+    expect(view.write).not.toHaveBeenCalled();
+  },
+);
+
+it("rejects invalid choices and ignores detached inputs while the article stays open", () => {
+  const { view, select, choose, close } = setup("larger");
+  choose("<invalid>");
+  expect(select.value).toBe("larger");
+  select.isConnected = false;
+  choose("small");
+  view.button.isConnected = false;
+  view.button.onclick?.();
   expect(view.write).not.toHaveBeenCalled();
+  expect(view.body.setAttribute).toHaveBeenLastCalledWith(
+    "data-reading-size",
+    "larger",
+  );
+  close();
 });
 
 it("changes empty articles with denied storage and ignores detached controls", () => {
   const { view, select, choose, close } = setup(null, true, true);
-  choose("extra-large");
-  expect(view.button.setAttribute).toHaveBeenLastCalledWith(
-    "aria-pressed",
-    "true",
-  );
+  choose(extraLarge);
+  expect(view.button.setAttribute).toHaveBeenLastCalledWith(pressed, "true");
   view.button.onclick?.();
   expect(select.value).toBe("standard");
   view.body.isConnected = false;
   choose("large");
-  expect(view.button.setAttribute).toHaveBeenLastCalledWith(
-    "aria-pressed",
-    "false",
-  );
+  expect(view.button.setAttribute).toHaveBeenLastCalledWith(pressed, "false");
   close();
 });

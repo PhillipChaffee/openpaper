@@ -137,7 +137,11 @@ export function bindReadingPosition(
 
   indicator.textContent = "Reading progress: No text";
   estimate.textContent = readingTime(words, 0);
-  const stopSize = bindReadingSize(body, button, controls.style?.size, reflow);
+  const stopSize = bindReadingSize(
+    body,
+    { button, select: controls.style?.size },
+    reflow,
+  );
   const tracking =
     body.firstChild instanceof Text
       ? new PositionTracking(body, body.firstChild, {
@@ -147,6 +151,9 @@ export function bindReadingPosition(
           phase: () => phase,
         })
       : undefined;
+  /** Apply a display change between saving and restoring the visible scalar.
+   * @param change - Update the layout of the active viewport.
+   */
   function reflow(change: () => void) {
     if (!body.isConnected || phase !== "active") return;
     tracking?.flush();
