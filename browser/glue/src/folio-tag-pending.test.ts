@@ -3,9 +3,10 @@ import {
   attachDownload,
   mount,
   tagLookupService,
+  tags,
 } from "./folio-tag-cache-fixture";
 import { downloadArticles } from "./article-download";
-import { identity } from "./favorites-transport-fixture";
+import { identity, remote } from "./favorites-transport-fixture";
 import { currentSession } from "./session";
 import * as names from "./tag-names";
 
@@ -84,6 +85,49 @@ it("resolves missing LAN labels while the passive offline cache read is still pe
     expect(currentSession).toHaveBeenCalledOnce();
   } finally {
     first.release();
+    reads.mockRestore();
+    reader.db.close();
+  }
+});
+
+it("retries a failed tag batch while its final cache reread is pending", async () => {
+  const release = hold();
+  const started = hold();
+  const read = names.readTagNames;
+  const reads = vi
+    .spyOn(names, "readTagNames")
+    .mockImplementationOnce(read)
+    .mockImplementationOnce(async (...args) => {
+      const partial = await read(...args);
+      started.release();
+      await release.waiting;
+      return partial;
+    });
+  const post = tagLookupService(503).mockResolvedValueOnce(
+    Response.json({
+      destination: remote,
+      epoch: identity.epoch,
+      names: [{ tag: tags.at(-1), name: "Recovered" }],
+    }),
+  );
+  vi.mocked(currentSession).mockReset().mockResolvedValue(identity);
+  const reader = await mount("retry-after-503-" + crypto.randomUUID(), true);
+  try {
+    await started.waiting;
+    expect(post).toHaveBeenCalledTimes(2);
+    vi.mocked(downloadArticles).mockResolvedValueOnce(true);
+    await attachDownload(reader).click();
+    expect(post).toHaveBeenCalledTimes(3);
+    expect(post.mock.calls[2]?.[1]?.body).toEqual(
+      post.mock.calls[1]?.[1]?.body,
+    );
+    expect(reader.labels().at(-1)).toBe("Recovered · Tag 65");
+    release.release();
+    await reads.mock.results[1]?.value;
+    expect(reader.labels()[0]).toBe("Field 1 · Tag 1");
+    expect(reader.labels().at(-1)).toBe("Recovered · Tag 65");
+  } finally {
+    release.release();
     reads.mockRestore();
     reader.db.close();
   }

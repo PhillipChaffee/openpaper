@@ -123,6 +123,7 @@ function folioTagNames(
       if (!(await lookup(missing, mode, current))) return;
       // Each verified batch commits independently, even if a later request fails.
       if (!current()) return;
+      pendingCanLookup = () => false;
       const saved = await readTagNames(db, binding, ids);
       if (current()) view.publish(saved);
     } catch {
