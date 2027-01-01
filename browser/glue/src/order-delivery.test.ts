@@ -94,7 +94,6 @@ it("retains the reservation after invalid HTTP, frame or outcome", async () => {
     new Response(null, { status: 202 }),
     new Response(null),
     new Response("{"),
-    new Response(new Uint8Array(4097)),
     new Response(reply({ ...saved, operation: other })),
     new Response(reply(saved, { PermanentRejection: "ChangedPayload" })),
     Response.json({ ...wrongCommand, operation: saved.operation }),
@@ -107,7 +106,20 @@ it("retains the reservation after invalid HTTP, frame or outcome", async () => {
   }
 });
 
+it("rejects an oversized valid receipt at the transport boundary", async () => {
+  const saved = await stage();
+  const service = tagService();
+  const action = { items, retryOperation: saved.operation };
+  const body = new TextDecoder().decode(reply(saved)).padEnd(4097);
+  service.post.mockResolvedValueOnce(new Response(body));
+  await expect(deliverOrder(db, service.selected, action)).rejects.toThrow(
+    "Article response exceeds the supported size.",
+  );
+  expect(await read()).toEqual(saved);
+});
+
 it("checks the durable order after the session GET", async () => {
+  expect((await snapshot()).organization?.order).not.toEqual(items);
   const service = tagService();
   service.session.mockImplementationOnce(async () => {
     await publish(db, "reordered", [
@@ -116,6 +128,7 @@ it("checks the durable order after the session GET", async () => {
     return Response.json(service.live);
   });
   await expect(deliverOrder(db, service.selected, fresh)).rejects.toBeDefined();
+  expect((await snapshot()).organization?.order).toEqual(items);
   expect(service.post).not.toHaveBeenCalled();
   expect(await read()).toBeUndefined();
 });

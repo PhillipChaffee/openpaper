@@ -22,6 +22,8 @@ it("rejects malformed actions before any session or store read", async () => {
     null,
     {},
     { items },
+    Object.defineProperty({ ...fresh }, "retryOperation", { value: undefined }),
+    Object.defineProperty({ ...fresh }, "expected", { enumerable: false }),
     { items: [], expected },
     { items, expected: [items[0], items[0]] },
     Object.create(fresh) as unknown,
@@ -39,6 +41,25 @@ it("rejects malformed actions before any session or store read", async () => {
   expect(extra).not.toHaveBeenCalled();
   expect(reads).not.toHaveBeenCalled();
   expect(service.fetcher).not.toHaveBeenCalled();
+});
+
+it("ignores hidden and symbol metadata without reading their values", async () => {
+  const service = tagService();
+  const saved = await stage();
+  const metadata = vi.fn(() => items);
+  const action = Object.defineProperties(
+    { items, retryOperation: saved.operation },
+    {
+      hidden: { get: metadata },
+      [Symbol("metadata")]: { get: metadata, enumerable: true },
+    },
+  );
+  service.post.mockResolvedValueOnce(new Response(reply(saved)));
+  await expect(deliverOrder(db, service.selected, action)).resolves.toBe(
+    "Accepted",
+  );
+  expect(metadata).not.toHaveBeenCalled();
+  expect(service.post.mock.calls[0]?.[1]?.body).toEqual(saved.bytes);
 });
 
 it("bounds both orders before passing strings to the real Wasm validator", async () => {
@@ -78,7 +99,15 @@ it("checks liveness before the GET and rejects a foreign or unavailable cookie",
   expect(await read()).toBeUndefined();
 });
 
-it.each(["grant", "device", "identity", "view"] as const)(
+it.each([
+  "grant",
+  "device",
+  "identity",
+  "view",
+  "signal",
+  "local",
+  "incarnation",
+] as const)(
   "checks the initiating %s across the session read",
   async (field) => {
     const service = tagService();
@@ -87,6 +116,10 @@ it.each(["grant", "device", "identity", "view"] as const)(
       if (field === "grant") service.grant.csrf = "replacement";
       if (field === "device") selected.binding.device = otherDevice;
       if (field === "identity") selected.identity.library = foreign;
+      if (field === "signal") selected.signal = new AbortController().signal;
+      if (field === "local") selected.binding.local = foreign;
+      if (field === "incarnation")
+        selected.binding.incarnation = "incarnation:" + another;
       if (field === "view") selected.check = vi.fn();
       return Promise.resolve(Response.json(service.live));
     });
@@ -120,6 +153,35 @@ it("checks the selected library at reservation commit and before POST", async ()
   );
   expect(second.post).not.toHaveBeenCalled();
   expect(await read()).toMatchObject({ ...fresh, sequence: 1 });
+});
+
+it("stops reading a receipt when the grant changes between chunks", async () => {
+  const saved = await stage();
+  const service = tagService();
+  const action = { items, retryOperation: saved.operation };
+  const body = reply(saved);
+  const original = service.grant.csrf;
+  const cancel = vi.fn();
+  const pull = vi
+    .fn<(controller: ReadableStreamDefaultController<Uint8Array>) => void>()
+    .mockImplementationOnce((controller) => {
+      service.grant.csrf = "temporary";
+      controller.enqueue(body.subarray(0, 1));
+    })
+    .mockImplementationOnce((controller) => {
+      service.grant.csrf = original;
+      controller.enqueue(body.subarray(1));
+      controller.close();
+    });
+  service.post.mockResolvedValueOnce(
+    new Response(new ReadableStream({ pull, cancel }, { highWaterMark: 0 })),
+  );
+  await expect(deliverOrder(db, service.selected, action)).rejects.toThrow(
+    "Session changed.",
+  );
+  expect(pull).toHaveBeenCalledOnce();
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(await read()).toEqual(saved);
 });
 
 it("keeps pending work across retirement until the guarded receipt commits", async () => {

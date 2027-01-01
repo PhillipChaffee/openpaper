@@ -10,31 +10,53 @@ import {
 
 const invalid = "Invalid manual article order.";
 
-/** Capture the complete choice before session verification can yield.
- * @param raw - Caller-owned displayed order, proposed order and retry identity.
- * @returns Bounded arrays and the exact operation selected by the caller.
+const fields = ["items", "expected", "retryOperation"];
+type OrderFields = {
+  items: unknown;
+  expected?: unknown;
+  retryOperation?: unknown;
+};
+
+/** Validate the own enumerable string fields of a plain action record.
+ * Stop on an unexpected enumerable key without collecting all property names.
+ * Unknown hidden and symbol metadata never enter the detached choice. A known
+ * field must be own and enumerable, including the operation selecting a retry.
+ * @param raw - Caller-owned action before any value has been read.
+ * @returns Record whose field values still require protocol validation.
  */
-function pinOrder(raw: unknown): OrderAction {
+function orderRecord(raw: unknown): OrderFields {
   if (!raw || typeof raw !== "object" || !Object.hasOwn(raw, "items"))
     throw Error(invalid);
   const prototype: unknown = Object.getPrototypeOf(raw);
   if (prototype !== null && prototype !== Object.prototype)
     throw Error(invalid);
   for (const key in raw) {
-    if (key !== "items" && key !== "expected" && key !== "retryOperation")
+    if (!fields.includes(key)) throw Error(invalid);
+  }
+  for (const key of fields) {
+    if (key in raw && !Object.prototype.propertyIsEnumerable.call(raw, key))
       throw Error(invalid);
   }
-  const action = raw as OrderAction;
+  return raw as OrderFields;
+}
+
+/** Capture the complete choice before session verification can yield.
+ * @param raw - Caller-owned displayed order, proposed order and retry identity.
+ * @returns Bounded arrays and the exact operation selected by the caller.
+ */
+function pinOrder(raw: OrderAction): OrderAction {
+  const action = orderRecord(raw);
   const retry = Object.hasOwn(action, "retryOperation");
   const shown = Object.hasOwn(action, "expected");
-  if ((!retry && "retryOperation" in raw) || (!shown && "expected" in raw))
-    throw Error(invalid);
   const retryOperation = retry ? action.retryOperation : undefined;
-  if (retry && typeof retryOperation !== "string") throw Error(invalid);
   const original = shown ? action.expected : undefined;
+  if (!retry)
+    return {
+      items: orderChoice(action.items),
+      expected: orderChoice(original),
+    };
+  if (typeof retryOperation !== "string") throw Error(invalid);
   const items = orderChoice(action.items, retryOperation);
-  if (retryOperation === undefined)
-    return { items, expected: orderChoice(original) };
   return shown
     ? { items, expected: orderChoice(original), retryOperation }
     : { items, retryOperation };
@@ -60,7 +82,10 @@ export async function deliverOrder(
   guard();
   const pending = await stageOrder(db, selected.binding, { ...choice, guard });
   guard();
-  const replyBytes = await send("/v2/mutations", pending.bytes);
+  const replyBytes = await send("/v2/mutations", pending.bytes, () => {
+    guard();
+    return Promise.resolve();
+  });
   guard();
   return confirmOrder(db, selected.binding, {
     operation: pending.operation,
