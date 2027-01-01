@@ -99,7 +99,11 @@ class PositionPicker {
   private selection = 0;
   private restore: HTMLElement | undefined;
 
-  constructor(private readonly send: Send) {}
+  private readonly send: Send;
+
+  constructor(send: Send) {
+    this.send = send;
+  }
 
   private availability(target: number, valid: boolean) {
     const { select, move, help } = this.ui;
