@@ -274,6 +274,7 @@ function mountReader(
       : undefined;
   let refreshQueue: (() => Promise<void>) | undefined;
   const reader = showArticles(controls.articles, db, {
+    bindDownload: archive?.bindDownload,
     queueChanged: () => refresh(true),
     bindQueue: (check) => {
       refreshQueue = check;

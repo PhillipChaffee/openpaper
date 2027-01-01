@@ -19,7 +19,7 @@ import {
   mutableRow,
   type FolioView,
 } from "./article-row-state";
-import { libraryPanels } from "./article-library-panels";
+import { libraryPanels, type ManualTagLookup } from "./article-library-panels";
 import { articleHighlightStore } from "./article-highlight-store";
 import { librarySurface, type Selection } from "./article-library-surface";
 
@@ -248,16 +248,17 @@ export async function showArticles(
       favorites: selection.favorites,
     },
   });
-  const { search, render } = articleSearch(
+  const { search, render, capture } = articleSearch(
     {
       ...surface,
       selection: choices,
       reconcile: (snapshot, hideNew, refreshNames) => {
         rows(snapshot, hideNew);
-        panels.update(snapshot, refreshNames);
+        const updating = panels.update(snapshot, refreshNames);
         if (folio)
           selection.favorites?.present([...library.displayed.values()], render);
         void notes?.refresh();
+        return updating;
       },
       readList: () => listResourceSnapshot(db, binding),
     },
@@ -271,9 +272,10 @@ export async function showArticles(
   });
   if (folio) observePreferences(panel, library.displayed, render);
   folio?.bind(choices?.onChange(render) ?? render, library, notes);
-  const refresh = async () => {
+  selection.bindDownload?.(capture);
+  const refresh = async (manual?: ManualTagLookup) => {
     surface.passages?.invalidate();
-    await search(!!notes);
+    await search(!!notes, manual);
     void panels.refresh();
   };
   await refresh();

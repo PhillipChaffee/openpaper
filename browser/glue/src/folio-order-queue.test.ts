@@ -187,7 +187,7 @@ const retainedPicker = async () => {
     );
     const { refresh } = queue;
     selection.bindQueue?.(() => refresh("", "settings"));
-    return Promise.resolve(queue.refresh);
+    return Promise.resolve(() => refresh());
   });
   await mountAccountPicker(db, controls as unknown as Controls, {
     local: binding.local,
