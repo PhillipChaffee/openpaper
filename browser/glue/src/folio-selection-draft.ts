@@ -37,7 +37,7 @@ export function visible(library: Library, stories: Map<Element, Story>) {
     library.folder.value,
     library.order.value,
     library.tags?.select.value,
-    library.tags?.revision,
+    library.tags?.revision(complete),
     library.folders(),
     complete && expected,
     shown.map((s) => s.entry.summary),
@@ -45,7 +45,7 @@ export function visible(library: Library, stories: Map<Element, Story>) {
   return {
     shown,
     snapshot,
-    projection: library.tags?.projection(),
+    projection: complete ? library.tags?.projection() : undefined,
     expected: complete ? expected : undefined,
   };
 }

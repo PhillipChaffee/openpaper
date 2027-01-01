@@ -10,7 +10,7 @@ import {
   guard,
 } from "./tag-outbox-fixture";
 import { third, read, expected, reply } from "./order-outbox-fixture";
-import { openStore, readCheckpoint } from "./storage";
+import * as storage from "./storage";
 import { resourceCheckpoint } from "./resources";
 import { showArticles } from "./articles";
 import { installed, type Element } from "./folio-fixture";
@@ -26,7 +26,7 @@ vi.mock("./tag-names", () => ({
 }));
 
 const library = () =>
-  readCheckpoint(db, scope, ["binding", "state", "pending-order"]);
+  storage.readCheckpoint(db, scope, ["binding", "state", "pending-order"]);
 const select = "Select";
 const lifecycle = (item: string, state: string) => ({
   command: "SetLifecycle",
@@ -96,7 +96,7 @@ it.each([
     expect(visibility()).toEqual([true, true, true]);
     await pick();
     const before = await library();
-    const peer = await openStore(db.name, guard);
+    const peer = await storage.openStore(db.name, guard);
     let confirmed: Awaited<ReturnType<typeof resourceCheckpoint>> | undefined;
     service.session.mockImplementationOnce(async () => {
       await publish(peer, "hidden", [await change(8, effect, 11)]);
@@ -135,6 +135,55 @@ it.each([
       expect(service.post.mock.calls[1]?.[1]?.body).toEqual(saved.bytes);
       expect(await read()).toBeUndefined();
       expect(archive.download).toHaveBeenCalledOnce();
+    } finally {
+      peer.close();
+    }
+  },
+);
+
+it.each([
+  {
+    conflict: "resource",
+    cursor: "changed",
+    advances: 0,
+    message: "The list changed. Download articles and select again.",
+  },
+  {
+    conflict: "library",
+    cursor: "inbox",
+    advances: 1,
+    message: "Could not confirm the order",
+  },
+])(
+  "distinguishes a late $conflict conflict before reserving a fresh order",
+  async ({ conflict, cursor, advances, message }) => {
+    const { service, archive, pick, move, doc } = await mount();
+    await pick();
+    const before = await library();
+    const peer = await storage.openStore(db.name, guard);
+    const commit = storage.commitRows;
+    vi.spyOn(storage, "commitRows").mockImplementationOnce(
+      async (store, where, action) => {
+        if (conflict === "resource") {
+          await publish(peer, "changed", [
+            await change(8, lifecycle(second, "Trashed"), 11),
+          ]);
+        } else {
+          await commit(peer, scope, { expected: before.generation, rows: [] });
+        }
+        return commit(store, where, action);
+      },
+    );
+    try {
+      await move.onclick();
+      expect(service.post).not.toHaveBeenCalled();
+      expect(archive.download).not.toHaveBeenCalled();
+      expect(await read()).toBeUndefined();
+      const after = await library();
+      expect(after.values).toEqual(before.values);
+      expect(after.generation).toBe(before.generation + advances);
+      expect((await resourceCheckpoint(db, binding)).cursor).toBe(cursor);
+      expect(doc.activeElement?.textContent).toContain(message);
     } finally {
       peer.close();
     }

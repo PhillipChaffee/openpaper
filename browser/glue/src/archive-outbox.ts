@@ -233,6 +233,9 @@ async function reserveAtSelection(
     await commitRows(db, library.scope, {
       expected: library.generation,
       witness: resources,
+      ...(key === orderKey && action.projection !== undefined
+        ? { witnessConflict: new StaleArticleSelection() }
+        : {}),
       strict: true,
       guard: view.check,
       rows: [
