@@ -1,7 +1,11 @@
 import { expect, it, vi } from "vitest";
 import { another, uuid } from "./archive-group-fixture";
 import { binding, change, publish } from "./resource-page-fixture";
-import { submitArticleTag, validTagName } from "./article-tag-action";
+import {
+  submitArticleTag,
+  validTagName,
+  type TagSubmission,
+} from "./article-tag-action";
 import {
   reader,
   current,
@@ -208,3 +212,37 @@ it.each(["lost", "declined", "delayed"])(
     expect(r.names).toHaveBeenCalledOnce();
   },
 );
+
+it("refuses malformed submissions before they can become new reservations", async () => {
+  const r = reader();
+  for (const request of [
+    { current, displayed, choice: { kind: "create" } },
+    { current, choice: make },
+    { current, choice: { kind: "retry", pending: { command: create } } },
+  ]) {
+    const status = await submitArticleTag(
+      db,
+      r.view,
+      request as unknown as TagSubmission,
+    );
+    expect(status.confirmed).toBe(false);
+  }
+  expect(r.fetcher).not.toHaveBeenCalled();
+  expect(r.names).not.toHaveBeenCalled();
+  expect(await read()).toBeUndefined();
+});
+
+it("validates exactly the private value that is later assigned", async () => {
+  const r = reader();
+  vi.spyOn(crypto, "randomUUID").mockReturnValueOnce(uuid);
+  const input = vi.fn(() => " ").mockReturnValueOnce(label);
+  const result = await r.submit({
+    kind: "create",
+    get name() {
+      return input();
+    },
+  });
+  expect(result.confirmed).toBe(true);
+  expect(input).toHaveBeenCalledOnce();
+  expect(await named()).toEqual(new Map([[tag, label]]));
+});

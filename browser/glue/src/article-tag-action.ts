@@ -301,7 +301,8 @@ async function createAndAdd(
  */
 async function submit(ctx: Context, request: TagSubmission): Promise<Status> {
   const { choice } = request;
-  if (choice.kind === "retry") {
+  const { kind } = choice;
+  if (kind === "retry") {
     const { operation, command } = choice.pending;
     if (typeof operation !== "string") throw new StaleArticleSelection();
     return settle(ctx, {
@@ -312,24 +313,26 @@ async function submit(ctx: Context, request: TagSubmission): Promise<Status> {
   if (!("displayed" in request)) throw new StaleArticleSelection();
   const displayed = tagWitness(request.displayed.id, request.displayed);
   if (displayed.lifecycle === "Trashed") throw new StaleArticleSelection();
-  if ("name" in choice && !validTagName(ctx.session.binding, choice.name))
-    return stopped(
-      "Enter a valid tag name without leading or trailing spaces.",
-    );
-  switch (choice.kind) {
+  switch (kind) {
     case "create":
-      return createAndAdd(ctx, displayed, choice.name);
-    case "name":
+    case "name": {
+      const { name } = choice;
+      if (!validTagName(ctx.session.binding, name))
+        return stopped(
+          "Enter a valid tag name without leading or trailing spaces.",
+        );
+      if (kind === "create") return createAndAdd(ctx, displayed, name);
       try {
         await assign(ctx, displayed, {
           id: choice.tag,
-          name: choice.name,
+          name,
           fresh: false,
         });
         return saved("Tag named.");
       } catch (error) {
         return stopped(await failure(ctx, error, true));
       }
+    }
     case "add":
       return settle(ctx, add(displayed, choice.tag));
     case "remove":
