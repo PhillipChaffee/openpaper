@@ -128,11 +128,18 @@ async function checkFullscreen(page, body, anchor, text, expect) {
   await expect(body).toBeFocused();
   await expect(body).toBeInViewport();
   assert.ok(await body.evaluate((node) => node.matches(":focus-visible")));
+  await expect(body).toHaveCSS("outline-width", "3px");
+  await checkContrast(page, [[".article-text", ".folio-reader:fullscreen", "outlineColor"]]);
   assert.equal(await body.textContent(), text);
   await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
 
+  const surface = await reader.boundingBox();
+  assert.deepEqual(surface, { x: 0, y: 0, width: 390, height: 844 });
+  assert.ok(await reader.evaluate((node) => node.scrollWidth <= node.clientWidth),
+    "Full-screen controls fit without horizontal scrolling");
   const meter = reader.locator("progress.folio-progress");
   await expect(meter).toBeVisible();
+  await expect(meter).toBeInViewport();
   const bar = await meter.boundingBox();
   assert.ok(Math.abs(bar.x) <= 1 && Math.abs(bar.x + bar.width - 390) <= 1,
     "Full-screen progress spans the 390px viewport");
@@ -146,6 +153,8 @@ async function checkFullscreen(page, body, anchor, text, expect) {
   await expect(summary).toBeFocused();
   await expect(summary).toBeInViewport();
   assert.ok(await summary.evaluate((node) => node.matches(":focus-visible")));
+  await expect(summary).toHaveCSS("outline-width", "3px");
+  await checkContrast(page, [[".article-typography summary", "#offline-articles", "outlineColor"]]);
   assert.equal(await body.textContent(), text);
   await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
   await page.setViewportSize(viewport);
