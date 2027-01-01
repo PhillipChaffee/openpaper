@@ -885,6 +885,9 @@ mod article_move;
 #[path = "folder_names.rs"]
 mod folder_names;
 
+#[path = "tag_names.rs"]
+mod tag_names;
+
 #[path = "resources_trash.rs"]
 mod trash;
 
