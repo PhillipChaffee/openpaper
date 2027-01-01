@@ -178,7 +178,7 @@ class HighlightList {
     if (existing) this.open(existing, "note");
     else {
       const original = { ...passage, id: "annotation:" + crypto.randomUUID() };
-      this.draft = { kind: "fresh", original, value: "" };
+      this.draft = { kind: "fresh", original };
       this.render();
       reveal(this.view?.target);
     }
@@ -233,9 +233,8 @@ class HighlightList {
     if (this.draft?.original.id === row.id) node.append(this.editor(row));
     return node;
   };
-  private render() {
+  private render(focused = this.focus.remember()) {
     const { list, orphan } = this.controls;
-    const focused = this.focus.remember();
     this.focus.clear();
     this.targets.clear();
     this.view = undefined;
@@ -261,30 +260,34 @@ class HighlightList {
     this.focus.restore(focused);
   }
 
-  update = (latest: Highlight[]) => {
+  update = (latest: Highlight[], focused = this.focus.remember()) => {
     this.rows = latest;
     this.controls.count.textContent = latest.length
       ? `${String(latest.length)} ${latest.length === 1 ? "highlight" : "highlights"}`
       : "No highlights yet.";
-    this.render();
+    this.render(focused);
   };
 
   prepareRefresh = () => {
     const chosen = this.draft;
     return (latest: Highlight[]) => {
+      let focused = this.focus.remember();
       if (chosen && this.draft === chosen) {
         const current =
           chosen.kind === "fresh"
             ? this.byPassage(chosen.original, latest)
             : latest.find((row) => row.id === chosen.original.id);
-        if (current)
+        if (current) {
+          if (chosen.kind === "fresh" && focused?.id === chosen.original.id)
+            focused = { ...focused, id: current.id };
           this.draft = {
             kind: chosen.kind === "fresh" ? "note" : chosen.kind,
             original: current,
-            value: chosen.value,
+            value: chosen.value ?? current.note,
           };
+        }
       }
-      this.update(latest);
+      this.update(latest, focused);
     };
   };
 

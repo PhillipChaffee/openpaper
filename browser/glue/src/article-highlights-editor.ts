@@ -6,8 +6,9 @@ import {
 } from "./article-highlight-store";
 import type { Passage } from "./article-highlights-state";
 
+/** A fresh draft has no value until its first input event. An empty string records an intentional edit. */
 export type Draft =
-  | { kind: "fresh"; original: Passage & { id: string }; value: string }
+  | { kind: "fresh"; original: Passage & { id: string }; value?: string }
   | { kind: "note" | "remove"; original: Highlight; value: string };
 const cancelLabel = "Cancel";
 const exportHint = "Exports include only saved notes.";
@@ -47,7 +48,7 @@ export function noteEditor(
   const title = label("label", "Note");
   const input = document.createElement("textarea");
   input.dir = "auto";
-  input.value = draft.value;
+  input.value = draft.value ?? "";
   input.addEventListener("input", () => {
     draft.value = input.value;
     guidance.textContent = exportHint;
