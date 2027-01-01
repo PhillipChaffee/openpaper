@@ -69,6 +69,7 @@ impl CapturePlan {
 
     /// Return JSON with nullable title, observed URL and nullable UTF-16 selection.
     /// Selection endpoints bound a half-open interval in the exact decoded source.
+    /// An exact whitespace-only selection returns null.
     ///
     /// # Errors
     /// Rejects ineligible pages, mismatched receipts, substituted or invalid source

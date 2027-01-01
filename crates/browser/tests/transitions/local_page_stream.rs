@@ -6,6 +6,79 @@ const BLOCK: usize = 65_536;
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
+fn exact_legacy_whitespace_selection_has_no_visible_range() -> Result {
+    for (blocks, range, quote) in [
+        (["The lantern ", "  beside the boat."], ["11", "14"], "   "),
+        (
+            ["😀\u{85} ", "\u{2003}\tend"],
+            ["1", "5"],
+            "\u{85} \u{2003}\t",
+        ),
+    ] {
+        let body = blocks.concat();
+        let mut manifest = page(body.as_bytes())?;
+        manifest["selections"] = json!([{"range":range,"quote":quote}]);
+        let (plan, ack) = bound(&manifest)?;
+        let mut reader = plan.local_page_reader(&ack, ITEM)?;
+        for block in blocks {
+            reader.update(block.as_bytes())?;
+        }
+        let details = reader.finish()?;
+        assert_eq!(
+            details,
+            plan.local_page_details(&ack, ITEM, body.as_bytes())?
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(&details)?,
+            json!({"title":"Clay kiln","url":URL,"selection":null})
+        );
+    }
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn whitespace_selection_still_requires_verified_nonblank_source() -> Result {
+    for (original, supplied, expected) in [
+        ("a b", "a  ", "Page source does not match the manifest"),
+        ("a b", "a ", "Page source does not match the manifest"),
+        ("   ", "   ", "Empty page text"),
+    ] {
+        let mut manifest = page(original.as_bytes())?;
+        manifest["selections"] = json!([{"range":["1","2"],"quote":" "}]);
+        let (plan, ack) = bound(&manifest)?;
+        let mut reader = plan.local_page_reader(&ack, ITEM)?;
+        reader.update(supplied.as_bytes())?;
+        assert_eq!(reader.finish().err().as_deref(), Some(expected));
+        assert_eq!(
+            plan.local_page_details(&ack, ITEM, supplied.as_bytes())
+                .err()
+                .as_deref(),
+            Some(expected)
+        );
+    }
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn non_whitespace_codepoints_keep_exact_range() -> Result {
+    for quote in ["\u{feff}", "\u{200b}", "\u{180e}"] {
+        let body = format!("a{quote}b");
+        let mut manifest = page(body.as_bytes())?;
+        manifest["selections"] = json!([{"range":["1","2"],"quote":quote}]);
+        let (plan, ack) = bound(&manifest)?;
+        let details = plan.local_page_details(&ack, ITEM, body.as_bytes())?;
+        assert_eq!(
+            serde_json::from_str::<Value>(&details)?,
+            json!({"title":"Clay kiln","url":URL,"selection":{"start":1,"end":2}})
+        );
+    }
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
 fn long_page_preserves_exact_second_quote_across_blocks() -> Result {
     let prefix = "\u{feff}z😀e\u{301}\n😀";
     let padding = "x".repeat(4 * BLOCK);
@@ -94,7 +167,11 @@ fn quote_must_match_at_its_declared_range() -> Result {
         (["6", "11"], "truth"),
         (["0", "2"], "truth"),
         (["6", "12"], "trout"),
-        (["5", "6"], " "),
+        (["4", "5"], " "),
+        (["5", "6"], "\t"),
+        (["5", "7"], " "),
+        (["11", "12"], " "),
+        (["5", "5"], " "),
         (["0", "0"], ""),
     ] {
         manifest["selections"] = json!([{"range":range,"quote":quote}]);
@@ -103,7 +180,16 @@ fn quote_must_match_at_its_declared_range() -> Result {
         for block in b"truth trout".chunks(2) {
             reader.update(block)?;
         }
-        assert!(reader.finish().is_err());
+        assert_eq!(
+            reader.finish().err().as_deref(),
+            Some("Invalid page selection")
+        );
+        assert_eq!(
+            plan.local_page_details(&ack, ITEM, b"truth trout")
+                .err()
+                .as_deref(),
+            Some("Invalid page selection")
+        );
     }
     Ok(())
 }

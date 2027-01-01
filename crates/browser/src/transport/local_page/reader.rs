@@ -43,14 +43,15 @@ impl SelectedQuote {
         }
     }
 
-    fn finish(self, scalars: u64) -> Result<PageRange, &'static str> {
+    fn finish(self, scalars: u64) -> Result<Option<PageRange>, &'static str> {
         if self.scalars.end > scalars
             || self.matched_bytes != Some(self.quote.len())
-            || self.quote.trim().is_empty()
+            || self.quote.is_empty()
         {
             return Err(BAD_SELECTION);
         }
-        self.utf16.ok_or(BAD_SELECTION)
+        let range = self.utf16.ok_or(BAD_SELECTION)?;
+        Ok((!self.quote.trim().is_empty()).then_some(range))
     }
 }
 
@@ -120,7 +121,8 @@ impl LocalPageReader {
     }
 
     /// Consume the reader and return JSON with nullable title, observed URL and
-    /// nullable half-open UTF-16 selection in the verified source.
+    /// nullable half-open UTF-16 selection in the verified source. An exact
+    /// whitespace-only selection returns null.
     ///
     /// # Errors
     /// Rejects incomplete, invalid, substituted or whitespace-only bodies, and
@@ -134,7 +136,11 @@ impl LocalPageReader {
         if !self.has_text {
             return Err("Empty page text".into());
         }
-        let selection = self.selected.map(|s| s.finish(self.scalars)).transpose()?;
+        let selection = self
+            .selected
+            .map(|s| s.finish(self.scalars))
+            .transpose()?
+            .flatten();
         serde_json::to_string(&PageDetails {
             title: self.title.as_deref(),
             url: &self.url,
