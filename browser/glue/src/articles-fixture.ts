@@ -82,8 +82,8 @@ class Control {
     this.children.push(...nodes);
   }
   insertBefore(node: Control, before: Control | null) {
-    const previous = this.children.indexOf(node);
-    if (previous >= 0) this.children.splice(previous, 1);
+    const siblings = node.parent?.children;
+    if (siblings) siblings.splice(siblings.indexOf(node), 1);
     const index = before ? this.children.indexOf(before) : this.children.length;
     this.children.splice(index, 0, node);
     node.parent = this;

@@ -317,9 +317,10 @@ export function articleLibraryRows(
   const { rows, displayed, order, tags, append, reorder, markLead } =
     orderedLibrary(!!folio);
   const folder = folderFilter(input, folio?.browsingFolders);
-  const note = orderNote();
   const lifecycle = lifecycleControl(displayed, input, { folder, folio, tags });
   const { count } = lifecycle;
+  const menus = tags?.tools ?? order.caption;
+  const place = folio?.placeList({ status, rows, lifecycle, folder, menus });
   if (folio) {
     count.className = "folio-count";
     status.className = "folio-empty";
@@ -339,14 +340,14 @@ export function articleLibraryRows(
     rows,
     order: order.select,
     tags,
-    orderAnchor: tags?.tools ?? order.caption,
+    orderAnchor: menus,
     unavailable,
     elements: [
       status,
       ...(tags ? [] : [order.caption]),
       lifecycle.caption,
       folder.caption,
-      note,
+      orderNote(),
       count,
       rows,
     ],
@@ -355,6 +356,7 @@ export function articleLibraryRows(
     filter: (matches?: Set<string>) => {
       if (!count.hidden) folio?.paintTotals(displayed.values());
       const result = lifecycle.filter(matches);
+      place?.();
       showEmpty(result.noFolders);
       markLead();
       return result;

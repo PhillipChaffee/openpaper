@@ -201,7 +201,13 @@ it("keeps Search before filters and places Select beside the menus in reading or
   );
   const search = root.at("input");
   const controls = [search, ...filters.map(button), select, order, tag];
+  const rows = root.at("ol");
+  const lifecycle = root.at("select", 2);
+  const picker = root.at("select", 3);
   const sequence = (node: Control): string[] => {
+    if (node === rows) return ["Stories"];
+    if (node === lifecycle) return ["Lifecycle"];
+    if (node === picker) return ["Folder"];
     if (node === search) return ["Search"];
     if (node === order) return ["Order"];
     if (node === tag) return ["Tag"];
@@ -209,15 +215,28 @@ it("keeps Search before filters and places Select beside the menus in reading or
       ? [node.textContent]
       : node.children.flatMap(sequence);
   };
-  const desktop = ["Search", ...filters, start, "Order", "Tag"];
+  const header = ["Search", ...filters];
+  const menus = ["Order", "Tag"];
+  const scopes = ["Lifecycle", "Folder"];
+  const desktop = [...header, start, ...menus, ...scopes, "Stories"];
   expect(sequence(root)).toEqual(desktop);
   select.focus();
   media.matches = true;
   media.dispatchEvent(new Event("change"));
-  expect(sequence(root)).toEqual(["Search", ...filters, "Order", "Tag", start]);
+  const compact = [...header, "Stories", ...menus, start, ...scopes];
+  expect(sequence(root)).toEqual(compact);
   expect(doc.activeElement).toBe(select);
   media.matches = false;
   media.dispatchEvent(new Event("change"));
   expect(sequence(root)).toEqual(desktop);
   expect(doc.activeElement).toBe(select);
+  tag.focus();
+  media.matches = true;
+  media.dispatchEvent(new Event("change"));
+  expect(sequence(root)).toEqual(compact);
+  expect(tag.focus).toHaveBeenCalledWith({ preventScroll: true });
+  order.focus();
+  media.matches = false;
+  media.dispatchEvent(new Event("change"));
+  expect(order.focus).toHaveBeenCalledWith({ preventScroll: true });
 });
