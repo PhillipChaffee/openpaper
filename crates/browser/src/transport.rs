@@ -8,6 +8,7 @@ use openpaper_core::{
     },
 };
 mod filing;
+mod local_page;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 
