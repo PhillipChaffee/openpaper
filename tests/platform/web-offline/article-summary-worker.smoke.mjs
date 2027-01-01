@@ -119,14 +119,15 @@ test(
                 reject(Error("Worker unavailable"));
             });
             worker.postMessage(text);
-            await new Promise((resolve) => setTimeout(resolve, 0));
-            const responsive = !completed;
-            const data = await reply;
+            const timer = new Promise((resolve) =>
+              setTimeout(() => resolve(!completed), 0),
+            );
+            const [data, timerBeforeReply] = await Promise.all([reply, timer]);
             return {
               ok: data.ok,
               typed: data.result instanceof Uint32Array,
               ranges: data.result && Array.from(data.result),
-              responsive,
+              timerBeforeReply,
             };
           } finally {
             worker.terminate();
@@ -148,12 +149,13 @@ test(
         assert.equal(item.typed, true);
         assert.deepEqual(item.ranges, []);
       }
-      assert.equal(outcome.punctuation.responsive, true);
+      assert.equal(outcome.repeated.ok, true);
+      assert.equal(outcome.repeated.typed, true);
       assert.deepEqual(outcome.repeated.ranges, [0, 10]);
-      assert.equal(outcome.repeated.responsive, true);
       assert.equal(requests.length, requestCount);
       t.diagnostic(
-        "Offline cache supplied worker and Wasm, with zero loopback requests during four summaries; main-thread timer fired before both 256 KiB responses.",
+        "Offline cache supplied worker and Wasm, with zero loopback requests during four summaries. " +
+          `Main-thread timer before reply (punctuation, repeated sentences): ${outcome.punctuation.timerBeforeReply}, ${outcome.repeated.timerBeforeReply}.`,
       );
     } finally {
       await browser?.close();

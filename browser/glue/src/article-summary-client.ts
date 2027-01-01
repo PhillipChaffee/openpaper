@@ -21,20 +21,19 @@ function scalarLength(text: string): number {
 
 /** Check the worker boundary before the reader receives offsets.
  * @param result - Untrusted structured-clone reply value.
- * @param sourceLength - Scalar length of the exact original text.
+ * @param text - Exact well-formed source text.
  * @returns Whether every pair is bounded, distinct and safe to render.
  */
-function validRanges(
-  result: unknown,
-  sourceLength: number,
-): result is Uint32Array {
+function validRanges(result: unknown, text: string): result is Uint32Array {
   if (
     !(result instanceof Uint32Array) ||
     result.length % pairWidth !== 0 ||
     result.length > maxPassages * pairWidth
   )
     return false;
+  if (result.length === 0) return true;
 
+  const sourceLength = scalarLength(text);
   const accepted: { start: number; end: number }[] = [];
   for (let index = 0; index < result.length; index += pairWidth) {
     const start = result[index];
@@ -83,8 +82,7 @@ export async function summaryInWorker(
       text,
       { panel, signal, current },
     );
-    if (!active() || !validRanges(result, scalarLength(text)))
-      throw Error(unavailable);
+    if (!active() || !validRanges(result, text)) throw Error(unavailable);
     return result;
   } catch {
     throw Error(unavailable);

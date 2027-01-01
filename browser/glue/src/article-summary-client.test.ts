@@ -98,10 +98,27 @@ it("preserves successful empty results, including empty source text, and permits
   await expect(waiting).resolves.toEqual(result);
 });
 
+it("accepts an empty typed reply without counting scalars in the maximum-size source", async () => {
+  const { run, reply } = setup();
+  const text = "!?".repeat(131072);
+  const pending = run(text);
+  const iterator = vi.spyOn(String.prototype, Symbol.iterator);
+  reply(new Uint32Array());
+  const result = await pending;
+  const scannedSource = iterator.mock.contexts.some(
+    (context) => context === text,
+  );
+  iterator.mockRestore();
+  expect(result).toEqual(new Uint32Array());
+  expect(scannedSource).toBe(false);
+});
+
 it.each([
   undefined,
   null,
+  [],
   [0, 1],
+  new Int32Array(),
   new Int32Array([0, 1]),
   new Uint32Array([0]),
   new Uint32Array([0, 1, 1, 2, 2, 3, 3, 4, 4, 5]),
