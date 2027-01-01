@@ -14,6 +14,15 @@ pub(super) fn note(value: &Value) -> Checked<String> {
     Ok(text.to_owned())
 }
 
+pub(super) fn selection<'a>(text: &SelectionIndex<'a>, start: u32, end: u32) -> Checked<&'a str> {
+    let range = ScalarRange::new(
+        ScalarOffset::new(u64::from(start)),
+        ScalarOffset::new(u64::from(end)),
+    )
+    .ok_or(INVALID)?;
+    text.quote(range).ok_or(INVALID)
+}
+
 pub(super) struct Record<'a> {
     pub(super) id: AnnotationId,
     pub(super) revision: u32,
@@ -27,17 +36,12 @@ impl<'a> Record<'a> {
     pub(super) fn parse(text: &SelectionIndex<'a>, value: &Value, revision: u32) -> Checked<Self> {
         let start = input::number(&value["start"])?;
         let end = input::number(&value["end"])?;
-        let range = ScalarRange::new(
-            ScalarOffset::new(u64::from(start)),
-            ScalarOffset::new(u64::from(end)),
-        )
-        .ok_or(INVALID)?;
         Ok(Self {
             id: input::annotation(&value["id"])?,
             revision,
             start,
             end,
-            quote: text.quote(range).ok_or(INVALID)?,
+            quote: selection(text, start, end)?,
             note: note(&value["note"])?,
         })
     }
