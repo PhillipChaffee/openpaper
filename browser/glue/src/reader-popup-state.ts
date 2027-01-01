@@ -1,3 +1,4 @@
+import { isCaptureTagFiling } from "./connected-capture-tags";
 import { readPendingCheckpoint } from "./connected-capture";
 import { readerView } from "./reader-popup-delivery";
 import {
@@ -25,6 +26,8 @@ export async function readPopupState(
   let invited = false;
   if (checkInvitation && link && view && !queue.pending) {
     invited = await readerInvitationMatches(link);
+    if ((await readerSetting(db)).generation !== generation)
+      throw Error(changed);
     queue = await readPendingCheckpoint(db, view);
   }
   return {
@@ -53,6 +56,13 @@ export function requireSameSelection(
     fresh.pending?.filing !== snapshot.pending?.filing ||
     fresh.pending?.beginHash !== snapshot.pending?.beginHash ||
     fresh.pending?.folderTitle !== snapshot.pending?.folderTitle ||
+    (isCaptureTagFiling(fresh.pending?.filing) &&
+      (!fresh.pending.tagTitles?.length ||
+        JSON.stringify(fresh.pending.tagTitles) !==
+          JSON.stringify(snapshot.pending?.tagTitles))) ||
+    fresh.link?.nonce !== snapshot.link?.nonce ||
+    JSON.stringify(fresh.link?.identity) !==
+      JSON.stringify(snapshot.link?.identity) ||
     fresh.link?.marker !== snapshot.link?.marker ||
     fresh.link?.tabId !== snapshot.link?.tabId ||
     fresh.link?.documentId !== snapshot.link?.documentId ||

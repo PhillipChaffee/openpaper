@@ -25,6 +25,9 @@ const saved = "Saved with tags.";
 const retry = "Retry tagged save";
 const lookup = vi.mocked(readerTagPage);
 
+/** Open the first synthetic page from a fresh, linked popup.
+ * @returns Live chooser ready for toggling.
+ */
 async function open() {
   lookup.mockImplementation((_link, offset) =>
     Promise.resolve({ choices: [offset ? pageTwo : pageOne], more: !offset }),
@@ -130,16 +133,15 @@ it.each(["retry", "remove"])(
     vi.mocked(deliverToReader).mockImplementation((_link, body) =>
       taggedReceipt(body),
     );
-    if (action === "retry") {
-      await next.send.onclick();
-      expect(next.message.textContent).toBe("Original tagged save confirmed.");
-      const calls = vi.mocked(deliverToReader).mock.calls;
-      expect(calls[1]).toEqual(calls[0]);
-    } else {
-      next.stop.open = true;
-      await next.remove.onclick();
-      expect(next.message.textContent).toBe("Pending copy removed.");
-    }
+    next.stop.open = action === "remove";
+    await (action === "retry" ? next.send : next.remove).onclick();
+    const calls = vi.mocked(deliverToReader).mock.calls;
+    expect(calls.slice(1)).toEqual(action === "retry" ? [calls[0]] : []);
+    expect(next.message.textContent).toBe(
+      action === "retry"
+        ? "Original tagged save confirmed."
+        : "Pending copy removed.",
+    );
     expect(next.tags.pending.hidden).toBe(true);
     expect(lookup).not.toHaveBeenCalled();
     expect(collect).toHaveBeenCalledOnce();
