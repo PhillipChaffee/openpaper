@@ -122,7 +122,7 @@ type Controls = {
  * @param body - Original scrollable article region.
  * @param selection - Current valid native selection.
  * @param height - Measured action and announcement space including clearance.
- * @returns A window coordinate, an in-flow row for short text, or no visible article.
+ * @returns A clear slot, a small edge adjustment, an in-flow row, or no visible action.
  */
 function contextualTop(
   body: HTMLElement,
@@ -130,19 +130,26 @@ function contextualTop(
   height: number,
 ) {
   const { top, bottom } = body.getBoundingClientRect();
-  if (bottom <= 0 || top >= window.innerHeight) return undefined;
-  const short = bottom - top < height + height + clearance;
-  const first = Math.max(top + clearance, clearance);
-  const last = Math.min(bottom - height, window.innerHeight - height);
-  if (first > last) return short ? "inline" : undefined;
+  const start = Math.max(top, 0);
+  const end = Math.min(bottom, window.innerHeight);
+  if (start >= end) return undefined;
+  const first = start + clearance;
+  const last = end - height;
+  const scrollable = body.scrollHeight > body.clientHeight;
+  const floating = first <= last ? last : undefined;
+  const fallback = scrollable ? floating : "inline";
   const rect = selection?.getRangeAt(0).getBoundingClientRect();
-  if (!rect) return last;
+  if (!rect) return floating ?? fallback;
+  if (rect.bottom <= start || rect.top >= end) return undefined;
   const below = rect.bottom + clearance;
-  if (below >= first && below <= last) return below;
+  if (below <= last) return below;
   const above = rect.top - height;
-  if (above >= first && above <= last) return above;
-  // A short excerpt can fill the entire article even when the button alone fits.
-  return short ? "inline" : last;
+  if (above >= first) return above;
+  // A visible first line may have a clear slot just below the window.
+  const shift = Math.ceil(below - last);
+  if (!scrollable && below + height <= bottom && shift < rect.top)
+    return { shift };
+  return fallback;
 }
 
 /** Track only the current native selection and one activation in this opening. */
@@ -187,7 +194,12 @@ class SelectionActionState {
       targetHeight,
       panel.getBoundingClientRect().height + clearance,
     );
-    const top = contextualTop(this.body, selection, height);
+    let top = contextualTop(this.body, selection, height);
+    if (typeof top === "object" && reveal) {
+      window.scrollBy({ top: top.shift, behavior: "instant" });
+      top = contextualTop(this.body, selection, height);
+    }
+    if (typeof top === "object") top = "inline";
     panel.classList.toggle(inlineClass, top === "inline");
     panel.classList.toggle(offscreenClass, top === undefined);
     if (top === "inline") {
