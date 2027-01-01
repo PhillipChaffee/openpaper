@@ -486,6 +486,21 @@ the library to focus search. Enter your query and press Enter. Choose
 **Clear search** in the wide layout or **Cancel search** in the compact
 layout to remove the query. Press Escape to clear search in either layout.
 
+Each shelf total counts all articles downloaded in this reader in the selected
+library that belong to that shelf. Articles still on the server are counted
+only once downloaded. Searching or filtering leaves the totals unchanged.
+**Reading list** (**Library** on compact screens) counts Inbox articles.
+**Archive** counts archived articles and **Trash** counts trashed articles.
+**Favorites** counts starred articles in Inbox and Archive. Its total can stay
+blank until the reader confirms which articles are starred.
+
+In the compact Inbox, look below the list for **Folder** when it shows
+**All folders**, and for **Show articles**, when those controls are available.
+In the installed reader, open **Settings** and check **Condensed list** for
+smaller rows without article previews. Uncheck it to restore the usual rows
+and previews. This choice stays on this device and can follow you across tabs
+for this site in the same browser profile. Article text and print stay the same.
+
 ## Sync Favorites
 
 The **Favorite on this device** star works offline. Sync starts unchecked.
