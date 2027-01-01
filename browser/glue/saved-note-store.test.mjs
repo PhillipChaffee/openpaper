@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { pathToFileURL, URL } from "node:url";
 import { chromium } from "playwright";
 import { packageModules } from "./package-modules.mjs";
+import { mountNoteProbe, observeWrite } from "./saved-note-dialog-fixture.mjs";
 
 test("two independent saved-copy tabs edit a long original passage in native IndexedDB", async (t) => {
   const folder = await mkdtemp(
@@ -14,6 +15,7 @@ test("two independent saved-copy tabs edit a long original passage in native Ind
   const output = pathToFileURL(folder + "/");
   const files = await packageModules(output, [
     "saved-page-store",
+    "saved-note-dialog",
     "storage",
     "extension-capture",
   ]);
@@ -34,13 +36,20 @@ test("two independent saved-copy tabs edit a long original passage in native Ind
   t.after(() => browser.close());
   const context = await browser.newContext({ serviceWorkers: "block" });
   const origin = "http://127.0.0.1";
+  const template = await readFile(
+    new URL("../extension/saved-page.html", import.meta.url),
+    "utf8",
+  );
+  const fixture =
+    "<!doctype html><title>Saved copy fixture</title>" +
+    template.slice(template.indexOf("<body>"));
   await context.route("**/*", async (route) => {
     const url = new URL(route.request().url());
     if (url.origin !== origin) return route.abort();
     if (url.pathname === "/copy")
       return route.fulfill({
         contentType: "text/html",
-        body: "<!doctype html><title>Saved copy fixture</title>",
+        body: fixture,
       });
     const file = url.pathname.slice(1);
     if (!files.includes(file)) return route.abort();
@@ -153,6 +162,99 @@ test("two independent saved-copy tabs edit a long original passage in native Ind
   assert.deepEqual(await call(right, show), ok(3, note));
 
   await t.test(
+    "dismissal during save and confirmed removal preserves each committed outcome",
+    async () => {
+      await mountNoteProbe(left);
+      await left.locator("#saved-note").click();
+      const draft = left.locator("#saved-note-draft");
+      const cancel = left.locator("#saved-note-cancel");
+      const edited = "new local draft";
+      await draft.fill(edited);
+      for (const op of ["save", "remove"]) {
+        const saving = op === "save";
+        await observeWrite(left, {
+          boundary: saving ? "before guard" : "after staging",
+          leave: false,
+        });
+        if (!saving) await left.locator("#saved-note-remove").click();
+        await left
+          .locator(saving ? "#saved-note-save" : "#saved-note-confirm")
+          .click();
+        const committed = saving ? ok(4, edited) : ok(5, null);
+        assert.deepEqual(
+          await left.evaluate(() => globalThis.lastNoteReply),
+          committed,
+        );
+        assert.deepEqual(await left.evaluate(() => globalThis.atNoteBoundary), {
+          open: true,
+          draft: edited,
+          status: saving ? "Saving note…" : "Removing note…",
+          disabled: true,
+          label: "Cancel",
+        });
+        assert.deepEqual(await call(right, show), committed);
+        assert.equal(await cancel.textContent(), "Done");
+        assert.equal(
+          await left.evaluate(() => document.activeElement.id),
+          "saved-note-cancel",
+        );
+        assert.equal(await draft.inputValue(), committed.note ?? "");
+      }
+      await left.keyboard.press("Escape");
+      assert.equal(await left.locator("dialog[open]").count(), 0);
+    },
+  );
+
+  for (const boundary of ["before guard", "after staging"]) {
+    await t.test(
+      "navigation " +
+        boundary +
+        " clears the editor and invalidates late replies",
+      async () => {
+        const before = await call(right, show);
+        const navigatedDraft = "Draft before navigation";
+        const editor = await open();
+        await bind(editor);
+        await mountNoteProbe(editor);
+        await editor.locator("#saved-note").click();
+        await editor.locator("#saved-note-draft").fill(navigatedDraft);
+        await observeWrite(editor, { boundary, leave: true });
+        await editor.locator("#saved-note-save").click();
+        assert.deepEqual(
+          await editor.evaluate(() => globalThis.lastNoteReply),
+          { ok: false, reason: "unavailable" },
+        );
+        assert.deepEqual(
+          await editor.evaluate(() => globalThis.atNoteBoundary),
+          {
+            open: false,
+            draft: "",
+            status: "",
+            disabled: false,
+            label: "Cancel",
+          },
+        );
+        assert.equal(await editor.locator("#saved-note").isHidden(), true);
+        assert.equal(
+          await editor.locator("#saved-note-draft").inputValue(),
+          "",
+        );
+        assert.equal(
+          await editor.locator("#saved-note-latest").inputValue(),
+          "",
+        );
+        assert.deepEqual(
+          await call(right, show),
+          boundary === "before guard"
+            ? before
+            : ok(before.revision + 1, navigatedDraft),
+        );
+        await editor.close();
+      },
+    );
+  }
+
+  await t.test(
     "a competing connection switches libraries just before the note write",
     async () => {
       const observed = await left.evaluate(async (capture) => {
@@ -187,13 +289,13 @@ test("two independent saved-copy tabs edit a long original passage in native Ind
             return original.apply(this, args);
           };
           const reply = await globalThis.noteAccess(
-            { op: "remove", revision: 3 },
+            { op: "remove", revision: before.generation },
             () => true,
           );
           const after = await readCheckpoint(competing, scope, ["image"]);
           return {
             reply,
-            revision: after.generation,
+            revisionUnchanged: after.generation === before.generation,
             originalImage: before.values[0] === after.values[0],
           };
         } finally {
@@ -203,7 +305,7 @@ test("two independent saved-copy tabs edit a long original passage in native Ind
       }, capture);
       assert.deepEqual(observed, {
         reply: { ok: false, reason: "unavailable" },
-        revision: 3,
+        revisionUnchanged: true,
         originalImage: true,
       });
     },

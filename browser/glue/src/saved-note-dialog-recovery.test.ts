@@ -66,3 +66,71 @@ it("retries a stale first read with the saved text as the editable draft", async
   expect(ui("-save").disabled).toBe(false);
   expect(ui("-remove").hidden).toBe(false);
 });
+
+it.each(["save", "remove"] as const)(
+  "keeps the editor and current revision through dismissal and repeat activation during %s",
+  async (op) => {
+    const pending = pendingNote();
+    const access = vi
+      .fn<NoteAccess>()
+      .mockResolvedValueOnce(stored)
+      .mockResolvedValueOnce({ ...stored, revision: 4 })
+      .mockReturnValueOnce(pending.result);
+    const { ui } = noteFixture(access);
+    ui("").click();
+    await Promise.resolve();
+    ui("-save").click();
+    await Promise.resolve();
+    expect(ui("-cancel").textContent).toBe("Done");
+    if (op === "remove") ui("-remove").click();
+    const activate = ui(op === "save" ? "-save" : "-confirm");
+    activate.click();
+    activate.dispatchEvent(new Event("click"));
+    expect(ui("-status").textContent).toBe(
+      op === "save" ? "Saving note…" : "Removing note…",
+    );
+    expect(ui("-cancel").textContent).toBe("Cancel");
+    expect(ui("-cancel").disabled).toBe(true);
+    ui("-cancel").dispatchEvent(new Event("click"));
+    const escape = new Event("cancel", { cancelable: true });
+    ui("-dialog").dispatchEvent(escape);
+    expect(escape.defaultPrevented).toBe(true);
+    expect(ui("-dialog").open).toBe(true);
+    expect(ui("-draft").value).toBe(stored.note);
+    expect(access.mock.calls[2]?.[1]()).toBe(true);
+    expect(access).toHaveBeenCalledTimes(3);
+    pending.resolve({
+      ok: true,
+      revision: 5,
+      note: op === "save" ? stored.note : null,
+    });
+    await Promise.resolve();
+    expect(ui("-cancel").disabled).toBe(false);
+    expect(ui("-cancel").textContent).toBe("Done");
+    expect(ui("-cancel").focus).toHaveBeenCalledTimes(2);
+    expect(ui("-draft").value).toBe(op === "save" ? stored.note : "");
+  },
+);
+
+it("offers a retry and a way out if removing a just-saved note fails", async () => {
+  const access = vi
+    .fn<NoteAccess>()
+    .mockResolvedValueOnce(stored)
+    .mockResolvedValueOnce({ ...stored, revision: 4 })
+    .mockRejectedValueOnce(Error("unavailable"));
+  const { ui } = noteFixture(access);
+  ui("").click();
+  await Promise.resolve();
+  ui("-save").click();
+  await Promise.resolve();
+  ui("-remove").click();
+  ui("-confirm").click();
+  await Promise.resolve();
+  expect(ui("-status").textContent).toMatch(/try again/i);
+  expect(ui("-cancel").textContent).toBe("Cancel");
+  expect(ui("-draft").value).toBe(stored.note);
+  expect(ui("-draft").focus).toHaveBeenCalled();
+  expect(ui("-remove").disabled).toBe(false);
+  ui("-cancel").click();
+  expect(ui("-dialog").open).toBe(false);
+});
