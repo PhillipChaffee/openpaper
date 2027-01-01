@@ -190,3 +190,35 @@ it("rechecks two choices on the same page in a single lookup", async () => {
   expect(lookup).toHaveBeenCalledExactlyOnceWith(link, 0);
   expect(ui.message.textContent).toBe(saved);
 });
+
+it("saves two fresh tagged articles in the same popup, resetting choices between saves", async () => {
+  const ui = await open();
+  const delivery = vi.mocked(deliverToReader);
+  delivery.mockImplementationOnce((_link, body) => taggedReceipt(body, [last]));
+  ui.tags.toggle();
+  await ui.tags.save.onclick();
+  expect(ui.message.textContent).toBe(saved);
+  await ui.tags.choose.onclick();
+  expect(ui.tags.row().input.checked).toBe(false);
+  expect(ui.tags.save.disabled).toBe(true);
+  await ui.tags.next.onclick();
+  ui.tags.toggle();
+  collect.mockResolvedValueOnce({
+    ...source,
+    title: "Another article",
+    selections: [],
+  });
+  delivery.mockImplementationOnce((_link, body) =>
+    taggedReceipt(body, [first]),
+  );
+  await ui.tags.save.onclick();
+  expect(ui.message.textContent).toBe(saved);
+  expect(collect).toHaveBeenCalledTimes(2);
+  expect(
+    delivery.mock.calls.map(([, body]): unknown => JSON.parse(body)),
+  ).toMatchObject([
+    { filing: "inbox", tags: [last] },
+    { filing: "inbox", tags: [first] },
+  ]);
+  expect(await readPendingCapture(db, linked)).toBeUndefined();
+});

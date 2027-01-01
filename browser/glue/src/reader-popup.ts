@@ -131,6 +131,9 @@ async function saveWithSelection(
       : await ui.folders.verify(link);
   if (action === "tagSave") await requireCaptureConsent(api, "reader");
   const confirmed = await readPopupState(panel, db, true);
+  // The invitation lookup may outlive the Firefox grant. The profile lock still
+  // owns the link and queue while the final consent query is in flight.
+  if (action === "tagSave") await requireCaptureConsent(api, "reader");
   requireSameSelection(confirmed, popup.snapshot);
   if (!confirmed.filingAvailable) throw Error(changed);
   if (action === "tagSave") requireDestinationDisplay(popup);

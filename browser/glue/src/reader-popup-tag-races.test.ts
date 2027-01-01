@@ -157,13 +157,56 @@ it("rejects revocation during the tagged selection lookup before source access",
   expect(deliverToReader).not.toHaveBeenCalled();
 });
 
-it.each([
+it("blocks collection and staging when Firefox sharing stops in the final reader invitation check", async () => {
+  const ui = await chosen();
+  vi.stubGlobal("location", firefox);
+  request.mockResolvedValue(true);
+  getAll.mockResolvedValue(permission);
+  vi.mocked(readerInvitationMatches)
+    .mockResolvedValueOnce(true)
+    .mockImplementationOnce(() => {
+      getAll.mockResolvedValue({});
+      return Promise.resolve(true);
+    });
+  const starting = await captures.readPendingCheckpoint(db, linked);
+  const stageCapture = vi.spyOn(captures, "stageConnectedCapture");
+  await ui.tags.save.onclick();
+  expect(ui.message.textContent).toContain("Firefox");
+  expect(stageCapture).not.toHaveBeenCalled();
+  expect(collect).not.toHaveBeenCalled();
+  expect(deliverToReader).not.toHaveBeenCalled();
+  expect(await captures.readPendingCheckpoint(db, linked)).toEqual(starting);
+});
+
+it("rejects a checkbox change while the final Firefox grant query completes", async () => {
+  const ui = await chosen();
+  vi.stubGlobal("location", firefox);
+  request.mockResolvedValue(true);
+  getAll
+    .mockResolvedValueOnce(permission)
+    .mockResolvedValueOnce(permission)
+    .mockImplementationOnce(() => {
+      ui.tags.row().input.checked = false;
+      return Promise.resolve(permission);
+    });
+  await ui.tags.save.onclick();
+  expect(ui.message.textContent).toContain("changed");
+  expect(collect).not.toHaveBeenCalled();
+  expect(deliverToReader).not.toHaveBeenCalled();
+});
+
+const pendingChanges = [
   "tag names changed",
   "tag names missing",
   "digest missing",
   "digest changed",
   "label replaced",
-])("blocks retry or removal if %s", async (scenario) => {
+];
+it.each(
+  pendingChanges.flatMap((scenario) =>
+    (["send", "remove"] as const).map((action) => ({ scenario, action })),
+  ),
+)("blocks $action if $scenario", async ({ scenario, action }) => {
   const draft = await stage(db);
   const ui = readerPopupFixture(collect);
   await ui.mount();
@@ -181,7 +224,7 @@ it.each([
   });
   if (scenario === "label replaced") ui.tags.names.children.splice(0, 1);
   ui.stop.open = true;
-  await ui.remove.onclick();
+  await ui[action].onclick();
   expect(ui.message.textContent).toContain("changed");
   expect(await captures.readPendingCapture(db, linked)).toEqual(draft);
   expect(collect).not.toHaveBeenCalled();
