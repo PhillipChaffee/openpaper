@@ -606,10 +606,17 @@ remain in place.
 
 ## Adjust reading style
 
-Open a downloaded article and expand **Reading style**. Choose a serif,
-sans-serif or monospace font, adjust line spacing and width, or justify the
-text. The reader keeps your place as the text moves. **Reset reading style**
-restores the defaults and leaves the separate **Large type** toggle alone.
+Open a downloaded article and expand **Reading style**. Under **Text size**,
+choose **Small**, **Standard**, **Slightly larger**, **Large** or **Extra large**.
+The reader keeps your place as the text moves.
+
+The **Large type** shortcut switches to **Large** from any smaller size.
+It stays active at **Large** and **Extra large**. Press it at either size
+to return to **Standard**.
+
+You can also choose a serif, sans-serif or monospace font, adjust line
+spacing and width, or justify the text. **Reset reading style** restores
+those defaults and leaves your text size unchanged.
 
 These choices apply to this browser profile on this site, including when
 offline. If the browser blocks local storage, you can still change how the

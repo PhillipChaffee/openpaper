@@ -152,18 +152,18 @@
 #offline-articles .article-text {
   white-space: pre-wrap;
   unicode-bidi: plaintext;
+  overflow-wrap: anywhere;
   text-align: start;
+  --standard-type: clamp(1.125rem, 2vw, 1.25rem);
+  --large-type: clamp(1.5rem, 3vw, 2rem);
   font:
-    clamp(1.125rem, 2vw, 1.25rem)/1.72 Georgia,
+    var(--article-type, var(--standard-type))/1.72 Georgia,
     serif;
   max-width: 62ch;
   max-height: 65vh;
   margin-block: 1em;
   overflow-y: auto;
   overflow-anchor: none;
-}
-#offline-articles .article-text.large-type {
-  font-size: clamp(1.5rem, 3vw, 2rem);
 }
 #offline-articles .article-progress {
   margin-block: 0.75rem 0;
@@ -353,6 +353,21 @@
   color: inherit;
 }
 @media screen {
+  #offline-articles .article-text {
+    white-space: break-spaces;
+  }
+  #offline-articles .article-text[data-reading-size="small"] {
+    --article-type: max(1rem, var(--standard-type) * 0.88);
+  }
+  #offline-articles .article-text[data-reading-size="larger"] {
+    --article-type: calc((var(--standard-type) + var(--large-type)) / 2);
+  }
+  #offline-articles .article-text[data-reading-size="large"] {
+    --article-type: var(--large-type);
+  }
+  #offline-articles .article-text[data-reading-size="extra-large"] {
+    --article-type: calc(var(--large-type) * 1.2);
+  }
   #offline-articles .article-text[data-reading-font="sans"] {
     font-family: system-ui, sans-serif;
   }

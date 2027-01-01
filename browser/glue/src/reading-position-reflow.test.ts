@@ -93,6 +93,7 @@ it("keeps a controlled typography reflow silent when its font changes the extent
   let reflow!: (change: () => void) => void;
   const close = view.bind(key, {
     panel: {} as HTMLDetailsElement,
+    size: {} as HTMLSelectElement,
     bind: (change) => {
       reflow = change;
       return vi.fn();

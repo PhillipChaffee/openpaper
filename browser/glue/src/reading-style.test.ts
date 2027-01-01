@@ -50,7 +50,9 @@ function setup(value: string | null) {
   const body = new Control("div");
   const style = readingStyle(body as unknown as HTMLElement);
   const panel = style.panel as unknown as Control;
-  const selects = panel.find("select");
+  const selects = panel
+    .find("select")
+    .filter(({ id }) => id !== "article-style-size");
   const reset = panel.find("button")[0];
   if (!reset) throw Error("Missing reset button");
   const reflow = vi.fn((change: () => void) => {
