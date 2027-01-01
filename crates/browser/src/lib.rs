@@ -75,11 +75,11 @@ pub use replica::{confirmed_items, valid_replica};
 mod resources;
 pub use resources::{
     PreparedResources, ResourceSearch, ResourceSummary, article_display_title, article_title_order,
-    article_title_present, prepare_article_request, prepare_resources, reserve_article_edit,
-    reserve_order_edit, reserve_tag_edit, resource_poll, restore_resources, search_resources,
-    validate_article_choice, validate_article_group_outcome, validate_article_outcome,
-    validate_order_choice, validate_order_outcome, validate_tag_choice, validate_tag_outcome,
-    verify_article_retry, verify_order_retry, verify_tag_retry,
+    article_title_present, move_visible_order, prepare_article_request, prepare_resources,
+    reserve_article_edit, reserve_order_edit, reserve_tag_edit, resource_poll, restore_resources,
+    search_resources, validate_article_choice, validate_article_group_outcome,
+    validate_article_outcome, validate_order_choice, validate_order_outcome, validate_tag_choice,
+    validate_tag_outcome, verify_article_retry, verify_order_retry, verify_tag_retry,
 };
 
 mod epub;

@@ -1,9 +1,9 @@
 //! A manual order is one generation-bound edit of every confirmed article.
 use super::{Command, ItemId, Lifecycle, Result, advance, fixture, populate, tag};
 use openpaper_browser::{
-    PreparedEdit, PreparedResources, prepare_resources, reserve_article_edit, reserve_order_edit,
-    reserve_tag_edit, restore_resources, validate_order_choice, validate_order_outcome,
-    verify_order_retry, verify_tag_retry,
+    PreparedEdit, PreparedResources, move_visible_order, prepare_resources, reserve_article_edit,
+    reserve_order_edit, reserve_tag_edit, restore_resources, validate_order_choice,
+    validate_order_outcome, verify_order_retry, verify_tag_retry,
 };
 use openpaper_core::{
     ids::PayloadHash,
@@ -100,7 +100,9 @@ fn order_uses_the_complete_manual_list_and_waits_for_a_confirmed_effect() -> Res
         "current",
     )?;
     let expected = json!([c, a, b]).to_string();
-    let proposed = vec![b, a, c];
+    let choice = json!([[c, a, b], [c, b], b, c]);
+    let proposed: Vec<ItemId> = serde_json::from_str(&move_visible_order(&choice.to_string())?)?;
+    assert_eq!(proposed, [b, a, c]);
     let reserve = |items: Value, order: &str| {
         reserve_order_edit(
             &json!([binding, items, OP, 1]).to_string(),
@@ -553,6 +555,64 @@ fn order_recovery_requires_the_original_independently_stored_permutation() -> Re
         assert!(retry(&invalid, &edit.receipt).is_err());
         // Even matching bytes cannot represent an unchanged or incomplete permutation.
         assert!(retry(&invalid, &replace(&invalid)).is_err());
+    }
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn visible_order_choice_requires_two_id_lists_and_two_visible_ids() {
+    let a = "item:550e8400-e29b-41d4-a716-446655440001";
+    let b = "item:550e8400-e29b-41d4-a716-446655440002";
+    let c = "item:550e8400-e29b-41d4-a716-446655440003";
+    let uppercase_uuid = "item:550E8400-e29b-41d4-a716-446655440002";
+    for invalid in [
+        json!({"complete":[a,b], "visible":[a,b], "source":a, "destination":b}),
+        json!([[a, b], [a, b], a]),
+        json!([[a, b], [a, b], a, b, null]),
+        json!([[a, b, b], [a, b], a, b]),
+        json!([[a, b], [a, b, b], a, b]),
+        json!([[a], [a, b], a, b]),
+        json!([[a, b], [a], a, b]),
+        json!([[a, b], [b, a], a, b]),
+        json!([[a, b], [a, c], a, c]),
+        json!([[a, b, c], [a, b], c, a]),
+        json!([[a, b], [a, b], a, a]),
+        json!([[a, OP], [a, b], a, b]),
+        json!([[a, b], [a, b.to_uppercase()], a, b]),
+        json!([[a, b], [a, uppercase_uuid], a, b]),
+        json!([[a, b], [a, b], "Article title", b]),
+        json!([[a, b], [a, b], a, 1]),
+    ] {
+        let choice = invalid.to_string();
+        assert!(move_visible_order(&choice).is_err(), "{choice}");
+    }
+    assert!(move_visible_order("[").is_err());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn visible_order_choice_bounds_bytes_and_both_lists() -> Result {
+    let ids: Vec<_> = (1..=4097)
+        .map(|n| format!("item:550e8400-e29b-41d4-a716-{n:012}"))
+        .collect();
+    for size in [2, 4096] {
+        let items = &ids[..size];
+        let mut choice = json!([items, items, items[size - 1], items[0]]).to_string();
+        let limit = 4096 + 44 * (size + size);
+        choice.push_str(&" ".repeat(limit - choice.len()));
+        let mut expected = items.to_vec();
+        expected.rotate_right(1);
+        let proposed = move_visible_order(&choice)?;
+        assert_eq!(proposed, serde_json::to_string(&expected)?);
+        choice.push(' ');
+        assert!(move_visible_order(&choice).is_err());
+    }
+    let all = ids.as_slice();
+    let pair = &ids[..2];
+    for (complete, visible) in [(all, pair), (pair, all), (all, all)] {
+        let choice = json!([complete, visible, ids[0], ids[1]]);
+        assert!(move_visible_order(&choice.to_string()).is_err());
     }
     Ok(())
 }

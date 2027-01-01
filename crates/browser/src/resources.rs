@@ -11,7 +11,8 @@ pub use archive::{
     validate_article_group_outcome, validate_article_outcome, verify_article_retry,
 };
 pub use order::{
-    reserve_order_edit, validate_order_choice, validate_order_outcome, verify_order_retry,
+    move_visible_order, reserve_order_edit, validate_order_choice, validate_order_outcome,
+    verify_order_retry,
 };
 pub use tags::{reserve_tag_edit, validate_tag_choice, validate_tag_outcome, verify_tag_retry};
 
