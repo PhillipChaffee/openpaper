@@ -596,23 +596,40 @@ that you can keep or share yourself.
 
 In both browsers, sign in to the same library and download the same exact
 article version. In **Highlights and notes**, open **Note sync** and
-choose **Enable note sync** in each browser separately. This shares
-existing and future saved highlights, their selected passages, notes and
-removals for this article with the library’s server. Unsaved drafts and
-search queries stay local. Favorites and reading position sync have their
-own settings.
+choose **Enable note sync** for that article in each browser separately.
+The browser must allow Openpaper to record this permission in site storage.
+Enabling shares existing and future saved highlights, their selected passages,
+notes and removals for this article with the library’s server. Unsaved drafts
+and Notes search queries stay local. Favorites and reading position sync
+have their own settings.
 
-Sync checks for changes while the article is open and when you reopen it.
-Choose **Sync now** to check manually. You can keep editing and removing
-highlights offline. Saved changes stay in this browser until sync continues.
-Sign in again if prompted. Older services without note sync support still
-allow local highlights and notes.
+With note sync enabled, the reader checks for changes when you open the article
+online with a verified sign-in, after saving highlights, notes or removals in
+that opening and on reconnect while the article is open. Choose **Sync now**
+to check manually. If the reader opened from its offline cache, use
+**Sync now** or reconnect while the article is open to verify the session
+and start syncing. Note sync has no periodic checks or background sync.
+You can keep editing and removing highlights offline. Saved changes stay
+in this browser until sync continues. Sign in again if prompted. Older
+services without note sync support still allow local highlights and notes.
 
 Choose **Pause note sync** to stop syncing this article in this browser.
-Choose **Resume note sync** to share changes made during the pause,
-including removals. Pausing or clearing browser storage leaves any copies
-already saved on the server in place. Pending requests may already have
-reached the server.
+Choose **Resume note sync** to restart sync and share changes made during
+the pause, including removals. Pending requests may already have reached
+the server. Copies already saved there remain in place.
+
+If the browser cannot record permission, you can still save highlights and
+notes locally as long as the library's browser storage remains available.
+If the permission alone was lost, sync stops and saved local notes remain.
+Allow this site's storage again if blocked, then reopen the article. If
+**Pause note sync** is still shown, choose it. Choose **Enable note sync**
+or **Resume note sync**, as offered. Keep your stored data intact while
+recovering note sync. Clearing all site data can erase local notes and
+downloaded articles. Copies already saved on the server remain there.
+
+If the reader reports that the server is limiting requests, your saved
+changes and any saved review choice stay in this browser. Wait a minute,
+then choose **Sync now**. The reader does not schedule a timed retry.
 
 If **Note sync** shows **Review changes**, compare the two versions of the
 highlight, including any removal. Copy any note text you want to preserve
