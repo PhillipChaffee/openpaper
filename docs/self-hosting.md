@@ -688,7 +688,8 @@ its original spelling and punctuation.
   The marks remain visible when you close Summary. Reopen it and choose
   **Show in article** again to clear them, or leave the article. Browsers
   without support for these marks can still show the excerpts and jump to them.
-- Choose **Highlight** to save a passage using the usual article highlighter,
+- Summary offers **Highlight** and **Add note** only when local highlighting
+  is available for this exact article. Choose **Highlight** to save a passage
   or **Add note** to open its note editor. A new note is saved only when you
   choose **Save note**. These [highlights and notes](#highlights-and-notes)
   belong to this library, this browser or installation and this exact article
