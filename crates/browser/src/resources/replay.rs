@@ -1,5 +1,5 @@
 //! Replay immutable article captures and intervening library organization in feed order.
-use super::{ARTICLE_LIMIT, ConfirmedSummary, plaintext};
+use super::{ConfirmedSummary, plaintext};
 use crate::error_text;
 use openpaper_core::{
     ids::{ItemId, PayloadHash, TagId},
@@ -29,8 +29,8 @@ pub(super) fn articles(events: &[ResourceEvent], complete: bool) -> Result<Artic
         } else {
             let (body, summary) = plaintext(&event.change)?;
             let item = summary.id;
-            if result.text.len() == ARTICLE_LIMIT || result.text.contains_key(&item) {
-                return Err("Excess or duplicate article".into());
+            if result.text.contains_key(&item) {
+                return Err("Duplicate article".into());
             }
             let Some(record) = capture_add(events.next(), item, complete)? else {
                 break;

@@ -899,3 +899,6 @@ mod article_groups;
 
 #[path = "resources_organization.rs"]
 mod organization;
+
+#[path = "resource_poll_capacity.rs"]
+mod poll_capacity;
