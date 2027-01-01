@@ -142,10 +142,11 @@ button:disabled {
 }
 .filing-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.4rem;
 }
 .filing-actions button {
-  flex: 1;
+  flex: 1 1 auto;
   margin-block: 0.4rem;
   padding-inline: 0.35rem;
 }
@@ -159,7 +160,8 @@ button:disabled {
 #reader-folder-selection {
   white-space: pre-wrap;
 }
-#reader-folder-picker .options {
+#reader-folder-picker .options,
+#reader-tag-picker .options {
   margin-block: 0.4rem;
 }
 .visually-hidden {
@@ -222,4 +224,43 @@ summary {
 }
 #receipts {
   padding-inline-start: 1.25rem;
+}
+
+#reader-tags,
+#reader-pending-tag-names {
+  max-height: 9rem;
+  overflow: auto;
+  padding: 0.35rem;
+  scroll-padding: 0.35rem;
+}
+#reader-tags:empty {
+  display: none;
+}
+#reader-tags label {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 44px;
+  margin: 0;
+  padding-inline: 0.3rem;
+  cursor: pointer;
+}
+#reader-tags input {
+  flex: none;
+  width: 1.15rem;
+  min-height: 0;
+  height: 1.15rem;
+  margin: 0;
+  accent-color: var(--accent);
+}
+#reader-tags span,
+#reader-pending-tag-names li {
+  min-width: 0;
+  white-space: pre-wrap;
+}
+#reader-pending-tag-names {
+  padding-inline-start: 1.75rem;
+}
+#reader-pending-tags summary {
+  min-height: 44px;
 }

@@ -86,6 +86,15 @@
         >
           Choose folder
         </button>
+        <button
+          id="reader-choose-tags"
+          class="secondary"
+          aria-describedby="reader-target reader-library reader-privacy"
+          hidden
+          disabled
+        >
+          Choose tags
+        </button>
       </div>
       <div id="reader-folder-picker" hidden>
         <label for="reader-folder">Folder in your reader</label>
@@ -109,6 +118,35 @@
           <button id="reader-folder-cancel">Cancel</button>
         </div>
       </div>
+      <div
+        id="reader-tag-picker"
+        role="group"
+        aria-labelledby="reader-tag-label"
+        hidden
+      >
+        <strong id="reader-tag-label">Tags in your reader</strong>
+        <p>Save to Inbox with the tags you select.</p>
+        <div id="reader-tags"></div>
+        <p id="reader-tag-count" role="status"></p>
+        <div class="options">
+          <button id="reader-tag-previous" hidden>Previous tags</button>
+          <button id="reader-tag-next" hidden>Next tags</button>
+        </div>
+        <div class="options">
+          <button
+            id="reader-tag-save"
+            aria-describedby="reader-tag-count reader-target reader-library reader-privacy"
+            disabled
+          >
+            Save with tags
+          </button>
+          <button id="reader-tag-cancel">Cancel</button>
+        </div>
+      </div>
+      <details id="reader-pending-tags" hidden>
+        <summary>Tags for this Inbox save</summary>
+        <ul id="reader-pending-tag-names"></ul>
+      </details>
       <p id="reader-message" role="status"></p>
       <div class="options">
         <button id="reader-link" class="secondary" disabled>
