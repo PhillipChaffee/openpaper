@@ -1,3 +1,4 @@
+import { shelfTotals } from "./folio-shelf-totals";
 import type { notesShelf } from "./notes-shelf";
 import { label } from "./reading-controls";
 import { completedPercent, type FolioPreferences } from "./folio-preferences";
@@ -251,6 +252,7 @@ export function folioControls(panel: HTMLElement, actions: Element | null) {
   repaint();
   return {
     ...elements,
+    paintTotals: shelfTotals(buttons, elements.trash),
     placeSelection,
     get mode() {
       return mode;

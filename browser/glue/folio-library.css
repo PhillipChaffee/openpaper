@@ -62,6 +62,18 @@
     color: inherit;
     padding: 0;
   }
+  #offline-articles .folio-nav .folio-shelf-total,
+  #offline-articles .folio-trash-shortcut .folio-shelf-total {
+    margin-inline-start: auto;
+    color: var(--reader-muted);
+    font: 500 0.75rem/1 var(--font-sans);
+    font-variant-numeric: tabular-nums;
+  }
+  #offline-articles
+    :is([aria-pressed="true"], button:hover)
+    .folio-shelf-total {
+    color: inherit;
+  }
   #offline-articles .folio-nav [data-shelf]:is(:hover, [aria-pressed="true"]) {
     background: var(--reader-active);
     color: var(--reader-accent);
@@ -528,6 +540,7 @@
     border-top: 1px solid var(--reader-border);
   }
   #offline-articles .folio-list .folio-nav [data-shelf] {
+    position: relative;
     flex-direction: column;
     justify-content: center;
     gap: 4px;
@@ -539,6 +552,21 @@
   }
   #offline-articles .folio-nav [data-shelf]::before {
     transform: none;
+  }
+  #offline-articles .folio-nav .folio-shelf-total {
+    position: absolute;
+    inset-block-end: 3px;
+    margin: 0;
+    font-size: 0.6875rem;
+  }
+  body:has(#session-login:not([hidden]))
+    #offline-articles
+    .folio-nav
+    .folio-shelf-total {
+    position: static;
+  }
+  #offline-articles .folio-trash-shortcut .folio-shelf-total:not(:empty) {
+    margin-inline-start: 0.4em;
   }
   #offline-articles .folio-list .folio-nav .folio-long {
     display: none;
