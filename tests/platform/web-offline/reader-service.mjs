@@ -75,10 +75,13 @@ const loopback = "127.0.0.1";
 const archive = process.argv.includes("--archive");
 const trash = process.argv.includes("--trash");
 const groups = process.argv.includes("--groups");
+const organization = process.argv.includes("--organization");
 const archiveLoss = archive || trash || groups ? loseFirstReply("/v2/mutations") : null;
 let interceptLifecycle = archive || groups;
 if ([archive, trash, groups].filter(Boolean).length > 1)
   throw new Error("Run --archive, --trash and --groups separately.");
+if (groups && organization)
+  throw new Error("Run --groups and --organization separately.");
 const folderLoss = process.argv.includes("--folders")
   ? loseFirstReply("/v1/mutations")
   : null;
@@ -89,7 +92,6 @@ const favorites = process.argv.includes("--favorites");
 const positions = process.argv.includes("--positions");
 const highlights = process.argv.includes("--highlights");
 const annotationSync = process.argv.includes("--annotation-sync");
-const organization = process.argv.includes("--organization");
 const favoriteReply = favorites ? holdFavoriteReply() : null;
 const rejected = automatic ? rejectAndStall() : null;
 const extension = automatic || process.argv.includes("--extension");
