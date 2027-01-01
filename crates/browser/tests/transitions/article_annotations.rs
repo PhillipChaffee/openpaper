@@ -171,3 +171,21 @@ fn assignment_accepts_authoritative_newer_states_and_rejects_false_noops() -> Re
     assert!(verify(TEXT, &operation, &foreign).is_err());
     Ok(())
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn assignment_rejects_first_revision_tombstone_but_allows_later_authority() -> Result {
+    let delete = deletion(1);
+    let request = request(TEXT, &delete)?;
+    assert_eq!(request["expected_revision"], 1);
+    for field in ["start", "end", "note"] {
+        assert_eq!(request[field], Value::Null);
+    }
+    let impossible = assigned(TEXT, &delete, 1)?;
+    let tombstone = assigned(TEXT, &delete, 2)?;
+    for operation in [delete, set(0, 2, 4, "")] {
+        assert!(verify(TEXT, &operation, &impossible).is_err());
+        assert_eq!(verify(TEXT, &operation, &tombstone)?, tombstone);
+    }
+    Ok(())
+}

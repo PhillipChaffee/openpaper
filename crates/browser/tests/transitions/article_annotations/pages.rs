@@ -1,5 +1,5 @@
 //! Bounded change pages and independent per-article constraints.
-use super::{FIRST, Result, SECOND, TEXT, binding, entry, reference, scope, set, verify};
+use super::{FIRST, Result, SECOND, TEXT, binding, deletion, entry, reference, scope, set, verify};
 use serde_json::{Value, json};
 
 fn page(text: &str, after: u32, entries: &[Value], more: bool) -> Result<Value> {
@@ -125,5 +125,22 @@ fn page_count_and_combined_derived_bytes_are_bounded() -> Result {
     let mut over = entries;
     over[0]["note"] = json!("\u{0}".repeat(65));
     assert!(verify(&text, &operation, &page(&text, 0, &over, false)?).is_err());
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn pages_reject_first_revision_tombstone_but_allow_first_live_entry() -> Result {
+    let operation = json!({"after":0});
+    let created = entry(&set(0, 2, 4, ""), 1)?;
+    let live = page(TEXT, 0, &[created], false)?;
+    assert_eq!(verify(TEXT, &operation, &live)?, live);
+    let impossible = page(TEXT, 0, &[entry(&deletion(1), 1)?], false)?;
+    assert!(verify(TEXT, &operation, &impossible).is_err());
+    let deleted = entry(&deletion(1), 2)?;
+    let latest = page(TEXT, 0, std::slice::from_ref(&deleted), false)?;
+    assert_eq!(verify(TEXT, &operation, &latest)?, latest);
+    let next = page(TEXT, 1, &[deleted], false)?;
+    assert_eq!(verify(TEXT, &json!({"after":1}), &next)?, next);
     Ok(())
 }

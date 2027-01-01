@@ -36,10 +36,12 @@ impl<'a> Annotation<'a> {
 
     pub(super) fn entry(value: &'a Value, text: &SelectionIndex<'_>) -> Checked<(Self, u32)> {
         exact(value, 5)?;
-        Ok((
-            Self::parse(value, text)?,
-            input::positive(&value["revision"])?,
-        ))
+        let annotation = Self::parse(value, text)?;
+        let revision = input::positive(&value["revision"])?;
+        if revision == 1 && annotation.live.is_none() {
+            return Err(INVALID);
+        }
+        Ok((annotation, revision))
     }
 }
 
