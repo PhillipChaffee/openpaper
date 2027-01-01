@@ -15,7 +15,7 @@ const hash = async (bytes: Uint8Array<ArrayBuffer>) =>
   Array.from(new Uint8Array(await originalDigest("SHA-256", bytes)), (byte) =>
     byte.toString(16).padStart(2, "0"),
   ).join("");
-const restore = async (value: typeof target) => {
+const restore = async (value: Parameters<typeof selectSavedPassage>[0]) => {
   const address =
     (globalThis as Partial<typeof globalThis>).location?.href ?? target.url;
   return selectSavedPassage(value, {
@@ -59,8 +59,9 @@ class FixtureElement {
   constructor(
     readonly excluded = false,
     readonly visible = true,
+    readonly localName = "span",
   ) {}
-  matches = () => true;
+  matches = (selector: string) => selector.split(",").includes(this.localName);
   closest = () => (this.excluded ? this : null);
   checkVisibility = () => this.visible;
 }
@@ -70,8 +71,28 @@ const part = (textContent: string, parentElement: FixtureElement) => ({
   parentElement,
 });
 
+const children = (parent: FixtureElement, ...nodes: object[]) => {
+  for (const [i, node] of nodes.entries())
+    Object.assign(node, {
+      parentElement: parent,
+      previousSibling: nodes[i - 1] ?? null,
+      nextSibling: nodes[i + 1] ?? null,
+    });
+};
+const fixtureRange = () => ({
+  selectNodeContents: vi.fn(),
+  getClientRects: () => [
+    { top: 150, bottom: 160, left: 0, right: 10, width: 10, height: 10 },
+  ],
+  setStart(node: unknown, offset: number) {
+    Object.assign(this, { startContainer: node, startOffset: offset });
+  },
+  setEnd(node: unknown, offset: number) {
+    Object.assign(this, { endContainer: node, endOffset: offset });
+  },
+});
 const articleFixture = () => {
-  const root = new FixtureElement();
+  const root = new FixtureElement(false, true, "article");
   const inline = new FixtureElement();
   inline.parentElement = root;
   const first = part("😀 again", root);
@@ -84,13 +105,31 @@ const articleFixture = () => {
   };
   const hidden = part("Invisible", new FixtureElement(false, false));
   const nodes = [first, inline, second, privateNode, hidden];
-  const selection = { rangeCount: 0, setBaseAndExtent: vi.fn() };
+  children(
+    root,
+    first,
+    inline,
+    privateNode.parentElement,
+    hidden.parentElement,
+  );
+  children(inline, second);
+  const selection = {
+    rangeCount: 0,
+    setBaseAndExtent: vi.fn(),
+    getRangeAt: vi.fn(),
+  };
   const window = Object.assign(new EventTarget(), {
     getSelection: () => selection,
   });
   vi.stubGlobal("window", Object.assign(window, { top: window }));
   vi.stubGlobal("Element", FixtureElement);
-  vi.stubGlobal("getComputedStyle", () => ({ userSelect: "auto" }));
+  vi.stubGlobal("Node", { TEXT_NODE: 3 });
+  vi.stubGlobal("getComputedStyle", (element: FixtureElement) => ({
+    userSelect: "auto",
+    float: "none",
+    position: "static",
+    display: ["article", "p"].includes(element.localName) ? "block" : "inline",
+  }));
   vi.stubGlobal("NodeFilter", { SHOW_ELEMENT: 1, SHOW_TEXT: 4 });
   vi.stubGlobal("location", new URL(target.url + "?view=3#part"));
   const document = Object.assign(new EventTarget(), {
@@ -99,18 +138,7 @@ const articleFixture = () => {
     title: "A synthetic article",
     scrollingElement: root,
     querySelector: () => null,
-    createRange: () => ({
-      selectNodeContents: vi.fn(),
-      getClientRects: () => [
-        { top: 150, bottom: 160, left: 0, right: 10, width: 10, height: 10 },
-      ],
-      setStart(node: unknown, offset: number) {
-        Object.assign(this, { startContainer: node, startOffset: offset });
-      },
-      setEnd(node: unknown, offset: number) {
-        Object.assign(this, { endContainer: node, endOffset: offset });
-      },
-    }),
+    createRange: fixtureRange,
     createTreeWalker: (_root: unknown, mask: number) => {
       const walker = nodes
         .filter((node) => mask !== 4 || !(node instanceof FixtureElement))
@@ -135,6 +163,36 @@ const savedRange = async (start: number, end: number) => {
   };
 };
 
+it.each([
+  ["p", "one", "p"],
+  ["span", "one", "t"],
+  ["p", "one\nmore", undefined],
+] as const)("checks %s branches around %j", async (tag, left, expected) => {
+  const { root, first, second, selection } = articleFixture();
+  const a = new FixtureElement(false, true, tag);
+  const b = new FixtureElement(false, true, tag);
+  children(root, a, b);
+  children(a, first);
+  children(b, second);
+  first.textContent = left;
+  Object.assign(root, { contains: () => true });
+  selection.rangeCount = 1;
+  selection.getRangeAt.mockReturnValue({
+    startContainer: first,
+    startOffset: 0,
+    endContainer: second,
+    endOffset: 5,
+  });
+  const saved = readActivePage();
+  if (saved === "reader") throw new Error("Expected a source page");
+  expect(saved.passageJoins).toBe(expected);
+  const target = await savedRange(0, left.length + 6);
+  await expect(restore(target)).resolves.toBe(false);
+  await expect(
+    restore({ ...target, joins: expected ?? "p" }),
+  ).resolves.toBe(expected !== undefined);
+});
+
 it("maps the second occurrence to the captured node and scrolls it into view", async () => {
   const { second, inline, selection } = articleFixture();
   const verified = await savedRange(9, 14);
@@ -153,11 +211,28 @@ it("traverses a rendered single space while capturing only the projected separat
   first.parentElement = preceding;
   const space = {
     ...part(" ", root),
+    nodeType: 3,
+    get nodeValue(): string {
+      return this.textContent;
+    },
     previousSibling: preceding,
     nextSibling: inline,
   };
+  children(root, preceding, space, inline);
+  children(preceding, first);
   nodes.splice(0, 1, preceding, first, space);
-  const verified = await savedRange(0, 14);
+  Object.assign(root, { contains: () => true });
+  selection.rangeCount = 1;
+  selection.getRangeAt.mockReturnValue({
+    startContainer: first,
+    startOffset: 0,
+    endContainer: second,
+    endOffset: 5,
+  });
+  const saved = readActivePage();
+  if (saved === "reader") throw new Error("Expected a source page");
+  expect(saved.passageJoins).toBe("s");
+  const verified = { ...(await savedRange(0, 14)), joins: "s" };
   await expect(restore(verified)).resolves.toBe(true);
   expect(selection.setBaseAndExtent).toHaveBeenCalledWith(first, 0, second, 5);
   space.textContent = "\t";
@@ -185,19 +260,23 @@ it("compares both source identifiers and refuses invalid endpoints without modif
 });
 
 it("declines newly hidden contents across the verified selection after hashing", async () => {
-  const { nodes, selection } = articleFixture();
-  const verified = await savedRange(3, 14);
+  const { root, first, inline, selection, nodes } = articleFixture();
+  const verified = { ...(await savedRange(3, 14)), joins: "t" };
   const digest = crypto.subtle.digest.bind(crypto.subtle);
   const spy = vi
     .spyOn(crypto.subtle, "digest")
     .mockImplementation(async (...args) => {
       const value = await digest(...args);
-      if (new TextDecoder().decode(args[1]) !== location.href)
-        nodes.splice(1, 0, new FixtureElement(false, false));
+      if (new TextDecoder().decode(args[1]) !== location.href) {
+        const hidden = new FixtureElement(false, false);
+        nodes.splice(1, 0, hidden);
+        children(root, first, hidden, inline);
+      }
       return value;
     });
   try {
     await expect(restore(verified)).resolves.toBe(false);
+    expect(spy).toHaveBeenCalledTimes(2);
     expect(selection.setBaseAndExtent).not.toHaveBeenCalled();
   } finally {
     spy.mockRestore();

@@ -14,6 +14,9 @@ class FixtureElement {
     readonly excluded: boolean,
     readonly visible: boolean,
   ) {}
+  childNodes = { item: () => null };
+  readonly localName = "div";
+  matches = () => false;
   closest = () => (this.excluded ? {} : null);
   checkVisibility = () => this.visible;
 }
@@ -48,6 +51,10 @@ const source = (passage = "again ") => {
   const members = new Set<unknown>([root, paragraph, excluded, ...nodes]);
   Object.assign(root, { contains: (node: unknown) => members.has(node) });
   vi.stubGlobal("Element", FixtureElement);
+  vi.stubGlobal("getComputedStyle", () => ({
+    userSelect: "auto",
+    display: "block",
+  }));
   vi.stubGlobal("NodeFilter", { SHOW_TEXT: 4 });
   vi.stubGlobal("location", new URL("https://example.org/"));
   vi.stubGlobal("document", {
@@ -187,6 +194,28 @@ it("saves the visible passage when a named form shadows the document title", () 
   });
   expect(form.trim).not.toHaveBeenCalled();
 });
+
+it.each([
+  ["ul", ""],
+  ["section", undefined],
+] as const)(
+  "checks the immediate %s parent before certifying a literal line feed under a slot marker",
+  (tag, expected) => {
+    const { paragraph, last } = source("pay\nnow");
+    const parent = Object.assign(element([]), {
+      matches: (selector: string) => selector.split(",").includes(tag),
+    });
+    Object.assign(paragraph, {
+      parentElement: parent,
+      matches: (selector: string) => selector === "[slot]",
+    });
+    vi.stubGlobal("HTMLElement", FixtureElement);
+    const saved = select({ node: last, offset: 0 }, { node: last, offset: 7 });
+    if (saved === "reader") throw new Error("Expected a captured page");
+    expect(saved.selections[0]?.quote).toBe("pay\nnow");
+    expect(saved.passageJoins).toBe(expected);
+  },
+);
 
 it("bounds the quote by Unicode scalars", () => {
   const passage = "😀".repeat(4096);
