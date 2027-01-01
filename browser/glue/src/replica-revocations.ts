@@ -5,6 +5,7 @@ import type { ReplicaFeature } from "./replica-events";
  * @param binding - Exact replica to scope explicit revocations.
  * @param feature - Isolated preference namespace.
  * @param operations - Durable retirement and sibling announcements.
+ * @param operations.scope - Optional subkeys isolating one article's enrollment.
  * @param operations.revoke - Exact retirement independent of the mounted reader.
  * @param operations.notify - Wake sibling tabs after revocation is requested and committed.
  * @returns Immediate revocation fence and idempotent durable retirement.
@@ -12,11 +13,18 @@ import type { ReplicaFeature } from "./replica-events";
 export function replicaRevocations(
   binding: Binding,
   feature: ReplicaFeature,
-  operations: { revoke: (token: string) => Promise<void>; notify: () => void },
+  operations: {
+    scope?: readonly string[];
+    revoke: (token: string) => Promise<void>;
+    notify: () => void;
+  },
 ) {
   const { revoke, notify } = operations;
   const pending = new Map<string, Promise<void>>();
-  const scope = JSON.stringify(confirmedScope(binding));
+  const scope = JSON.stringify([
+    ...confirmedScope(binding),
+    ...(operations.scope ?? []),
+  ]);
   const key = (token: string) =>
     "openpaper:" + feature + "-revoke:1:" + scope + ":" + token;
   const marked = (token: string) => {
