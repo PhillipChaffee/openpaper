@@ -46,6 +46,9 @@ export class Plaintext {
 
 class ScrollPane extends EventTarget {
   large = false;
+  setAttribute = vi.fn((name: string, value: string) => {
+    if (name === "data-reading-size") this.large = value === "large" || value === "extra-large";
+  });
   glyphSize = normalGlyph;
   classList = {
     toggle: vi.fn((_name: string, value: boolean) => {
