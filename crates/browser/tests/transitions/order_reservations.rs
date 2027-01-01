@@ -565,6 +565,7 @@ fn visible_order_choice_requires_two_id_lists_and_two_visible_ids() {
     let a = "item:550e8400-e29b-41d4-a716-446655440001";
     let b = "item:550e8400-e29b-41d4-a716-446655440002";
     let c = "item:550e8400-e29b-41d4-a716-446655440003";
+    let uppercase_uuid = "item:550E8400-e29b-41d4-a716-446655440002";
     for invalid in [
         json!({"complete":[a,b], "visible":[a,b], "source":a, "destination":b}),
         json!([[a, b], [a, b], a]),
@@ -579,6 +580,7 @@ fn visible_order_choice_requires_two_id_lists_and_two_visible_ids() {
         json!([[a, b], [a, b], a, a]),
         json!([[a, OP], [a, b], a, b]),
         json!([[a, b], [a, b.to_uppercase()], a, b]),
+        json!([[a, b], [a, uppercase_uuid], a, b]),
         json!([[a, b], [a, b], "Article title", b]),
         json!([[a, b], [a, b], a, 1]),
     ] {

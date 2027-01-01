@@ -50,10 +50,11 @@ fn intent(raw: &str) -> Result<(ReplicaBinding, MutationEnvelopeV1), String> {
     Ok((binding, envelope))
 }
 
-/// Project `[completeIDs, visibleIDs, sourceID, destinationID]` to a complete
-/// proposed ID array for the verified downloaded plaintext shelf. Supply the
-/// original complete manual order from the verified projection, including
-/// hidden items, and its visible subsequence in display order.
+/// Return the complete proposed ID array for a move on the filtered shelf.
+///
+/// Supply `[completeIDs, visibleIDs, sourceID, destinationID]` for the verified
+/// downloaded plaintext shelf. Use the complete manual order, including hidden
+/// items, and its visible subsequence in display order.
 /// [`reserve_order_edit`] separately checks the proposal against durable state.
 ///
 /// Before marshaling into Wasm, bound each list to 2–4096 distinct item IDs and
