@@ -6,6 +6,7 @@ import type { FavoriteControls } from "./favorite-controls";
 import { mountAutomaticDownloads } from "./automatic-downloads";
 import { mountCaptureForm } from "./capture-form";
 import { mountReceiver } from "./reader-receiver";
+import { readerFolderSource } from "./reader-folder-source";
 
 type DownloadControls = {
   download: HTMLButtonElement;
@@ -168,7 +169,11 @@ export function enableDownload(
     current() && download.isConnected && csrfFor(identity) === csrf;
   const view = { identity, current: active, recheck, download };
   if (controls.capture) void mountCaptureForm(db, controls.capture, view);
-  if (controls.receiver) mountReceiver(controls.receiver, view);
+  if (controls.receiver)
+    mountReceiver(controls.receiver, {
+      ...view,
+      folders: readerFolderSource(db, selection),
+    });
   download.disabled = false;
   const run = downloadAction(db, controls, { ...selection, active });
   download.onclick = () => run();

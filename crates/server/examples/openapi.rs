@@ -304,7 +304,7 @@ fn paths() -> Value {
     resources(&mut paths);
     protocol_paths(&mut paths);
     paths["/v1/captures"]["post"] = capture_operation();
-    paths["/v2/captures"]["post"] = archive_operation();
+    paths["/v2/captures"]["post"] = filing_operation();
     for (path, methods) in paths.as_object_mut().into_iter().flatten() {
         if path.contains("{id}") {
             methods["parameters"] = json!([{"name":"id","in":"path","required":true,"schema":{"type":"string","maxLength":128}}]);
@@ -348,11 +348,11 @@ fn capture_operation() -> Value {
     op
 }
 
-fn archive_operation() -> Value {
+fn filing_operation() -> Value {
     let mut op = capture_operation();
-    op["summary"] = json!("Archive a new plaintext capture or replay its original confirmation");
+    op["summary"] = json!("File a capture in Archive or an existing folder, or replay its receipt");
     op["description"] = json!(
-        "Requires capture_archive_v1. Maximum envelope size is 4194304 bytes. Retry the same epoch, exact Begin and source bytes on this route only. The receipt confirms the original filing even if the item has since changed or been deleted."
+        "Requires capture_archive_v1 for Archive or capture_folder_v1 for a confirmed folder in the active library. Maximum envelope size is 4194304 bytes. Retry the same filing, folder if present, epoch, exact Begin and source bytes on this route only. Verify the original filing, folder and V1 receipt even after a move or deletion. Never fall back to another filing."
     );
     op["parameters"][0] = json!({"name":"Openpaper-Version","in":"header","required":true,"schema":{"type":"string","enum":["1","2"]}});
     op["parameters"][1] = json!({"name":"Openpaper-Schema","in":"header","required":true,"schema":{"type":"string","const":"1"}});
@@ -360,13 +360,26 @@ fn archive_operation() -> Value {
     let input = &mut op["requestBody"]["content"]["application/json"]["schema"];
     input["required"] = json!(["epoch", "frame", "data", "filing"]);
     input["properties"]["filing"] = filing.clone();
+    folder_variant(input, &["epoch", "frame", "data", "filing", "folder"]);
     let output = &mut op["responses"]["200"]["content"]["application/json"]["schema"];
     let receipt = output.take();
     *output = json!({
         "type":"object","additionalProperties":false,"required":["filing","receipt"],
         "properties":{"filing":filing,"receipt":receipt}
     });
+    folder_variant(output, &["filing", "folder", "receipt"]);
+    op["responses"]["400"] = json!({"description":"Malformed envelope, duplicate or mixed fields, or invalid folder ID."});
+    op["responses"]["409"] = json!({"description":"Epoch, capture, filing or folder conflict, or unconfirmed folder on a new capture."});
     op
+}
+
+fn folder_variant(schema: &mut Value, required: &[&str]) {
+    let archive = schema.take();
+    let mut folder = archive.clone();
+    folder["required"] = json!(required);
+    folder["properties"]["filing"]["const"] = json!("folder");
+    folder["properties"]["folder"] = json!({"$ref":"#/x-wire-definitions/FolderId"});
+    *schema = json!({"oneOf":[archive,folder]});
 }
 
 fn capture_upgrade() -> Value {

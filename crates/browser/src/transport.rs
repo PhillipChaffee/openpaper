@@ -7,18 +7,11 @@ use openpaper_core::{
         WireMessage, WirePayload,
     },
 };
-use serde::{Deserialize, Serialize};
+mod filing;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 
 const MAX_READ: u32 = 64 * 1024;
-
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct ArchiveAcknowledgement {
-    filing: String,
-    receipt: WireMessage,
-}
 
 #[derive(Debug)]
 struct BlobRead {
@@ -90,35 +83,6 @@ impl CapturePlan {
     /// Rejects malformed frames, other message kinds and mismatched receipt identities.
     pub fn verify_receipt(&self, bytes: &[u8]) -> Result<(), String> {
         self.receipt_item(bytes).map(|_| ())
-    }
-
-    /// Return the committed item from a connected `archive` filing acknowledgement.
-    ///
-    /// # Errors
-    /// Rejects local plans, oversized bodies, malformed wrappers and receipts for
-    /// a different capture, destination or frozen Begin frame.
-    pub fn verify_archive_receipt(&self, bytes: &[u8]) -> Result<String, String> {
-        if !matches!(self.manifest.destination, Destination::Connected(_)) {
-            return Err("Archive filing requires a connected destination".into());
-        }
-        if bytes.len() > WireMessage::MAX_BYTES {
-            return Err("Archive acknowledgement exceeds the wire limit".into());
-        }
-        // Decode the original bytes so duplicate fields reach the typed decoder.
-        let ack: ArchiveAcknowledgement =
-            serde_json::from_slice(bytes).map_err(crate::error_text)?;
-        if ack.filing != "archive" {
-            return Err("Expected archive filing".into());
-        }
-        let item = self.verified_receipt_item(&ack.receipt)?;
-        // Serde also accepts positional arrays for structs. Require the JSON object
-        // representation throughout, while allowing whitespace and field reordering.
-        let supplied: serde_json::Value =
-            serde_json::from_slice(bytes).map_err(crate::error_text)?;
-        if serde_json::to_value(ack).map_err(crate::error_text)? != supplied {
-            return Err("Invalid archive acknowledgement shape".into());
-        }
-        Ok(item.to_string())
     }
 
     /// Check a local retry against the item committed with the capture.

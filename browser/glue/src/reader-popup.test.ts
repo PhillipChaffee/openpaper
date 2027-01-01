@@ -10,7 +10,7 @@ import {
   type ReaderLink,
 } from "./extension-reader-link";
 import {
-  readPendingCapture,
+  readPendingCheckpoint,
   sendLinkedCapture,
   stageConnectedCapture,
   discardConnectedCapture,
@@ -33,7 +33,7 @@ vi.mock("./extension-reader-link", () => ({
   deliverToReader: vi.fn(),
 }));
 vi.mock("./connected-capture", () => ({
-  readPendingCapture: vi.fn(),
+  readPendingCheckpoint: vi.fn(),
   sendLinkedCapture: vi.fn(),
   stageConnectedCapture: vi.fn(),
   discardConnectedCapture: vi.fn(),
@@ -84,8 +84,8 @@ beforeEach(() => {
     return Promise.resolve();
   });
   vi.mocked(inspectReader).mockResolvedValue(link);
-  vi.mocked(readPendingCapture).mockImplementation(() =>
-    Promise.resolve(pending),
+  vi.mocked(readPendingCheckpoint).mockImplementation(() =>
+    Promise.resolve({ generation: 0, pending }),
   );
   vi.mocked(stageConnectedCapture).mockImplementation((_db, view) => {
     view.check();
@@ -194,9 +194,9 @@ it("announces a send outcome only after the pending article has been reread", as
   await ui.mount();
   vi.mocked(deliverToReader).mockRejectedValueOnce(Error());
   const observed: string[] = [];
-  vi.mocked(readPendingCapture).mockImplementation(() => {
+  vi.mocked(readPendingCheckpoint).mockImplementation(() => {
     observed.push(ui.message.textContent);
-    return Promise.resolve(pending);
+    return Promise.resolve({ generation: 0, pending });
   });
   await ui.send.onclick();
   expect(ui.message.textContent).toContain("Save not confirmed");
@@ -256,8 +256,8 @@ it("uses the source hostname when the article has no title and fences a closed p
 it("disables stale actions if the queue cannot be reread after sending", async () => {
   const ui = fixture();
   await ui.mount();
-  vi.mocked(readPendingCapture)
-    .mockResolvedValueOnce(undefined)
+  vi.mocked(readPendingCheckpoint)
+    .mockResolvedValueOnce({ generation: 0, pending: undefined })
     .mockRejectedValueOnce(Error("Could not refresh the outbox."));
   await ui.send.onclick();
   expect(ui.message.textContent).toContain("refresh the outbox");

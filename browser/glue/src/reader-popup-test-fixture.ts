@@ -26,6 +26,13 @@ const draft = { ...page, id: "capture:1" };
 
 export const readerExample = { link, page, draft };
 
+const button = (hidden = true) => ({
+  onclick: async () => {},
+  focus: () => {},
+  disabled: true,
+  hidden,
+  textContent: "",
+});
 /** Set up a new popup as if reopened after an extension lifecycle event.
  * @param collect - Toolbar source reader.
  * @returns Live controls plus a mount function for the current profile.
@@ -33,12 +40,6 @@ export const readerExample = { link, page, draft };
 export function readerPopupFixture(
   collect: (readerTab: number) => Promise<PageSnapshot>,
 ) {
-  const button = (hidden = true) => ({
-    onclick: async () => {},
-    disabled: true,
-    hidden,
-    textContent: "",
-  });
   const send = button(),
     archive = button(),
     connect = button(false),
@@ -47,9 +48,11 @@ export function readerPopupFixture(
   const target = { textContent: "" },
     code = { textContent: "", title: "" },
     identifier = { textContent: "" },
-    message = { textContent: "", scrollIntoView: () => {} };
+    message = { textContent: "", scrollIntoView: () => {}, focus: () => {} };
   const stop = { open: false, hidden: true };
+  const folders = folderControls();
   const controls = new Map<string, unknown>([
+    ...folders.elements,
     ["#reader-send", send],
     ["#reader-archive", archive],
     ["#reader-library", { hidden: true }],
@@ -67,9 +70,12 @@ export function readerPopupFixture(
     hidden: true,
     querySelector: (selector: string) => controls.get(selector),
   };
+  const focused = trackFocus(controls);
   const mount = () =>
     mountReaderPopup(panel as unknown as HTMLElement, collect);
   return {
+    ...folders,
+    focused,
     mount,
     panel,
     send,
@@ -83,4 +89,68 @@ export function readerPopupFixture(
     message,
     stop,
   };
+}
+
+/** Build the selector controls for a fresh popup.
+ * @returns Observable folder controls and their DOM IDs.
+ */
+function folderControls() {
+  const choose = button(),
+    previous = button(),
+    next = button(),
+    save = button(),
+    cancel = button();
+  const picker = { hidden: true };
+  const selection = { textContent: "" };
+  const select = {
+    isConnected: true,
+    value: "",
+    disabled: false,
+    onchange: () => {},
+    focus: () => {},
+    replaceChildren: () => {},
+    add: () => {},
+    ownerDocument: { createElement: () => ({ textContent: "", value: "" }) },
+  };
+  const elements: [string, unknown][] = [
+    ["#reader-folder-picker", picker],
+    ["#reader-choose-folder", choose],
+    ["#reader-folder", select],
+    ["#reader-folder-next", next],
+    ["#reader-folder-previous", previous],
+    ["#reader-folder-save", save],
+    ["#reader-folder-cancel", cancel],
+    ["#reader-folder-selection", selection],
+  ];
+  return {
+    choose,
+    previous,
+    next,
+    save,
+    cancel,
+    picker,
+    selection,
+    select,
+    elements,
+  };
+}
+
+/** Record the latest focus transfer to an enabled visible control.
+ * @param elements - Focusable elements mounted in the test popup.
+ * @returns A reader for the control that received focus.
+ */
+function trackFocus(elements: Map<string, unknown>) {
+  let active: unknown;
+  for (const node of elements.values()) {
+    const control = node as {
+      focus?: () => void;
+      disabled?: boolean;
+      hidden?: boolean;
+    };
+    if (control.focus)
+      control.focus = () => {
+        if (!control.disabled && !control.hidden) active = control;
+      };
+  }
+  return () => active;
 }

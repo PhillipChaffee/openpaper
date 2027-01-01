@@ -140,3 +140,77 @@ fn archive_rejects_duplicate_fields_and_foreign_receipts() -> Result {
     );
     Ok(())
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn folder_receipt_binds_the_selected_folder_and_snapshot() -> Result {
+    let (plan, receipt) = snapshot_receipt()?;
+    let folder = "folder:22222222-2222-4222-8222-222222222222";
+    let ack = json!({"folder":folder,"filing":"folder","receipt":receipt});
+    let bytes = serde_json::to_vec_pretty(&ack)?;
+    assert_eq!(
+        plan.verify_folder_receipt(folder, &bytes)?,
+        receipt["payload"]["Receipt"]["item"]
+    );
+    assert!(plan.verify_archive_receipt(&bytes).is_err());
+    assert!(plan.verify_receipt(&bytes).is_err());
+    let null_folder = json!({"filing":"archive","folder":null,"receipt":receipt});
+    assert!(
+        plan.verify_archive_receipt(&serde_json::to_vec(&null_folder)?)
+            .is_err()
+    );
+    for target in [
+        "folder:33333333-3333-4333-8333-333333333333",
+        "Travel",
+        "item:22222222-2222-4222-8222-222222222222",
+    ] {
+        assert!(plan.verify_folder_receipt(target, &bytes).is_err());
+    }
+    let mut foreign = ack.clone();
+    foreign["receipt"]["payload"]["Receipt"]["payload_hash"] = json!("1".repeat(64));
+    for invalid in [
+        receipt.clone(),
+        foreign,
+        json!({"filing":"archive","receipt":receipt}),
+        json!({"filing":"folder","receipt":receipt}),
+        json!({"filing":"folder","receipt":receipt,"folder":"Travel"}),
+        json!({"filing":"archive","receipt":receipt,"folder":folder}),
+        json!({"filing":"folder","receipt":receipt,"folder":folder,"label":"Travel"}),
+        json!(["folder", folder, receipt]),
+        json!({"filing":"folder","folder":folder,"receipt":["v1",receipt["payload"]]}),
+    ] {
+        assert!(
+            plan.verify_folder_receipt(folder, &serde_json::to_vec(&invalid)?)
+                .is_err()
+        );
+    }
+    let duplicate = ack.to_string().replacen(
+        r#""folder":"#,
+        &format!(r#""folder":"{folder}","folder":"#),
+        1,
+    );
+    assert!(
+        plan.verify_folder_receipt(folder, duplicate.as_bytes())
+            .is_err()
+    );
+    let mut padded = bytes;
+    padded.resize(1_048_576, b' ');
+    plan.verify_folder_receipt(folder, &padded)?;
+    padded.push(b' ');
+    assert!(plan.verify_folder_receipt(folder, &padded).is_err());
+    let (begin, manifest) = frame("/payload/Capture/Begin")?;
+    let local = CapturePlan::new(begin.as_bytes(), &manifest["destination"].to_string())?;
+    let (local_frame, _) = frame("/payload/Receipt")?;
+    let local_receipt: Value = serde_json::from_str(&local_frame)?;
+    assert!(
+        local
+            .verify_folder_receipt(
+                folder,
+                &serde_json::to_vec(
+                    &json!({"filing":"folder","folder":folder,"receipt":local_receipt})
+                )?
+            )
+            .is_err()
+    );
+    Ok(())
+}

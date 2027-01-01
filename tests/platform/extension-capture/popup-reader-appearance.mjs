@@ -31,8 +31,13 @@ export async function verifyReaderPresentation(page) {
             tabs: { query: async () => [{ id: 2 }] },
             scripting: {
               executeScript: async ({ target, args }) => {
-                if (target.tabId === 1)
-                  return args ? [] : [{ result: invitation }];
+                if (target.tabId === 1) {
+                  const probe =
+                    args?.length === 1 &&
+                    Number.isSafeInteger(args[0]) &&
+                    args[0] > 0;
+                  return probe ? [{ result: invitation }] : [];
+                }
                 if (target.tabId !== 2) return [];
                 return [
                   {
