@@ -517,24 +517,27 @@ fn second_browser_reads_large_captures_in_bounded_pages() -> Result<(), Box<dyn 
     assert!(default.len() > WireMessage::MAX_BYTES);
     let mut pages = Vec::new();
     // One event forces a restart between the resource and its matching Add.
-    for first_limit in [2, 1] {
+    for (first_limit, bounded_limit, page_count) in [(2, None, 5), (1, None, 6), (2, Some(64), 2)] {
         let mut cursor = Value::Null;
         let mut sequence = Vec::new();
         for step in 0..6 {
             let limit = if step == 0 { first_limit } else { 2 };
-            let poll = json!({"epoch":epoch,"cursor":cursor,"limit":limit});
+            let mut poll = json!({"epoch":epoch,"cursor":cursor,"limit":limit});
+            if let Some(bounded) = bounded_limit {
+                poll["bounded_limit"] = json!(bounded);
+            }
             let page = read_page(&poll);
             let body = page.to_string();
             assert!(body.len() <= WireMessage::MAX_BYTES);
             let events = page["events"].as_array().ok_or("missing events")?;
-            assert!(!events.is_empty() && events.len() <= limit);
+            assert!(!events.is_empty() && events.len() <= bounded_limit.unwrap_or(limit));
             cursor = page["cursor"].clone();
             sequence.push(json!({"poll":poll,"body":body}));
             if events.last().ok_or("missing event")?["position"] == page["high_water"] {
                 break;
             }
         }
-        assert_eq!(sequence.len(), if first_limit == 2 { 5 } else { 6 });
+        assert_eq!(sequence.len(), page_count);
         pages.push(sequence);
     }
     if std::env::var_os("OPENPAPER_TEST_CAPTURE_INTEROP").is_some() {
