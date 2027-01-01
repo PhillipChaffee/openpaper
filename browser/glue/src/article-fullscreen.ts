@@ -1,3 +1,5 @@
+import { fullscreenPrintCopy } from "./article-fullscreen-print";
+
 export type FullscreenArticle = {
   target: HTMLElement;
   active: () => boolean;
@@ -42,6 +44,9 @@ class ArticleFullscreen {
   private readonly checkpoint: () => void;
   private readonly button = document.createElement("button");
   private readonly status = document.createElement("span");
+  private readonly printMedia = window.matchMedia("print");
+  private printCopy: HTMLElement | undefined;
+  private printFocus: HTMLElement | null = null;
   private retired = false;
   private unwinding = false;
   private owned = false;
@@ -64,6 +69,8 @@ class ArticleFullscreen {
     surface.fields.append(this.button, this.status);
     this.changed();
     document.addEventListener("fullscreenchange", this.changed);
+    window.addEventListener("beforeprint", this.beforePrint);
+    window.addEventListener("afterprint", this.finishPrint);
   }
 
   private live() {
@@ -76,13 +83,51 @@ class ArticleFullscreen {
     );
   }
 
+  private clearPrint = () => {
+    this.printMedia.removeEventListener("change", this.finishPrint);
+    this.printCopy?.remove();
+    this.printCopy = undefined;
+    this.printFocus = null;
+  };
+
+  private ownsPrint() {
+    return document.fullscreenElement === this.article.target && this.live();
+  }
+
+  private finishPrint = () => {
+    if (!this.printCopy || this.printMedia.matches) return;
+    const focused = this.printFocus;
+    this.clearPrint();
+    if (
+      focused &&
+      this.article.target.contains(focused) &&
+      this.ownsPrint() &&
+      document.activeElement === document.body
+    )
+      focused.focus({ preventScroll: true });
+  };
+
+  private beforePrint = () => {
+    if (!this.ownsPrint()) {
+      this.clearPrint();
+      return;
+    }
+    if (this.printCopy) return;
+    const { target } = this.article;
+    this.printFocus = target.querySelector<HTMLElement>(":focus");
+    this.printCopy = fullscreenPrintCopy(target, this.surface.body);
+    this.printMedia.addEventListener("change", this.finishPrint);
+  };
+
   private changed = () => {
     if (!this.live()) {
+      this.clearPrint();
       this.unwind();
       return;
     }
     const current = document.fullscreenElement;
     const owns = current === this.article.target;
+    if (!owns) this.clearPrint();
     this.button.textContent = owns ? exit : enter;
     this.button.disabled = !!current && !owns;
     if (owns === this.owned) return;
@@ -135,6 +180,9 @@ class ArticleFullscreen {
 
   stop = () => {
     this.retired = true;
+    window.removeEventListener("beforeprint", this.beforePrint);
+    window.removeEventListener("afterprint", this.finishPrint);
+    this.clearPrint();
     this.button.onclick = null;
     document.removeEventListener("fullscreenchange", this.changed);
     this.unwind();

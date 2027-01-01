@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { checkArticleEpub, openExport } from "./article-epub.mjs";
 import { checkFind, checkFindClosed } from "./article-find.mjs";
 import { checkPaced, checkPacedDirection, longWord, switchPacedReplica } from "./paced-reading.mjs";
-import { checkArticlePrint, watchArticlePrint } from "./article-print.mjs";
+import { checkArticlePrint, checkFullscreenPrintLayout, printPages, watchArticlePrint } from "./article-print.mjs";
 import { checkArticlePalette, checkContrast, checkPalette } from "./appearance.mjs";
 import { createHash } from "node:crypto";
 
@@ -113,11 +113,13 @@ async function readingPosition(page, body, sizeControl, expect, tabKey) {
   return { key, anchor };
 }
 
-async function checkFullscreen(page, body, anchor, text, expect) {
+async function checkFullscreen(page, body, { key, anchor }, text, expect) {
   const viewport = page.viewportSize();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
   const reader = page.locator("#offline-articles .folio-reader");
+  const ordinaryPages = await printPages(page);
+  assert.ok(ordinaryPages >= 3, `Expected a multipage reference, saw ${ordinaryPages} pages`);
   const panel = reader.locator(".article-typography");
   const summary = panel.getByText("Reading style", { exact: true });
   await summary.press("Enter");
@@ -146,6 +148,17 @@ async function checkFullscreen(page, body, anchor, text, expect) {
   const bounds = await body.boundingBox();
   assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 390,
     "Article text fits inside the full-screen viewport");
+  const original = await body.evaluateHandle((node) => node.firstChild);
+  assert.equal(await printPages(page), ordinaryPages, "Full screen preserves every printed page");
+  await expect(body).toBeFocused();
+  await checkFullscreenPrintLayout(page, text, bounds.height);
+  await expect(body).toBeFocused();
+  await expect.poll(() => visibleAnchor(body, anchor)).toBe(true);
+  assert.equal(await page.evaluate((key) => Number(localStorage.getItem(key)), key), anchor);
+  assert.ok(await body.evaluate((node, original) => node.firstChild === original, original));
+  await original.dispose();
+  assert.equal(await reader.evaluate((node) => document.fullscreenElement === node), true);
+  console.log(`full-screen article print PDF: ${ordinaryPages} A4 pages, scalar ${anchor}`);
   await summary.press("Enter");
   await panel.getByRole("button", { name: "Exit full screen" }).press("Enter");
   await expect.poll(() => page.evaluate(() => document.fullscreenElement === null)).toBe(true);
@@ -903,7 +916,7 @@ export async function checkArticleDownload({
     expect,
     tabKey,
   );
-  if (chromium) await checkFullscreen(page, body, anchor, text, expect);
+  if (chromium) await checkFullscreen(page, body, { key, anchor }, text, expect);
   await textSize(page, body, sizeControl, anchor, text, expect);
   await checkTypography(page, body, anchor, expect);
   await page.getByText("Reading style", { exact: true }).click();

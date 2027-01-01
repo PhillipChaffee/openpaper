@@ -391,7 +391,18 @@
   }
 }
 
+#offline-articles .folio-print {
+  display: none;
+}
+
 @media print {
+  #offline-articles .folio-reader:fullscreen + .folio-print {
+    display: block;
+  }
+  #offline-articles .folio-reader:fullscreen:has(+ .folio-print),
+  #offline-articles .folio-reader:fullscreen:has(+ .folio-print)::backdrop {
+    display: none;
+  }
   body:has(#offline-articles .article-text:not([hidden])) {
     max-width: none;
     margin: 0;
