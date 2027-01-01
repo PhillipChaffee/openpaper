@@ -21,7 +21,7 @@ type Head = { pending: PendingFolder; outcome?: FolderOutcome };
 type Scan = {
   sequences: Set<number>;
   first: Head | undefined;
-  archive: string | undefined;
+  reserved: string | undefined;
   confirmation: Confirmation | undefined;
 };
 
@@ -40,7 +40,7 @@ async function inspectBatch(
   const { keys, scan } = batch;
   const operations = keys
     .map((key) => key.slice("outbox/".length))
-    .filter((op) => op !== scan.archive);
+    .filter((op) => op !== scan.reserved);
   const records = operations.flatMap((op) => ["outbox/" + op, "receipt/" + op]);
   const { generation, values } = await readCheckpoint(
     db,
@@ -73,21 +73,21 @@ async function inspectBatch(
  * @param db - Authoritative browser database.
  * @param library - Independently validated selected library and view fence.
  * @param confirmation - Optional reply for the originally selected pending operation.
- * @returns Verified folder at the head, or undefined when an archive leads.
+ * @returns The leading V2 reservation or V1 folder, after checking the complete queue.
  */
-async function head(
+export async function orderedHead(
   db: IDBDatabase,
   library: Library,
   confirmation?: Confirmation,
 ) {
-  const archive = await readVerified(db, library);
+  const edit = await readVerified(db, library);
   const scan: Scan = {
     first: undefined,
     sequences: new Set(),
-    archive: archive?.operation,
+    reserved: edit?.operation,
     confirmation,
   };
-  if (archive) scan.sequences.add(archive.sequence);
+  if (edit) scan.sequences.add(edit.sequence);
   let after: string | undefined;
   for (;;) {
     const keys = await folderKeys(db, library.scope, after);
@@ -97,17 +97,17 @@ async function head(
   }
   library.check();
   const first = scan.first;
-  if (!first && !archive) return undefined;
+  if (!first && !edit) return {};
   const lowest = library.binding.last_sequence - scan.sequences.size + 1;
   if (
-    archive &&
-    archive.sequence === lowest &&
+    edit &&
+    edit.sequence === lowest &&
     (!first || first.pending.sequence > lowest)
   )
-    return undefined;
-  if (archive || first?.pending.sequence !== lowest)
+    return { edit };
+  if (edit || first?.pending.sequence !== lowest)
     throw Error("Library outbox has a device sequence gap.");
-  return first;
+  return { folder: first };
 }
 
 /** Read a verified original V1 request for the oldest pending folder operation.
@@ -123,7 +123,7 @@ export async function readPendingFolder(
 ): Promise<PendingFolder | undefined> {
   const view = selection(binding, guard);
   const library = await archiveLibrary(db, view);
-  const first = await head(db, library);
+  const { folder: first } = await orderedHead(db, library);
   view.check();
   return first?.pending;
 }
@@ -147,7 +147,10 @@ export async function confirmFolder(
     throw Error("Oversized folder mutation outcome.");
   const replyBytes = new Uint8Array(action.replyBytes);
   const library = await archiveLibrary(db, view);
-  const first = await head(db, library, { operation, replyBytes });
+  const { folder: first } = await orderedHead(db, library, {
+    operation,
+    replyBytes,
+  });
   if (!first?.outcome || first.pending.operation !== operation)
     throw Error(changed);
   await commitRows(db, library.scope, {
