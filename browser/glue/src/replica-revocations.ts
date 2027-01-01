@@ -19,7 +19,7 @@ export function replicaRevocations(
   operations: {
     scope?: readonly string[];
     backup?: {
-      mark: (token: string) => void;
+      mark: (token: string, generation: number) => void;
       marked: (token: string) => boolean;
     };
     revoke: (token: string) => Promise<void>;
@@ -45,13 +45,13 @@ export function replicaRevocations(
       return undefined;
     }
   };
-  const retire = (token: string) => {
+  const retire = (token: string, generation = 0) => {
     const existing = pending.get(token);
     if (existing) return existing;
     try {
       localStorage.setItem(key(token), "off");
     } catch {
-      operations.backup?.mark(token);
+      operations.backup?.mark(token, generation);
     }
     notify();
     const task = revoke(token)

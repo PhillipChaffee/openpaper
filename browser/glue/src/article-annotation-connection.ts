@@ -152,14 +152,14 @@ class Connection {
     try {
       if (saved.token) {
         this.withdrawn = saved.token;
-        await this.scope.revocations.retire(saved.token);
+        await this.scope.revocations.retire(saved.token, saved.generation);
       } else {
         const token = crypto.randomUUID();
-        await this.scope.store.consent(saved.generation, {
+        const next = await this.scope.store.consent(saved.generation, {
           op: "enable",
           token,
         });
-        this.scope.notifications.enable(token);
+        this.scope.notifications.enable(token, next.generation);
         this.eligible = true;
         this.request = { token };
       }
