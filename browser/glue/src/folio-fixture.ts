@@ -25,6 +25,11 @@ export class Element extends Control {
   className = "";
   removeAttribute = vi.fn();
   classList = { add: vi.fn(), remove: vi.fn(), toggle: vi.fn() };
+  remove() {
+    if (!this.parent) return;
+    this.parent.children.splice(this.parent.children.indexOf(this), 1);
+    delete this.parent;
+  }
   before(...nodes: Control[]) {
     for (const node of nodes) this.parent?.insertBefore(node, this);
   }
