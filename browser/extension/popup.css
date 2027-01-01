@@ -1,5 +1,6 @@
 :root {
   color-scheme: light dark;
+  scroll-padding-block: 0.5rem;
   --paper: light-dark(#fcfaf5, #211f1b);
   --ink: light-dark(#24231f, #f2ede3);
   --dim: light-dark(#646159, #beb7a8);
@@ -32,6 +33,13 @@ body {
 header,
 section {
   padding: 0.65rem clamp(16px, 6vw, 24px);
+}
+@media (width < 390px) {
+  header,
+  .quick-save,
+  #reader-actions {
+    padding-block: 0.4rem;
+  }
 }
 header,
 .quick-save,
@@ -67,6 +75,17 @@ output,
   color: var(--dim);
   font-size: 0.9rem;
   margin: 0.25rem 0;
+}
+.reader-heading-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.25rem 0.65rem;
+  margin-bottom: 0.35rem;
+}
+.reader-heading-row > * {
+  margin: 0;
 }
 #reader-target,
 #capture-destination {

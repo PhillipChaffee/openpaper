@@ -47,12 +47,14 @@
       </div>
     </section>
     <section id="reader-actions" hidden aria-labelledby="reader-heading">
-      <h2 id="reader-heading">Web reader</h2>
+      <div class="reader-heading-row">
+        <h2 id="reader-heading">Web reader</h2>
+        <p id="reader-library" hidden>
+          <span id="reader-code" aria-hidden="true"></span>
+          <span id="reader-identifier" class="visually-hidden"></span>
+        </p>
+      </div>
       <p id="reader-target"></p>
-      <p id="reader-library" hidden>
-        <span id="reader-code" aria-hidden="true"></span>
-        <span id="reader-identifier" class="visually-hidden"></span>
-      </p>
       <p id="reader-privacy">
         Shares page title, visible text and URL with this reader. Queries and
         fragments are omitted.
