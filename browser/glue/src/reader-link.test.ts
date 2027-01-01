@@ -206,7 +206,7 @@ it("checks the origin and invitation again inside the destination frame", async 
     vi.stubGlobal("location", { origin });
     vi.stubGlobal("document", { getElementById: () => ui.panel });
     executeScript.mockImplementationOnce(async (call) => {
-      const result = await call.func();
+      const result = await call.func(...(call.args ?? []));
       replace();
       return [{ result }];
     });

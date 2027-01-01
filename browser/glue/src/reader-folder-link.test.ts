@@ -2,28 +2,25 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { browserStoreBinary } from "../../../tests/platform/web-offline/wasm.mjs";
 import { initializeStore } from "./web";
 import { inspectReader, readerFolderPage } from "./extension-reader-link";
-import { mountReceiver, retireReceiver } from "./reader-receiver";
-import type { readerFolderSource } from "./reader-folder-source";
+import { retireReceiver } from "./reader-receiver";
 import {
   folderRequestEvent,
   folderReplyPrefix,
   folderTimeout,
   foldersUnavailable,
 } from "./linked-folder-protocol";
-import { binding } from "./resource-page-fixture";
+import {
+  deferred,
+  observeFolderReplies,
+  reader,
+  origin,
+  identity,
+  page,
+  choice,
+  serialized,
+  type Injection,
+} from "./reader-folder-frame-fixture";
 
-const { runInNewContext } = await vi.importActual<{
-  runInNewContext: (
-    source: string,
-    globals: Record<string, unknown>,
-  ) => unknown;
-}>("node:vm");
-
-type Injection = {
-  target: { tabId: number; documentIds?: string[] };
-  func: () => unknown;
-  args?: unknown[];
-};
 const { execute, query } = vi.hoisted(() => ({
   execute:
     vi.fn<
@@ -36,32 +33,7 @@ vi.mock("./client", () => ({
 }));
 await initializeStore({ module_or_path: browserStoreBinary() });
 const doc = "selected-document";
-const origin = "https://reader.example.test";
-const identity = {
-  ...binding.remote,
-  device: binding.device,
-  epoch: binding.epoch,
-};
-const choice = {
-  id: "folder:11111111-1111-4111-8111-111111111111",
-  title: "研究 · Folder 1",
-};
-const page = { choices: [choice], more: false };
 const empty = { choices: [], more: false };
-const serialized = (call: Injection) => {
-  const source = "(" + call.func.toString() + ")";
-  const isolated = runInNewContext(source, {
-    window,
-    location,
-    document,
-    crypto,
-    Date,
-    CustomEvent,
-    setTimeout,
-    clearTimeout,
-  }) as (...args: unknown[]) => unknown;
-  return isolated(...(call.args ?? []));
-};
 beforeEach(() => {
   vi.clearAllMocks();
   execute.mockImplementation(async (call) => [
@@ -72,39 +44,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
-
-/** Mount a registered reader and execute each injected function in a fresh isolated global.
- * @returns The synthetic reader's opt-in, observable folder source and panel.
- */
-function reader() {
-  const host = Object.assign(new EventTarget(), { isSecureContext: true });
-  vi.stubGlobal("window", Object.assign(host, { top: host }));
-  vi.stubGlobal("location", { origin, protocol: "moz-extension:" });
-  const button = { onclick: () => {}, setAttribute: vi.fn() };
-  const status = { textContent: "" };
-  const dataset: Record<string, string> = {};
-  const panel = Object.assign(new EventTarget(), {
-    dataset,
-    isConnected: true,
-    querySelector: (selector: string) =>
-      selector === "button" ? button : status,
-  });
-  vi.stubGlobal("document", { getElementById: () => panel });
-  const folders = vi
-    .fn<ReturnType<typeof readerFolderSource>>()
-    .mockResolvedValue(page);
-  const current = vi.fn(() => true);
-  const download = { click: vi.fn() };
-  const root = panel as unknown as HTMLElement;
-  mountReceiver(root, {
-    identity,
-    folders,
-    current,
-    recheck: vi.fn(),
-    download: download as unknown as HTMLButtonElement,
-  });
-  return { button, panel, root, folders, current, download };
-}
 
 it("requires a deliberate request and exchanges only string tickets, offsets and one bounded page", async () => {
   const ui = reader();
@@ -121,6 +60,7 @@ it("requires a deliberate request and exchanges only string tickets, offsets and
   expect(JSON.parse(String(events[0]))).toEqual({
     nonce: link.nonce,
     offset: 0,
+    deadline: expect.any(Number) as unknown,
     ticket: expect.any(String) as unknown,
   });
   expect(ui.folders).toHaveBeenCalledExactlyOnceWith(0, expect.any(Function));
@@ -138,7 +78,12 @@ it("rejects malformed requests and expired or mismatched popup identities withou
   const ui = reader();
   ui.button.onclick();
   const link = await inspectReader();
-  const request = { nonce: link.nonce, ticket: crypto.randomUUID(), offset: 0 };
+  const request = {
+    nonce: link.nonce,
+    ticket: crypto.randomUUID(),
+    offset: 0,
+    deadline: Date.now() + folderTimeout,
+  };
   for (const detail of [
     request,
     "x".repeat(257),
@@ -148,6 +93,8 @@ it("rejects malformed requests and expired or mismatched popup identities withou
     JSON.stringify({ ...request, nonce: "old" }),
     JSON.stringify({ ...request, ticket: "bad" }),
     JSON.stringify({ ...request, offset: 3 }),
+    JSON.stringify({ ...request, deadline: Date.now() - 1 }),
+    JSON.stringify({ ...request, deadline: "later" }),
   ])
     ui.panel.dispatchEvent(new CustomEvent(folderRequestEvent, { detail }));
   for (const offset of [NaN, -16, 1, 1.5, Number.MAX_SAFE_INTEGER])
@@ -167,32 +114,13 @@ it("rejects malformed requests and expired or mismatched popup identities withou
   expect(ui.folders).not.toHaveBeenCalled();
 });
 
-/** Hold a synthetic folder reply or start notification for a race test.
- * @returns A promise with an explicit release point.
- */
-function deferred<T>() {
-  let resolve: (value: T) => void = () => {};
-  const promise = new Promise<T>((release) => {
-    resolve = release;
-  });
-  return { resolve, promise };
-}
-
 it.each(["stop", "relink", "account", "marker", "panel", "origin", "reload"])(
   "drops pending results on %s and ignores a previous ticket",
   async (change) => {
     const ui = reader();
     ui.button.onclick();
     const link = await inspectReader();
-    const replies: unknown[] = [];
-    ui.panel.addEventListener(folderRequestEvent, (event) => {
-      const { ticket } = JSON.parse((event as CustomEvent<string>).detail) as {
-        ticket: string;
-      };
-      ui.panel.addEventListener(folderReplyPrefix + ticket, (answer) => {
-        replies.push((answer as CustomEvent<unknown>).detail);
-      });
-    });
+    const replies = observeFolderReplies(ui.panel);
     const start = deferred<undefined>();
     const late = deferred<typeof page>();
     ui.folders.mockImplementationOnce(() => {
@@ -239,6 +167,73 @@ it("expires promptly for older readers and releases listeners for the next reque
   await pending;
   expect(vi.getTimerCount()).toBe(0);
   expect(ui.folders).not.toHaveBeenCalled();
+});
+
+it("counts delayed preflight against the reader's deadline before publishing a local result", async () => {
+  const ui = reader();
+  ui.button.onclick();
+  const link = await inspectReader();
+  vi.useFakeTimers();
+  const replies = observeFolderReplies(ui.panel);
+  const delayed = deferred<undefined>();
+  const names = deferred<typeof page>();
+  execute.mockImplementationOnce(async (call) => {
+    const result = await serialized(call);
+    await delayed.promise;
+    return [{ result, documentId: doc }];
+  });
+  ui.folders.mockReturnValueOnce(names.promise);
+  const pending = expect(readerFolderPage(link, 0)).rejects.toThrow(
+    foldersUnavailable,
+  );
+  await vi.advanceTimersByTimeAsync(folderTimeout - 100);
+  delayed.resolve(undefined);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(ui.folders).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(100);
+  await pending;
+  names.resolve(page);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(replies).toEqual([""]);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("discards an oversized invitation inside the isolated probe", async () => {
+  const ui = reader();
+  ui.panel.dataset["openpaperReceiver"] = "x".repeat(1025);
+  let observed: unknown;
+  execute.mockImplementationOnce(async (call) => {
+    observed = await serialized(call);
+    return [{ result: observed, documentId: doc }];
+  });
+  await expect(inspectReader()).rejects.toThrow("Invalid reader invitation");
+  expect(observed).toEqual({ origin, marker: null });
+});
+
+it("caps an untrusted future deadline at the reader's local two-second limit", async () => {
+  const ui = reader();
+  ui.button.onclick();
+  const { nonce } = await inspectReader();
+  vi.useFakeTimers();
+  const replies = observeFolderReplies(ui.panel);
+  const names = deferred<typeof page>();
+  ui.folders.mockReturnValueOnce(names.promise);
+  ui.panel.dispatchEvent(
+    new CustomEvent(folderRequestEvent, {
+      detail: JSON.stringify({
+        nonce,
+        ticket: crypto.randomUUID(),
+        offset: 0,
+        deadline: Number.MAX_SAFE_INTEGER,
+      }),
+    }),
+  );
+  expect(ui.folders).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(folderTimeout);
+  names.resolve(page);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(replies).toEqual([""]);
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 it("rejects malformed, excessive or unrelated folder data at the isolated-frame and popup boundaries", async () => {

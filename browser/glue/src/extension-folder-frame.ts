@@ -55,6 +55,7 @@ export function folderPageInFrame(request: FrameRequest) {
             nonce: request.nonce,
             ticket,
             offset: request.offset,
+            deadline: request.deadline,
           }),
         }),
       );

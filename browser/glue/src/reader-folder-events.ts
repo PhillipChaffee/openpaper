@@ -8,7 +8,7 @@ import type { readerFolderSource } from "./reader-folder-source";
 
 type FolderReader = ReturnType<typeof readerFolderSource>;
 const maxRequest = 256;
-const requestFields = 3;
+const requestFields = 4;
 const ticketPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
 
 /** Recognize only the bounded string request addressed to this invitation.
@@ -24,15 +24,23 @@ function folderRequest(event: Event, nonce: string) {
       nonce?: unknown;
       ticket?: unknown;
       offset?: unknown;
+      deadline?: unknown;
     } | null;
     if (
       data?.nonce === nonce &&
       Object.keys(data).length === requestFields &&
       typeof data.ticket === "string" &&
       ticketPattern.test(data.ticket) &&
-      validFolderOffset(data.offset)
+      validFolderOffset(data.offset) &&
+      typeof data.deadline === "number" &&
+      Number.isSafeInteger(data.deadline) &&
+      data.deadline > Date.now()
     )
-      return { ticket: data.ticket, offset: data.offset };
+      return {
+        ticket: data.ticket,
+        offset: data.offset,
+        deadline: Math.min(data.deadline, Date.now() + folderTimeout),
+      };
   } catch {
     // Ignore malformed messages without exposing reader state.
   }
@@ -87,8 +95,8 @@ export function listenForFolderRequests(
       const cancel = () => {
         finish("");
       };
-      const deadline = Date.now() + folderTimeout;
-      const timer = setTimeout(cancel, folderTimeout);
+      const deadline = request.deadline;
+      const timer = setTimeout(cancel, deadline - Date.now());
       link.signal.addEventListener("abort", cancel, { once: true });
       window.addEventListener("pagehide", cancel, { once: true });
       const check = () => {
@@ -97,8 +105,9 @@ export function listenForFolderRequests(
       };
       void read(request.offset, check)
         .then((page) => {
+          const detail = JSON.stringify(page);
           check();
-          finish(JSON.stringify(page));
+          finish(detail);
         })
         .catch(cancel);
     },

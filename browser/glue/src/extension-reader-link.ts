@@ -30,15 +30,15 @@ const maxMarker = 1024;
 
 /** Inspect only the visible link invitation in the active top-level document.
  * This function runs in the extension's isolated world with no outer bindings.
+ * @param limit - Maximum invitation length that may leave the reader frame.
  * @returns Independently observed origin and the public invitation, if enabled.
  */
-function probeReader() {
+function probeReader(limit: number) {
+  const marker =
+    document.getElementById("extension-receiver")?.dataset["openpaperReceiver"];
   return {
     origin: location.origin,
-    marker:
-      document.getElementById("extension-receiver")?.dataset[
-        "openpaperReceiver"
-      ],
+    marker: marker && marker.length > limit ? null : marker,
   };
 }
 
@@ -51,6 +51,7 @@ async function invitedFrame(link: ReaderLink) {
   const [frame] = await api.scripting.executeScript({
     target: { tabId, ...(documentId ? { documentIds: [documentId] } : {}) },
     func: probeReader,
+    args: [maxMarker],
   });
   if (
     frame?.result?.origin === origin &&
@@ -132,7 +133,9 @@ export async function inspectReader() {
   const [frame] = await api.scripting.executeScript({
     target: { tabId: tab.id },
     func: probeReader,
+    args: [maxMarker],
   });
+  if (frame?.result?.marker === null) throw Error(invalid);
   if (!frame?.result?.marker) throw Error(missing);
   const { origin, marker } = frame.result;
   return verify({
@@ -222,6 +225,7 @@ export async function deliverToReader(link: ReaderLink, body: string) {
   const [preflight] = await api.scripting.executeScript({
     target,
     func: probeReader,
+    args: [maxMarker],
   });
   if (
     preflight?.result?.origin !== origin ||
