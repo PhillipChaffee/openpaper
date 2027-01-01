@@ -20,6 +20,7 @@ type SelectReplica = (session: ArticleSession) => ReplicaSelection;
 
 type Protocol = {
   timedOut: string;
+  checkCapabilityFrames?: boolean;
   select?: SelectReplica;
   prove?: (binding: string) => void;
   supports: (binding: string, bytes: Uint8Array) => boolean;
@@ -124,7 +125,9 @@ export async function preferenceTransport(
     guard();
   };
   await verifyEnrollment();
-  const bytes = await capabilities();
+  const bytes = await capabilities(
+    protocol.checkCapabilityFrames ? verifyEnrollment : undefined,
+  );
   await verifyEnrollment();
   const enabled = bytes !== undefined && protocol.supports(binding, bytes);
   await recheck();

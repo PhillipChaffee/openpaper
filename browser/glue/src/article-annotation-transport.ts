@@ -173,6 +173,7 @@ export async function articleAnnotationTransport(
   const transport = await preferenceTransport(request, checkEnrollment, {
     timedOut: "Article annotation request timed out.",
     select: selectAnnotationSession,
+    checkCapabilityFrames: true,
     prove: (binding) => {
       article_annotations_request(
         binding,
