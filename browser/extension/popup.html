@@ -67,15 +67,48 @@
       >
         Send page text to reader
       </button>
-      <button
-        id="reader-archive"
-        class="secondary"
-        aria-describedby="reader-target reader-library reader-privacy"
-        hidden
-        disabled
-      >
-        Save to Archive
-      </button>
+      <div class="filing-actions">
+        <button
+          id="reader-archive"
+          class="secondary"
+          aria-describedby="reader-target reader-library reader-privacy"
+          hidden
+          disabled
+        >
+          Save to Archive
+        </button>
+        <button
+          id="reader-choose-folder"
+          class="secondary"
+          aria-describedby="reader-target reader-library reader-privacy"
+          hidden
+          disabled
+        >
+          Choose folder
+        </button>
+      </div>
+      <div id="reader-folder-picker" hidden>
+        <label for="reader-folder">Folder in your reader</label>
+        <select
+          id="reader-folder"
+          aria-describedby="reader-target reader-library"
+        ></select>
+        <p id="reader-folder-selection" role="status" dir="auto"></p>
+        <div class="options">
+          <button id="reader-folder-previous" hidden>Previous folders</button>
+          <button id="reader-folder-next" hidden>Next folders</button>
+        </div>
+        <div class="options">
+          <button
+            id="reader-folder-save"
+            aria-describedby="reader-folder-selection reader-target reader-library reader-privacy"
+            disabled
+          >
+            Save to folder
+          </button>
+          <button id="reader-folder-cancel">Cancel</button>
+        </div>
+      </div>
       <p id="reader-message" role="status"></p>
       <div class="options">
         <button id="reader-link" class="secondary" disabled>

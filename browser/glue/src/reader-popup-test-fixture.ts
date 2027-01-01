@@ -35,6 +35,7 @@ export function readerPopupFixture(
 ) {
   const button = (hidden = true) => ({
     onclick: async () => {},
+    focus: () => {},
     disabled: true,
     hidden,
     textContent: "",
@@ -49,7 +50,31 @@ export function readerPopupFixture(
     identifier = { textContent: "" },
     message = { textContent: "", scrollIntoView: () => {} };
   const stop = { open: false, hidden: true };
+  const choose = button(),
+    previous = button(),
+    next = button(),
+    save = button(),
+    cancel = button();
+  const picker = { hidden: true };
+  const selection = { textContent: "" };
+  const select = {
+    value: "",
+    disabled: false,
+    onchange: () => {},
+    focus: () => {},
+    replaceChildren: () => {},
+    add: () => {},
+    ownerDocument: { createElement: () => ({ textContent: "", value: "" }) },
+  };
   const controls = new Map<string, unknown>([
+    ["#reader-folder-picker", picker],
+    ["#reader-choose-folder", choose],
+    ["#reader-folder", select],
+    ["#reader-folder-next", next],
+    ["#reader-folder-previous", previous],
+    ["#reader-folder-save", save],
+    ["#reader-folder-cancel", cancel],
+    ["#reader-folder-selection", selection],
     ["#reader-send", send],
     ["#reader-archive", archive],
     ["#reader-library", { hidden: true }],
@@ -70,6 +95,14 @@ export function readerPopupFixture(
   const mount = () =>
     mountReaderPopup(panel as unknown as HTMLElement, collect);
   return {
+    choose,
+    picker,
+    select,
+    next,
+    previous,
+    save,
+    cancel,
+    selection,
     mount,
     panel,
     send,
