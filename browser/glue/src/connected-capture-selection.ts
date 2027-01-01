@@ -9,6 +9,18 @@ export type LinkedCaptureView = ConnectedCaptureView & {
   linkedOrigin: string;
   expectedQueueGeneration?: number;
 };
+
+/**
+ * Detect the queue selected by the caller, including through structural typing.
+ * @param view - Reader or linked extension selection.
+ * @returns Whether the view names an independent linked-reader origin.
+ */
+export function isLinked(
+  view: ConnectedCaptureView,
+): view is LinkedCaptureView {
+  return "linkedOrigin" in view;
+}
+
 type FolderId = `folder:${string}`;
 export type FolderSelection = [
   article: ConnectedArticle,
