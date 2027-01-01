@@ -80,6 +80,50 @@ impl DownloadedSelection {
         &self.0
     }
 
+    /// Propose a complete manual order with `source` in the former visible slot
+    /// of `destination`. Intervening visible items shift by one. Hidden items
+    /// keep their absolute positions in the complete order.
+    ///
+    /// # Errors
+    /// Requires distinct visible endpoints and a visible subsequence in the
+    /// same relative order as the complete selection.
+    pub fn move_visible(
+        &self,
+        visible: &Self,
+        source: ItemId,
+        destination: ItemId,
+    ) -> Result<Self, ContractError> {
+        if source == destination {
+            return Err(ContractError::InvalidState);
+        }
+        let position = |id| {
+            visible
+                .items()
+                .iter()
+                .position(|&item| item == id)
+                .ok_or(ContractError::UnknownEntity)
+        };
+        let from = position(source)?;
+        let to = position(destination)?;
+        let mut reordered = visible.0.clone();
+        if from < to {
+            reordered[from..=to].rotate_left(1);
+        } else {
+            reordered[to..=from].rotate_right(1);
+        }
+
+        let mut proposal = self.clone();
+        let mut remaining = proposal.0.iter_mut();
+        for (&before, after) in visible.0.iter().zip(reordered) {
+            // Consuming each matched slot validates the subsequence in a single scan.
+            let slot = remaining
+                .find(|slot| **slot == before)
+                .ok_or(ContractError::InvalidState)?;
+            *slot = after;
+        }
+        Ok(proposal)
+    }
+
     /// Construct the existing wire command, retaining the selected order.
     #[must_use]
     pub fn command(&self, target: DownloadedTarget) -> LibraryCommand {

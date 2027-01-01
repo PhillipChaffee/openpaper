@@ -1,6 +1,10 @@
 //! The proposed order must be a new permutation of the exact confirmed list.
 use super::{Command, ItemId, LibraryState, ReplicaBinding, Result, identity, item, local};
-use openpaper_core::{ids::PayloadHash, library::ConfirmedProjection, wire::ChangeBatchV1};
+use openpaper_core::{
+    ids::PayloadHash,
+    library::{ConfirmedProjection, DownloadedSelection},
+    wire::ChangeBatchV1,
+};
 use serde_json::json;
 
 fn confirmed(
@@ -120,5 +124,76 @@ fn complete_order_at_the_core_wire_limit_uses_one_command() -> Result {
     let receipt = state.reserve_downloaded_order(&command, &original, identity()?, &projection)?;
     assert_eq!(receipt.revision, 1);
     assert_eq!(receipt.mutation().map(|m| &m.command), Some(&command));
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn visible_moves_preserve_hidden_slots_and_are_reversible() -> Result {
+    let ids = [item(5)?, item(1)?, item(6)?, item(3)?, item(2)?, item(4)?];
+    let complete = DownloadedSelection::group(ids.to_vec())?;
+    for mask in 0_u32..1 << ids.len() {
+        if mask.count_ones() < 2 {
+            continue;
+        }
+        let slots: Vec<_> = (0..ids.len()).filter(|&i| mask & (1 << i) != 0).collect();
+        let before: Vec<_> = slots.iter().map(|&i| ids[i]).collect();
+        let visible = DownloadedSelection::group(before.clone())?;
+        for (from, &source) in before.iter().enumerate() {
+            for (to, &destination) in before.iter().enumerate() {
+                if from == to {
+                    continue;
+                }
+                let proposal = complete.move_visible(&visible, source, destination)?;
+                let mut after = before.clone();
+                after.remove(from);
+                after.insert(to, source);
+                let mut expected = ids;
+                for (&slot, &id) in slots.iter().zip(&after) {
+                    expected[slot] = id;
+                }
+                assert_eq!(proposal.items(), expected);
+                let original_slot = after[from];
+                let moved = DownloadedSelection::group(after)?;
+                let restored = proposal.move_visible(&moved, source, original_slot)?;
+                assert_eq!(restored, complete);
+            }
+        }
+        assert_eq!(visible.items(), before);
+        assert_eq!(complete.items(), ids);
+    }
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn visible_moves_reject_hidden_items_and_inexact_subsequences() -> Result {
+    let [a, hidden, b, c, other] = [item(1)?, item(2)?, item(3)?, item(4)?, item(5)?];
+    let complete = DownloadedSelection::group(vec![a, hidden, b, c])?;
+    let visible = DownloadedSelection::group(vec![a, b, c])?;
+    for (source, destination) in [(a, a), (hidden, b), (b, hidden), (other, b), (b, other)] {
+        let proposal = complete.move_visible(&visible, source, destination);
+        assert!(proposal.is_err());
+    }
+    for bad in [vec![c, a, b], vec![a, c, b], vec![a, b, other]] {
+        let invalid = DownloadedSelection::group(bad)?;
+        assert!(complete.move_visible(&invalid, a, b).is_err());
+    }
+    let single = DownloadedSelection::single(a);
+    assert!(complete.move_visible(&single, a, b).is_err());
+    assert!(single.move_visible(&visible, a, b).is_err());
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn visible_move_at_the_group_limit_shifts_the_whole_shelf() -> Result {
+    let mut ids = (1..=4096)
+        .map(item)
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let complete = DownloadedSelection::group(ids.clone())?;
+    let proposed = complete.move_visible(&complete, ids[0], ids[4095])?;
+    ids.rotate_left(1);
+    assert_eq!(proposed.items(), ids);
     Ok(())
 }

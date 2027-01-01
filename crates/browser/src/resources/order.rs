@@ -50,6 +50,38 @@ fn intent(raw: &str) -> Result<(ReplicaBinding, MutationEnvelopeV1), String> {
     Ok((binding, envelope))
 }
 
+/// Project `[completeIDs, visibleIDs, sourceID, destinationID]` to a complete
+/// proposed ID array for the verified downloaded plaintext shelf. Supply the
+/// original complete manual order from the verified projection, including
+/// hidden items, and its visible subsequence in display order.
+/// [`reserve_order_edit`] separately checks the proposal against durable state.
+///
+/// Before marshaling into Wasm, bound each list to 2–4096 distinct item IDs and
+/// the entire tuple to 4096 UTF-8 bytes plus 44 per list entry across both lists
+/// (364,544 bytes maximum). The two endpoints fit within the 4096-byte allowance.
+///
+/// # Errors
+/// Rejects oversized input, malformed tuples, noncanonical item IDs, invalid
+/// groups, out-of-order subsequences and endpoints that are hidden or equal.
+#[wasm_bindgen]
+pub fn move_visible_order(choice_json: &str) -> Result<String, String> {
+    if choice_json.len() > METADATA_LIMIT + ITEM_BYTES * (2 * 4096) {
+        return Err("Oversized visible order".into());
+    }
+    let (complete, visible, source, destination): (Items, Items, ItemId, ItemId) =
+        serde_json::from_str(choice_json).map_err(error_text)?;
+    let entries = complete.as_ref().len() + visible.as_ref().len();
+    if choice_json.len() > METADATA_LIMIT + ITEM_BYTES * entries {
+        return Err("Oversized order metadata".into());
+    }
+    let complete = DownloadedSelection::group(complete.into()).map_err(error_text)?;
+    let visible = DownloadedSelection::group(visible.into()).map_err(error_text)?;
+    let proposed = complete
+        .move_visible(&visible, source, destination)
+        .map_err(error_text)?;
+    serde_json::to_string(proposed.items()).map_err(error_text)
+}
+
 /// Check `[items, operationOrNull]` before accessing storage or a session.
 ///
 /// Wasm copies arguments before Rust runs. Before calling, limit the choice
