@@ -45,8 +45,8 @@ async function refreshTitles() {
   const current = ++revision;
   if (reading || !details.open || !rows.length) return;
   reading = true;
-  const stale = () => !details.open || current !== revision;
-  await withSavedLibrary(async (db) => {
+  await withSavedLibrary(async (db, active) => {
+    const stale = () => !active() || !details.open || current !== revision;
     for (const { receipt, entry, id } of rows) {
       if (stale()) return;
       const title = await savedPageLabel(db, receipt);

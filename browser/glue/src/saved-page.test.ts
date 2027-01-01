@@ -1,4 +1,8 @@
-import { IDBFactory, IDBDatabase as Database } from "fake-indexeddb";
+import {
+  forceCloseDatabase,
+  IDBFactory,
+  IDBDatabase as Database,
+} from "fake-indexeddb";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { savedReader } from "./saved-page-view-fixture";
 import type { readSavedPage } from "./saved-page-store";
@@ -158,4 +162,31 @@ it("discards an obsolete load even on returning to the same capture and revalida
   });
   window.dispatchEvent(new Event("pagehide"));
   expect(ui.text.textContent).toBe("");
+});
+
+it("discards an otherwise valid copy if storage is forcibly closed during verification", async () => {
+  read.mockImplementationOnce((db) => {
+    // The fake API types this parameter as a constructor but closes an instance.
+    forceCloseDatabase(db as unknown as typeof Database);
+    return Promise.resolve(copy);
+  });
+  const { ui } = await launch();
+  expect(ui.article.hidden).toBe(true);
+  expect(ui.status.textContent).toMatch(/unavailable/i);
+  expect(ui.text.textContent).toBe("");
+});
+
+it("yields to a version change without displaying the obsolete article", async () => {
+  read.mockImplementationOnce(async (db) => {
+    await new Promise<void>((resolve) => {
+      indexedDB.deleteDatabase(db.name).onsuccess = () => {
+        resolve();
+      };
+    });
+    return copy;
+  });
+  const { ui, close } = await launch();
+  expect(ui.article.hidden).toBe(true);
+  expect(ui.status.textContent).toMatch(/unavailable/i);
+  expect(close).toHaveBeenCalledOnce();
 });

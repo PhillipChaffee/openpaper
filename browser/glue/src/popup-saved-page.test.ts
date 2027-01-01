@@ -197,3 +197,25 @@ it("serializes history lookups and discards stale results without delaying a new
     textContent: "example.test",
   });
 });
+
+it("discards a title resolved after a version change and stops reading the retired library", async () => {
+  const { view, toggle, close } = await historyFixture();
+  const deleted = vi.fn();
+  label.mockImplementationOnce(async (db) => {
+    await new Promise<void>((resolve) => {
+      indexedDB.deleteDatabase(db.name).onsuccess = () => {
+        deleted();
+        resolve();
+      };
+    });
+    return title;
+  });
+  toggle(true);
+  await vi.waitFor(() => {
+    expect(deleted).toHaveBeenCalledOnce();
+  });
+  expect(label).toHaveBeenCalledOnce();
+  expect(close).toHaveBeenCalledOnce();
+  expect(view.receipts.entries[0]?.entries).toHaveLength(1);
+  expect(view.receipts.entries[0]?.entries[0]?.className).toBe("receipt-id");
+});

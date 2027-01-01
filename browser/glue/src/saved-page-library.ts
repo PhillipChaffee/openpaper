@@ -9,29 +9,36 @@ function existingLibrary(): Promise<IDBDatabase | null> {
       resolve(null);
     };
     request.onsuccess = () => {
-      const db = request.result;
-      db.onversionchange = () => {
-        db.close();
-      };
-      resolve(db);
+      resolve(request.result);
     };
   });
 }
 
 /** Isolate optional reads from capture, replay and library creation.
- * @param read - Verified read that borrows the connection until it settles.
+ * @param read - Borrow the database and check liveness between reads or before rendering.
  * @returns Display data or null if opening or reading failed.
  */
 export async function withSavedLibrary<T>(
-  read: (db: IDBDatabase) => Promise<T>,
+  read: (db: IDBDatabase, active: () => boolean) => Promise<T>,
 ) {
   let db: IDBDatabase | null = null;
+  const close = () => {
+    db?.close();
+    db = null;
+  };
   try {
     db = await existingLibrary();
-    return db ? await read(db) : null;
+    if (!db) return null;
+    db.onversionchange = close;
+    db.onclose = () => {
+      db = null;
+    };
+    const active = () => db !== null;
+    const result = await read(db, active);
+    return active() ? result : null;
   } catch {
     return null;
   } finally {
-    db?.close();
+    close();
   }
 }
