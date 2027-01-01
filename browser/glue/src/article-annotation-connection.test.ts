@@ -5,6 +5,7 @@ import {
   delayed,
   done,
   enable,
+  enrolled,
   fullBrowser,
   identity,
   off,
@@ -34,7 +35,6 @@ import { SessionRejected, sessionKey } from "./session";
 import * as storage from "./storage";
 
 const token = crypto.randomUUID();
-const enroll = () => api().consent(0, { op: "enable", token });
 const online = "online";
 const keep = "Keep this browser’s version";
 const review = "Review changes";
@@ -79,8 +79,7 @@ it("keeps disclosure, wakes and unenrolled edits local, then reopens only this e
 });
 
 it("keeps paused intent and rotates consent only on an explicit resume", async () => {
-  await enroll();
-  const f = browser();
+  const f = await enrolled(token);
   const a = f.mount();
   await a.see(synced);
   a.click(pause);
@@ -144,11 +143,11 @@ it("stays local across offline enrollment and a cached opening until reconnect",
 });
 
 it("sanitizes opaque failures and handles only one deliberate retry", async () => {
-  await enroll();
+  const f = await enrolled(token);
   const deliver = vi
     .fn((request: AnnotationDelivery) => Promise.resolve(done(request)))
     .mockRejectedValueOnce(Error(text));
-  const a = browser().mount({ deliver, verified: false });
+  const a = f.mount({ deliver, verified: false });
   await a.see(pause);
   a.click(sync);
   await a.see("interrupted");
@@ -162,9 +161,9 @@ it("sanitizes opaque failures and handles only one deliberate retry", async () =
 });
 
 it("blocks a rejected session through reconnect and edits but permits pause", async () => {
-  await enroll();
+  const f = await enrolled(token);
   const deliver = vi.fn(() => Promise.reject(new SessionRejected()));
-  const a = browser().mount({ deliver });
+  const a = f.mount({ deliver });
   await a.see("Sign in");
   await store.change(add);
   a.changed();
@@ -176,10 +175,10 @@ it("blocks a rejected session through reconnect and edits but permits pause", as
 });
 
 it("dispatches the exact displayed conflict once and checks its generation again", async () => {
-  await enroll();
+  const f = await enrolled(token);
   const deliver =
     vi.fn<(request: AnnotationDelivery) => Promise<AnnotationOutcome>>(compare);
-  const a = browser().mount({ deliver });
+  const a = f.mount({ deliver });
   await a.see(review);
   const old = a.panel.button(keep);
   old.click();
@@ -199,9 +198,9 @@ it("dispatches the exact displayed conflict once and checks its generation again
 });
 
 it("invalidates review immediately on a sibling edit and never answers a notification with a send", async () => {
-  await enroll();
+  const f = await enrolled(token);
   const deliver = vi.fn(compare);
-  const a = browser().mount({ deliver });
+  const a = f.mount({ deliver });
   await a.see(review);
   const old = a.panel.button(keep);
   await store.change(add);
@@ -213,12 +212,12 @@ it("invalidates review immediately on a sibling edit and never answers a notific
 });
 
 it("merges quick edits and reconnect into one trailing pass after the old driver settles", async () => {
-  await enroll();
+  const f = await enrolled(token);
   const stalled = delayed();
   const deliver = vi
     .fn((request: AnnotationDelivery) => Promise.resolve(done(request)))
     .mockImplementationOnce(stalled.deliver);
-  const a = browser().mount({ deliver });
+  const a = f.mount({ deliver });
   await vi.waitUntil(() => deliver.mock.calls.length);
   await store.change(add);
   a.changed();
@@ -267,8 +266,7 @@ it("fails closed on mismatched identities, missing grants and blocked storage", 
 });
 
 it("repaints a sibling edit discovered in the local save read before its delayed notification", async () => {
-  await enroll();
-  const f = browser();
+  const f = await enrolled(token);
   const a = f.mount();
   await a.see(synced);
   await store.change(add);
@@ -291,7 +289,7 @@ it("repaints a sibling edit discovered in the local save read before its delayed
 it.each(["marker", "ordinary"])(
   "keeps an exact pause through ordinary wakes and a failed durable write under %s restrictions",
   async (quota) => {
-    const { f, a } = await fullBrowser(quota);
+    const { f, a, limit } = await fullBrowser(quota);
     const saved = await api().read();
     vi.spyOn(storage, "commitRows").mockRejectedValueOnce(Error("Full"));
     a.click(pause);
@@ -304,6 +302,7 @@ it.each(["marker", "ordinary"])(
     await b.see(paused);
     expect(b.deliver.mock.calls.length).toBe(0);
     expect((await api().read()).token).toBeNull();
+    limit.mockRestore();
     b.click(resume);
     await b.see(synced);
     expect((await api().read()).token).not.toBe(saved.token);

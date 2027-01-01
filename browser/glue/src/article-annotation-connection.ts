@@ -152,14 +152,13 @@ class Connection {
     try {
       if (saved.token) {
         this.withdrawn = saved.token;
-        await this.scope.revocations.retire(saved.token, saved.generation);
+        await this.scope.revocations.retire(saved.token);
       } else {
         const token = crypto.randomUUID();
-        const next = await this.scope.store.consent(saved.generation, {
-          op: "enable",
-          token,
-        });
-        this.scope.notifications.enable(token, next.generation);
+        if (!(await this.scope.enable(saved.generation, token))) {
+          if (this.active()) this.show("unavailable");
+          return;
+        }
         this.eligible = true;
         this.request = { token };
       }
@@ -179,7 +178,7 @@ class Connection {
     if (!this.active() || this.changing) return;
     const revision = ++this.revision;
     const token = this.saved?.token;
-    if (token && this.scope.revocations.marked(token)) this.cancel();
+    if (token && this.scope.revocations.marked(token) !== false) this.cancel();
     if (this.saved) this.show("working");
     void this.scope.store
       .read()

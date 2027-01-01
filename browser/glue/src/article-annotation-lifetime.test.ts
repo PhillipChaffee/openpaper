@@ -1,10 +1,10 @@
 import { expect, it, vi } from "vitest";
 import {
   api,
-  browser,
   delayed,
   done,
   enable,
+  enrolled,
   fullBrowser,
   holdCommit,
   limitStorage,
@@ -31,16 +31,15 @@ import { sessionKey } from "./session";
 import * as storage from "./storage";
 
 const token = crypto.randomUUID();
-const enroll = () => api().consent(0, { op: "enable", token });
 const online = "online";
 const notification = "article-annotations:";
 const enrollment = ":enrollment";
 const revoke = "-revoke:";
 
 it("withdraws immediately and finishes exact retirement after a close and an interleaved edit", async () => {
-  const before = await enroll();
+  const f = await enrolled(token);
+  const { before } = f;
   const stalled = delayed();
-  const f = browser();
   const a = f.mount({ deliver: stalled.deliver });
   await vi.waitUntil(() => stalled.deliver.mock.calls.length);
   const commit = storage.commitRows;
@@ -69,8 +68,7 @@ it("withdraws immediately and finishes exact retirement after a close and an int
 it.each([false, true])(
   "never retires an intervening enrollment with a stale pause button under quota %s",
   async (full) => {
-    await enroll();
-    const f = browser();
+    const f = await enrolled(token);
     const a = f.mount();
     await a.see(synced);
     await api().consent(1, { op: "pause", token });
@@ -98,10 +96,14 @@ it.each([false, true])(
 );
 
 it("repairs a failed retirement before any network on reopen and isolates the marker by article", async () => {
-  await enroll();
+  const f = await enrolled(token);
   const other = { ...ref, generation: 2 };
-  await api(other).consent(0, { op: "enable", token });
-  const f = browser();
+  const second = f.mount({ ref: other });
+  await second.see(off);
+  vi.spyOn(crypto, "randomUUID").mockReturnValueOnce(token);
+  second.click(enable);
+  await second.see(synced);
+  second.stop();
   const a = f.mount();
   await a.see(synced);
   vi.spyOn(storage, "commitRows").mockRejectedValueOnce(Error(text));
@@ -122,8 +124,7 @@ it("repairs a failed retirement before any network on reopen and isolates the ma
 });
 
 it("withdraws durably when local storage writes are blocked", async () => {
-  await enroll();
-  const f = browser();
+  const f = await enrolled(token);
   const a = f.mount();
   await a.see(synced);
   vi.spyOn(f.memory, "setItem").mockImplementation(() => {
@@ -138,8 +139,7 @@ it("withdraws durably when local storage writes are blocked", async () => {
 it.each([revoke, enrollment])(
   "checks %s key readability before delivery while keeping Pause available",
   async (blocked) => {
-    await enroll();
-    const f = browser();
+    const f = await enrolled(token);
     const get = f.memory.getItem;
     vi.spyOn(f.memory, "getItem").mockImplementation((key) => {
       if (key.includes(blocked)) throw Error(text);
@@ -157,8 +157,7 @@ it.each([revoke, enrollment])(
 );
 
 it("a sibling can stop work before a pending retirement has reached IndexedDB", async () => {
-  await enroll();
-  const f = browser();
+  const f = await enrolled(token);
   const stalled = delayed();
   const a = f.mount({ deliver: stalled.deliver });
   const b = f.mount();
@@ -176,8 +175,7 @@ it("a sibling can stop work before a pending retirement has reached IndexedDB", 
 });
 
 it("repairs the displayed local image after a sibling write without echoing it", async () => {
-  await enroll();
-  const f = browser();
+  const f = await enrolled(token);
   const a = f.mount({ verified: false });
   const b = f.mount();
   await b.see(synced);
@@ -196,8 +194,7 @@ it("repairs the displayed local image after a sibling write without echoing it",
 });
 
 it("does not interrupt a pass for unrelated notifications or an unchanged checkpoint", async () => {
-  await enroll();
-  const f = browser();
+  const f = await enrolled(token);
   const stalled = delayed();
   const a = f.mount({ deliver: stalled.deliver });
   await vi.waitUntil(() => stalled.deliver.mock.calls.length);
@@ -216,14 +213,14 @@ it("does not interrupt a pass for unrelated notifications or an unchanged checkp
 });
 
 it("refreshes exactly once per applied pull and protects the checked store from late callbacks", async () => {
-  await enroll();
+  const f = await enrolled(token);
   const deliver = vi.fn(async (pass: AnnotationDelivery) => {
     await store.change(add);
     const saved = await pass.store.read();
     pass.committed(saved, true);
     return { ...done(pass), checkpoint: saved };
   });
-  const a = browser().mount({ deliver });
+  const a = f.mount({ deliver });
   await a.see(synced);
   const pass = deliver.mock.calls[0]?.[0];
   if (!pass) throw Error();
@@ -236,8 +233,7 @@ it("refreshes exactly once per applied pull and protects the checked store from 
 it.each(["selection", "grant", "panel", "stop", "body"])(
   "disarms a stalled driver after losing its %s",
   async (reason) => {
-    await enroll();
-    const f = browser();
+    const f = await enrolled(token);
     const stalled = delayed();
     const reference = { ...ref };
     const a = f.mount({ deliver: stalled.deliver, ref: reference });
@@ -266,12 +262,12 @@ it.each(["selection", "grant", "panel", "stop", "body"])(
 );
 
 it("reconciles a lost CAS without retrying a network operation behind the reader", async () => {
-  await enroll();
+  const f = await enrolled(token);
   const deliver = vi.fn(async () => {
     await store.change(add);
     throw new AnnotationCheckpointChanged();
   });
-  const a = browser().mount({ deliver });
+  const a = f.mount({ deliver });
   await vi.waitUntil(() => a.refresh.mock.calls.length);
   expect(deliver).toHaveBeenCalledOnce();
   await store.change(edit);
@@ -281,9 +277,9 @@ it("reconciles a lost CAS without retrying a network operation behind the reader
 it.each(["marker", "enrollment", "ordinary"])(
   "fences the withdrawn pass before a stalled commit under %s quota restrictions",
   async (quota) => {
-    const { f, a, slot } = await fullBrowser(quota);
+    const { f, a } = await fullBrowser(quota);
     const saved = await api().read();
-    const before = f.values.get(slot);
+    const permit = recipient(f.values, revoke);
     const stalled = delayed();
     const b = f.mount({ deliver: stalled.deliver });
     await vi.waitUntil(() => stalled.deliver.mock.calls.length);
@@ -293,10 +289,9 @@ it.each(["marker", "enrollment", "ordinary"])(
     const { session } = stalled.pass();
     try {
       expect((await api().read()).token).toBe(saved.token);
-      expect(f.values.get(slot)).not.toBe(before);
-      expect(f.values.get(slot)?.length).toBe(before?.length);
+      expect(f.values.has(permit)).toBe(false);
       expect(session.check).toThrow();
-      b.storage(slot);
+      b.storage(permit);
       expect(session.signal.aborted).toBe(true);
       await b.see("unavailable");
       expect(b.panel.button(sync).disabled).toBe(true);

@@ -154,13 +154,29 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** Use an explicit reader action to obtain both the permit and Wasm consent.
+ * @param token - Optional UUID for tests isolating identical tokens across articles.
+ * @returns Shared browser and verified initial checkpoint.
+ */
+export async function enrolled(token = crypto.randomUUID()) {
+  const f = browser();
+  const a = f.mount();
+  await a.see(off);
+  vi.spyOn(crypto, "randomUUID").mockReturnValueOnce(token);
+  a.click(enable);
+  await a.see(synced);
+  a.stop();
+  return { ...f, before: await api().read() };
+}
+
 /** Refuse marker allocation and optionally allow only same-sized replacement writes.
  * @param f - Browser with the selected article mounted.
  * @param sameSize - Require an existing value of the same size.
+ * @returns Restriction that can be lifted before a fresh opt-in.
  */
 export function limitStorage(f: ReturnType<typeof browser>, sameSize = false) {
   const write = f.memory.setItem;
-  vi.spyOn(f.memory, "setItem").mockImplementation((key, value) => {
+  return vi.spyOn(f.memory, "setItem").mockImplementation((key, value) => {
     if (
       key.includes("-revoke:") ||
       (sameSize && f.values.get(key)?.length !== value.length)
@@ -171,7 +187,7 @@ export function limitStorage(f: ReturnType<typeof browser>, sameSize = false) {
 }
 
 /** Enable an article with a notification slot that can be reused when storage fills up.
- * @param quota - Deny just the marker or leave only one replaceable slot.
+ * @param quota - Deny marker writes or allow only one notification slot.
  * @returns Selected browser, reader and writable key.
  */
 export async function fullBrowser(quota: string) {
@@ -192,8 +208,8 @@ export async function fullBrowser(quota: string) {
   const slot = keys.find((key) => key.endsWith(":enrollment") !== ordinary);
   if (!slot) throw Error("Missing notification");
   for (const key of keys) if (key !== slot) f.values.delete(key);
-  limitStorage(f, quota !== "marker");
-  return { f, a, slot };
+  const limit = limitStorage(f, quota !== "marker");
+  return { f, a, slot, limit };
 }
 
 /** Stall an exact withdrawal write with the prior checkpoint still readable.
