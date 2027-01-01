@@ -2,10 +2,11 @@ import { guardFor, type LibraryView } from "./article-transport";
 import { PendingLibraryEdit } from "./archive-outbox";
 import { StaleArticleSelection } from "./archive-outbox-store";
 import { deliverOrder } from "./order-delivery";
+import type { OrderWitness } from "./order-intent";
 import type { OrderAction } from "./order-outbox";
 import { SessionRejected } from "./session";
 
-export type OrderSubmission = {
+export type OrderSubmission = OrderWitness & {
   action: OrderAction;
   current: () => boolean;
 };
@@ -29,7 +30,11 @@ export async function submitOrder(
   try {
     outcome = await deliverOrder(
       db,
-      { ...view, check: guardFor({ ...view, active }) },
+      {
+        ...view,
+        projection: request.projection,
+        check: guardFor({ ...view, active }),
+      },
       request.action,
     );
   } catch (error) {

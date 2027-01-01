@@ -4,6 +4,7 @@ export type Story = { entry: LibraryRow; button: HTMLButtonElement };
 export type Draft = {
   shown: Story[];
   snapshot: string;
+  projection: string | undefined;
   expected: readonly string[] | undefined;
   selected: Set<Story>;
   origin: HTMLButtonElement;
@@ -36,12 +37,17 @@ export function visible(library: Library, stories: Map<Element, Story>) {
     library.folder.value,
     library.order.value,
     library.tags?.select.value,
-    library.tags?.revision,
+    library.tags?.revision(complete),
     library.folders(),
     complete && expected,
     shown.map((s) => s.entry.summary),
   ]);
-  return { shown, snapshot, expected: complete ? expected : undefined };
+  return {
+    shown,
+    snapshot,
+    projection: complete ? library.tags?.projection() : undefined,
+    expected: complete ? expected : undefined,
+  };
 }
 
 /** Toggle the contiguous displayed range without including filtered stories.
