@@ -102,7 +102,7 @@ it("pins the selection before yielding and replays only the exact lost POST", as
   const original = await read();
   if (!original) throw Error("Missing reservation");
   expect(original.command).toEqual(remove);
-  await publish(db, "second addition", [
+  await publish(db, "replay-addition", [
     await change(4, { ...add, membership: later }),
   ]);
   expect(service.post.mock.calls[0]?.[1]?.body).toEqual(original.bytes);
@@ -135,7 +135,7 @@ it("pins the selection before yielding and replays only the exact lost POST", as
 it("compares every observed ID in order before sending a retry", async () => {
   await capture();
   await added();
-  await publish(db, "second addition", [
+  await publish(db, "retry-observations", [
     await change(4, { ...add, membership: later }),
   ]);
   const command = { ...remove, observed: [membership, later] };

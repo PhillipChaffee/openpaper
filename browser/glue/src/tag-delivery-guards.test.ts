@@ -13,9 +13,14 @@ import {
   db,
   displayed,
   later,
+  marker,
+  membership,
+  outbox,
   read,
   remove,
   reply,
+  row,
+  snapshot,
   stage,
   tagService,
 } from "./tag-outbox-fixture";
@@ -88,7 +93,7 @@ it("checks removal observations against the download made during session verific
   await publish(db, "added", [await change(3, add)]);
   const service = tagService();
   service.session.mockImplementationOnce(async () => {
-    await publish(db, "another addition", [
+    await publish(db, "concurrent-addition", [
       await change(4, { ...add, membership: later }),
     ]);
     return Response.json(service.live);
@@ -96,6 +101,10 @@ it("checks removal observations against the download made during session verific
   await expect(
     deliverTag(db, service.selected, { command: remove, displayed }),
   ).rejects.toBeDefined();
+  expect((await snapshot()).organization?.memberships[0]?.observed).toEqual([
+    membership,
+    later,
+  ]);
   expect(service.post).not.toHaveBeenCalled();
   expect(await read()).toBeUndefined();
 });
@@ -183,8 +192,9 @@ it("does not send a reservation if the replica changes after the write", async (
   const commit = storage.commitRows;
   vi.spyOn(storage, "commitRows").mockImplementationOnce(
     async (store, where, action) => {
-      await commit(store, where, action);
+      const result = await commit(store, where, action);
       service.selected.binding.remote.library = foreign;
+      return result;
     },
   );
   await expect(deliverTag(db, service.selected, fresh)).rejects.toThrow(
@@ -215,6 +225,30 @@ it("retains the reservation when the session detaches during POST or confirmatio
   );
   await expect(deliverTag(db, next.selected, action)).rejects.toThrow(changed);
   expect(await read()).toEqual(original);
+});
+
+it("returns the verified outcome when the view retires after the confirmation commit", async () => {
+  const pending = await stage();
+  const service = tagService();
+  service.post.mockResolvedValueOnce(new Response(reply(pending, "NoOp")));
+  const commit = storage.commitRows;
+  vi.spyOn(storage, "commitRows").mockImplementationOnce(
+    async (store, where, write) => {
+      const result = await commit(store, where, write);
+      service.controller.abort();
+      return result;
+    },
+  );
+  await expect(
+    deliverTag(db, service.selected, {
+      command: create,
+      retry: pending.operation,
+    }),
+  ).resolves.toBe("NoOp");
+  expect(service.controller.signal.aborted).toBe(true);
+  expect(await row(marker)).toBeUndefined();
+  expect(await row(outbox(pending.operation))).toBeUndefined();
+  expect(await read()).toBeUndefined();
 });
 
 it("cannot send a tag from a different stored binding", async () => {
