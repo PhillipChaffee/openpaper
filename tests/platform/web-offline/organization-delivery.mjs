@@ -206,6 +206,7 @@ export async function checkOfflineOrganization(page, expected) {
           state,
           '"synthetic article"',
         );
+        if (!search) throw Error("Expected a valid literal search result");
         try {
           return {
             cursor: restored.cursor,
