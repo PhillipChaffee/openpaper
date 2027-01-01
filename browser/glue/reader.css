@@ -307,7 +307,10 @@ output {
   background: var(--reader-surface);
   margin-top: 0.5rem;
 }
-:is(#capture-stop, .confirmed-items) > summary {
+.library-search-tips {
+  flex-basis: 100%;
+}
+:is(#capture-stop, .confirmed-items, .library-search-tips) > summary {
   color: var(--reader-accent);
   cursor: pointer;
   padding-block: 0.625rem;

@@ -40,7 +40,7 @@ function searchNotice(
 ) {
   if (phase === "searching") return "Searching offline articles…";
   if (phase === "invalid")
-    return "Invalid search. Enter words or double-quoted phrases.";
+    return 'Invalid search. Try harbor or put a phrase in double quotes, as in title:"summer reading". Use up to 32 terms and 1,024 UTF-8 bytes. See Search tips in Library settings.';
   if (phase === "unavailable") return "Offline search is unavailable.";
   if (phase === "idle" && visible.scope === undefined) return "";
   const suffix = visible.scope === undefined ? "" : ` in ${visible.scope}`;
@@ -136,6 +136,7 @@ export function articleSearch(view: SearchView, find: Find) {
   let revision = 0;
   let pending: AbortController | undefined;
   const render = () => {
+    notice.className = phase === "invalid" ? "article-search-invalid" : "";
     notice.textContent = searchNotice(phase, library.filter(matches));
     view.selection?.render();
   };
