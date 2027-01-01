@@ -77,6 +77,8 @@ export function folioPreferences(
   let synchronized = false;
   return {
     favoriteReady: true,
+    // Local-only rows can be counted immediately. Enrolled readers first check the durable store.
+    favoriteCountKnown: true,
     get favoriteName() {
       return synchronized ? "Favorite" : "Favorite on this device";
     },

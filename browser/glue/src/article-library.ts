@@ -353,6 +353,7 @@ export function articleLibraryRows(
     append,
     update,
     filter: (matches?: Set<string>) => {
+      if (!count.hidden) folio?.paintTotals(displayed.values());
       const result = lifecycle.filter(matches);
       showEmpty(result.noFolders);
       markLead();
