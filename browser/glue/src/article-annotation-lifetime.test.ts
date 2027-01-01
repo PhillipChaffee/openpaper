@@ -17,7 +17,7 @@ import {
   synced,
   unavailable,
 } from "./article-annotation-connection-fixture";
-import type { AnnotationDelivery } from "./article-annotation-delivery-types";
+import type { AnnotationDelivery } from "./article-annotation-delivery";
 import { AnnotationCheckpointChanged } from "./article-annotation-store";
 import {
   add,

@@ -4,7 +4,7 @@ import { Element } from "./article-annotation-controls-fixture";
 import type {
   AnnotationDelivery,
   AnnotationOutcome,
-} from "./article-annotation-delivery-types";
+} from "./article-annotation-delivery";
 import type { AnnotationOpening } from "./article-annotation-lifetime";
 import { articleAnnotationStore } from "./article-annotation-store";
 import {

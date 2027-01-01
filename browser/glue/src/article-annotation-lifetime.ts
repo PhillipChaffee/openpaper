@@ -1,7 +1,7 @@
 import type {
   AnnotationDelivery,
   AnnotationOutcome,
-} from "./article-annotation-delivery-types";
+} from "./article-annotation-delivery";
 import {
   articleAnnotationStore,
   type AnnotationCheckpoint,
