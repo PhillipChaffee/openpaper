@@ -380,6 +380,9 @@ export async function checkFavoritesDelivery(page, proof) {
     await offlineChoice(page, view, origin);
     await download(remote.page, remote.view, origin);
     await remote.view.pressed(true);
+    await remote.view.back.click();
+    await remote.view.listDensity(false);
+    await remote.view.counts(true);
   } finally {
     await remote.other.close();
   }
