@@ -8,6 +8,7 @@ type Entry = Readonly<{
 /** Each entry's title and observed additions come from the current article's verified view. */
 export type TagPanelState = Readonly<{
   entries: readonly Entry[];
+  revision?: number;
   editable: boolean;
   busy: boolean;
   message: string;
@@ -120,6 +121,10 @@ class TagEditor {
 
   paint(next: TagPanelState) {
     if (next.message !== this.state.message) this.feedback = "";
+    if (next.revision !== this.state.revision) {
+      this.actionsKey = "";
+      this.draftVersion++;
+    }
     this.state = next;
     const entries = next.entries;
     const choices = JSON.stringify(entries.map((e) => [e.id, e.title]));

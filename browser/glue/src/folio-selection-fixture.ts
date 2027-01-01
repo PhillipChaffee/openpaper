@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import { deliverArchive } from "./archive-delivery";
-import { readPendingArchive } from "./archive-outbox";
+import { folioEditHead } from "./folio-edit-head";
 import {
   db,
   first,
@@ -15,9 +15,12 @@ import { showArticles } from "./articles";
 import type { LibraryView } from "./article-transport";
 
 vi.mock("./archive-delivery", () => ({ deliverArchive: vi.fn() }));
+vi.mock(import("./folio-edit-head"), async (original) => ({
+  ...(await original()),
+  folioEditHead: vi.fn(),
+}));
 vi.mock("./archive-outbox", () => ({
   PendingLibraryEdit: class extends Error {},
-  readPendingArchive: vi.fn(),
 }));
 vi.mock("./folder-names", () => ({
   readFolderNames: vi.fn(() => Promise.resolve(new Map())),
@@ -25,7 +28,7 @@ vi.mock("./folder-names", () => ({
 }));
 
 export const deliver = vi.mocked(deliverArchive);
-export const pending = vi.mocked(readPendingArchive);
+export const pending = vi.mocked(folioEditHead);
 export const folder = "folder:destination";
 const archived = {
   ...second,

@@ -1,4 +1,4 @@
-import type { ArchiveState, articleArchive } from "./article-archive";
+import type { articleArchive } from "./article-archive";
 import type { folioControls } from "./folio-controls";
 import type { ArchiveAction } from "./archive-delivery";
 import { confirmedScope, type Binding } from "./confirmed";
@@ -109,6 +109,7 @@ type Surface = Pick<Source, "library" | "panel" | "list"> & {
   archive: Source["archive"] | undefined;
   folio: Folio | undefined;
   notes: { element: HTMLElement } | undefined;
+  tags?: { leave: (() => void) | undefined } | undefined;
 };
 
 /** Coordinate reversible row choices separately from confirmed library membership.
@@ -138,27 +139,27 @@ export function folioSelection(
     folio.group.getClientRects().length ? folio.group : surface.controls.input;
   const state = selectionState({ ...surface, archive, current, fallback });
   const { controls, read, cancel, stories, source } = state;
-  const { start, bar } = controls;
   const update = selectionEvents(state, folio);
   const refresh = (failed = false) => {
-    start.disabled =
+    controls.start.disabled =
       state.blocked ||
       !state.ready ||
       !Array.from(stories.values()).some((s) => !s.entry.row.hidden);
     if (!state.draft) return;
     const invalid = failed || state.blocked || !current();
     if (invalid || state.draft.snapshot !== read().snapshot)
-      cancel(bar.contains(document.activeElement));
+      cancel(controls.bar.contains(document.activeElement));
   };
-  archive.watch((queue: ArchiveState) => {
-    state.blocked = queue.busy || queue.unavailable || !!queue.pending;
-    state.recovery.paint(queue.pending);
+  archive.watch(({ busy, unavailable, pending, tag, folder }) => {
+    state.blocked = Boolean(busy || unavailable || pending || tag || folder);
+    state.recovery.paint(pending);
     refresh();
   });
   const leave = () => {
     state.revision++;
     controls.status.textContent = "";
     state.recovery.renew();
+    surface.tags?.leave?.();
     cancel(false);
   };
   selectionNavigation(source, cancel, leave);
