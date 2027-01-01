@@ -394,32 +394,49 @@ enter its ID and grant the requested permissions.
 1. Sign in to your reader at its HTTPS address. For local development,
    use a loopback address. In **Settings**, select **Allow extension saves in
    this tab**.
-2. In that tab, open the Openpaper extension and select **Link this reader**.
-   Check the displayed origin and account before choosing **Confirm link**.
-   Leave the reader tab open.
-3. In a different tab, open an article. Choose **Send page text to reader**
-   in the extension. Wait for **Saved to your reader**.
+2. In that tab, open the extension and select **Link this reader**. Under
+   **Web reader**, check the origin, account and library before choosing
+   **Confirm link**. The library code shows the last six characters of the
+   library ID. Hover over the code for the full ID, which is also available
+   to screen readers. Leave the reader tab open.
+3. Open the extension on the article in a different tab. Check the destination
+   under **Web reader** and choose where to save this article.
+   - **Send page text to reader** saves it to Inbox. Wait for **Saved to your
+     reader**.
+   - **Save to Archive** files it directly in Archive. Wait for **Saved to
+     Archive**. Choose this for each article you want to archive. The button
+     appears only while the linked reader tab still has the matching invitation
+     and no send is pending.
 4. On your phone or another computer, sign in to the same library. In
    **Settings**, choose **Download articles** or turn on automatic downloads.
 
-This sends the page title, visible article text and source address through
-the linked tab. It omits the URL query and fragment, files and selection
-annotations. Review the page first. Text on a page you signed in to may
-contain private information. The reader handles authentication. The
-extension asks for temporary access to the tabs you select.
+Both actions send the title, visible top-frame text and source address
+through the linked tab. They omit the URL query and fragment, forms, hidden
+or editable content, files and selection annotations. The stored article,
+including its metadata, must fit in 256 KiB. Review the page first. Text on
+a page you signed in to may contain private information. The reader handles
+authentication. The extension asks for temporary access to the tabs you select.
 
-Firefox also asks for [permission to send page addresses and
+Firefox requests [permission to send page addresses and
 content](../tests/platform/extension-capture/firefox-consent.md) when you
-send to a linked reader. Declining keeps a pending retry local and stops a
-new send before the extension reads the page. You can still save locally.
+choose either send option or retry a pending delivery. Declining stops a
+new send before the extension reads the page and keeps any pending copy
+local. Local extension saves need neither sharing permission.
 
-If confirmation fails, the extension keeps one pending article in this
-browser profile. Reopen the extension and check the pending title. **Retry
-send** submits the original article, even on a different page. If the reader
-tab closed or reloaded, repeat the linking steps with the same account and
-library before retrying. Opening the popup alone leaves the copy unsent.
-**Stop retrying** and **Remove pending copy** discard the local retry
-without deleting any article already received by the service.
+If delivery is unconfirmed, the extension keeps one pending article in this
+browser profile. Opening the popup or linking the reader never sends it
+automatically. Check the pending title and destination. If the reader tab
+closed or reloaded, repeat the linking steps at the same origin with the
+same account and library. Choose **Retry send** or **Retry archive** to
+resend the original capture with its original filing choice, even from a
+different page.
+
+If an older server cannot confirm Archive, the copy stays pending. The
+extension never retries it as an Inbox save. Update the server before
+choosing **Retry archive**. If the server already saved the article, retrying
+confirms the original receipt, even if you have since moved the article to
+Inbox or Trash or deleted it. Those changes stay in effect. To discard only
+the local copy, open **Stop retrying** and choose **Remove pending copy**.
 
 Choose **Stop receiving extension saves** in the reader to turn off that
 tab's invitation. Use **Disconnect** in the extension to forget the reader
