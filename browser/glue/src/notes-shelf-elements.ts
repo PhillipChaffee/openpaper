@@ -13,7 +13,8 @@ const ariaLabel = "aria-label";
 const maxUnitsPerScalar = 2;
 const encoder = new TextEncoder();
 
-type Hit = { row: NoteRow; button: HTMLButtonElement };
+export type PassageKey = { ref: HighlightRef; id: string };
+type Hit = PassageKey & { button: HTMLButtonElement };
 
 export type NotesControls = ReturnType<typeof notesControls>;
 
@@ -63,6 +64,7 @@ export function notesControls(element: HTMLElement) {
   const status = label("p", "");
   status.className = "folio-notes-status";
   status.setAttribute("role", "status");
+  status.tabIndex = -1;
   const retry = label("button", "Retry");
   retry.type = "button";
   retry.className = "folio-notes-retry";
@@ -234,8 +236,11 @@ function noteItem(row: NoteRow, open: (hit: Hit) => Promise<void>) {
     "Open passage: " +
       Array.from(row.highlight.quote).slice(0, actionQuoteLimit).join(""),
   );
-  const hit = { row, button };
-  button.onclick = () => open(hit);
+  const hit = { ref: row.ref, id: row.highlight.id, button };
+  button.onclick = () => {
+    if (button.isConnected) return open(hit);
+    return undefined;
+  };
   item.append(button);
   return { item, hit };
 }
@@ -275,10 +280,7 @@ export function groupNotes(rows: NoteRow[], open: (hit: Hit) => Promise<void>) {
  * @param prior - Previously focused record.
  * @returns Exact jump action or no match when the passage left this page.
  */
-export function matchingHit(hits: Hit[], prior: Hit) {
-  return hits.find(
-    ({ row }) =>
-      sameRef(row.ref, prior.row.ref) &&
-      row.highlight.id === prior.row.highlight.id,
-  )?.button;
+export function matchingHit(hits: Hit[], prior: PassageKey) {
+  return hits.find(({ ref, id }) => sameRef(ref, prior.ref) && id === prior.id)
+    ?.button;
 }

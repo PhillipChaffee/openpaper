@@ -134,7 +134,8 @@ it("opens a filtered archived row by exact passage and restores the retained que
   expect(source.hidden).toBe(true);
   expect(f.section.at("input")).toBe(input);
   expect(input.value).toBe(query);
-  expect(result.focus).toHaveBeenCalledOnce();
+  expect(result.focus).not.toHaveBeenCalled();
+  expect(f.button(jump).focus).toHaveBeenCalledOnce();
   expect(notes).toHaveBeenCalledTimes(3);
 });
 

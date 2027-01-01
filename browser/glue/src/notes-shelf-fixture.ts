@@ -28,6 +28,12 @@ class Node {
     doc.activeElement = this;
   });
   scrollIntoView = vi.fn();
+  getBoundingClientRect = () => ({
+    left: 10,
+    right: 110,
+    top: 230,
+    bottom: 274,
+  });
   constructor(readonly tag: string) {}
   get isConnected(): boolean {
     return this.tag === "root" || !!this.parent?.isConnected;
@@ -58,6 +64,7 @@ class Node {
 const doc = {
   createElement: (tag: string) => new Node(tag),
   activeElement: null as Node | null,
+  elementFromPoint: vi.fn<() => Node | null>(),
 };
 
 const binding = { local: "selected" } as Binding;
@@ -99,6 +106,9 @@ const page = (
 function setup() {
   vi.stubGlobal("document", doc);
   doc.activeElement = null;
+  doc.elementFromPoint.mockImplementation(() => doc.activeElement);
+  const viewport = { scrollX: 0, scrollY: 0, scrollTo: vi.fn() };
+  vi.stubGlobal("window", viewport);
   const root = new Node("root");
   const current = vi.fn(() => true);
   const openPassage =
@@ -136,6 +146,7 @@ function setup() {
       ?.textContent;
   return {
     shelf,
+    viewport,
     element,
     root,
     current,

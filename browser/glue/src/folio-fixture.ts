@@ -33,6 +33,12 @@ export class Element extends Control {
     const next = children[children.indexOf(this) + 1] ?? null;
     for (const node of nodes) this.parent.insertBefore(node, next);
   }
+  getBoundingClientRect = () => ({
+    left: 100,
+    right: 200,
+    top: 150,
+    bottom: 194,
+  });
   getClientRects = () => [0];
   closest = vi.fn();
   querySelector = (tag: string) => this.find(tag)[0] ?? null;
@@ -61,6 +67,27 @@ function removalEvents() {
   };
 }
 
+/** Track the active element and the visible action at its screen coordinates.
+ * @returns Isolated document for one installed reader.
+ */
+function readerDocument() {
+  const doc = {
+    createElement: (tag: string) => {
+      const element = new Element(tag);
+      element.focus.mockImplementation(() => {
+        doc.activeElement = element;
+      });
+      return element;
+    },
+    getElementById: () => true,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    activeElement: null as Control | null,
+    elementFromPoint: () => doc.activeElement,
+  };
+  return doc;
+}
+
 /** Mount the installed-reader entry point with deterministic browser storage and events.
  * @param favorites - Optional replica-specific favorites presentation and delivery callbacks.
  * @returns Retained controls and probes for this confirmed library.
@@ -69,13 +96,7 @@ export function installed(favorites?: FavoriteControls) {
   const root = new Element("root");
   root.id = "offline-articles";
   const { show } = setup(root, binding, favorites);
-  const doc = {
-    createElement: (tag: string) => new Element(tag),
-    getElementById: () => true,
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
-    activeElement: null as Control | null,
-  };
+  const doc = readerDocument();
   vi.stubGlobal("document", doc);
   vi.stubGlobal("location", { hash: "" });
   const scrollTo = vi.fn();
