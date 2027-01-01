@@ -556,6 +556,73 @@ fn downloaded_moves_leave_optimistic_folder_membership_unchanged() -> Result {
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
+fn downloaded_group_preserves_the_projection_order_and_wire_bound() -> Result {
+    use openpaper_core::library::{DownloadedSelection, DownloadedTarget};
+    let items = (0..4096)
+        .rev()
+        .map(item)
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    for (invalid, error) in [
+        (vec![], ContractError::InvalidState),
+        (vec![items[0]], ContractError::InvalidState),
+        (vec![items[0], items[1], items[0]], ContractError::Duplicate),
+        (vec![items[0]; 4097], ContractError::TooLarge),
+    ] {
+        assert_eq!(DownloadedSelection::group(invalid), Err(error));
+    }
+    let identity = identity()?;
+    let mut state = LibraryState::new(local()?);
+    let present = items[0];
+    state.apply(&Command::Add { item: present }, None)?;
+    state.bind(ReplicaBinding {
+        local: local()?,
+        remote: identity.destination.clone(),
+        epoch: identity.epoch,
+        device: identity.device,
+        incarnation: identity.incarnation,
+        last_sequence: 0,
+    })?;
+    let selection = DownloadedSelection::group(items.clone())?;
+    let target = DownloadedTarget::Trashed;
+    let receipt = state.reserve_downloaded_selection(&selection, target, identity.clone(), None)?;
+    assert_eq!(receipt.revision, 2);
+    assert_eq!(
+        receipt.mutation().ok_or("mutation")?.command,
+        Command::SetLifecycle {
+            items,
+            lifecycle: Lifecycle::Trashed
+        }
+    );
+    assert_eq!(state.order(), &[present]);
+    assert_eq!(state.lifecycle(present), Some(Lifecycle::Inbox));
+    let before = state.snapshot()?;
+    let collision = MutationIdentity {
+        operation: "operation:550e8400-e29b-41d4-a716-446655440099".parse()?,
+        ..identity.clone()
+    };
+    assert_eq!(
+        state.reserve_downloaded_selection(&selection, target, collision, None),
+        Err(ContractError::InvalidState)
+    );
+    assert_eq!(
+        state.reserve_downloaded_selection(
+            &selection,
+            DownloadedTarget::Archived,
+            identity.clone(),
+            Some(&receipt)
+        ),
+        Err(ContractError::ChangedPayload)
+    );
+    assert_eq!(
+        state.reserve_downloaded_selection(&selection, target, identity, Some(&receipt))?,
+        receipt
+    );
+    assert_eq!(before, state.snapshot()?);
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
 fn strict_projection_rolls_back_a_late_ineffective_order() -> Result {
     use openpaper_core::{ids::PayloadHash, library::ConfirmedProjection, wire::ChangeBatchV1};
     use serde_json::json;

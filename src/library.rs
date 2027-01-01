@@ -1,11 +1,13 @@
 //! Account-free local library transitions.
 
 mod confirmed;
+mod downloaded;
 mod image;
 mod read;
 mod receipt;
 mod snapshot;
 pub use confirmed::ConfirmedProjection;
+pub use downloaded::{DownloadedSelection, DownloadedTarget};
 pub use read::{ItemFilter, ItemPage, LibraryItem, LibrarySection, ReadPageSize, TagFilter};
 
 use crate::{
@@ -25,42 +27,6 @@ pub enum Lifecycle {
     Archived,
     /// Retained in the trash.
     Trashed,
-}
-
-/// A single-article edit reserved against an independently verified download.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DownloadedTarget {
-    /// Set the article's lifecycle to inbox.
-    Inbox,
-    /// Set the article's lifecycle to archived.
-    Archived,
-    /// Retain the article in Trash until it is restored.
-    Trashed,
-    /// Move to an existing folder, or to the root when absent.
-    Folder(Option<FolderId>),
-}
-
-impl DownloadedTarget {
-    /// Construct the existing wire command for a single downloaded item.
-    #[must_use]
-    pub fn command(self, item: ItemId) -> LibraryCommand {
-        let items = vec![item];
-        match self {
-            Self::Inbox => LibraryCommand::SetLifecycle {
-                items,
-                lifecycle: Lifecycle::Inbox,
-            },
-            Self::Archived => LibraryCommand::SetLifecycle {
-                items,
-                lifecycle: Lifecycle::Archived,
-            },
-            Self::Trashed => LibraryCommand::SetLifecycle {
-                items,
-                lifecycle: Lifecycle::Trashed,
-            },
-            Self::Folder(folder) => LibraryCommand::Move { items, folder },
-        }
-    }
 }
 
 /// An atomic edit. Bulk targets must all exist and occur exactly once.
@@ -305,51 +271,6 @@ impl LibraryState {
         prior: Option<&CommandReceipt>,
     ) -> Result<CommandReceipt, ContractError> {
         self.author(command, remote, prior, |state| state.edit(command))
-    }
-
-    /// Reserves this replica's next mutation sequence for a downloaded article.
-    /// Its lifecycle remains in the confirmed feed until the service reports an effect.
-    ///
-    /// The caller must verify the item and its generation in the selected download
-    /// checkpoint, look up the operation's prior receipt, and atomically commit the
-    /// updated image, binding, receipt and frozen generation-bound request against
-    /// those checkpoints. Retrying also requires matching the original generation.
-    ///
-    /// # Errors
-    /// Rejects an unbound or mismatched identity, an out-of-order sequence,
-    /// an inconsistent prior receipt, changed request bytes or revision exhaustion.
-    pub fn reserve_downloaded_lifecycle(
-        &mut self,
-        item: ItemId,
-        lifecycle: Lifecycle,
-        identity: MutationIdentity,
-        prior: Option<&CommandReceipt>,
-    ) -> Result<CommandReceipt, ContractError> {
-        let target = match lifecycle {
-            Lifecycle::Inbox => DownloadedTarget::Inbox,
-            Lifecycle::Archived => DownloadedTarget::Archived,
-            Lifecycle::Trashed => DownloadedTarget::Trashed,
-        };
-        self.reserve_downloaded_article(item, target, identity, prior)
-    }
-
-    /// Reserve or replay a single downloaded article edit without materializing it locally.
-    ///
-    /// At allocation the caller verifies the item, generation and any destination folder
-    /// against the same downloaded checkpoint. Commit the receipt, frozen request,
-    /// binding and authoring image atomically against both checkpoints. Retries use the
-    /// original receipt, item generation and target even after another edit advances the device.
-    ///
-    /// # Errors
-    /// Rejects binding, identity, sequence, revision or prior receipt inconsistencies.
-    pub fn reserve_downloaded_article(
-        &mut self,
-        item: ItemId,
-        target: DownloadedTarget,
-        identity: MutationIdentity,
-        prior: Option<&CommandReceipt>,
-    ) -> Result<CommandReceipt, ContractError> {
-        self.author(&target.command(item), Some(identity), prior, |_| Ok(()))
     }
 
     fn author(

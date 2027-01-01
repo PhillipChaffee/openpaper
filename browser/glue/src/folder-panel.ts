@@ -21,6 +21,7 @@ type View = {
     ReturnType<typeof articleLibraryRows>,
     "folder" | "folderAnchor" | "updateFolders"
   >;
+  beforeFilterChange?: (() => void) | undefined;
   repaint: () => void;
 };
 type Assignment = { id: string; name: string };
@@ -155,6 +156,7 @@ export function folderPanel(db: IDBDatabase, selection: Selection, view: View) {
       save,
     });
   library.folder.onchange = () => {
+    view.beforeFilterChange?.();
     editor?.();
     repaint();
   };

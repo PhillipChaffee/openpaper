@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { browserStoreBinary } from "../../../tests/platform/web-offline/wasm.mjs";
+import { initializeStore } from "./web";
 import { deliverArchive } from "./archive-delivery";
 import {
   confirmArchive,
@@ -18,6 +20,7 @@ vi.mock("./archive-outbox", () => ({
   confirmArchive: vi.fn(),
 }));
 
+await initializeStore({ module_or_path: browserStoreBinary() });
 const db = {} as IDBDatabase;
 const remote = { account: "my-account", server: "here", library: "my-library" };
 const identity = { ...remote, device: "browser", epoch: "current" };
@@ -29,8 +32,14 @@ const binding = {
   incarnation: "current-device",
   last_sequence: 4,
 };
-const action = { item: "saved", target: "Archived" } as const;
-const retry = { ...action, retry: "first" };
+const action = {
+  item: "item:550e8400-e29b-41d4-a716-446655440000",
+  target: "Archived",
+} as const;
+const retry = {
+  ...action,
+  retry: "operation:550e8400-e29b-41d4-a716-446655440000",
+};
 const queued = {
   ...action,
   operation: retry.retry,

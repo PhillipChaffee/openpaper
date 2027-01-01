@@ -1,5 +1,5 @@
 import { deliverArchive, type ArchiveAction } from "./archive-delivery";
-import { isMoveTarget } from "./archive-outbox-store";
+import { isMoveTarget, StaleArticleSelection } from "./archive-outbox-store";
 import { articleMove } from "./article-move";
 import { armLifecycle, lifecycleChoice } from "./article-lifecycle";
 import {
@@ -10,7 +10,7 @@ import {
 import type { ArticleSummary } from "./resources";
 import { SessionRejected } from "./session";
 import { guardFor, type LibraryView } from "./article-transport";
-type ArchiveState = {
+export type ArchiveState = {
   pending?: PendingArchive | undefined;
   busy: boolean;
   unavailable: boolean;
@@ -30,24 +30,32 @@ const inProgress = "Saving the article change…";
 /** Update the retained reader only from verified resource data.
  * @param db - Browser store.
  * @param view - Selected account and the original view's callbacks.
- * @param action - Exact intent from the clicked control.
+ * @param request - Displayed action and its ownership check.
+ * @param request.action - Exact intent from the clicked control.
+ * @param request.current - Additional guard for a displayed selection.
  * @returns A status message independent of any untrusted service text.
  */
 async function submit(
   db: IDBDatabase,
   view: LibraryView,
-  action: ArchiveAction,
+  request: { action: ArchiveAction; current: () => boolean },
 ) {
   const { identity, binding, active } = view;
+  const { action, current } = request;
   let outcome;
   try {
     outcome = await deliverArchive(
       db,
-      { identity, binding, check: guardFor(view) },
+      {
+        identity,
+        binding,
+        check: guardFor({ ...view, active: () => active() && current() }),
+      },
       action,
     );
   } catch (error) {
     if (error instanceof SessionRejected && active()) await view.recheck();
+    if (error instanceof StaleArticleSelection) return error.message;
     if (error instanceof PendingLibraryEdit)
       return "Another library edit is pending. Check Library settings for a folder waiting to sync.";
     return unconfirmed;
@@ -199,15 +207,43 @@ function restoreFocus(
 }
 
 /** Direct the reader to a pending change even if the current folder hides it.
- * @param pending - The last unconfirmed edit in this library.
+ * @param item - The article with the last unconfirmed edit.
  * @param names - Lookups for the confirmed library.
  * @returns Instructions using the item's display title.
  */
-function pendingNotice(pending: PendingArchive, names: Names) {
+function pendingNotice(item: string, names: Names) {
   const help = names.folders().length
     ? "Choose All folders, then check Inbox, Archive or Trash to retry."
     : "Open it in Inbox, Archive or Trash to retry.";
-  return "A move is pending for “" + names.title(pending.item) + "”. " + help;
+  return "A move is pending for “" + names.title(item) + "”. " + help;
+}
+
+/** Share one checked queue result with both the ordinary notice and the installed list.
+ * @param names - Display titles and folders from this account.
+ * @returns Live notice and list subscription.
+ */
+function archiveStatus(names: Names) {
+  const notice = document.createElement("p");
+  notice.className = "article-archive-notice";
+  notice.setAttribute("role", "status");
+  notice.hidden = true;
+
+  let list: ((state: ArchiveState) => void) | undefined;
+  const watch = (paint: (state: ArchiveState) => void) => {
+    list = paint;
+  };
+  const paint = (state: ArchiveState) => {
+    list?.(state);
+    if (!state.busy) {
+      notice.hidden = !state.unavailable && !state.pending?.item;
+      notice.textContent = state.unavailable
+        ? unavailable
+        : state.pending?.item
+          ? pendingNotice(state.pending.item, names)
+          : "";
+    }
+  };
+  return { watch, paint, notice };
 }
 
 /** Coordinate one pending operation across the article list and the open article.
@@ -221,11 +257,12 @@ export function articleArchive(
   view: LibraryView,
   names: Names,
 ) {
-  const notice = document.createElement("p");
-  notice.className = "article-archive-notice";
-  notice.setAttribute("role", "status");
-  notice.hidden = true;
   let render: ReturnType<typeof editButtons> | undefined;
+  const { watch, paint: show, notice } = archiveStatus(names);
+  const paint = (state: ArchiveState) => {
+    show(state);
+    render?.(state);
+  };
   let version = 0;
   let busy = false;
   const refresh = async (message = "") => {
@@ -238,30 +275,31 @@ export function articleArchive(
         guardFor(view),
       );
       if (revision !== version || !view.active()) return;
-      notice.hidden = !pending;
-      notice.textContent = pending ? pendingNotice(pending, names) : "";
-      render?.({ pending, message, busy, unavailable: false });
+      paint({ pending, message, busy, unavailable: false });
     } catch {
       if (revision !== version || !view.active()) return;
-      notice.hidden = false;
-      notice.textContent = unavailable;
-      render?.({ message: unavailable, busy, unavailable: true });
+      paint({ message: unavailable, busy, unavailable: true });
     }
   };
-  const send = async (action: ArchiveAction) => {
-    if (busy || !view.active()) return;
+  const perform = async (action: ArchiveAction, current: () => boolean) => {
+    if (busy || !view.active() || !current()) return;
     busy = true;
     ++version;
     const owner = render;
-    render?.({ message: inProgress, busy, unavailable: false });
-    const message = await submit(db, view, action).catch(() => unconfirmed);
+    paint({ message: inProgress, busy, unavailable: false });
+    const message = await submit(db, view, { action, current }).catch(
+      () => unconfirmed,
+    );
     busy = false;
     await refresh(render === owner ? message : "");
+    return message;
   };
   const open = (article: Article, before: HTMLElement, tools?: HTMLElement) => {
     render = editButtons(article, before, {
       folders: names.folders,
-      send,
+      send: async (action) => {
+        await perform(action, () => true);
+      },
       afterTools: tools,
     });
     if (busy) render({ message: inProgress, busy, unavailable: false });
@@ -271,5 +309,5 @@ export function articleArchive(
     render = undefined;
     void refresh();
   };
-  return { notice, refresh, open, close };
+  return { notice, refresh, open, close, watch, perform };
 }

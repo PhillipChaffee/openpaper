@@ -1,10 +1,12 @@
 import {
   SourceDigest,
   valid_replica,
+  validate_article_choice,
   verify_article_retry,
 } from "../../../target/browser-store/openpaper_browser";
 import { confirmedScope, type Binding } from "./confirmed";
 import { readCheckpoint } from "./storage";
+import type { ArticleSummary } from "./resources";
 
 export const archiveKey = "pending-archive";
 type MoveTarget = "Root" | `folder:${string}`;
@@ -20,12 +22,31 @@ export function isMoveTarget(value: unknown): value is MoveTarget {
   );
 }
 export type ArchiveTarget = "Inbox" | "Archived" | "Trashed" | MoveTarget;
-export type ArchiveIntent = Readonly<{
-  item: string;
-  target: ArchiveTarget;
-  operation: string;
-  sequence: number;
-}>;
+export type ArchiveChoice = (
+  | Readonly<{ item: string; items?: never }>
+  | Readonly<{ items: readonly string[]; item?: never }>
+) &
+  Readonly<{ target: ArchiveTarget }>;
+type DisplayedArticle = Pick<
+  ArticleSummary,
+  "id" | "generation" | "lifecycle" | "folder"
+>;
+export type ArchiveSelection = ArchiveChoice &
+  Readonly<{ displayed?: readonly DisplayedArticle[] | undefined }>;
+
+/** The selected rows no longer describe the verified local articles. */
+export class StaleArticleSelection extends Error {
+  constructor() {
+    super(
+      "Article selection changed. Download articles and select them again.",
+    );
+  }
+}
+export type ArchiveIntent = ArchiveChoice &
+  Readonly<{
+    operation: string;
+    sequence: number;
+  }>;
 export type PendingArchive = ArchiveIntent & Readonly<{ bytes: Uint8Array }>;
 const firstRevision = 1n;
 const invalid = "Invalid pending archive or library checkpoint.";
@@ -137,11 +158,65 @@ export async function hasPendingEdit(db: IDBDatabase, scope: string[]) {
 export function intentJson(binding: Binding, intent: ArchiveIntent) {
   return JSON.stringify([
     binding,
-    intent.item,
+    intent.items ?? intent.item,
     intent.target,
     intent.operation,
     intent.sequence,
   ]);
+}
+
+type RawChoice = { item?: unknown; items?: unknown; target?: unknown };
+
+/** Copy the exact selection before yielding to a session or database read.
+ * @param raw - A caller action or an untrusted IndexedDB marker.
+ * @returns A single item or a dense, ordered copy for the Wasm verifier.
+ */
+function copyChoice(raw: RawChoice): ArchiveChoice {
+  const { item, items, target } = raw;
+  if (
+    target !== "Inbox" &&
+    target !== "Archived" &&
+    target !== "Trashed" &&
+    !isMoveTarget(target)
+  )
+    throw Error(invalid);
+  if ("item" in raw) {
+    if ("items" in raw || typeof item !== "string" || !item)
+      throw Error(invalid);
+    return { item, target };
+  }
+  const maxArticles = 256;
+  if (!Array.isArray(items) || items.length <= 1 || items.length > maxArticles)
+    throw Error(invalid);
+  const count = items.length;
+  const copy: string[] = [];
+  for (let index = 0; index < count; index++) {
+    const id: unknown = items[index];
+    if (!Object.hasOwn(items, index) || typeof id !== "string" || !id)
+      throw Error(invalid);
+    copy.push(id);
+  }
+  return { items: copy, target };
+}
+
+/** Bind a checked copy of the displayed choice to its optional retry operation.
+ * @param raw - Selected identities and destination before any asynchronous work.
+ * @param operation - Original operation for a retry or a recovered marker.
+ * @returns The independent selection that passed the Rust domain parsers.
+ */
+export function archiveChoice(
+  raw: RawChoice,
+  operation?: string,
+): ArchiveChoice {
+  const choice = copyChoice(raw);
+  validate_article_choice(
+    JSON.stringify([
+      choice.items ?? choice.item,
+      choice.target,
+      operation ?? null,
+    ]),
+  );
+  return choice;
 }
 
 /** Read validated pending identity fields.
@@ -152,19 +227,13 @@ function intentOf(raw: unknown): ArchiveIntent {
   const data = raw as Partial<ArchiveIntent> | null;
   if (
     !data ||
-    typeof data.item !== "string" ||
     typeof data.operation !== "string" ||
     typeof data.sequence !== "number" ||
-    !Number.isSafeInteger(data.sequence) ||
-    (data.target !== "Inbox" &&
-      data.target !== "Archived" &&
-      data.target !== "Trashed" &&
-      !isMoveTarget(data.target))
+    !Number.isSafeInteger(data.sequence)
   )
     throw Error(invalid);
   return {
-    item: data.item,
-    target: data.target,
+    ...archiveChoice(data, data.operation),
     operation: data.operation,
     sequence: data.sequence,
   };

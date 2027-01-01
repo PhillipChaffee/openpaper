@@ -754,6 +754,56 @@ choose **Retry folder move**. Use **All folders** if the article has
 already moved. The reader resends the original destination and operation
 even if a later download changed the article's location.
 
+## Organize a selection of articles
+
+In Folio, sign in while online and download your articles. Open the shelf
+or search results you want to organize. Choose **Select** beside the sort
+control (below the stories on a phone), or press and hold a story on a touch
+screen to select it. Tap or click other stories to add or remove them.
+
+The last story you toggled individually anchors the next range. Hold Shift
+while clicking another story or use Shift with Enter or Space. If that
+story is unchecked, Folio selects the whole range in displayed order. If
+it is checked, Folio clears the range. Both ends are included. Each Shift
+action makes its endpoint the anchor for the next range.
+
+**Select all shown** includes only the results of your current search
+and filters. **Clear selection** unchecks the stories.
+Choose **Cancel** to leave selection mode without sending a change.
+
+Choose up to 256 articles at a time. Selection is unavailable in Notes,
+while results or saved article changes are being verified, when no results
+are shown or while another article change is being saved or needs
+confirmation. Changing the view or sort clears the selection. Downloads
+pause the actions while Folio checks the results. Your selection stays
+in place if the results are unchanged. Check the selected count before
+you apply an action.
+
+- Choose a destination folder or **No folder**, then **Move to folder**.
+  Folder moves are available when the library has folders and no selected
+  article is in Trash. Moving articles preserves their Inbox or Archive status.
+- Choose **Archive** or **Move to Inbox** to change the selected articles'
+  reading list status.
+- Choose **Move to Trash**, review the count and choose **Confirm move to
+  Trash**. Choose **Keep articles** to dismiss the confirmation.
+- Open **Trash** (on a phone, open **Archive** first, then choose **Trash**).
+  Select the articles and choose **Restore to Inbox** to recover their
+  original text and folders. Restore articles before filing or archiving them.
+
+If a group move for two or more articles is waiting for confirmation, return
+to the article list in the original browser and sign in to the same account
+and library. Check the count and destination in the **Waiting for
+confirmation** notice, open **Review articles** to check the titles, then
+choose **Retry**.
+The saved request remains available even if a download has already moved
+all those articles out of view. Downloading never resends it. Keep the
+original browser data and sign-in until the server confirms the change.
+
+You can still open an article and change it directly. If you selected just
+one article, use the same retry buttons on the open article as for a
+[single archive move](#archive-or-restore-an-article),
+[Trash move](#move-an-article-to-trash) or [folder move](#organize-articles-in-folders).
+
 ## Name a folder
 
 In **Library settings**, choose **Create folder**, then **Send pending

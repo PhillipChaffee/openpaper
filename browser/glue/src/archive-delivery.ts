@@ -2,15 +2,31 @@ import {
   confirmArchive,
   readPendingArchive,
   stageArchive,
-  type ArchiveTarget,
 } from "./archive-outbox";
 import { articleTransport, type ArticleSession } from "./article-transport";
+import {
+  archiveChoice,
+  selection,
+  type ArchiveChoice,
+  type ArchiveSelection,
+} from "./archive-outbox-store";
 
-export type ArchiveAction = Readonly<{
-  item: string;
-  target: ArchiveTarget;
-  retry?: string;
-}>;
+export type ArchiveAction = ArchiveSelection & Readonly<{ retry?: string }>;
+
+/** Match both the representation and order shown when the user chose the action.
+ * @param choice - Snapshot taken before session verification.
+ * @param pending - Independently verified durable selection.
+ * @returns Whether the displayed target and complete selection still match.
+ */
+function matches(choice: ArchiveChoice, pending: ArchiveChoice) {
+  if (choice.target !== pending.target) return false;
+  if (!choice.items) return choice.item === pending.item;
+  const saved = pending.items;
+  return (
+    saved?.length === choice.items.length &&
+    choice.items.every((id, index) => id === saved[index])
+  );
+}
 
 /**
  * Send one explicitly chosen transition after verifying the selected device.
@@ -26,21 +42,31 @@ export async function deliverArchive(
   session: ArticleSession,
   action: ArchiveAction,
 ) {
-  const { item, target, retry } = action;
+  const { retry } = action;
+  if (retry !== undefined && (typeof retry !== "string" || !retry))
+    throw Error("Invalid retry operation.");
+  const choice = archiveChoice(action, retry);
+  const displayed =
+    retry === undefined ? structuredClone(action.displayed) : undefined;
   const { binding } = session;
+  const { check } = selection(binding, session.check);
   const { guard, send } = await articleTransport(
-    session,
+    {
+      ...session,
+      binding: structuredClone(binding),
+      identity: { ...session.identity },
+      check,
+    },
     "Article update timed out.",
   );
   const pending =
     retry === undefined
-      ? await stageArchive(db, binding, { item, target, guard })
+      ? await stageArchive(db, binding, { ...choice, displayed, guard })
       : await readPendingArchive(db, binding, guard);
   guard();
   if (
     !pending ||
-    pending.item !== item ||
-    pending.target !== target ||
+    !matches(choice, pending) ||
     (retry !== undefined && pending.operation !== retry)
   )
     throw Error("The pending article update changed.");
