@@ -1,0 +1,193 @@
+//! Index verified rows by exact scalar span while enforcing history by ID.
+use super::{Checked, INVALID, Record, Tracked, fingerprint, input};
+use openpaper_core::{highlight::SelectionIndex, ids::AnnotationId};
+use serde_json::Value;
+use std::collections::{BTreeMap, HashMap};
+
+pub(super) type Span = (u32, u32);
+
+pub(super) struct Service<'a> {
+    pub(super) record: Record<'a>,
+    pub(super) revision: u32,
+}
+
+#[derive(Default)]
+pub(super) struct Versions<'a> {
+    pub(super) local: Option<Record<'a>>,
+    pub(super) remote: Option<Service<'a>>,
+    pub(super) history: Vec<Tracked>,
+    pub(super) tombstones: Vec<(AnnotationId, u32)>,
+}
+
+pub(super) fn index<'a>(
+    text: &SelectionIndex<'a>,
+    local: Vec<Record<'a>>,
+    tracked: Vec<Tracked>,
+    entries: &[Value],
+    fresh: Option<AnnotationId>,
+) -> Checked<BTreeMap<Span, Versions<'a>>> {
+    let mut spans = BTreeMap::<Span, Versions>::new();
+    let mut by_id = HashMap::new();
+    let mut revisions = HashMap::new();
+    for entry in entries {
+        let id = input::annotation(&entry["id"])?;
+        let revision = input::positive(&entry["revision"])?;
+        let span = if entry["note"].is_null() {
+            None
+        } else {
+            let record = Record::parse(text, entry, 1)?;
+            let span = record.span();
+            spans.entry(span).or_default().remote = Some(Service { record, revision });
+            Some(span)
+        };
+        if fresh == Some(id) {
+            return Err(INVALID);
+        }
+        by_id.insert(id, (revision, span));
+        revisions.insert(revision, id);
+    }
+    for record in local {
+        let span = record.span();
+        if fresh == Some(record.id) {
+            return Err(INVALID);
+        }
+        let versions = spans.entry(span).or_default();
+        versions.observe(record.id, span, by_id.get(&record.id).copied())?;
+        versions.local = Some(record);
+    }
+    for row in tracked {
+        let span = (row.start, row.end);
+        if fresh == Some(row.id) {
+            return Err(INVALID);
+        }
+        let versions = spans.entry(span).or_default();
+        let observation = by_id.get(&row.id).copied();
+        if row.removed {
+            versions.observe(row.id, span, observation)?;
+        }
+        if let Some(base) = &row.base {
+            let (revision, _) = observation.ok_or(INVALID)?;
+            if revision < base.revision
+                || revisions
+                    .get(&base.revision)
+                    .is_some_and(|other| *other != row.id)
+                || (revision == base.revision
+                    && !versions.remote.as_ref().is_some_and(|service| {
+                        service.record.id == row.id
+                            && fingerprint(&service.record.note) == base.hash
+                    }))
+            {
+                return Err(INVALID);
+            }
+        }
+        versions.history.push(row);
+    }
+    Ok(spans)
+}
+
+impl Versions<'_> {
+    fn observe(
+        &mut self,
+        id: AnnotationId,
+        span: Span,
+        observation: Option<(u32, Option<Span>)>,
+    ) -> Checked<()> {
+        match observation {
+            Some((_, Some(actual))) if actual != span => return Err(INVALID),
+            Some((revision, None)) => self.tombstones.push((id, revision)),
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub(super) fn deleted(&self, id: AnnotationId) -> bool {
+        self.tombstones.iter().any(|(observed, _)| *observed == id)
+    }
+
+    fn tracked(&self, id: AnnotationId) -> Option<&Tracked> {
+        self.history.iter().find(|row| row.id == id)
+    }
+
+    fn unchanged(&self, record: &Record<'_>) -> bool {
+        self.tracked(record.id).is_some_and(|row| {
+            row.sent.is_none()
+                && row
+                    .base
+                    .as_ref()
+                    .is_some_and(|base| base.hash == fingerprint(&record.note))
+        })
+    }
+
+    pub(super) fn deleting(&self) -> bool {
+        self.remote.as_ref().is_some_and(|service| {
+            self.tracked(service.record.id)
+                .and_then(|row| row.sent.as_ref())
+                .is_some_and(|sent| {
+                    sent.hash.is_none() && sent.expected_revision == service.revision
+                })
+        })
+    }
+
+    pub(super) fn decide(&self) -> Decision {
+        let Some(service) = &self.remote else {
+            return match &self.local {
+                None => Decision::Adopt,
+                Some(local) if !self.deleted(local.id) => Decision::Write,
+                Some(local) if self.unchanged(local) => Decision::Adopt,
+                Some(_) => Decision::Conflict,
+            };
+        };
+        let remote = &service.record;
+        let history = self.tracked(remote.id);
+        // A previously issued delete may still win. Retain a new local ID until
+        // the old live span is released, even when the two notes are identical.
+        if !self.deleting()
+            && self
+                .local
+                .as_ref()
+                .is_some_and(|local| local.note == remote.note)
+        {
+            return Decision::Adopt;
+        }
+        if let Some(row) = history {
+            let observed = fingerprint(&remote.note);
+            if row.base.as_ref().is_some_and(|base| base.hash == observed)
+                || row
+                    .sent
+                    .as_ref()
+                    .is_some_and(|sent| sent.hash == Some(observed))
+            {
+                if row.removed
+                    && let Some(local) = &self.local
+                {
+                    if self.deleted(local.id) {
+                        return Decision::Conflict;
+                    }
+                    return Decision::Retire;
+                }
+                return Decision::Write;
+            }
+            if row.removed {
+                return Decision::Conflict;
+            }
+        }
+        if self
+            .local
+            .as_ref()
+            .is_none_or(|local| self.unchanged(local))
+        {
+            Decision::Adopt
+        } else {
+            Decision::Conflict
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Decision {
+    Adopt,
+    Write,
+    /// Delete the unchanged old ID while keeping a separate local replacement.
+    Retire,
+    Conflict,
+}
