@@ -1,4 +1,8 @@
-import { articleTransport, type ArticleSession } from "./article-transport";
+import {
+  AnnotationStatusError,
+  articleTransport,
+  type ArticleSession,
+} from "./article-transport";
 import { confirmedScope } from "./confirmed";
 import { csrfFor } from "./session";
 
@@ -6,7 +10,9 @@ type PreferenceRoute =
   | "/v2/favorites/changes"
   | "/v2/favorites/set"
   | "/v2/reading-position/get"
-  | "/v2/reading-position/set";
+  | "/v2/reading-position/set"
+  | "/v2/article-annotations/changes"
+  | "/v2/article-annotations/set";
 
 type Enrollment = (after?: number) => Promise<unknown>;
 
@@ -99,17 +105,25 @@ export async function preferenceTransport(
     await verifyEnrollment(after);
     // A browser login has no reseed acknowledgement. Omitting Openpaper-Replica
     // lets the server reject recovered direct writes whose fence is unknown.
-    const verify = await send(path, body).then(
+    const annotation = path.startsWith("/v2/article-annotations/");
+    const checkFrame = annotation ? () => verifyEnrollment(after) : undefined;
+    const verify = await send(path, body, checkFrame).then(
       (reply) => () => protocol.verify(binding, selection, reply),
-      (error: unknown) => {
+      async (error: unknown) => {
+        if (error instanceof AnnotationStatusError) {
+          await verifyEnrollment(after);
+          await recheck();
+          await verifyEnrollment(after);
+          throw error;
+        }
         if (!protocol.prepareRejection) throw error;
         return protocol.prepareRejection(binding, selection, error);
       },
     );
-    await verifyEnrollment();
+    await verifyEnrollment(annotation ? after : undefined);
     const verified = verify();
     await recheck();
-    await verifyEnrollment();
+    await verifyEnrollment(annotation ? after : undefined);
     return verified;
   };
   return { guard, exchange };

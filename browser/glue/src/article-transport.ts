@@ -10,12 +10,14 @@ import {
 const maxPageBytes = 1_048_576;
 const maxOutcomeBytes = 4096;
 const maxCapabilityBytes = 32_768;
+const maxAnnotationBytes = 262_144;
 export const maxFolderLookupBytes = 32_768;
 const success = 200;
 const unauthorized = 401;
 const forbidden = 403;
 const notFound = 404;
 const conflict = 409;
+const contentTooLarge = 413;
 const favoriteSet = "/v2/favorites/set";
 
 export class FavoriteRejection extends Error {
@@ -26,6 +28,13 @@ export class FavoriteRejection extends Error {
     super("Favorite assignment rejected.");
     this.status = status;
     this.bytes = bytes;
+  }
+}
+
+/** A recoverable annotation conflict or limit rejection, without a response body. */
+export class AnnotationStatusError extends Error {
+  constructor(readonly status: typeof conflict | typeof contentTooLarge) {
+    super(`Article annotation service unavailable (${String(status)}).`);
   }
 }
 
@@ -45,8 +54,11 @@ const responseLimits = {
   [favoriteSet]: maxOutcomeBytes,
   "/v2/reading-position/get": maxOutcomeBytes,
   "/v2/reading-position/set": maxOutcomeBytes,
+  "/v2/article-annotations/changes": maxAnnotationBytes,
+  "/v2/article-annotations/set": maxAnnotationBytes,
 };
 type Endpoint = keyof typeof responseLimits;
+type FrameCheck = () => Promise<void>;
 
 export type LibraryView = {
   identity: SessionIdentity;
@@ -72,14 +84,20 @@ export function guardFor(view: LibraryView) {
  * cannot allocate an unbounded frame before the Wasm verifier sees it.
  * @param response - Successful service reply.
  * @param limit - Maximum length of this endpoint’s response.
- * @param signal - Shared step deadline that also stops body consumption.
+ * @param fence - Shared step deadline and optional durable enrollment check.
+ * @param fence.signal - Shared deadline that stops body consumption.
+ * @param fence.checkFrame - Durable enrollment or cursor check before and after consuming each chunk.
  * @returns The entire bounded frame, without JSON reserialization.
  */
 async function frameBytes(
   response: Response,
   limit: number,
-  signal: AbortSignal,
+  fence: {
+    signal: AbortSignal;
+    checkFrame?: (() => Promise<void>) | undefined;
+  },
 ) {
+  const { signal, checkFrame } = fence;
   signal.throwIfAborted();
   const reader = response.body?.getReader();
   if (!reader) throw Error("Missing article response.");
@@ -90,17 +108,23 @@ async function frameBytes(
   };
   signal.addEventListener("abort", cancel, { once: true });
   try {
+    if (checkFrame) await checkFrame();
+    signal.throwIfAborted();
     for (;;) {
       const chunk = await reader.read();
       signal.throwIfAborted();
+      if (checkFrame) await checkFrame();
+      signal.throwIfAborted();
       if (chunk.done) return frame.slice(0, length);
       if (chunk.value.length > frame.length - length) {
-        cancel();
         throw Error("Article response exceeds the supported size.");
       }
       frame.set(chunk.value, length);
       length += chunk.value.length;
     }
+  } catch (error) {
+    cancel();
+    throw error;
   } finally {
     signal.removeEventListener("abort", cancel);
     reader.releaseLock();
@@ -150,12 +174,18 @@ async function verifySession(
  * @param step.path - Fixed resource or mutation route.
  * @param step.signal - Abort signal covering fetch and streaming response.
  * @param step.guard - Current selected view and CSRF fence.
+ * @param step.checkFrame - Optional durable enrollment check during streaming.
  * @returns Original frame bytes suitable for Wasm verification.
  */
 async function loadFrame(
   body: Uint8Array,
   csrf: string,
-  step: { path: Endpoint; signal: AbortSignal; guard: () => void },
+  step: {
+    path: Endpoint;
+    signal: AbortSignal;
+    guard: () => void;
+    checkFrame?: (() => Promise<void>) | undefined;
+  },
 ) {
   step.signal.throwIfAborted();
   step.guard();
@@ -168,6 +198,7 @@ async function loadFrame(
     body: new Uint8Array(body),
     signal: step.signal,
   });
+  const annotation = step.path.startsWith("/v2/article-annotations/");
   const position = step.path.startsWith("/v2/reading-position/");
   const rejection =
     step.path === favoriteSet &&
@@ -178,21 +209,26 @@ async function loadFrame(
     step.guard();
     if (
       response.status === unauthorized ||
-      (position && response.status === forbidden)
+      ((position || annotation) && response.status === forbidden)
     )
       throw new SessionRejected("The server rejected this session.");
+    if (
+      annotation &&
+      (response.status === conflict || response.status === contentTooLarge)
+    )
+      throw new AnnotationStatusError(response.status);
     if (response.status !== success && !rejection)
       throw Error(`Article service unavailable (${String(response.status)}).`);
   } catch (error) {
-    if (position || step.path.startsWith("/v2/favorites/"))
+    if (position || annotation || step.path.startsWith("/v2/favorites/"))
       void response.body?.cancel().catch(() => {});
     throw error;
   }
   if (rejection) {
-    const bytes = await frameBytes(response, maxOutcomeBytes, step.signal);
+    const bytes = await frameBytes(response, maxOutcomeBytes, step);
     throw new FavoriteRejection(response.status, bytes);
   }
-  return frameBytes(response, responseLimits[step.path], step.signal);
+  return frameBytes(response, responseLimits[step.path], step);
 }
 
 /**
@@ -226,7 +262,29 @@ async function loadCapabilities(signal: AbortSignal, guard: () => void) {
     void response.body?.cancel().catch(() => {});
     throw error;
   }
-  return frameBytes(response, maxCapabilityBytes, signal);
+  return frameBytes(response, maxCapabilityBytes, { signal });
+}
+
+/** Bind the current view to the grant verified by the session endpoint.
+ * @param identity - Pinned active session identity.
+ * @param csrf - Grant issued for that session.
+ * @param fence - Captured controls for the live selection.
+ * @param fence.signal - Optional view cancellation signal.
+ * @param fence.check - Current view and replica selection check.
+ * @returns Guard that rejects cancellation, selection changes and replacement grants.
+ */
+function sessionGuard(
+  identity: SessionIdentity,
+  csrf: string,
+  fence: { signal: AbortSignal | undefined; check: () => void },
+) {
+  const { signal, check } = fence;
+  return () => {
+    signal?.throwIfAborted();
+    check();
+    signal?.throwIfAborted();
+    if (csrfFor(identity) !== csrf) throw Error("Session changed.");
+  };
 }
 
 /**
@@ -249,18 +307,19 @@ export async function articleTransport(
       timedOut,
     );
   const csrf = await verify();
-  const guard = () => {
-    signal?.throwIfAborted();
-    check();
-    signal?.throwIfAborted();
-    if (csrfFor(identity) !== csrf) throw Error("Session changed.");
-  };
+  const guard = sessionGuard(identity, csrf, { signal, check });
   guard();
-  const send = async (path: Endpoint, body: Uint8Array) => {
+  const send = async (path: Endpoint, body: Uint8Array, frame?: FrameCheck) => {
     try {
       return await networkStep(
         signal,
-        (step) => loadFrame(body, csrf, { path, signal: step, guard }),
+        (step) =>
+          loadFrame(body, csrf, {
+            path,
+            signal: step,
+            guard,
+            checkFrame: frame,
+          }),
         timedOut,
       );
     } catch (error) {
