@@ -15,6 +15,7 @@ import { openArticle, lifecycleMarker, type Article } from "./article-reader";
 import { observePreferences } from "./folio-storage-events";
 import { folioNotes } from "./folio-notes";
 import { folioControls } from "./folio-controls";
+import { folioSelection } from "./folio-selection";
 import { folioRow } from "./folio-row";
 import {
   rowPreferences,
@@ -266,8 +267,12 @@ function librarySurface(
       { panel, list, displayed },
       { db, binding: selection.binding },
     );
-  const surface = { panel, list, controls, library, archive, folio };
-  return { ...surface, passages, notes, active };
+  const surface = { panel, list, controls, library, archive, folio, notes };
+  const choices = folioSelection(
+    surface,
+    () => active() && (selection.current?.() ?? true),
+  );
+  return { ...surface, choices, passages, active };
 }
 
 /**
@@ -288,7 +293,7 @@ export async function showArticles(
 ) {
   const { binding } = selection;
   const surface = librarySurface(host, db, selection);
-  const { panel, controls, library, archive, folio } = surface;
+  const { panel, controls, library, archive, folio, choices, notes } = surface;
   const rows = reconcileRows(surface, {
     db,
     binding,
@@ -310,12 +315,13 @@ export async function showArticles(
       panel,
       library,
       controls,
+      selection: choices,
       reconcile: (snapshot, hideNew) => {
         rows(snapshot, hideNew);
         folders.update(snapshot.folders);
         if (folio)
           selection.favorites?.present([...library.displayed.values()], render);
-        void surface.notes?.refresh();
+        void notes?.refresh();
       },
       readList: () => listResourceSnapshot(db, binding),
     },
@@ -331,10 +337,10 @@ export async function showArticles(
     },
   });
   if (folio) observePreferences(panel, library.displayed, render);
-  folio?.bind(render, library, surface.notes);
+  folio?.bind(choices?.onChange(render) ?? render, library, notes);
   const refresh = async () => {
     surface.passages?.invalidate();
-    await search(!!surface.notes);
+    await search(!!notes);
     void folders.refresh();
   };
   await refresh();

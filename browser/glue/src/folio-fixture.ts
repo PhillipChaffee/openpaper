@@ -23,6 +23,7 @@ const binding: Binding = {
 export class Element extends Control {
   id = "";
   className = "";
+  removeAttribute = vi.fn();
   classList = { add: vi.fn(), remove: vi.fn(), toggle: vi.fn() };
   before(...nodes: Control[]) {
     for (const node of nodes) this.parent?.insertBefore(node, this);

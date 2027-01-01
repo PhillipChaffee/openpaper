@@ -52,6 +52,8 @@ function searchNotice(
 
 type SearchView = {
   panel: HTMLElement;
+  selection?:
+    { ready: (ready: boolean) => void; render: () => void } | undefined;
   library: ReturnType<typeof articleLibraryRows>;
   controls: SearchControls;
   reconcile: (snapshot: ArticleSnapshot, hideNew: boolean) => void;
@@ -76,6 +78,7 @@ async function readUnfiltered(
     const snapshot = await view.readList();
     if (!current()) return;
     view.reconcile(snapshot, false);
+    view.selection?.ready(true);
     render();
   } catch {
     if (current()) view.library.unavailable();
@@ -122,9 +125,11 @@ export function articleSearch(view: SearchView, find: Find) {
   };
   const render = () => {
     notice.textContent = searchNotice(phase, library.filter(matches));
+    view.selection?.render();
   };
   const search = async (refreshSources = false) => {
     const current = beginRead();
+    view.selection?.ready(false);
     if (!query) {
       matches = undefined;
       phase = "idle";
@@ -141,6 +146,7 @@ export function articleSearch(view: SearchView, find: Find) {
       matches = new Set(result?.matches);
       phase = result ? "results" : "invalid";
       render();
+      view.selection?.ready(!!result);
       if (result) return;
     } catch {
       if (!current()) return;
