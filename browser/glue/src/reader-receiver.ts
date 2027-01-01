@@ -1,10 +1,11 @@
 import { receiveLinkedCapture } from "./connected-capture";
 import { SessionRejected, type SessionIdentity } from "./session";
-import { listenForFolderRequests } from "./reader-folder-events";
-import type { readerFolderSource } from "./reader-folder-source";
+import { listenForChoiceRequests } from "./reader-folder-events";
+import type { readerChoiceSource } from "./reader-folder-source";
 
 type Reader = {
-  folders: ReturnType<typeof readerFolderSource>;
+  folders: ReturnType<typeof readerChoiceSource>;
+  tags: ReturnType<typeof readerChoiceSource>;
   identity: SessionIdentity;
   current: () => boolean;
   recheck: () => Promise<void>;
@@ -76,7 +77,13 @@ function listen(panel: HTMLElement, reader: Reader, status: HTMLElement) {
   const check = () => {
     if (!current()) throw Error("The reader is no longer linked.");
   };
-  listenForFolderRequests(panel, reader.folders, { nonce, signal, current });
+  const link = { nonce, signal, current };
+  listenForChoiceRequests(
+    panel,
+    { kind: "Folder", read: reader.folders },
+    link,
+  );
+  listenForChoiceRequests(panel, { kind: "Tag", read: reader.tags }, link);
   let busy = false;
   const receive = async (event: Event) => {
     const request = unpack(event, nonce);

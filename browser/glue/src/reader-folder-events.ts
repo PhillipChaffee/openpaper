@@ -1,12 +1,12 @@
 import {
-  folderReplyPrefix,
-  folderRequestEvent,
+  choiceProtocols,
+  type ChoiceKind,
   folderTimeout,
-  validFolderOffset,
+  validChoiceOffset,
 } from "./linked-folder-protocol";
-import type { readerFolderSource } from "./reader-folder-source";
+import type { readerChoiceSource } from "./reader-folder-source";
 
-type FolderReader = ReturnType<typeof readerFolderSource>;
+type ChoiceReader = ReturnType<typeof readerChoiceSource>;
 const maxRequest = 256;
 const requestFields = 4;
 const ticketPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
@@ -16,7 +16,7 @@ const ticketPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
  * @param nonce - Token issued by this mounted reader.
  * @returns The request ticket and page boundary, or undefined for unrelated input.
  */
-function folderRequest(event: Event, nonce: string) {
+function choiceRequest(event: Event, nonce: string) {
   const raw: unknown = (event as CustomEvent<unknown>).detail;
   if (typeof raw !== "string" || raw.length > maxRequest) return;
   try {
@@ -31,7 +31,7 @@ function folderRequest(event: Event, nonce: string) {
       Object.keys(data).length === requestFields &&
       typeof data.ticket === "string" &&
       ticketPattern.test(data.ticket) &&
-      validFolderOffset(data.offset) &&
+      validChoiceOffset(data.offset) &&
       typeof data.deadline === "number" &&
       Number.isSafeInteger(data.deadline) &&
       data.deadline > Date.now()
@@ -47,19 +47,22 @@ function folderRequest(event: Event, nonce: string) {
   return;
 }
 
-/** Serve one local folder page at a time until the registered invitation retires.
+/** Serve one local page of the requested kind at a time until the registered invitation retires.
  * @param panel - Opted-in top-frame receiver.
- * @param read - Guarded reader-owned folder source.
+ * @param source - Type and local reader for this event.
+ * @param source.kind - Expected entity for the request and correlated reply.
+ * @param source.read - Guarded local page lookup.
  * @param link - Registered nonce, lifetime and exact invitation check.
  * @param link.nonce - Current reader token.
  * @param link.signal - Aborted when stopped, remounted or reloaded.
  * @param link.current - Whether the registered reader, marker and account are still current.
  */
-export function listenForFolderRequests(
+export function listenForChoiceRequests(
   panel: HTMLElement,
-  read: FolderReader,
+  source: { kind: ChoiceKind; read: ChoiceReader },
   link: { nonce: string; signal: AbortSignal; current: () => boolean },
 ) {
+  const protocol = choiceProtocols[source.kind];
   const origin = location.origin;
   const marker = panel.dataset["openpaperReceiver"];
   const current = () =>
@@ -69,13 +72,13 @@ export function listenForFolderRequests(
     panel.dataset["openpaperReceiver"] === marker;
   let pending = false;
   panel.addEventListener(
-    folderRequestEvent,
+    protocol.requestEvent,
     (event) => {
-      const request = folderRequest(event, link.nonce);
+      const request = choiceRequest(event, link.nonce);
       if (!request || !current()) return;
       const reply = (detail: string) =>
         panel.dispatchEvent(
-          new CustomEvent(folderReplyPrefix + request.ticket, { detail }),
+          new CustomEvent(protocol.replyPrefix + request.ticket, { detail }),
         );
       if (pending) {
         reply("");
@@ -95,15 +98,15 @@ export function listenForFolderRequests(
       const cancel = () => {
         finish("");
       };
-      const deadline = request.deadline;
-      const timer = setTimeout(cancel, deadline - Date.now());
+      const timer = setTimeout(cancel, request.deadline - Date.now());
       link.signal.addEventListener("abort", cancel, { once: true });
       window.addEventListener("pagehide", cancel, { once: true });
       const check = () => {
-        if (done || Date.now() >= deadline || !current())
-          throw Error("Folder lookup expired.");
+        if (done || Date.now() >= request.deadline || !current())
+          throw Error(source.kind + " lookup expired.");
       };
-      void read(request.offset, check)
+      void source
+        .read(request.offset, check)
         .then((page) => {
           const detail = JSON.stringify(page);
           check();

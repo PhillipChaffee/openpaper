@@ -7,6 +7,7 @@ import { SessionRejected, verifiedIdentity } from "./session";
 import type { CapturePermission } from "./capture-consent";
 import { receiveLinkedCapture } from "./connected-capture";
 import { mountReceiver, retireReceiver } from "./reader-receiver";
+import type { Injection } from "./reader-folder-frame-fixture";
 import {
   deliverToReader,
   inspectReader,
@@ -14,11 +15,6 @@ import {
   setReaderLink,
 } from "./extension-reader-link";
 
-type Injection = {
-  target: { tabId: number; documentIds?: string[] };
-  func: (...args: unknown[]) => unknown;
-  args?: unknown[];
-};
 const { query, executeScript, getAll } = vi.hoisted(() => ({
   query: vi.fn<() => Promise<{ id?: number; incognito?: boolean }[]>>(),
   getAll: vi.fn<() => Promise<CapturePermission>>(),
@@ -93,6 +89,7 @@ function reader() {
     mountReceiver(root, {
       identity,
       folders: vi.fn(),
+      tags: vi.fn(),
       current,
       recheck,
       download: download as unknown as HTMLButtonElement,

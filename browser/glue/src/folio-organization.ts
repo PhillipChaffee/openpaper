@@ -1,3 +1,4 @@
+import { tagEntries } from "./tag-entries";
 import { orderProjection } from "./order-intent";
 import { option } from "./folder-filter";
 import type { ArticleOrganization, ArticleSnapshot } from "./resources";
@@ -25,11 +26,7 @@ function tagPicker(tools: HTMLElement, sort: HTMLSelectElement) {
     names: ReadonlyMap<string, string>,
   ) => {
     const next = new Map(
-      ids.map((id, index) => {
-        const ordinal = "Tag " + String(index + 1);
-        const name = names.get(id);
-        return [id, name ? name + " · " + ordinal : ordinal];
-      }),
+      tagEntries(ids, names).map(({ id, title }) => [id, title]),
     );
     if (
       next.size === titles.size &&

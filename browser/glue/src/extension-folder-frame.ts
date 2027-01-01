@@ -13,7 +13,7 @@ type FrameRequest = {
  * @param request - Public invitation, page boundary and bounded exchange parameters.
  * @returns Bounded raw reply, or an empty rejection when the reader changes or times out.
  */
-export function folderPageInFrame(request: FrameRequest) {
+export function choicePageInFrame(request: FrameRequest) {
   const panelId = "extension-receiver";
   const panel = document.getElementById(panelId);
   const current = () =>
