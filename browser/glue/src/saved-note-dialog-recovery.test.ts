@@ -77,7 +77,15 @@ it.each(["save", "remove"] as const)(
       .mockResolvedValueOnce({ ...stored, revision: 4 })
       .mockReturnValueOnce(pending.result);
     const { ui } = noteFixture(access);
+    const keydown = (key: string) => {
+      const event = Object.assign(new Event("keydown", { cancelable: true }), {
+        key,
+      });
+      ui("-dialog").dispatchEvent(event);
+      return event.defaultPrevented;
+    };
     ui("").click();
+    expect(keydown("Escape")).toBe(false);
     await Promise.resolve();
     ui("-save").click();
     await Promise.resolve();
@@ -85,6 +93,8 @@ it.each(["save", "remove"] as const)(
     if (op === "remove") ui("-remove").click();
     const activate = ui(op === "save" ? "-save" : "-confirm");
     activate.click();
+    expect(keydown("Escape")).toBe(true);
+    expect(keydown("c")).toBe(false);
     activate.dispatchEvent(new Event("click"));
     ui("-draft").dispatchEvent(new Event("input"));
     expect(ui("-status").textContent).toBe(
@@ -106,6 +116,7 @@ it.each(["save", "remove"] as const)(
       note: op === "save" ? stored.note : null,
     });
     await Promise.resolve();
+    expect(keydown("Escape")).toBe(false);
     expect(ui("-cancel").disabled).toBe(false);
     expect(ui("-cancel").textContent).toBe("Done");
     expect(ui("-cancel").focus).toHaveBeenCalledTimes(2);

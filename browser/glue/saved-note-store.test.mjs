@@ -5,11 +5,7 @@ import { test } from "node:test";
 import { pathToFileURL, URL } from "node:url";
 import { chromium } from "playwright";
 import { packageModules } from "./package-modules.mjs";
-import {
-  mountNoteProbe,
-  noteFixturePage,
-  observeWrite,
-} from "./saved-note-dialog-fixture.mjs";
+import * as dialogFixture from "./saved-note-dialog-fixture.mjs";
 
 test("two independent saved-copy tabs edit a long original passage in native IndexedDB", async (t) => {
   const folder = await mkdtemp(
@@ -40,15 +36,12 @@ test("two independent saved-copy tabs edit a long original passage in native Ind
   t.after(() => browser.close());
   const context = await browser.newContext({ serviceWorkers: "block" });
   const origin = "http://127.0.0.1";
-  const fixture = await noteFixturePage();
+  const fixture = await dialogFixture.noteFixturePage();
   await context.route("**/*", async (route) => {
     const url = new URL(route.request().url());
     if (url.origin !== origin) return route.abort();
     if (url.pathname === "/copy")
-      return route.fulfill({
-        contentType: "text/html",
-        body: fixture,
-      });
+      return route.fulfill({ contentType: "text/html", body: fixture });
     const file = url.pathname.slice(1);
     if (!files.includes(file)) return route.abort();
     return route.fulfill({
@@ -162,7 +155,7 @@ test("two independent saved-copy tabs edit a long original passage in native Ind
   await t.test(
     "dismissal during save and confirmed removal preserves each committed outcome",
     async () => {
-      await mountNoteProbe(left);
+      await dialogFixture.mountNoteProbe(left);
       await left.locator("#saved-note").click();
       const draft = left.locator("#saved-note-draft");
       const cancel = left.locator("#saved-note-cancel");
@@ -170,7 +163,7 @@ test("two independent saved-copy tabs edit a long original passage in native Ind
       await draft.fill(edited);
       for (const op of ["save", "remove"]) {
         const saving = op === "save";
-        await observeWrite(left, {
+        await dialogFixture.observeWrite(left, {
           boundary: saving ? "before guard" : "after staging",
           leave: false,
         });
@@ -202,18 +195,16 @@ test("two independent saved-copy tabs edit a long original passage in native Ind
 
   for (const boundary of ["before guard", "after staging"]) {
     await t.test(
-      "navigation " +
-        boundary +
-        " clears the editor and invalidates late replies",
+      `navigation ${boundary} clears the editor and invalidates late replies`,
       async () => {
         const before = await call(right, show);
         const navigatedDraft = "Draft before navigation";
         const editor = await open();
         await bind(editor);
-        await mountNoteProbe(editor);
+        await dialogFixture.mountNoteProbe(editor);
         await editor.locator("#saved-note").click();
         await editor.locator("#saved-note-draft").fill(navigatedDraft);
-        await observeWrite(editor, { boundary, leave: true });
+        await dialogFixture.observeWrite(editor, { boundary, leave: true });
         await editor.locator("#saved-note-save").click();
         assert.deepEqual(
           await editor.evaluate(() => globalThis.lastNoteReply),
@@ -242,6 +233,15 @@ test("two independent saved-copy tabs edit a long original passage in native Ind
         await editor.close();
       },
     );
+  }
+
+  for (const op of ["remove", "save"]) {
+    await t.test("two Escape presses during " + op, async (t) => {
+      const editor = await open();
+      t.after(() => editor.close());
+      await bind(editor);
+      await dialogFixture.exerciseRepeatedEscape(editor, op);
+    });
   }
 
   await t.test(
