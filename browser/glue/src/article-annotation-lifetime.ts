@@ -53,17 +53,18 @@ const changed = "Article selection changed.";
 /** Keep only an exact token withdrawal alive across closing or replacing a reader.
  * @param store - Store pinned to the original scope independently of the reader.
  * @param token - Enabled generation the user explicitly paused.
+ * @returns Whether this withdrawal actually changed durable consent.
  */
 async function revoke(store: AnnotationDelivery["store"], token: string) {
   let previous = -1;
   for (;;) {
     const saved = await store.read();
-    if (saved.token !== token) return;
+    if (saved.token !== token) return false;
     if (saved.generation <= previous) throw Error(changed);
     previous = saved.generation;
     try {
       await store.consent(previous, { op: "pause", token });
-      return;
+      return true;
     } catch (error) {
       if (!(error instanceof AnnotationCheckpointChanged)) throw error;
     }
@@ -167,9 +168,13 @@ export function annotationLifetime(
   const independent = () => store(() => {});
   const revocations = replicaRevocations(binding, feature, {
     scope,
-    revoke: async (token) => revoke(independent(), token),
+    revoke: async (token) => {
+      if (await revoke(independent(), token)) notifications.notify(true);
+    },
     notify: () => {
-      notifications.notify(true);
+      // The marker already fences its token. A stale pause still wakes readers
+      // to inspect it without changing the current enrollment version.
+      notifications.notify();
     },
   });
   return {

@@ -28,6 +28,7 @@ import * as storage from "./storage";
 const token = crypto.randomUUID();
 const enroll = () => api().consent(0, { op: "enable", token });
 const online = "online";
+const notification = "article-annotations:";
 const enrollment = ":enrollment";
 const revoke = "-revoke:";
 const recipient = (values: Map<string, string>, suffix: string) => {
@@ -69,13 +70,28 @@ it("withdraws immediately and finishes exact retirement after a close and an int
 
 it("never retires an intervening enrollment with a stale pause button", async () => {
   await enroll();
-  const a = browser().mount();
+  const f = browser();
+  const a = f.mount();
   await a.see(synced);
   const next = crypto.randomUUID();
   await api().consent(1, { op: "pause", token });
   await api().consent(2, { op: "enable", token: next });
+  const stalled = delayed();
+  const b = f.mount({ deliver: stalled.deliver });
+  await vi.waitUntil(() => stalled.deliver.mock.calls.length);
+  const pass = stalled.pass();
+  expect(pass.checkpoint.token).toBe(next);
   a.click(pause);
+  expect(() => {
+    pass.session.check();
+  }).not.toThrow();
   await a.see(pause);
+  b.storage(recipient(f.values, notification));
+  await pass.store.check(3, next);
+  expect(pass.session.signal.aborted).toBe(false);
+  stalled.finish();
+  await b.see(synced);
+  expect(stalled.deliver).toHaveBeenCalledOnce();
   expect((await api().read()).token).toBe(next);
   expect(a.deliver).toHaveBeenCalledOnce();
 });
@@ -118,21 +134,26 @@ it("withdraws durably when local storage writes are blocked", async () => {
   expect(a.deliver).toHaveBeenCalledOnce();
 });
 
-it("checks marker readability before delivery while keeping Pause available", async () => {
-  await enroll();
-  const f = browser();
-  const get = f.memory.getItem;
-  vi.spyOn(f.memory, "getItem").mockImplementation((key) => {
-    if (key.includes(revoke)) throw Error(text);
-    return get(key);
-  });
-  const a = f.mount();
-  await a.see("unavailable");
-  expect(a.deliver).not.toHaveBeenCalled();
-  a.click(pause);
-  await a.see(paused);
-  expect((await api().read()).token).toBeNull();
-});
+it.each([revoke, enrollment])(
+  "checks %s key readability before delivery while keeping Pause available",
+  async (blocked) => {
+    await enroll();
+    const f = browser();
+    const get = f.memory.getItem;
+    vi.spyOn(f.memory, "getItem").mockImplementation((key) => {
+      if (key.includes(blocked)) throw Error(text);
+      return get(key);
+    });
+    const a = f.mount();
+    await a.see(pause);
+    expect(a.panel.text).toContain("unavailable");
+    expect(a.panel.button(sync).disabled).toBe(true);
+    expect(a.deliver).not.toHaveBeenCalled();
+    a.click(pause);
+    await a.see(paused);
+    expect((await api().read()).token).toBeNull();
+  },
+);
 
 it("a sibling can stop work before a pending retirement has reached IndexedDB", async () => {
   await enroll();
@@ -146,8 +167,8 @@ it("a sibling can stop work before a pending retirement has reached IndexedDB", 
   expect(() => {
     session.check();
   }).toThrow();
-  a.storage(recipient(f.values, enrollment));
-  await vi.waitUntil(() => session.signal.aborted);
+  a.storage(recipient(f.values, notification));
+  expect(session.signal.aborted).toBe(true);
   await b.see(paused);
   a.storage(recipient(f.values, enrollment));
   await a.see(paused);
@@ -164,7 +185,7 @@ it("repairs the displayed local image after a sibling write without echoing it",
   await store.change(add);
   b.changed();
   await b.see(synced);
-  const key = recipient(f.values, "article-annotations:");
+  const key = recipient(f.values, notification);
   a.storage(key);
   await vi.waitUntil(() => a.refresh.mock.calls.length);
   const value = f.values.get(key);

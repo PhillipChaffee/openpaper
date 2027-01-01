@@ -25,11 +25,7 @@ type Request = {
 };
 type Status = AnnotationView["status"];
 
-const failed: AnnotationView = {
-  mode: "failed",
-  status: "idle",
-  conflicts: [],
-};
+const failed = { mode: "failed", status: "idle", conflicts: [] } as const;
 
 class Connection {
   private readonly lifetime = new AbortController();
@@ -43,7 +39,7 @@ class Connection {
   private eligible: boolean;
   private rejected = false;
   private changing = false;
-  private local = false;
+  private localWrites = 0;
   private revision = 0;
   private saved: AnnotationCheckpoint | undefined;
   private request: Request | undefined;
@@ -54,7 +50,7 @@ class Connection {
   constructor(opening: AnnotationOpening) {
     this.opening = opening;
     this.eligible = opening.verified;
-    const observe = this.observe.bind(this, false);
+    const observe = this.observe.bind(this);
     this.scope = annotationLifetime(
       opening,
       {
@@ -110,7 +106,7 @@ class Connection {
     if (!this.started || !this.active()) return;
     this.scope.notifications.notify();
     this.pass?.abort();
-    this.local = true;
+    ++this.localWrites;
     this.schedule();
   }
 
@@ -121,11 +117,8 @@ class Connection {
   }
 
   private show(status: Status, conflicts: AnnotationView["conflicts"] = []) {
-    const mode = this.saved?.token
-      ? "on"
-      : this.saved?.journal
-        ? "paused"
-        : "off";
+    const { token, journal } = this.saved ?? {};
+    const mode = token ? "on" : journal ? "paused" : "off";
     this.controls.render({ mode, status, conflicts });
   }
 
@@ -182,9 +175,8 @@ class Connection {
     this.observe();
   }
 
-  private observe(local = this.local) {
+  private observe() {
     if (!this.active() || this.changing) return;
-    this.local = local;
     const revision = ++this.revision;
     const token = this.saved?.token;
     if (token && this.scope.revocations.marked(token)) this.cancel();
@@ -192,21 +184,26 @@ class Connection {
     void this.scope.store
       .read()
       .then((saved) => {
-        if (this.active() && revision === this.revision)
-          this.present(saved, local);
+        if (this.active() && revision === this.revision) this.present(saved);
       })
       .catch(() => {
         if (this.active() && revision === this.revision) this.failed();
       });
   }
 
-  private present(saved: AnnotationCheckpoint, local: boolean) {
-    this.local = false;
+  private present(saved: AnnotationCheckpoint) {
+    const writes = this.localWrites;
+    this.localWrites = 0;
     const previous = this.saved;
     this.saved = saved;
     if (previous && !sameCheckpoint(previous, saved)) {
       this.pass?.abort();
-      if (!local && previous.image !== saved.image) this.opening.refresh();
+      // A generation gap can include a sibling edit whose notification is still queued.
+      if (
+        previous.image !== saved.image &&
+        (!writes || saved.generation !== previous.generation + writes)
+      )
+        this.opening.refresh();
     }
     const { token } = saved;
     const request = this.request;
@@ -217,7 +214,11 @@ class Connection {
       return;
     }
     const marked = this.scope.revocations.marked(token);
-    if (marked !== false || token === this.withdrawn) {
+    if (
+      marked !== false ||
+      token === this.withdrawn ||
+      this.scope.notifications.enrollmentVersion() === undefined
+    ) {
       this.cancel();
       if (!previous && marked && token !== this.withdrawn)
         void this.consent(saved);

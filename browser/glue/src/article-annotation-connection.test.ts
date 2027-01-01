@@ -29,7 +29,7 @@ import {
   text,
 } from "./article-highlight-store-fixture";
 import { SessionRejected, sessionKey } from "./session";
-import { commitRows } from "./storage";
+import * as storage from "./storage";
 
 const token = crypto.randomUUID();
 const enroll = () => api().consent(0, { op: "enable", token });
@@ -235,7 +235,10 @@ it("merges quick edits and reconnect into one trailing pass after the old driver
 
 it("hides actions on damaged journal metadata while leaving local reads intact", async () => {
   await store.change(add);
-  await commitRows(db, scope, { expected: 1, rows: [["journal", "broken"]] });
+  await storage.commitRows(db, scope, {
+    expected: 1,
+    rows: [["journal", "broken"]],
+  });
   const a = browser().mount();
   await a.see(unavailable);
   expect(a.panel.all("button")).toHaveLength(0);
@@ -259,4 +262,30 @@ it("fails closed on mismatched identities, missing grants and blocked storage", 
   expect(blocked.panel.text).not.toContain(text);
   blocked.stop();
   expect(blocked.panel.text).toBe("");
+});
+
+it("repaints a sibling edit discovered in the local save read before its delayed notification", async () => {
+  await enroll();
+  const f = browser();
+  const a = f.mount();
+  await a.see(synced);
+  await store.change(add);
+  const read = storage.readCheckpoint;
+  vi.spyOn(storage, "readCheckpoint").mockImplementationOnce(
+    async (...args) => {
+      await store.change(edit);
+      return read(...args);
+    },
+  );
+  a.changed();
+  await a.see(synced);
+  const key = [...f.values.keys()].find((key) =>
+    key.includes("article-annotations:"),
+  );
+  if (!key) throw Error("Missing article notification");
+  a.storage(key);
+  await a.see(synced);
+  expect(a.refresh).toHaveBeenCalledOnce();
+  expect(a.deliver).toHaveBeenCalledTimes(2);
+  expect(a.deliver.mock.calls[1]?.[0].checkpoint).toEqual(await api().read());
 });
