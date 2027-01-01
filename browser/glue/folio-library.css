@@ -110,11 +110,17 @@
     max-width: 100%;
     min-width: 0;
   }
-  #offline-articles .folio-list .folio-order {
+  #offline-articles .folio-list .folio-order-tools {
+    display: flex;
+    align-items: center;
+    gap: 6px;
     z-index: 1;
     grid-area: 2 / 3;
     align-self: center;
     justify-self: end;
+  }
+  #offline-articles .folio-list :is(.folio-order, .folio-tag) {
+    min-width: 0;
     font-size: 0;
     gap: 0;
   }
@@ -212,7 +218,7 @@
     border-color: var(--reader-accent);
     background: var(--reader-accent);
   }
-  #offline-articles .folio-list .folio-order select {
+  #offline-articles .folio-list :is(.folio-order, .folio-tag) select {
     color: var(--reader-muted);
     font-weight: 500;
     cursor: pointer;
@@ -289,7 +295,9 @@
     color: var(--reader-muted);
     background: var(--reader-rail);
   }
-  #offline-articles .folio-list .article-order:not(.folio-order, [hidden]),
+  #offline-articles
+    .folio-list
+    .article-order:not(.folio-order, .folio-tag, [hidden]),
   #offline-articles .folio-list .folder-name-form:not([hidden]),
   #offline-articles .folio-list .article-archive-notice:not([hidden]),
   #offline-articles .folio-list p:not(:empty) {
@@ -559,7 +567,7 @@
   }
   #offline-articles
     .folio-list:has(.folio-empty:not(:empty))
-    :is(.folio-order, .folio-select) {
+    :is(.folio-order-tools:not(:has(.folio-tag:not([hidden]))), .folio-select) {
     display: none;
   }
   #offline-articles .folio-list .folio-select {
@@ -567,15 +575,21 @@
     order: 1;
     margin-block: 1rem;
   }
-  #offline-articles .folio-list:has(.folio-select:not([hidden])) .folio-order {
+  #offline-articles
+    .folio-list:has(.folio-select:not([hidden]))
+    .folio-order-tools {
     grid-column: 1;
   }
-  #offline-articles .folio-list .folio-order {
+  #offline-articles .folio-list .folio-order-tools {
+    max-width: 100%;
     grid-row: auto;
     grid-column: 1 / -1;
     order: 1;
     margin-block: 1rem;
     justify-self: start;
+  }
+  #offline-articles .folio-list .folio-tag select {
+    width: 100%;
   }
   #offline-articles .folio-list .folio-row,
   #offline-articles .folio-list .folio-row.folio-lead {

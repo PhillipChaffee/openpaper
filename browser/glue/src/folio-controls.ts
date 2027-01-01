@@ -116,6 +116,7 @@ function resultScope(
 }
 
 type Picker = {
+  tags?: { select: HTMLSelectElement } | undefined;
   folder: HTMLSelectElement;
   folders: () => readonly { id: string }[];
 };
@@ -210,6 +211,7 @@ export function folioControls(panel: HTMLElement, actions: Element | null) {
   let picker: Picker;
   let notes: ReturnType<typeof notesShelf> | undefined;
   const selectShelf = (next: keyof typeof shelves) => {
+    if (next !== shelf && picker.tags) picker.tags.select.value = "all";
     shelf = next;
     if (next !== "notes") {
       mode = next === "folders" || next === "favorites" ? "all" : next;
@@ -240,6 +242,7 @@ export function folioControls(panel: HTMLElement, actions: Element | null) {
       return resultScope(shelf, filter);
     },
     setLifecycle(value: string) {
+      if (picker.tags) picker.tags.select.value = "all";
       mode = value;
       shelf = lifecycleShelves.get(value);
       repaint();

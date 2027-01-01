@@ -46,6 +46,8 @@ function visible(library: Library, stories: Map<Element, Story>) {
     location.hash,
     library.folder.value,
     library.order.value,
+    library.tags?.select.value,
+    library.tags?.revision,
     library.folders(),
     shown.map((s) => s.entry.summary),
   ]);
