@@ -10,6 +10,7 @@ import { showArticles } from "./articles";
 import { installed, type Element } from "./folio-fixture";
 import { binding, identity, remote } from "./favorites-transport-fixture";
 import { csrfFor, currentSession } from "./session";
+import * as tagNames from "./tag-names";
 
 vi.mock("./article-download", () => ({ downloadArticles: vi.fn() }));
 vi.mock("./session", () => ({
@@ -176,30 +177,59 @@ function attachDownload(reader: Awaited<ReturnType<typeof mount>>) {
   return { click: () => button.onclick(), internal: view.download };
 }
 
-it("gets missing names only after a completed explicit LAN download and reopens the cache signed out", async () => {
-  const database = "lan-tags-" + crypto.randomUUID();
+it("keeps passive, failed, incomplete, automatic and filtered offline reads local", async () => {
+  const reads = vi.spyOn(tagNames, "readTagNames");
+  const lookup = vi.spyOn(tagNames, "refreshTagNames");
   const post = interruptedLookup(503);
-  const reader = await mount(database, true, false);
+  const reader = await mount("local-reads-" + crypto.randomUUID(), true, false);
+  const local = async () => {
+    await reads.mock.results.at(-1)?.value;
+    expect(lookup).not.toHaveBeenCalled();
+  };
   try {
+    await local();
     const action = attachDownload(reader);
     vi.mocked(downloadArticles)
       .mockRejectedValueOnce(new TypeError("Offline"))
       .mockResolvedValueOnce(false)
       .mockResolvedValue(true);
     await action.click();
+    await local();
     await action.click();
+    await local();
     await action.internal();
+    await local();
     await action.internal(new AbortController().signal);
+    await local();
     reader.root.at("input").value = "filtered";
-    search.mockResolvedValue({ summaries: [first], folders: [], organization: { tags, memberships: [], order: [first.id] }, matches: [] });
+    search.mockResolvedValue({
+      summaries: [first],
+      folders: [],
+      organization: { tags, memberships: [], order: [first.id] },
+      matches: [],
+    });
     await reader.root.at("form").onsubmit({ preventDefault() {} });
     await action.click();
+    await local();
     search.mockRejectedValueOnce(Error("Unavailable"));
     await action.click();
-    await reader.root.at("form").at("button", 1).onclick();
+    await local();
     expect(post).not.toHaveBeenCalled();
     expect(currentSession).not.toHaveBeenCalled();
-    await action.click();
+  } finally {
+    reads.mockRestore();
+    lookup.mockRestore();
+    reader.db.close();
+  }
+});
+
+it("gets missing names after an explicit LAN download and reopens the cache signed out", async () => {
+  const database = "lan-tags-" + crypto.randomUUID();
+  const post = interruptedLookup(503);
+  const reader = await mount(database, true, false);
+  try {
+    vi.mocked(downloadArticles).mockResolvedValue(true);
+    await attachDownload(reader).click();
     await vi.waitFor(() => {
       expect(reader.labels()[0]).toBe("Field 1 · Tag 1");
     });
@@ -222,7 +252,7 @@ it("gets missing names only after a completed explicit LAN download and reopens 
   }
 });
 
-it.each(["offline transition", "retired selection"])(
+it.each(["offline transition", "retired selection", "new search"])(
   "retires a LAN name lookup during session verification on %s",
   async (reason) => {
     const post = interruptedLookup(503);
@@ -242,7 +272,13 @@ it.each(["offline transition", "retired selection"])(
       });
       if (reason === "offline transition")
         reader.events.dispatchEvent(new Event("offline"));
-      else reader.active.mockReturnValue(false);
+      else if (reason === "retired selection")
+        reader.active.mockReturnValue(false);
+      else {
+        reader.root.at("input").value = "filtered";
+        search.mockResolvedValueOnce(undefined);
+        await reader.root.at("form").onsubmit({ preventDefault() {} });
+      }
       release();
       await clicking;
       expect(post).not.toHaveBeenCalled();

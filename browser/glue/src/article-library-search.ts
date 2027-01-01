@@ -1,3 +1,4 @@
+import type { TagLookup } from "./article-library-panels";
 import { label } from "./reading-controls";
 import type { ArticleSnapshot } from "./resources";
 import type { searchInWorker } from "./article-search-client";
@@ -66,8 +67,8 @@ type SearchView = {
   reconcile: (
     snapshot: ArticleSnapshot,
     hideNew: boolean,
-    refreshNames: boolean,
-  ) => void;
+    names: TagLookup,
+  ) => Promise<void> | void;
   readList: () => Promise<ArticleSnapshot>;
 };
 type Find = (
@@ -80,19 +81,28 @@ type Find = (
  * @param current - Predicate rejecting superseded async results.
  * @param options - Post-read rendering and optional label refresh.
  * @param options.render - Reapply lifecycle visibility to the reconciled rows.
- * @param options.refreshNames - Whether a library download requested fresh labels.
+ * @param options.names - Label lookup permitted for this snapshot.
+ * @param options.manual - Connectivity fence for an unfiltered download button refresh.
  */
 async function readUnfiltered(
   view: SearchView,
   current: () => boolean,
-  options: { render: () => void; refreshNames: boolean },
+  options: {
+    render: () => void;
+    names: "refresh" | "lookup";
+    manual?: AbortSignal | undefined;
+  },
 ) {
   try {
     const snapshot = await view.readList();
     if (!current()) return;
-    view.reconcile(snapshot, false, options.refreshNames);
+    const names = options.manual
+      ? { signal: options.manual, current }
+      : options.names;
+    const updating = view.reconcile(snapshot, false, names);
     options.render();
     view.selection?.verify("ready");
+    await updating;
   } catch {
     if (!current()) return;
     view.selection?.verify("failed");
@@ -140,17 +150,17 @@ export function articleSearch(view: SearchView, find: Find) {
     notice.textContent = searchNotice(phase, library.filter(matches));
     view.selection?.render();
   };
-  const search = async (refreshSources = false) => {
+  const search = async (refreshSources = false, manual?: AbortSignal) => {
     const now = ++revision;
     pending?.abort();
     const current = () => panel.isConnected && now === revision;
-    const options = { render, refreshNames: refreshSources };
+    const names = refreshSources ? "refresh" : "lookup";
     view.selection?.verify("checking");
     if (!query) {
       matches = undefined;
       phase = "idle";
       render();
-      return readUnfiltered(view, current, options);
+      return readUnfiltered(view, current, { render, names, manual });
     }
     phase = "searching";
     render();
@@ -158,7 +168,7 @@ export function articleSearch(view: SearchView, find: Find) {
     try {
       const result = await find(query, pending.signal);
       if (!current()) return;
-      if (result) reconcile(result, true, refreshSources);
+      if (result) void reconcile(result, true, names);
       matches = new Set(result?.matches);
       phase = result ? "results" : "invalid";
       render();
@@ -171,7 +181,7 @@ export function articleSearch(view: SearchView, find: Find) {
     }
     view.selection?.verify("failed");
     // Notes still needs the newly downloaded source rows after a failed article query.
-    if (refreshSources) return readUnfiltered(view, current, options);
+    if (refreshSources) return readUnfiltered(view, current, { render, names });
   };
   const apply = (next: string) => {
     view.selection?.leave();

@@ -254,10 +254,11 @@ export async function showArticles(
       selection: choices,
       reconcile: (snapshot, hideNew, refreshNames) => {
         rows(snapshot, hideNew);
-        panels.update(snapshot, refreshNames);
+        const updating = panels.update(snapshot, refreshNames);
         if (folio)
           selection.favorites?.present([...library.displayed.values()], render);
         void notes?.refresh();
+        return updating;
       },
       readList: () => listResourceSnapshot(db, binding),
     },
@@ -271,9 +272,9 @@ export async function showArticles(
   });
   if (folio) observePreferences(panel, library.displayed, render);
   folio?.bind(choices?.onChange(render) ?? render, library, notes);
-  const refresh = async () => {
+  const refresh = async (manual?: AbortSignal) => {
     surface.passages?.invalidate();
-    await search(!!notes);
+    await search(!!notes, manual);
     void panels.refresh();
   };
   await refresh();

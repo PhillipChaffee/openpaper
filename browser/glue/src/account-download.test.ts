@@ -25,6 +25,7 @@ const replica = {
 };
 const empty = "library:22222222-2222-4222-8222-222222222222";
 beforeEach(() => {
+  vi.stubGlobal("window", new EventTarget());
   vi.stubGlobal(
     "Option",
     class {

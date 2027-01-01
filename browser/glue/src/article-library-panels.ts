@@ -7,12 +7,51 @@ import type { LibraryView } from "./article-transport";
 import { readTagNames, refreshTagNames } from "./tag-names";
 import { SessionRejected } from "./session";
 
-type LookupMode = "lookup" | "refresh" | "cache";
+export type TagLookup =
+  "lookup" | "refresh" | { signal: AbortSignal; current: () => boolean };
 type Selection = {
   binding: Binding;
   archive?: LibraryView | undefined;
   current?: (() => boolean) | undefined;
 };
+
+/** Fetch missing labels under the current session and connectivity fence.
+ * @param db - Selected library store.
+ * @param binding - Pinned replica.
+ * @param archive - Authenticated reader for this replica, if signed in.
+ * @returns Whether to reread the cache, including after partial success.
+ */
+function tagLookup(db: IDBDatabase, binding: Binding, archive?: LibraryView) {
+  return async (
+    missing: string[],
+    mode: TagLookup | "cache",
+    current: () => boolean,
+  ) => {
+    const manual = typeof mode === "object" ? mode.signal : undefined;
+    const reachable = () => !!manual || navigator.onLine;
+    if (!archive || mode === "cache" || !missing.length || !reachable())
+      return false;
+    const check = () => {
+      if (!current() || !reachable()) throw Error("Tag lookup retired.");
+    };
+    try {
+      await refreshTagNames(
+        db,
+        {
+          binding,
+          identity: archive.identity,
+          check,
+          ...(manual && { signal: manual }),
+        },
+        missing,
+      );
+    } catch (error) {
+      if (error instanceof SessionRejected && current())
+        await archive.recheck();
+    }
+    return true;
+  };
+}
 
 /** Read labels from the chosen replica before looking up missing names in its live session.
  * @param db - Authoritative local reader store.
@@ -32,6 +71,7 @@ function folioTagNames(
 ) {
   const { archive } = selection;
   const binding = structuredClone(selection.binding);
+  const lookup = tagLookup(db, binding, archive);
   const scope = JSON.stringify(confirmedScope(binding));
   let previous: string | undefined;
   let version = 0;
@@ -43,35 +83,28 @@ function folioTagNames(
     (!archive ||
       (archive.active() &&
         scope === JSON.stringify(confirmedScope(archive.binding))));
-  return async (ids: readonly string[], mode: LookupMode) => {
+  return async (ids: readonly string[], mode: TagLookup | "cache") => {
     const key = JSON.stringify(ids);
-    if (mode !== "cache" && key === previous && (mode === "lookup" || pending))
+    if (
+      key === previous &&
+      (mode === "lookup" || (mode === "refresh" && pending))
+    )
       return;
     previous = key;
     const revision = ++version;
-    const current = () => revision === version && active();
+    const manual = typeof mode === "object" ? mode : undefined;
+    const current = () =>
+      revision === version &&
+      active() &&
+      (!manual || (!manual.signal.aborted && manual.current()));
     pending = ids.length > 0 && current();
     if (!pending) return;
-    const check = () => {
-      if (!current() || !navigator.onLine) throw Error("Tag lookup retired.");
-    };
     try {
       const local = await readTagNames(db, binding, ids);
       if (!current()) return;
       view.publish(local);
       const missing = ids.filter((id) => !local.has(id));
-      if (mode === "cache" || !archive || !missing.length || !navigator.onLine)
-        return;
-      try {
-        await refreshTagNames(
-          db,
-          { binding, identity: archive.identity, check },
-          missing,
-        );
-      } catch (error) {
-        if (error instanceof SessionRejected && current())
-          await archive.recheck();
-      }
+      if (!(await lookup(missing, mode, current))) return;
       // Each verified batch commits independently, even if a later request fails.
       if (!current()) return;
       const saved = await readTagNames(db, binding, ids);
@@ -137,12 +170,10 @@ export function libraryPanels(
   return {
     refresh: folders.refresh,
     reloadTags: async () => lookup?.(tags?.ids ?? [], "cache"),
-    update(snapshot: ArticleSnapshot, refreshNames: boolean) {
+    update(snapshot: ArticleSnapshot, mode: TagLookup) {
       folders.update(snapshot.folders);
-      void lookup?.(
-        snapshot.organization?.tags ?? [],
-        refreshNames ? "refresh" : "lookup",
-      );
+      const update = lookup?.(snapshot.organization?.tags ?? [], mode);
+      return typeof mode === "object" ? update : undefined;
     },
   };
 }
