@@ -90,6 +90,7 @@ jobs:
           node tests/platform/web-offline/reader-service.mjs --annotation-sync
           node tests/platform/web-offline/reader-service.mjs --organization
           node tests/platform/web-offline/reader-service.mjs --article-tags
+          node tests/platform/web-offline/reader-service.mjs --manual-order
       - name: Packaged extension capture proof (Chromium)
         run: |
           npm run build:extension
