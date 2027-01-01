@@ -88,6 +88,9 @@ pub use epub::article_epub;
 mod article_find;
 pub use article_find::article_phrase_ranges;
 
+mod article_summary;
+pub use article_summary::article_summary_ranges;
+
 mod reading_time;
 pub use reading_time::{PacedArticle, article_word_ends};
 
