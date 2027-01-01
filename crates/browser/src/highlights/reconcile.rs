@@ -43,6 +43,8 @@ fn fingerprint(note: &str) -> BlobId {
 /// A stale conflict returns `Annotation choice changed`. Merged images exceeding
 /// capacity return `Highlight count limit` or `Highlight byte limit`. Invalid
 /// inputs, consent, scopes, history or revisions fail without a new checkpoint.
+/// The service's last possible revision permits reads only. Writes blocked by
+/// service capacity wait while a conflict or another feasible assignment remains.
 #[wasm_bindgen]
 pub fn article_annotation_reconcile(
     binding_json: &str,
@@ -69,7 +71,10 @@ pub fn article_annotation_reconcile(
         &entries,
         choice.as_ref().map(|request| request.fresh),
     )?;
-    let mut merge = Merge::default();
+    let exhausted = entries
+        .last()
+        .is_some_and(|entry| entry["revision"] == u32::MAX);
+    let mut merge = Merge::new(spans.values());
     let mut conflicts = Vec::new();
     for (span, mut versions) in spans {
         let mut decision = versions.decide();
@@ -86,7 +91,7 @@ pub fn article_annotation_reconcile(
     if choice.is_some() {
         return Err(choice::CHANGED.into());
     }
-    let assignment = merge.checkpoint();
+    let assignment = merge.checkpoint(exhausted, !conflicts.is_empty())?;
     article.state = State::merged(merge.records)?;
     merge.tracked.sort_by_cached_key(|row| row.id.to_string());
     journal.tracked = merge.tracked;

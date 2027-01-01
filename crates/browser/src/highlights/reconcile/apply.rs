@@ -1,7 +1,10 @@
 //! Build a new image and checkpoint at most one assignment for the caller.
 use super::{Checked, Decision, INVALID, Record, Span, Tracked, Versions, fingerprint};
 use crate::highlights::journal::{Base, Sent};
-use openpaper_core::ids::AnnotationId;
+use openpaper_core::{
+    highlight::{MAX_RECORDS, MAX_TOTAL_BYTES},
+    ids::AnnotationId,
+};
 use serde_json::{Value, json};
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
@@ -50,13 +53,35 @@ pub(super) struct Merge<'a> {
     pub(super) tracked: Vec<Tracked>,
     pub(super) waiting: bool,
     assignment: Option<Assignment>,
+    service_records: usize,
+    service_bytes: usize,
+    blocked: Option<&'static str>,
 }
 
 impl<'a> Merge<'a> {
-    pub(super) fn checkpoint(&mut self) -> Value {
-        self.assignment
-            .take()
-            .map_or(Value::Null, |next| next.checkpoint(&mut self.tracked))
+    pub(super) fn new<'b>(spans: impl Iterator<Item = &'b Versions<'a>>) -> Self
+    where
+        'a: 'b,
+    {
+        let mut merge = Self::default();
+        for service in spans.filter_map(|versions| versions.remote.as_ref()) {
+            merge.service_records += 1;
+            merge.service_bytes += service.record.bytes();
+        }
+        merge
+    }
+
+    pub(super) fn checkpoint(&mut self, exhausted: bool, conflicted: bool) -> Checked<Value> {
+        if let Some(next) = self.assignment.take() {
+            if exhausted {
+                return Err(INVALID);
+            }
+            return Ok(next.checkpoint(&mut self.tracked));
+        }
+        if !conflicted && let Some(error) = self.blocked {
+            return Err(error);
+        }
+        Ok(Value::Null)
     }
 
     fn offer(
@@ -64,14 +89,25 @@ impl<'a> Merge<'a> {
         id: AnnotationId,
         span: Span,
         expected: u32,
-        note: Option<&str>,
+        desired: Option<&Record<'_>>,
         previous: usize,
     ) {
+        // Unresolved conflicts can leave the service fuller than the local image.
+        if expected == 0 && self.service_records == MAX_RECORDS {
+            self.blocked = Some("Highlight count limit");
+            return;
+        }
+        if desired
+            .is_some_and(|record| self.service_bytes - previous + record.bytes() > MAX_TOTAL_BYTES)
+        {
+            self.blocked = Some("Highlight byte limit");
+            return;
+        }
         // Shrinks before growth allow later writes to use released byte capacity.
-        let priority = match note {
+        let priority = match desired {
             None => Priority::Remove,
             Some(_) if expected == 0 => Priority::Create,
-            Some(value) if value.len() < previous => Priority::Shrink,
+            Some(value) if value.bytes() < previous => Priority::Shrink,
             Some(_) => Priority::Set,
         };
         if self
@@ -83,7 +119,7 @@ impl<'a> Merge<'a> {
                 id,
                 span,
                 expected,
-                note: note.map(str::to_owned),
+                note: desired.map(|record| record.note.clone()),
                 priority,
             });
         }
@@ -139,7 +175,7 @@ impl<'a> Merge<'a> {
                 }),
             });
             if removed {
-                self.offer(remote.id, span, service.revision, None, remote.note.len());
+                self.offer(remote.id, span, service.revision, None, remote.bytes());
             } else if let Some(record) = &mut local {
                 record.id = remote.id;
                 if matches!(decision, Decision::Write) {
@@ -147,8 +183,8 @@ impl<'a> Merge<'a> {
                         remote.id,
                         span,
                         service.revision,
-                        Some(&record.note),
-                        remote.note.len(),
+                        Some(record),
+                        remote.bytes(),
                     );
                 } else {
                     record.edit(remote.note)?;
@@ -158,7 +194,7 @@ impl<'a> Merge<'a> {
             }
         } else if matches!(decision, Decision::Write) {
             let record = local.as_ref().ok_or(INVALID)?;
-            self.offer(record.id, span, 0, Some(&record.note), 0);
+            self.offer(record.id, span, 0, Some(record), 0);
         } else {
             local = None;
         }

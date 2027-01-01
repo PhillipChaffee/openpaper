@@ -213,3 +213,70 @@ fn local_overflow_rejects_only_a_real_change() -> Result {
     assert!(replica.pull(&[live(1, 6, "edited")]).is_err());
     Ok(())
 }
+
+fn rows(count: u32, note: &str) -> Vec<Value> {
+    (1..=count)
+        .map(|n| json!({"id":id(n),"start":n-1,"end":n,"note":note,"revision":n}))
+        .collect()
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn service_count_waits_for_conflicting_removal_before_creating() -> Result {
+    let text = "a".repeat(514);
+    let mut replica = Replica::new(&text, 1)?;
+    let mut service = rows(512, "");
+    replica.pull(&service)?;
+    replica.local(&super::remove(512, 1))?;
+    replica.local(&json!({"op":"add","id":id(513),"start":512,"end":513,"note":""}))?;
+    service[511]["revision"] = json!(513);
+    service[511]["note"] = json!("competing");
+    let conflict = replica.pull(&service)?;
+    assert!(conflict["assignment"].is_null());
+    same!(conflict["conflicts"][0]["remote"], "competing");
+    let mut choice = resolve(&conflict, "local");
+    choice["fresh"] = json!(id(999));
+    let chosen = replica.step(&service, &choice)?;
+    same!(chosen["assignment"], super::set(512, 513, None));
+    service[511] = deleted(512, 514);
+    let next = replica.pull(&service)?;
+    same!(next["assignment"]["id"], id(513));
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn service_bytes_skip_growth_but_allow_independent_writes() -> Result {
+    let text = "a".repeat(64);
+    let mut replica = Replica::new(&text, 1)?;
+    let note = "a".repeat(16_383);
+    let mut service = rows(64, &note);
+    service[63]["note"] = json!(&note[1..]);
+    replica.pull(&service)?;
+    replica.local(&edit(64, 1, "small"))?;
+    replica.local(&edit(1, 1, &"a".repeat(16_384)))?;
+    service[63]["revision"] = json!(65);
+    service[63]["note"] = json!(note);
+    let conflict = replica.pull(&service)?;
+    assert!(conflict["assignment"].is_null());
+    same!(conflict["conflicts"][0]["local"], "small");
+    replica.local(&edit(2, 1, &"b".repeat(16_383)))?;
+    let safe = replica.pull(&service)?;
+    same!(safe["assignment"]["id"], id(2));
+    replica.local(&edit(3, 1, "decrease"))?;
+    let shrink = replica.pull(&service)?;
+    same!(shrink["assignment"]["id"], id(3));
+    Ok(())
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn exhausted_service_revision_allows_read_only_reconciliation() -> Result {
+    let mut replica = Replica::new(TEXT, 1)?;
+    let exhausted = [deleted(4, u32::MAX)];
+    let result = replica.pull(&exhausted)?;
+    assert!(result["assignment"].is_null());
+    replica.local(&add(1, "new"))?;
+    assert!(replica.pull(&exhausted).is_err());
+    Ok(())
+}
